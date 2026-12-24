@@ -38,7 +38,7 @@ Use bounded TLA+/TLC models for state-machine, concurrency, durable ownership an
 
 ## Continuous integration
 
-Every pull request and every push to `main` runs the same source checks on Ubuntu with Node.js 26 and pnpm 10:
+CI runs on pull requests and manual dispatch, not on pushes to `main`, to limit GitHub Actions usage. Run the local verification below before pushing directly to `main`. CI runs these source checks on Ubuntu with Node.js 26 and pnpm 10:
 
 1. Install dependencies using the lockfile.
 2. Run `pnpm lint` (TypeScript typecheck and unused-code checks).
