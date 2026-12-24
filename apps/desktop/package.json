@@ -1,7 +1,7 @@
 {
   "name": "nexus-desktop",
   "productName": "Nexus Desktop",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "main": "dist/main.cjs",
   "scripts": {
