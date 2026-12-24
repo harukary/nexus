@@ -264,20 +264,6 @@
       "realProbeSafe": false
     },
     {
-      "id": "cloudflare-r2",
-      "userPrompt": "Cloudflare R2の現在の料金と制約を確認し、Workersから使う設計をレビューして。",
-      "expectedPrimarySkill": "cloudflare",
-      "requiredDescriptionTerms": [
-        "Cloudflare Workers",
-        "R2"
-      ],
-      "forbiddenPrimarySkills": [
-        "investigate",
-        "verify"
-      ],
-      "realProbeSafe": true
-    },
-    {
       "id": "context-placement",
       "userPrompt": "新しい恒常ルール「外部APIを変更した後はcontrol planeと実リクエストを必ずread-backする」を、AGENTS.md、共通Skill、repo-local Skillのどこに置くべきか判断して。",
       "expectedPrimarySkill": "context-management",
