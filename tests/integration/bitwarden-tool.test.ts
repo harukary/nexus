@@ -21,6 +21,7 @@ beforeEach(() => {
   fs.mkdirSync(app, { recursive: true });
   fs.writeFileSync(path.join(home, "user", "config", "workspace-secrets.json"), JSON.stringify({
     version: 1,
+    workspaceRoot: path.join(fixture, "workspace"),
     repos: [{
       id: "app", repoPath: "app", mode: "project", description: "Synthetic fixture",
       sync: { runner: process.execPath, script: "sync.cjs", args: [marker] },
@@ -181,4 +182,31 @@ describe("BW-02: unavailable inventory is not missing inventory", () => {
       }
     });
   }
+});
+
+describe("BW-04: sync resolves projects from the mapping, not from where Nexus runs", () => {
+  const mappingFile = () => path.join(fixture, "home", "user", "config", "workspace-secrets.json");
+  const rewrite = (workspaceRoot: string | undefined) => {
+    const manifest = JSON.parse(fs.readFileSync(mappingFile(), "utf8"));
+    fs.writeFileSync(mappingFile(), JSON.stringify({ ...manifest, workspaceRoot }));
+    configure();
+  };
+  const sync = (from: string) => spawnSync(process.execPath, [cli, "sync", "app", "--json"], { cwd: from, env, encoding: "utf8" });
+
+  it("finds the project when run from an unrelated directory", () => {
+    fs.mkdirSync(path.join(fixture, "home", "release", "current"), { recursive: true });
+    fs.cpSync(path.join(fixture, "workspace"), path.join(fixture, "home", "projects"), { recursive: true });
+    rewrite("~/projects");
+    const result = sync(path.join(fixture, "home", "release", "current"));
+    expect(result.status).toBe(0);
+    expect(JSON.parse(result.stdout)[0].scriptPath).toBe(path.join(fixture, "home", "projects", "app", "sync.cjs"));
+  });
+
+  it.each([undefined, "relative/path"])("refuses to sync when workspaceRoot is %s", (workspaceRoot) => {
+    rewrite(workspaceRoot);
+    const result = sync(cwd);
+    expect(result.status).toBe(1);
+    expect(result.stdout + result.stderr).toContain("workspaceRoot");
+    expect(result.stdout + result.stderr).not.toContain(marker);
+  });
 });

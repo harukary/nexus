@@ -22,6 +22,7 @@ export type BitwardenRepoEntry = {
 
 export type BitwardenManifest = {
   version: number;
+  workspaceRoot?: string;
   repos: BitwardenRepoEntry[];
 };
 
@@ -39,8 +40,7 @@ export type BitwardenCheckReport = {
 
 export function resolveManifestPath(): URL;
 export function loadWorkspaceManifest(): BitwardenManifest;
-export function resolveRepoRoot(): string;
-export function resolveWorkspaceRoot(repoRoot: string): string;
+export function resolveWorkspaceRoot(manifest: BitwardenManifest): string;
 export function listRepoEntries(manifest: BitwardenManifest): BitwardenRepoEntry[];
 export function selectRepoEntries(manifest: BitwardenManifest, repoSelector?: string): BitwardenRepoEntry[];
 export function listRequiredSecretKeys(entries: BitwardenRepoEntry[], options?: { includeOptional?: boolean }): string[];

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 
@@ -43,12 +44,15 @@ export function loadWorkspaceManifest() {
   return payload;
 }
 
-export function resolveRepoRoot() {
-  return process.cwd();
-}
-
-export function resolveWorkspaceRoot(repoRoot) {
-  return path.resolve(repoRoot, "..");
+// Nexus may run from an installed release, so the location of the projects
+// cannot be derived from where it runs; the private mapping states it.
+export function resolveWorkspaceRoot(manifest) {
+  const value = typeof manifest?.workspaceRoot === "string" ? manifest.workspaceRoot.trim() : "";
+  const expanded = value.startsWith("~/") ? path.join(process.env.HOME || os.homedir(), value.slice(2)) : value;
+  if (!path.isAbsolute(expanded)) {
+    fail(`sync requires "workspaceRoot" (an absolute or ~/ path) in ${resolveManifestPath()}`);
+  }
+  return expanded;
 }
 
 export function listRepoEntries(manifest) {

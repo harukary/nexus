@@ -9,7 +9,6 @@ import {
   buildRepoCheckReport,
   loadWorkspaceManifest,
   resolveBitwardenProjectState,
-  resolveRepoRoot,
   resolveWorkspaceRoot,
   runRepoSync,
   selectRepoEntries
@@ -129,7 +128,6 @@ function printDoctor(payload) {
   console.log(`executable: ${payload.executable}`);
   console.log(`secretCount: ${payload.secretCount ?? "unavailable"}`);
   console.log(`nexusHome: ${payload.nexusHome}`);
-  console.log(`workspaceRoot: ${payload.workspaceRoot}`);
 }
 
 async function main() {
@@ -143,8 +141,6 @@ async function main() {
   const { nexusHome, dotenv } = loadNexusDotenv();
   // Only existing project-projection commands depend on the private inventory.
   const manifest = ["repos", "list-mappings", "check", "missing", "sync"].includes(subcommand) ? loadWorkspaceManifest() : null;
-  const repoRoot = resolveRepoRoot();
-  const workspaceRoot = resolveWorkspaceRoot(repoRoot);
   const outputJson = parseBooleanFlag(firstNonEmpty(flags.json, "false"), "json");
 
   if (subcommand === "repos") {
@@ -211,6 +207,7 @@ async function main() {
     const account = settings.accessToken.source === "keychain" ? settings.accessToken.account : undefined;
     if (flags.account && flags.account !== account) fail("Account does not match configured provider");
     const entries = selectRepoEntries(manifest, repoSelector);
+    const workspaceRoot = resolveWorkspaceRoot(manifest);
     const results = entries.map((entry) => runRepoSync(entry, { workspaceRoot, projectId, account }));
     const failed = results.filter((result) => result.status === "failed");
     if (outputJson) {
@@ -234,8 +231,7 @@ async function main() {
       accessTokenSource: state.accessTokenSource,
       secretCount: state.available ? state.secretCount : null,
       failure: state.failure ? { code: state.failure.code, message: state.failure.message } : null,
-      nexusHome,
-      workspaceRoot
+      nexusHome
     };
     process.exitCode = state.available ? 0 : 2;
     if (outputJson) {

@@ -45,6 +45,10 @@ Use native login for OAuth, Git/SSH and other tools that support it. MCP bearer 
 
 Nexus only reads from Bitwarden. Add or change secrets in the Bitwarden web app, in the configured project, then confirm the key with `nexus secrets check KEY`.
 
+### Syncing into projects
+
+`nexusctl bitwarden sync` runs each project's own projection script. The private mapping `user/config/workspace-secrets.json` names the directory that holds the projects in `workspaceRoot` (absolute or `~/`), and each entry's `repoPath` is relative to it.
+
 ## Existing installations
 
 Run the one-time metadata migration from the Nexus repository before switching the runtime:
