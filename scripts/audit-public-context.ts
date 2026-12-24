@@ -33,7 +33,6 @@ const PROHIBITED_RELATIVE_PATHS = [
   "memory",
   "wiki",
   "user",
-  "skills/nexus-bitwarden/manifest",
 ] as const;
 
 const PROHIBITED_PATTERNS: Array<{ label: string; pattern: RegExp }> = [

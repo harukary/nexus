@@ -1,4 +1,0 @@
-interface:
-  display_name: "Nexus Bitwarden"
-  short_description: "Safely check and project Bitwarden values and private repo mappings."
-  default_prompt: "Use the nexus-bitwarden Skill to resolve private mappings and do check, sync, and read-back without showing values."

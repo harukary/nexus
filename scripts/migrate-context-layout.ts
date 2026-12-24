@@ -96,7 +96,7 @@ function collectSkillDirs(
   return skills.sort((left, right) => left.name.localeCompare(right.name));
 }
 
-function treeFileDigests(rootDir: string, ignoredRelativePaths: Set<string> = new Set()): Map<string, string> {
+function treeFileDigests(rootDir: string): Map<string, string> {
   const result = new Map<string, string>();
   if (!fs.existsSync(rootDir)) {
     return result;
@@ -105,9 +105,6 @@ function treeFileDigests(rootDir: string, ignoredRelativePaths: Set<string> = ne
     for (const entry of fs.readdirSync(currentDir, { withFileTypes: true })) {
       const absolutePath = path.join(currentDir, entry.name);
       const relativePath = path.relative(rootDir, absolutePath).replace(/\\/g, "/");
-      if (ignoredRelativePaths.has(relativePath)) {
-        continue;
-      }
       if (entry.isSymbolicLink()) {
         result.set(relativePath, "<symlink>");
       } else if (entry.isDirectory()) {
@@ -121,8 +118,8 @@ function treeFileDigests(rootDir: string, ignoredRelativePaths: Set<string> = ne
   return result;
 }
 
-function treesEqual(left: string, right: string, ignoredRelativePaths: Set<string> = new Set()): boolean {
-  const a = treeFileDigests(left, ignoredRelativePaths);
+function treesEqual(left: string, right: string): boolean {
+  const a = treeFileDigests(left);
   const b = treeFileDigests(right);
   return JSON.stringify([...a.entries()].sort()) === JSON.stringify([...b.entries()].sort());
 }
@@ -132,7 +129,6 @@ function planLegacySkills(input: {
   commonDir: string;
   userDir: string;
   archiveRoot: string;
-  mappingRelativePath: string;
   conflicts: MigrationConflict[];
   actions: CopyAction[];
 }): { identicalCommon: number; alreadyPrivate: number } {
@@ -147,9 +143,8 @@ function planLegacySkills(input: {
 
   for (const legacy of collectSkillDirs(input.runtimeDir, input.conflicts, input.archiveRoot)) {
     const common = commonByName.get(legacy.name);
-    const ignored = legacy.name === "nexus-bitwarden" ? new Set([input.mappingRelativePath]) : new Set<string>();
     if (common) {
-      if (treesEqual(legacy.dir, common.dir, ignored)) {
+      if (treesEqual(legacy.dir, common.dir)) {
         identicalCommon += 1;
       } else {
         input.conflicts.push({
@@ -335,7 +330,6 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     commonDir: path.join(commonRoot, "skills"),
     userDir: path.join(userRoot, "skills"),
     archiveRoot,
-    mappingRelativePath,
     conflicts,
     actions,
   });

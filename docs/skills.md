@@ -2,7 +2,7 @@
 
 ## Canonical sources
 
-- common product Skills: `<nexus-repo>/global/skills/` (nexus-ops, nexus-goal, nexus-bitwarden, context-management, subagents, browser, computer, mobile)
+- common product Skills: `<nexus-repo>/global/skills/` (nexus-ops, nexus-goal, context-management, subagents, browser, computer, mobile)
 - private user Skills: `${NEXUS_CONTEXT_HOME:-$NEXUS_HOME}/user/skills/`
 - project Skills: `<repo>/.agents/skills/`
 - system Skills: backend-owned `$CODEX_HOME/skills/.system/`

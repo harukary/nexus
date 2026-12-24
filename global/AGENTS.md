@@ -12,7 +12,7 @@ This document defines the operating contract shared by every user and backend of
 
 - Fix the target by comparing `nexusctl paths`, the current Thread, project, and host, the backend, and the authenticated execution path. Do not confuse defaults, persisted settings, and actual session state. Check host management and user operations with `nexusctl help` and agent execution tools with `nexus help`. For the Nexus operating contract, see `nexus-ops` and CLI help.
 - Distinguish the requested objective from the permission to change things. External billing, publishing, store submission, permission expansion, and creating or enabling persistent Automations happen only within what the user allowed. After a stop instruction, make no new changes, retries, or deploys.
-- Keep secrets out of conversations, argv, logs, and shared source. Prefer native login; pass explicit secrets to the target process with only the needed permissions using `nexus secrets check KEY` and `nexus secrets run --env ENV=KEY -- command ...`. Follow `nexus-bitwarden` for storage and sync.
+- Keep secrets out of conversations, argv, logs, and shared source. Prefer native login; pass explicit secrets to the target process with only the needed permissions using `nexus secrets check KEY` and `nexus secrets run --env ENV=KEY -- command ...`. Nexus only reads secrets; add or change them with the provider's own tool or a user Skill.
 
 ## State and completion
 

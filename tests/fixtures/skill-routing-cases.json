@@ -291,20 +291,6 @@
       "realProbeSafe": true
     },
     {
-      "id": "bitwarden-sync",
-      "userPrompt": "Bitwardenのmappingを確認して、App Store Connect credentialを対象repoへ安全に同期して。",
-      "expectedPrimarySkill": "nexus-bitwarden",
-      "requiredDescriptionTerms": [
-        "Bitwarden",
-        "App Store Connect"
-      ],
-      "forbiddenPrimarySkills": [
-        "mobile-release-ops",
-        "nexus-ops"
-      ],
-      "realProbeSafe": false
-    },
-    {
       "id": "x-current-signals",
       "userPrompt": "X上で直近どんな話題が出ているか、検索日時と偏りを添えて調べて。",
       "expectedPrimarySkill": "x-search-research",
