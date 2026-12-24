@@ -16,7 +16,6 @@ export interface SecretResolver {
   resolve(name: string): string | undefined;
   check(name: string): string;
   listKeys(): string[];
-  set(name: string, value: string, note?: string): Promise<"created" | "updated">;
 }
 export function resolveBitwardenAccessToken(config: NodeJS.ProcessEnv, settings?: SecretSettings): string | null;
 export function createSecretResolver(config?: NodeJS.ProcessEnv, settings?: SecretSettings): SecretResolver;

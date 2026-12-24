@@ -27,7 +27,7 @@ Create a Secrets Manager project and machine account with only the necessary pro
 }
 ```
 
-The default keychain service is `nexus.bitwarden-secrets`. Alternatively specify `{"source":"environment"}` with `BWS_ACCESS_TOKEN`, or `{"source":"file","path":".bitwarden-access-token"}` with an owner-only regular file. Relative file paths resolve from the installation home. The optional `executable` defaults to `bws`. No automatic fallback between sources or providers occurs.
+On macOS, store the machine account token in the keychain with `scripts/bitwarden-store-access-token.sh --account <host-account>`, which prompts without echoing it. The default keychain service is `nexus.bitwarden-secrets`. Alternatively specify `{"source":"environment"}` with `BWS_ACCESS_TOKEN`, or `{"source":"file","path":".bitwarden-access-token"}` with an owner-only regular file. Relative file paths resolve from the installation home. The optional `executable` defaults to `bws`. No automatic fallback between sources or providers occurs.
 
 ## Use
 
