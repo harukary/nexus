@@ -1,0 +1,4 @@
+interface:
+  display_name: "Context Management"
+  short_description: "Handle Context ownership, backend application and audit, and history-based improvement of collaboration and workflows."
+  default_prompt: "Use the context-management Skill for Context ownership, application, and audit, or for choosing an improvement mechanism from history, depending on the request. Make evidence, existing mechanisms, change permission, and verification scope explicit."

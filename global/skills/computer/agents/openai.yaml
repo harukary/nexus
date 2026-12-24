@@ -1,0 +1,4 @@
+interface:
+  display_name: "Computer Use"
+  short_description: "Observe and operate macOS windows and native apps by PID and window ID."
+  default_prompt: "Use the computer Skill to check the boundary with browser and mobile, fix the target window, run one action at a time, and read back screenshot and state."

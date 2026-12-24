@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      coverage:
+        description: Also run the coverage report
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.6.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm lint
+
+      - name: Audit public source boundary
+        run: pnpm context:audit:public
+
+      - name: Audit common Skill content
+        run: python3 scripts/audit-skill-content.py --strict --user-root /tmp/nexus-ci-no-private-skills
+
+      - name: Check CLI/API docs surface
+        run: pnpm check:cli-api-docs
+
+      - name: Test
+        run: pnpm test --maxWorkers=4
+
+      - name: Formal verification (bounded gate)
+        run: pnpm verify:formal --gate
+
+      - name: Build
+        run: pnpm build
+
+      - name: Coverage report (manual)
+        if: github.event_name == 'workflow_dispatch' && inputs.coverage
+        run: pnpm test:coverage --maxWorkers=4

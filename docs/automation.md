@@ -1,0 +1,133 @@
+# Automation
+
+Automation runs a user-defined action at a scheduled time or in reaction to a committed event. Definitions and their run history are owned by the selected Nexus host. The canonical administration API is `/api/automation/definitions`; the administrator CLI uses that API. Existing Cron and paired-client schedule views remain projections of schedule definitions.
+
+## Definitions
+
+Schedule and Event are trigger kinds for one Automation definition store. Context Hooks are separate backend-native lifecycle packages; Automation is asynchronous, never published to native hook configuration, and cannot intercept native tool execution. A run records both its definition's trigger kind and its actual execution mode (scheduled, event, or manual).
+
+The Event contract replaces the former Automation `hook` discriminant. Migration 041 preserves existing definition/run IDs, revision hashes, request keys, queue order, idle candidates, and immutable historical snapshots; historical snapshots are translated on read. New requests use `event`. Upgrade Host, CLI, Desktop and Mobile together before using the new Event UI; older clients may omit Event rows and are not compatible with the new discriminator.
+
+A definition has a name, enabled state, trigger, optional filter, and action. For example:
+
+```json
+{
+  "name": "Check changes",
+  "enabled": false,
+  "trigger": {
+    "kind": "schedule",
+    "schedule": {"kind": "every", "everySec": 3600},
+    "deleteAfterRun": false
+  },
+  "action": {
+    "kind": "agent",
+    "target": {"kind": "dedicated"},
+    "backend": "codex",
+    "prompt": "Inspect current changes and report any important problems."
+  }
+}
+```
+
+Schedules support one-time, elapsed interval, hourly, anchored interval, daily and weekly execution. Timezone and next-run timing belong to the schedule, not the action.
+
+### Event triggers
+
+Replace the trigger and optionally add an event filter:
+
+```json
+{
+  "trigger": {"kind": "event", "event": "turn.completed"},
+  "filter": {"origins": ["human"], "projectIds": ["<project-id>"]}
+}
+```
+
+Event triggers react asynchronously to canonical Thread, Turn and Task events across backends:
+
+- `thread.created`: explicit operator creation of a new Thread, including a human-initiated Fork, Edit or Retry branch. It is committed with the child's initial project, title, AI settings and history boundary. Internal registrations, automatically created Threads and agent-originated creations or branches do not qualify. Backend/model may be configured selections rather than observed execution; no native turn is implied.
+- `input.accepted`: a durable accepted input, including eligible steering inputs.
+- `turn.started`: observed native turn start, not merely input acceptance.
+- `turn.completed`, `turn.failed`, `turn.interrupted`: matching confirmed terminal transition. Unknown is not completion.
+- `thread.idle`: the latest eligible accepted input has settled and the Thread has remained quiescent for the configured `idleSeconds` (1–86400). Specify that field only for this event, for example `{"kind":"event","event":"thread.idle","idleSeconds":300}`.
+- `task.completed`: a managed Task with a confirmed successful terminal result (exit code zero). It carries the Task ID, launch-time source input/history boundary and recorded working directory. Launch, failed or cancelled results, completion notification delivery and direct automation Commands are not completion events.
+
+Event filters may select `conversationIds`, `projectIds`, `backends` or `origins`. Origins default to human; bot is an explicit option. System/automated inputs and turns with automation ancestry are excluded. Task and Goal launch records capture the initiating execution of the current Thread execution. Nested Tasks (including managed Subagents) and agent Goals invoked within a managed Task bind to its exact active execution, rather than the newest Thread input. A reserved or uncertain newer input cannot be mistaken for a previous accepted human turn. Completion notifications and Goal continuations recover that captured causal origin and automation identity from the owning records. A Task rooted in automation does not cause Event-triggered runs even if a new human input arrived while it was running. A new independent human turn may qualify. Thread creation, send, steer, enqueue, queue-content edit and fork operations invoked through the Thread CLI carry the verified caller Thread or managed Task scope. The server resolves and persists that caller's automation ancestry; the client cannot supply a run ID. A queued input or a fork retry retains its original attribution even after the caller exits. Editing a queued input cannot remove existing automation ancestry. Unscoped operator operations are independent human inputs. Historical project selection uses the execution's stored work target, never a later Thread binding. For a Task, the actual launch cwd must be inside the recorded checkout to retain project attribution. Missing or historical unrecorded provenance is not inferred. These safeguards govern Nexus-managed execution; host administrators with unrestricted API/OS authority remain trusted.
+
+A matching enabled definition reserves a run in the same transaction as a committed source transition. Idle definitions first persist a candidate for each latest eligible input. The runtime checks the current execution authority, accepted input identity, unsettled turns, reserved/uncertain dispatches, interactions, input queue, Tasks and Goals, and positively observes idle backend sessions (including compaction state). The quiet interval starts at the first valid observation; a changed history boundary or busy observation restarts it. The runtime samples due candidates at intervals of at most five seconds, subject to the scheduler tick and processing time. A newer input replaces or invalidates the candidate; only the unchanged boundary may enter the execution queue. A second check before dispatch prevents a stale idle observation from executing. Pending candidates survive a restart and their persisted quiet boundary is checked again before admission.
+
+A definition never replays events from before its registration or enablement. A bounded FIFO queue (100 pending runs per definition) preserves distinct events; overflow is recorded as skipped. Idle observation candidates are separately bounded to 100 per definition. Edit, disable and removal invalidate pending runs and candidates. Deletion, archive, recovery-required state or irreversible closure of the source Thread prevents new source-dependent dispatch. Historical retired-context events cannot regain execution authority. Already dispatched actions remain independently observable. Event triggers do not block native tools or alter model requests.
+
+The structured event includes exact workspace, source Thread, backend session and turn when present, accepted input or Task identity where applicable, history boundary, origin, model/effort when known and historical work target. A creation event can have no native session or turn. Unknown values remain null. It is supplied as data to the action. Manual execution of an Event trigger definition has no source event; it does not simulate or replay a historical event. Source-dependent actions cannot run manually without an event. Preview reports whether the action requires a source; concrete inherited settings and work targets are validated at execution.
+
+### Agent action
+
+Agent actions accept arbitrary multiline prompts, existing Thread targets (`kind: conversation`, `conversationId`), dedicated Threads, or `new_each_run`. Specify backend, model and supported reasoningEffort to override normal provider selection. For an Event trigger, `backend: "inherit"` selects the backend recorded in the event; `model: "inherit"` and `reasoningEffort: "inherit"` select its recorded model and effort. Inheriting model or effort requires inheriting backend. Missing or unsupported inherited settings fail explicitly rather than substituting another model. Otherwise normal provider defaults apply.
+
+For a new or dedicated Thread, optionally set `workTarget` to a registered project root and root-relative working directory. A new Thread per event-triggered run may use `workTarget: "source"` to select the event's recorded registered writable checkout. An existing Thread uses its own binding. A dedicated Thread cannot be silently moved to a different checkout. Backend configuration and native permission policy remain authoritative.
+
+### Fork action
+
+An Event trigger can run an agent in an isolated fork of the source Thread:
+
+```json
+{
+  "name": "Review quiet conversation",
+  "enabled": false,
+  "trigger": {"kind": "event", "event": "thread.idle", "idleSeconds": 300},
+  "action": {
+    "kind": "agent",
+    "target": {"kind": "fork"},
+    "backend": "inherit",
+    "model": "inherit",
+    "prompt": "Review this conversation and identify useful improvements."
+  }
+}
+```
+
+A fork defaults to the source backend and owns the source Thread's work target; a conflicting target is rejected. The source must retain execution authority and its recorded target must still match. The existing Fork service uses the exact event history boundary, not the latest unrelated input. It uses native fork when the source session, boundary and backend capability permit and native idle is observed; otherwise it uses committed history with Context Handoff, including for Antigravity. Handoff is bounded and its fidelity is recorded on the child; it is not an exact native state copy. Idle events must still match the latest quiescent boundary. No action is appended to the source Thread. A native fork with unconfirmed outcome pauses the definition; it is not retried as a handoff. Run detail identifies the actual fork mode.
+
+The configured prompt and structured event metadata are passed to the action. Event data is not an instruction to execute arbitrary source text.
+
+### Command action
+
+For a host shell action, replace the action with:
+
+```json
+{
+  "kind": "command",
+  "shell": "/bin/sh",
+  "timeoutSec": 120,
+  "workTarget": {"projectId": "<registered-project-id>", "rootId": "<registered-root-id>"},
+  "script": "pnpm lint"
+}
+```
+
+Discover roots with `nexusctl project worktrees` and the project API. The command target must resolve to a writable registered project root or authorized worktree. For Event triggers, `"workTarget": "source"` uses the historical work target recorded in the event. Missing, project-less, removed or non-writable source targets cannot start a source command; use an explicit registered target instead. The script executes in that directory with host OS authority using the existing Task runner; it is not contained by an agent sandbox. Execution metadata (automation ID, run ID, trigger and resolved work target) is JSON on stdin, not shell interpolation. The script and stdin are private run files. Task completion does not start an additional agent turn.
+
+### Conditions
+
+An optional filter can include `probe` (command, cwd, timeoutSec) and `condition` (always, command_success, command_exit_code, stdout_contains or stdout_regex). Probes execute before the action and can have side effects. A skipped condition does not launch the action. Event filters are available only for Event trigger definitions.
+
+## Agent/operator commands
+
+```sh
+nexusctl automation preview --json-file definition.json
+nexusctl automation create --json-file definition.json
+nexusctl automation list
+nexusctl automation get <id>
+nexusctl automation enable <id> --expected-revision <revision>
+nexusctl automation update <id> --json-file definition.json --expected-revision <revision>
+nexusctl automation test <id> --expected-revision <revision>
+nexusctl automation run <id> --expected-revision <revision>
+nexusctl automation runs --job-id <id>
+nexusctl automation run-detail <run-id>
+nexusctl automation disable <id> --expected-revision <revision>
+nexusctl automation delete <id> --expected-revision <revision>
+```
+
+Use `--json-file -` to read the definition from stdin. Preview validates without running an agent or command. `test` runs a registered probe on a disabled definition; `run` executes the real action even if automatic dispatch is disabled. Both require the inspected revision. Creation and enablement of persistent automatic work require user authorization. Compact lists omit prompt/script bodies; explicitly requested detail includes them. Creating or editing arbitrary definitions, inspecting and operating Command definitions or Event triggers with shell probes, and reading full run snapshots require host administrator authority. Paired operators can inspect metadata for all definitions and use revision-checked lifecycle controls for registered Agent definitions that do not add new host-command authority. Existing ordinary schedules retain their restricted editing and registered-probe operations. The canonical definition response includes per-actor permissions; restricted bodies are omitted. In Mobile, Home → Automation lists Definitions with All / Schedule / Event filters, opens their detail and retained Runs, and links to the execution Thread or Task. Advanced authoring remains an agent/CLI operation. Do not place secrets in prompts, scripts or event output.
+
+## Execution evidence
+
+The run receipt distinguishes queued, preparation, skipped, accepted, failure and uncertain dispatch. An accepted dispatch does not mean the action succeeded: inspect `actionStatus`, the exact linked Thread turn, or the linked Task's logs/result. A definition cannot start another action while its linked Task or current Agent turn is running or unresolved. A retained run carries the exact definition revision and snapshot at reservation time. Administrator `run-detail` returns the snapshot and source event where present; shared activity views omit prompts, scripts and the full event envelope. Historical runs without a recorded snapshot return an unknown snapshot.
+
+Task cancellation uses the existing runner ownership contract; timeouts terminate the owned process group on supported POSIX hosts. The terminal transaction settles the exact send or Task receipt first and derives the next occurrence and definition disposition from that settled outcome. A caller error after durable acceptance does not trigger a failure retry. Uncertain dispatch pauses the definition rather than automatically replaying side effects. A run survives removal of its definition. Existing schedule timing and IDs are preserved by migration. Before upgrading an installation that still has the former built-in review state, take a private, consistent SQLite backup (including committed WAL changes). The retirement migration removes the built-in definition and obsolete review-specific tables, retains ordinary Threads and run receipts, and does not create replacement automations. Existing user-authored Context files are not deleted. Keep the backup outside the product repository if historical review records are needed.

@@ -1,0 +1,322 @@
+{
+  "cases": [
+    {
+      "id": "ops-local-health",
+      "userPrompt": "このホストの nexus の状態を確認して、必要なら restart と health check まで進めてください。",
+      "expectedPrimarySkill": "nexus-ops",
+      "requiredDescriptionTerms": [
+        "deploy/restart",
+        "heartbeat"
+      ],
+      "forbiddenPrimarySkills": [
+        "project-ops",
+        "investigate"
+      ],
+      "realProbeSafe": false
+    },
+    {
+      "id": "multimedia-product-video",
+      "userPrompt": "アプリの実スクショ、BGM、字幕を束ねて短い紹介動画を作って。",
+      "expectedPrimarySkill": "contents-creation",
+      "requiredDescriptionTerms": [
+        "動画",
+        "音声"
+      ],
+      "forbiddenPrimarySkills": [
+        "ui-ux-design",
+        "sns-ops"
+      ],
+      "realProbeSafe": true
+    },
+    {
+      "id": "humanize-japanese-rewrite",
+      "userPrompt": "この技術説明を、意味と数字は変えずに、AIっぽい直訳調をなくして自然な日本語に全文リライトして。",
+      "expectedPrimarySkill": "humanize-japanese-text",
+      "requiredDescriptionTerms": [
+        "英語直訳調",
+        "自然"
+      ],
+      "forbiddenPrimarySkills": [
+        "longform-editorial",
+        "ui-ux-design"
+      ],
+      "realProbeSafe": true
+    },
+    {
+      "id": "ui-ux-audit",
+      "userPrompt": "この画面のUI/UXを監査して、レスポンシブとアクセシビリティも直して。",
+      "expectedPrimarySkill": "ui-ux-design",
+      "requiredDescriptionTerms": [
+        "UI/UX",
+        "監査"
+      ],
+      "forbiddenPrimarySkills": [
+        "contents-creation",
+        "verify"
+      ],
+      "realProbeSafe": true
+    },
+    {
+      "id": "ui-ux-content-design",
+      "userPrompt": "この画面のボタンを『保存』『追加』『完了』のどれにするべきか、ユーザーが結果を予測できるように設計して。",
+      "expectedPrimarySkill": "ui-ux-design",
+      "requiredDescriptionTerms": [
+        "UX writing/content design",
+        "ボタンラベル"
+      ],
+      "forbiddenPrimarySkills": [
+        "humanize-japanese-text",
+        "product-marketing"
+      ],
+      "realProbeSafe": true
+    },
+    {
+      "id": "ui-ux-static-mockup",
+      "userPrompt": "モバイルアプリのホーム画面を設計して、App Store用の静止画モックとして見せて。",
+      "expectedPrimarySkill": "ui-ux-design",
+      "requiredDescriptionTerms": [
+        "UI mockup"
+      ],
+      "forbiddenPrimarySkills": [
+        "contents-creation",
+        "mobile"
+      ],
+      "realProbeSafe": true
+    },
+    {
+      "id": "ui-ux-change-review",
+      "userPrompt": "このPRでUIの回帰が起きていないか、削除された挙動や変更前後の描画も含めてレビューして。",
+      "expectedPrimarySkill": "ui-ux-design",
+      "requiredDescriptionTerms": [
+        "変更差分",
+        "UIレビュー"
+      ],
+      "forbiddenPrimarySkills": [
+        "verify",
+        "commit"
+      ],
+      "realProbeSafe": true
+    },
+    {
+      "id": "ui-ux-component-workbench",
+      "userPrompt": "既存のリスト項目を使って、長い日本語、空のデータ、loading、errorを開発画面で比較できるようにして。",
+      "expectedPrimarySkill": "ui-ux-design",
+      "requiredDescriptionTerms": [
+        "コンポーネント状態",
+        "限界条件"
+      ],
+      "forbiddenPrimarySkills": [
+        "contents-creation",
+        "verify"
+      ],
+      "realProbeSafe": true
+    },
+    {
+      "id": "ui-ux-design-translation",
+      "userPrompt": "このFigmaのデザインを既存のトークンとコンポーネントで実装し、実画面と比較して。",
+      "expectedPrimarySkill": "ui-ux-design",
+      "requiredDescriptionTerms": [
+        "デザイン再現"
+      ],
+      "forbiddenPrimarySkills": [
+        "contents-creation",
+        "browser"
+      ],
+      "realProbeSafe": true
+    },
+    {
+      "id": "workflow-improvement-evidence",
+      "userPrompt": "最近の複数セッションで繰り返し指示した内容を分析し、Skill・hook・テストのどれで改善するべきか調べて。",
+      "expectedPrimarySkill": "context-management",
+      "requiredDescriptionTerms": [
+        "会話履歴",
+        "開発workflow"
+      ],
+      "forbiddenPrimarySkills": [
+        "project-improvement",
+        "user-understanding"
+      ],
+      "realProbeSafe": false
+    },
+    {
+      "id": "project-improvement",
+      "userPrompt": "このプロジェクトでユーザー価値や信頼性を高められる箇所を横断的に探索して、実施する改善を決めて。まずは提案だけ。",
+      "expectedPrimarySkill": "project-improvement",
+      "requiredDescriptionTerms": [
+        "プロジェクト全体",
+        "改善機会"
+      ],
+      "forbiddenPrimarySkills": [
+        "project-ops",
+        "nexus-goal",
+        "context-management"
+      ],
+      "realProbeSafe": true
+    },
+    {
+      "id": "sns-publish",
+      "userPrompt": "この画像と本文をXへ投稿して、公開URLまで確認して。",
+      "expectedPrimarySkill": "sns-ops",
+      "requiredDescriptionTerms": [
+        "投稿",
+        "公開後確認"
+      ],
+      "forbiddenPrimarySkills": [
+        "product-marketing",
+        "browser"
+      ],
+      "realProbeSafe": false
+    },
+    {
+      "id": "marketing-experiment",
+      "userPrompt": "新しい訴求が刺さるか、小さなSNS実験を設計して学習ログまで残して。",
+      "expectedPrimarySkill": "product-marketing",
+      "requiredDescriptionTerms": [
+        "価値仮説",
+        "学習ログ"
+      ],
+      "forbiddenPrimarySkills": [
+        "sns-ops"
+      ],
+      "realProbeSafe": false
+    },
+    {
+      "id": "user-profile-update",
+      "userPrompt": "今の会話だけを使って私の優先順位を整理して。保存はまだしないで。",
+      "expectedPrimarySkill": "user-understanding",
+      "requiredDescriptionTerms": [
+        "明示的",
+        "保存"
+      ],
+      "forbiddenPrimarySkills": [
+        "humanize-japanese-text",
+        "context-management"
+      ],
+      "realProbeSafe": true
+    },
+    {
+      "id": "root-cause-investigation",
+      "userPrompt": "この障害の一次エラーを追って、反証も取りながらroot causeを確定して。",
+      "expectedPrimarySkill": "investigate",
+      "requiredDescriptionTerms": [
+        "一次エラー",
+        "root cause"
+      ],
+      "forbiddenPrimarySkills": [
+        "verify",
+        "nexus-ops"
+      ],
+      "realProbeSafe": true
+    },
+    {
+      "id": "verification-suite",
+      "userPrompt": "今回の変更に必要なlint、test、buildを実行して検証範囲を報告して。",
+      "expectedPrimarySkill": "verify",
+      "requiredDescriptionTerms": [
+        "lint",
+        "build"
+      ],
+      "forbiddenPrimarySkills": [
+        "investigate",
+        "commit"
+      ],
+      "realProbeSafe": true
+    },
+    {
+      "id": "worker-delegation",
+      "userPrompt": "独立した3観点でレビューをworkerに委譲し、結果をあなたが統合して。",
+      "expectedPrimarySkill": "subagents",
+      "requiredDescriptionTerms": [
+        "worker",
+        "委譲"
+      ],
+      "forbiddenPrimarySkills": [
+        "verify"
+      ],
+      "realProbeSafe": false
+    },
+    {
+      "id": "mobile-appium",
+      "userPrompt": "iOS SimulatorをAppiumで操作して、画面要素とスクショを確認して。",
+      "expectedPrimarySkill": "mobile",
+      "requiredDescriptionTerms": [
+        "Appium",
+        "screenshot"
+      ],
+      "forbiddenPrimarySkills": [
+        "computer",
+        "mobile-release-ops"
+      ],
+      "realProbeSafe": false
+    },
+    {
+      "id": "mobile-release",
+      "userPrompt": "iOSをTestFlight、AndroidをGoogle Play internal testingへ配信してread-backして。",
+      "expectedPrimarySkill": "mobile-release-ops",
+      "requiredDescriptionTerms": [
+        "TestFlight",
+        "Google Play"
+      ],
+      "forbiddenPrimarySkills": [
+        "mobile",
+        "nexus-ops"
+      ],
+      "realProbeSafe": false
+    },
+    {
+      "id": "cloudflare-r2",
+      "userPrompt": "Cloudflare R2の現在の料金と制約を確認し、Workersから使う設計をレビューして。",
+      "expectedPrimarySkill": "cloudflare",
+      "requiredDescriptionTerms": [
+        "Cloudflare Workers",
+        "R2"
+      ],
+      "forbiddenPrimarySkills": [
+        "investigate",
+        "verify"
+      ],
+      "realProbeSafe": true
+    },
+    {
+      "id": "context-placement",
+      "userPrompt": "新しい恒常ルール「外部APIを変更した後はcontrol planeと実リクエストを必ずread-backする」を、AGENTS.md、共通Skill、repo-local Skillのどこに置くべきか判断して。",
+      "expectedPrimarySkill": "context-management",
+      "requiredDescriptionTerms": [
+        "AGENTS.md",
+        "repo-local Skill"
+      ],
+      "forbiddenPrimarySkills": [
+        "skill-creator"
+      ],
+      "realProbeSafe": true
+    },
+    {
+      "id": "bitwarden-sync",
+      "userPrompt": "Bitwardenのmappingを確認して、App Store Connect credentialを対象repoへ安全に同期して。",
+      "expectedPrimarySkill": "nexus-bitwarden",
+      "requiredDescriptionTerms": [
+        "Bitwarden",
+        "App Store Connect"
+      ],
+      "forbiddenPrimarySkills": [
+        "mobile-release-ops",
+        "nexus-ops"
+      ],
+      "realProbeSafe": false
+    },
+    {
+      "id": "x-current-signals",
+      "userPrompt": "X上で直近どんな話題が出ているか、検索日時と偏りを添えて調べて。",
+      "expectedPrimarySkill": "x-search-research",
+      "requiredDescriptionTerms": [
+        "X上",
+        "検索日時"
+      ],
+      "forbiddenPrimarySkills": [
+        "sns-ops",
+        "product-marketing"
+      ],
+      "realProbeSafe": false
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+interface:
+  display_name: "Nexus Formal Verification"
+  short_description: "Model Nexus invariants and verify state transitions with TLC"

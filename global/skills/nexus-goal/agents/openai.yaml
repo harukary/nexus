@@ -1,0 +1,4 @@
+interface:
+  display_name: "Nexus Goal"
+  short_description: "Continue long objectives on current evidence until complete or truly blocked."
+  default_prompt: "Use the nexus-goal Skill to read the current goal state, audit requirements against evidence, and update complete or blocked."

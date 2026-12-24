@@ -1,0 +1,48 @@
+{
+  "$schema": "https://raw.githubusercontent.com/harukary/nexus/main/schemas/config.schema.json",
+  "version": 1,
+
+  "server": {
+    "host": "127.0.0.1",
+    "port": 18889,
+    "publicBaseUrl": "",
+    "allowRemoteUpdate": false
+  },
+
+  "security": {
+    "webSearchMode": "cached",
+    "cwdPolicy": "restricted",
+    "deviceProjectRoots": ["~/workspace"],
+    "projectRemoteHosts": ["github.com", "gitlab.com", "bitbucket.org"]
+  },
+
+  "backends": {
+    "default": "codex",
+    "codex": { "enabled": true, "model": "", "sandboxMode": "workspace-write", "approvalPolicy": "on-request" },
+    "claude": { "enabled": false },
+    "antigravity": { "enabled": false, "command": "agy", "permissions": null },
+    "opencode": { "enabled": false }
+  },
+
+  "features": {
+    "cron": false,
+    "heartbeat": false,
+    "browser": true,
+    "computer": true,
+    "mobile": true,
+    "notion": false,
+    "revenueCat": false
+  },
+
+  "secrets": { "provider": "local" },
+
+  "skills": {
+    "defaultMode": "auto",
+    "overrides": { "pro-workflow": "manual" }
+  },
+
+  "retention": {
+    "eventLogDays": 30,
+    "backendEventDays": 30
+  }
+}

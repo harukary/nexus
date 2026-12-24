@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mobile Operations"
+  short_description: "Set up and operate physical iPhones, Simulators, and Android devices."
+  default_prompt: "Read the mobile Skill and check device and connection state. If not set up, guide the setup, then observe and verify one action at a time."

@@ -1,0 +1,57 @@
+import {useState,type ReactNode} from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import rehypeHighlight from "rehype-highlight";
+import {Copy,Check} from "lucide-react";
+import {isHtmlPreviewLanguage} from "@nexus/client/htmlPreview";
+import {parseArtifactRefUri} from "@nexus/client/artifactRef";
+import type {ConversationMessage} from "@nexus/client/types";
+import {unwrap,type HostStatus} from "../shared/bridge";
+import {HtmlPreview} from "./HtmlPreview";
+import {InlineArtifact} from "./MessageArtifacts";
+
+function textOf(node:ReactNode):string{
+ if(typeof node==="string"||typeof node==="number")return String(node);
+ if(Array.isArray(node))return node.map(textOf).join("");
+ if(node&&typeof node==="object"&&"props" in node)return textOf((node.props as {children?:ReactNode}).children);
+ return "";
+}
+export function CopyText({text,label="Copy",compact=false}:{text:string;label?:string;compact?:boolean}){
+ const [status,setStatus]=useState<"idle"|"copied"|"failed">("idle");
+ return <button className="icon-button copy-text" aria-label={label} title={status==="failed"?"Copy failed":label} onClick={()=>void window.nexus.copyText(text).then(unwrap).then(()=>setStatus("copied")).catch(()=>setStatus("failed"))}>{status==="copied"?<Check size={14}/>:<Copy size={14}/>} {!compact&&(status==="copied"?"Copied":status==="failed"?"Copy failed":label)}</button>;
+}
+function CodeBlock({children,allowHtmlPreview=false,streaming=false}:{children:ReactNode;allowHtmlPreview?:boolean;streaming?:boolean}){
+ const child=children&&typeof children==="object"&&!Array.isArray(children)&&"props" in children?children.props as {className?:string}:null;
+ const language=child?.className?.split(" ").find(name=>name.startsWith("language-"))?.slice(9)??"";
+ if(allowHtmlPreview&&isHtmlPreviewLanguage(language))return <HtmlPreview raw={textOf(children)} streaming={streaming}/>;
+ return <div className="code-block"><div className="code-toolbar"><span>{language||"Code"}</span><CopyText text={textOf(children)}/></div><pre>{children}</pre></div>;
+}
+function SafeLink({href,children}:{href?:string;children:ReactNode}){
+ const [failed,setFailed]=useState(false);
+ if(!href||!/^https?:\/\//i.test(href))return <span>{children}</span>;
+ return <><a href={href} onClick={e=>{e.preventDefault();setFailed(false);void window.nexus.openExternal(href).then(unwrap).catch(()=>setFailed(true));}}>{children}</a>{failed&&<small role="alert" className="error"> Link unavailable</small>}</>;
+}
+function safeMarkdownUrl(url:string):string{
+ if(parseArtifactRefUri(url))return url;
+ if(/^https?:\/\//i.test(url))return url;
+ return "";
+}
+function hasInlineArtifactNode(node:unknown):boolean{
+ if(!node||typeof node!=="object")return false;
+ const record=node as {tagName?:string;properties?:{src?:unknown};children?:unknown[]};
+ if(record.tagName==="img"&&typeof record.properties?.src==="string"&&parseArtifactRefUri(record.properties.src))return true;
+ return Array.isArray(record.children)?record.children.some(hasInlineArtifactNode):false;
+}
+export function Message({text,allowHtmlPreview=false,streaming=false,artifactContext}:{text:string;allowHtmlPreview?:boolean;streaming?:boolean;artifactContext?:{host:HostStatus;message:ConversationMessage;names?:Record<string,string>}}){
+ return <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} skipHtml urlTransform={safeMarkdownUrl} disallowedElements={["iframe","video","audio","object","embed","script","style"]} components={{
+  a:({href,children})=><SafeLink href={href}>{children}</SafeLink>,
+  img:({src,alt})=>{
+   const artifactId=parseArtifactRefUri(src);
+   if(!artifactId||!artifactContext)return null;
+   return <InlineArtifact host={artifactContext.host} message={artifactContext.message} artifactId={artifactId} alt={alt} names={artifactContext.names}/>;
+  },
+  p:({node,children})=>hasInlineArtifactNode(node)?<div className="markdown-artifact-block">{children}</div>:<p>{children}</p>,
+  pre:({children})=><CodeBlock allowHtmlPreview={allowHtmlPreview} streaming={streaming}>{children}</CodeBlock>,
+  table:({children})=><div className="markdown-table"><table>{children}</table></div>
+ }}>{text}</ReactMarkdown></div>;
+}

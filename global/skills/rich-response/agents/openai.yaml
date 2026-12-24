@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rich Response"
+  short_description: "Present UI mocks and SVG diagrams as static nexus-html, and real media with nexus thread upload and nexus-artifact:<id>."
+  default_prompt: "Use the rich-response Skill: static UI mocks and SVG diagrams as nexus-html without JS or external resources, real media uploaded with nexus thread upload and embedded in the final response as ![alt](nexus-artifact:<id>), plus a short summary."

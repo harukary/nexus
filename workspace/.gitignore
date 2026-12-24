@@ -1,0 +1,4 @@
+# The repository's .gitignore already ignores everything under workspace/;
+# this file states the intent and covers use of workspace/ on its own.
+
+generated/

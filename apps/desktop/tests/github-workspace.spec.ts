@@ -1,0 +1,78 @@
+import { _electron as electron, test, expect, type ElectronApplication } from "@playwright/test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { resolve, join } from "node:path";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { NexusApiClient } from "@nexus/client/client";
+
+test("Project GitHub workspace retains list/detail at wide widths and creates a scoped issue thread",async()=>{
+  test.setTimeout(90000);
+  const profile=await mkdtemp(join(tmpdir(),"nexus-desktop-github-"));
+  const fixture=spawn(process.execPath,["--import","tsx",resolve("tests/fixture-daemon.mjs")],{cwd:resolve("../.."),env:{...process.env,NEXUS_DESKTOP_FIXTURE_GITHUB:"1"},stdio:["pipe","pipe","pipe"]});
+  const lines=createInterface({input:fixture.stdout!});
+  let stderr="",app:ElectronApplication|undefined;
+  fixture.stderr!.on("data",data=>{stderr=(stderr+String(data)).slice(-2000);});
+  try{
+    const [host]=await new Promise<Array<{name:string;origin:string;serverId:string;qrPayload:string}>>((res,rej)=>{
+      const timer=setTimeout(()=>rej(new Error("Fixture startup timed out: "+stderr)),20000);
+      lines.on("line",line=>{if(line.startsWith("NEXUS_FIXTURE ")){clearTimeout(timer);res(JSON.parse(line.slice(14)));}});
+      fixture.once("exit",code=>{clearTimeout(timer);rej(new Error("Fixture exited: "+code+" "+stderr));});
+      fixture.once("error",error=>{clearTimeout(timer);rej(error);});
+    });
+    const client=new NexusApiClient({origin:host.origin,allowLoopbackHttp:true,token:"test-token"});
+    const previous=(await client.listNavigation({projectId:"fixture",limit:100})).conversations.length;
+    app=await electron.launch({args:[resolve("."),"--user-data-dir="+profile]});
+    const page=await app.firstWindow();
+    await page.getByRole("button",{name:"Connect a host",exact:true}).click();
+    await page.getByLabel("Connection name").fill(host.name);
+    await page.getByLabel("Pairing JSON").fill(host.qrPayload);
+    await page.getByRole("button",{name:"Connect host",exact:true}).click();
+    await expect(page.getByRole("button",{name:"Add project on "+host.name,exact:true})).toBeVisible({timeout:15000});
+    await page.getByRole("button",{name:"Close dialog"}).click();
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0]!.setContentSize(1440,900));
+    await page.getByRole("button",{name:"Alpha project",exact:true}).click();
+    const project=page.locator(".project-workspace");
+    await project.getByRole("tab",{name:"Issues",exact:true}).click();
+    const list=project.getByRole("region",{name:"Issues",exact:true});
+    const detail=project.getByRole("region",{name:"GitHub item details",exact:true});
+    await list.getByRole("button",{name:/#17 Fixture issue/}).click();
+    await expect(detail.getByRole("heading",{name:"Fixture issue"})).toBeVisible();
+    await expect(list).toBeVisible();
+    await expect(detail.getByRole("table")).toBeVisible();
+    await expect(detail.getByRole("checkbox")).toBeChecked();
+    await expect(detail.getByRole("link",{name:"Safe link"})).toBeVisible();
+    await expect(detail.getByRole("link",{name:"Unsafe link"})).toHaveCount(0);
+    await expect(detail.locator("img")).toHaveCount(0);
+    await expect(detail.getByText("Fixture comment",{exact:true})).toBeVisible();
+    await page.screenshot({path:"test-results/project-github-wide.png"});
+    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0]!.setContentSize(960,620));
+    await expect(list).toBeHidden();
+    await expect(detail.getByRole("heading",{name:"Fixture issue"})).toBeVisible();
+    await page.screenshot({path:"test-results/project-github-narrow.png"});
+    await detail.getByRole("button",{name:"Back to GitHub items"}).click();
+    await expect(list).toBeVisible();
+    await project.getByRole("tab",{name:"PRs",exact:true}).click();
+    await project.getByRole("button",{name:/#23 Fixture pull request/}).click();
+    await expect(detail.getByText("2 files · +7 / −1",{exact:true})).toBeVisible();
+    await project.getByRole("tab",{name:"Issues",exact:true}).click();
+    await project.getByRole("button",{name:/#17 Fixture issue/}).click();
+    expect((await client.listNavigation({projectId:"fixture",limit:100})).conversations).toHaveLength(previous);
+    page.once("dialog",dialog=>void dialog.accept());
+    await detail.getByRole("button",{name:"Work on Issue",exact:true}).click();
+    await expect(project.locator(".operation-notice")).toContainText("succeeded");
+    await project.getByRole("button",{name:"Open thread",exact:true}).click();
+    await expect(page.getByRole("heading",{name:"#17 Fixture issue",exact:true})).toBeVisible();
+    await expect(page.getByLabel("Message",{exact:true})).toHaveValue(/Work on issue #17 in nexus-fixture\/alpha/);
+    const rows=(await client.listNavigation({projectId:"fixture",limit:100})).conversations;
+    expect(rows).toHaveLength(previous+1);
+    const created=rows.find(c=>c.title==="#17 Fixture issue")!;
+    expect((await client.getSnapshot(created.conversationId)).workTarget?.rootId).toBe("primary");
+  }finally{
+    if(app)await app.close();
+    lines.close();fixture.stdin?.end();
+    const finished=new Promise<void>(resolve=>{if(fixture.exitCode!==null||fixture.signalCode!==null)resolve();else fixture.once("exit",()=>resolve());});
+    const terminate=setTimeout(()=>fixture.kill("SIGTERM"),5000);
+    await finished;clearTimeout(terminate);await rm(profile,{recursive:true,force:true});
+  }
+});

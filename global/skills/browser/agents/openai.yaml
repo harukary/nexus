@@ -1,0 +1,4 @@
+interface:
+  display_name: "Browser Operations"
+  short_description: "Operate Web UIs safely per session and tab with nexus Browser."
+  default_prompt: "Use the browser Skill to fix the target session and tab, keep the gates for unsafe scripts and high-impact actions, and read back before and after."

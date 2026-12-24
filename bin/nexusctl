@@ -1,0 +1,1070 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+repo_dir="$(cd -- "${script_dir}/.." && pwd -P)"
+readonly cli_name=nexusctl
+source "${repo_dir}/scripts/lib/nexus-cli.sh"
+
+append_daemon_audit_log() {
+  local action="$1"
+  shift || true
+  local audit_log="${NEXUS_LOG_DIR}/launchd-audit.log"
+  mkdir -p "${NEXUS_LOG_DIR}"
+  local parent_pid="${PPID:-}"
+  local parent_cmd=""
+  parent_cmd="$(launchd_parent_command "$parent_pid")"
+  printf '[%s] source=bin/nexusctl action=%s pid=%s ppid=%s cwd=%s repo=%s home=%s parent_cmd=%q %s\n' \
+    "$(launchd_timestamp)" \
+    "$action" \
+    "$$" \
+    "${parent_pid:-unknown}" \
+    "$(pwd -P)" \
+    "${repo_dir}" \
+    "${NEXUS_HOME}" \
+    "${parent_cmd:-unknown}" \
+    "$*" >>"$audit_log"
+}
+
+print_main_usage() {
+  printf '%s\n' 'Usage:
+  nexusctl <command> ...
+  nexusctl help [command]
+
+Core commands:
+  ensure|restart|restart-request|stop|status|logs  Manage the local nexus daemon
+  compact                                 Stop, VACUUM, and restart the runtime database
+  run                                     Start the repo-local dev server
+  paths                                   Print runtime paths and ports as JSON
+
+Operations:
+  config      Unified feature, backend, security, and Skill configuration
+  features    List, enable, disable, or explain product features
+  settings    Runtime / automation / heartbeat / codex-config settings
+  bitwarden   Bitwarden administration and existing workspace sync operations
+  skills      Audit, list, or reload active skills for a cwd
+  context     Migrate, build, or check common + user Context
+  hooks       Inspect and authorize native lifecycle Hook packages
+  mcp         Manage shared external MCP connections
+  host        Inspect and maintain the current Nexus host
+  goal        Nexus goal orchestration for the current conversation
+  subagents   Manage worker definitions
+  backends    Inspect or explicitly update managed backend CLIs
+  opencode    OpenCode runtime config isolation helpers
+  automation  Configure and run automations (administrator)
+
+Host and client operations:
+  project     Inspect registered projects and manage worktrees
+  setup       Create initial local configuration
+  pair        Connect a client through private HTTPS or local loopback
+  browser     Manage browser profiles
+  mobile      Pair a QA device from the owner terminal
+
+Daemon aliases:
+  daemon-install|daemon-uninstall|daemon-status|daemon-stop|daemon-restart|daemon-logs
+
+Discovery:
+  nexusctl help <command>
+  nexusctl <command> --help
+
+Output:
+  Each command emits its own compact format by default; fields are kept according to the command'\''s purpose.
+  JSON commands accept --pretty where documented. High-volume commands accept --full where documented.
+  logs and run stream their output.'
+}
+
+print_subcommand_help() {
+  case "${1:-}" in
+    config)
+      printf '%s\n' 'Usage:
+  nexusctl config init [--force] [--full] [--pretty]
+  nexusctl config validate [--pretty]
+  nexusctl config rollback [--full] [--pretty]
+  nexusctl config show [--full] [--pretty]
+  nexusctl config effective [--full] [--pretty]
+  nexusctl config features|skills [--full] [--pretty]
+  nexusctl config get <path> [--pretty]
+  nexusctl config set <path> <json-or-string> [--pretty]
+  nexusctl config explain <path> [--pretty]'
+      ;;
+    features)
+      printf '%s\n' 'Usage:
+  nexusctl features list [--full] [--pretty]
+  nexusctl features enable <feature-id> [--cwd <path>]
+  nexusctl features disable <feature-id> [--cwd <path>]
+  nexusctl features explain <feature-id> [--pretty]'
+      ;;
+    settings)
+      printf '%s\n' 'Usage:
+  nexusctl settings get <runtime|automation|heartbeat|secrets|codex-config|web-search-mode> [--full] [--pretty]
+  nexusctl settings set <runtime|automation|heartbeat> ... [--pretty]
+  nexusctl settings diff <runtime|automation|heartbeat> ... [--full] [--pretty]
+  nexusctl settings options <runtime|automation|heartbeat> [--pretty]
+  nexusctl settings schema [--target <...>] [--pretty]'
+      ;;
+    bitwarden)
+      printf '%s\n' 'Usage:
+  nexusctl bitwarden repos [--json] [--pretty]
+  nexusctl bitwarden list-mappings [<repo|all>] [--json] [--pretty]
+  nexusctl bitwarden check [<repo|all>] [--json] [--pretty] [--include-optional <true|false>]
+  nexusctl bitwarden sync <repo|all> [--json] [--pretty] [--verbose] [--project-id <id>] [--account <keychain-account>]
+  nexusctl bitwarden doctor [--json] [--pretty]'
+      ;;
+    skills)
+      printf '%s\n' 'Usage:
+  nexusctl skills audit [--backend <codex|claude|opencode|antigravity>] [--cwd <path>] [--json] [--strict true|false]
+  nexusctl skills list [--backend <codex|claude|opencode|antigravity>] [--cwd <path>] [--force-reload true|false]
+  nexusctl skills list --all
+  nexusctl skills explain <skill-name>
+  nexusctl skills reload [--backend <codex|claude|opencode|antigravity>] [--cwd <path>]
+  nexusctl skills enable <skill-name> [--expected-revision REV] [--pretty]
+  nexusctl skills disable <skill-name> [--expected-revision REV] [--pretty]
+  nexusctl skills set <skill-name> <auto|manual|disabled> [--expected-revision REV] [--pretty]
+  nexusctl skills install <repository|local-path> [--path <subdirectory>] [--skill <name[,name...]>|--all]
+  nexusctl skills update <name> [--preview]
+  nexusctl skills uninstall <name> --confirm true
+
+Meaning:
+  list    Read backend runtime Skills. Runtime scope and source origin are separate fields.
+  reload  Publish Context and report backend-specific runtime verification.
+  audit   Validate source structure/content, Context parity, runtime errors, origins, unmanaged entries, and shadows.
+
+Defaults:
+  --cwd defaults to the current working directory'
+      ;;
+    hooks)
+      printf '%s\n' 'Usage:
+  nexusctl hooks list [--projectId ID --rootId ID] [--pretty]
+  nexusctl hooks check [--projectId ID --rootId ID] [--pretty]
+  nexusctl hooks show ID [--projectId ID --rootId ID] [--pretty]
+  nexusctl hooks approve ID --expected-revision REV --expected-digest DIGEST --backends LIST --confirm true [--projectId ID --rootId ID]
+  nexusctl hooks source ID [--projectId ID --rootId ID] [--pretty]
+  nexusctl hooks enable|disable ID --backend BACKEND --expected-revision REV --confirm true [--projectId ID --rootId ID]
+  nexusctl hooks revoke ID --expected-revision REV --confirm true
+  nexusctl hooks publish --expected-revision REV --confirm true [--projectId ID --rootId ID]
+  nexusctl hooks access-list [--pretty]
+  nexusctl hooks access-approve|access-revoke REQUEST_ID --confirm true
+
+Approve exact source, enable a supported backend, then publish. Native trust and execution are separate.'
+      ;;
+    mcp)
+      printf '%s\n' 'Usage:
+  nexusctl mcp list [--pretty]
+  nexusctl mcp native <native-id> enable|disable --expected-revision <revision>
+  Add --coexistence-revision <revision> to explicitly allow detected overlapping routes.
+  nexusctl mcp add <native-name> <url> --backends <list> [--service <service-id>] [--bearer-token-env <name>]
+  nexusctl mcp native-status [--pretty]
+  nexusctl mcp native-login <connection-id> <codex|claude|opencode>
+  nexusctl mcp remove-definition <connection-id> --confirm true
+  nexusctl mcp add-local <native-name> --backends <list> [--service <service-id>] [--env-vars <list>] -- <command> [args...]
+  nexusctl mcp enable|disable <connection-id>
+  nexusctl mcp backend <backend> enable|disable
+  nexusctl mcp binding <connection-id> <backend> enable|disable
+  nexusctl mcp share [--apply]
+  nexusctl mcp group <connection-id> <service-id> [--service-label <label>] [--label <account-label>]
+  nexusctl mcp remove <connection-id> --confirm true
+  nexusctl mcp publish [--full] [--pretty]
+  nexusctl mcp reload [--pretty] (Codex runtime)
+  nexusctl mcp status <codex|claude|antigravity|opencode>
+  nexusctl mcp login <codex|claude|opencode> <name>'
+      ;;
+    host)
+      printf '%s\n' 'Usage:
+  nexusctl host status|devices|check-update [--pretty]
+  nexusctl host events [--limit N] [--source ui|app-server|system] [--event-type TYPE] [--from TIME] [--to TIME] [--pretty]
+  nexusctl host revoke <device-id> --confirm true
+  nexusctl host power --input-json <json>
+  nexusctl host update --current <sha> --target <sha> --confirm true
+  nexusctl host restart [--force true]
+  nexusctl host recovery-status
+  nexusctl host recover retry|rollback --confirm true
+    Local installation only; stop the registered service before recovery.
+  nexusctl host switch-release <candidate-dir> --revision <sha40> [--delay <seconds>] --confirm true
+    Detach a local stop -> activate -> ensure switch (default delay 5s).'
+      ;;
+    goal)
+      printf '%s\n' 'Usage:
+  nexusctl goal show [--full] [--pretty]
+  nexusctl goal start --objective <text> [--min-usage-remaining-percent <0-100>] [--full] [--pretty]
+  nexusctl goal pause [--full] [--pretty]
+  nexusctl goal resume [--full] [--pretty]
+  nexusctl goal complete [--full] [--pretty]
+  nexusctl goal block --reason <text> [--full] [--pretty]
+  nexusctl goal cancel [--full] [--pretty]
+  nexusctl goal tasks [--full] [--pretty]
+
+Notes:
+  - goal resolves the exact current Thread via the local gateway.
+  - Thread identity is resolved by the authenticated local gateway; shared provider shells must use exact conversation context. No cwd fallback.
+  - Nexus stores Goals in its runtime database.
+  - Codex goals check remaining quota before continuation (default: 10%) and stop at the saved reset deadline.
+  - --min-usage-remaining-percent is supported by Codex and Antigravity. Running turns are not interrupted. Explicit resume captures a new reset deadline.
+  - nexus task run auto-attaches to an active/waiting Goal unless --no-goal is passed.'
+      ;;
+    subagents)
+      printf '%s\n' 'Usage:
+  nexusctl subagents definitions --scope <shared|repo> [--projectId <id> --rootId <id>]
+  nexusctl subagents definition <name> --scope <common|user|repo> [--projectId <id> --rootId <id>]
+  nexusctl subagents definition-save <name> --scope <user|repo> [--projectId ID --rootId ID] --stdin
+  nexusctl subagents definition-delete <name> --scope <user|repo> [--projectId ID --rootId ID] --expected-revision REV --confirm true'
+      ;;
+    backends)
+      printf '%s\n' 'Usage:
+  nexusctl backends check
+  nexusctl backends status
+  nexusctl backends operations [id]
+  nexusctl backends login-options --backend opencode
+  nexusctl backends login --backend opencode --integration <id> --key-stdin --apply
+  nexusctl backends permissions --backend <codex|claude|antigravity|opencode>
+  nexusctl backends permissions --backend <kind> --set <field=value> [--set <field=value>] --revision <revision> --apply [--no-restart]
+  nexusctl backends install --backend <codex|claude|antigravity|opencode> --apply [--wait] [--no-restart]
+  nexusctl backends enable --backend <codex|claude|antigravity|opencode> --apply [--wait] [--no-restart]
+  nexusctl backends update [--backend <codex|claude|antigravity|opencode>]... --apply [--wait] [--no-restart]
+  Single operations return acceptance immediately; --wait waits for completion.
+  Multiple updates require --wait. Restart is requested automatically only with --wait.
+
+Defaults:
+  - check inspects local executables; status/operations use the running host.
+  - install/enable/update use the same authorized host operations as Mobile.
+  - install uses the fixed official installer; enable reuses an existing CLI.
+  - update delegates to the selected CLI'\''s native updater.
+  - successful configuration/installation changes request normal restart unless --no-restart.'
+      ;;
+    restart)
+      print_restart_usage
+      ;;
+    opencode)
+      printf '%s\n' 'Usage:
+  nexusctl opencode status
+  nexusctl opencode isolate-global [--apply] [--global-dir <path>] [--backup-dir <path>]
+
+Notes:
+  - status prints the nexus OpenCode env without changing files.
+  - isolate-global is dry-run by default.
+  - --apply moves the user'\''s global ~/.config/opencode out of OpenCode'\''s implicit merge path.
+  - nexus itself uses OPENCODE_CONFIG / OPENCODE_CONFIG_DIR instead of XDG_CONFIG_HOME.'
+      ;;
+    browser) node "${repo_dir}/scripts/cli/browser/profile-tool.mjs" --help ;;
+    project)
+      node "${repo_dir}/scripts/cli/ops/project-tool.mjs" --help
+      ;;
+    setup)
+      node "${repo_dir}/scripts/setup.mjs" --help
+      ;;
+    pair)
+      printf '%s\n' 'Usage:
+  nexusctl pair
+  nexusctl pair --apply-serve true
+  nexusctl pair --origin <https-origin>
+  nexusctl pair --qr-light-terminal true
+  nexusctl pair --json true
+  nexusctl pair --local true --json true
+
+Local pairing verifies the configured loopback server and issues a code
+without Tailscale. It requires a trusted JSON consumer and cannot override
+the origin or skip verification.
+
+The server must be running. Pair inspects private Tailscale Serve, asks before
+creating a mapping, verifies HTTPS and server identity, then issues a one-time
+code. Scan the QR in Nexus Mobile or paste its JSON into Connect manually.
+The code expires in five minutes and must not be saved or logged.
+Use --json true only for a trusted non-interactive consumer.'
+      ;;
+    mobile) echo "Usage: nexusctl mobile pair --to <tailscale-device> --as <alias> (owner terminal only)" ;;
+    context)
+      printf '%s\n' 'Usage:
+  nexusctl context migrate [--dry-run] [--full] [--pretty]
+  nexusctl context publish [--full] [--pretty]
+  nexusctl context check [--full] [--pretty]
+  nexusctl context publish --hooks --expected-revision REV --confirm true [--projectId ID --rootId ID]
+  nexusctl context check --hooks [--projectId ID --rootId ID] [--pretty]
+  nexusctl context audit [--full] [--pretty]
+  nexusctl context shared [--pretty]
+  nexusctl context prompts --scope <shared|repo> [--projectId ID --rootId ID]
+  nexusctl context prompt NAME --scope <common|user|repo> [--projectId ID --rootId ID]
+  nexusctl context prompt-save NAME --scope <user|repo> [--projectId ID --rootId ID] --stdin
+  nexusctl context prompt-delete NAME --scope <user|repo> [--projectId ID --rootId ID] --expected-revision REV --confirm true
+
+Meaning:
+  migrate  One-time legacy layout migration. --dry-run reports actions/conflicts without writing.
+  publish  Require clean committed common Context, validate common + private sources, and write generated backend files. Does not reload runtime Skill caches.
+  check    Validate common Git cleanliness, source composition, managed backend parity, origins, and legacy-surface removal.
+  audit    Run public-boundary, common/private Skill, semantic content, Git cleanliness, and Context parity checks.
+
+Dirty files under global block publish and reload. Commit or revert them first.
+Use `nexusctl skills reload --cwd <repo>` for clean-source publish + runtime Skill cache reload.'
+      ;;
+    automation)
+      printf '%s\n' 'Usage:
+  nexusctl automation list|get|preview|create|update|enable|disable|delete|run|test|runs|run-detail ...
+  nexusctl automation help
+Use JSON files or stdin for definitions and --expected-revision for existing definition mutations.'
+      ;;
+    paths)
+      printf '%s\n' 'Usage:
+  nexusctl paths
+
+Print runtime paths, ports, and sqlite location as compact JSON.'
+      ;;
+    compact)
+      printf '%s\n' 'Usage:
+  nexusctl compact
+
+Stop the daemon, run SQLite VACUUM on the runtime DB, then start the daemon again.'
+      ;;
+    ensure|restart|stop|status|logs|run|daemon-install|daemon-uninstall|daemon-status|daemon-stop|daemon-restart|daemon-logs|backends)
+      print_main_usage
+      ;;
+    *)
+      echo "Unknown command for help: ${1:-}" >&2
+      return 2
+      ;;
+  esac
+}
+
+run_launchd_service_cmd() {
+  if [[ ! -x "${LAUNCHD_SETUP}" ]]; then
+    echo "launchd setup helper not found: ${LAUNCHD_SETUP}" >&2
+    exit 2
+  fi
+  local subcmd="$1"; shift || true
+  "${LAUNCHD_SETUP}" "${subcmd}" --home "${NEXUS_HOME}" --label "${LAUNCHD_LABEL}" "$@"
+}
+
+ensure_launchd_installed() {
+  if [[ ! -f "${LAUNCHD_PLIST_PATH}" ]]; then
+    run_launchd_service_cmd install >/dev/null
+  fi
+}
+
+daemon_status_compact() {
+  local installed="false" running="false" pid="" exit_code=""
+  [[ -f "${LAUNCHD_PLIST_PATH}" ]] && installed="true"
+  if command -v launchctl >/dev/null 2>&1; then
+    local line=""
+    line="$(launchctl list 2>/dev/null | awk -v label="${LAUNCHD_LABEL}" '$3 == label { print; exit }' || true)"
+    if [[ -n "${line}" ]]; then
+      pid="$(printf '%s' "${line}" | awk '{print $1}')"
+      exit_code="$(printf '%s' "${line}" | awk '{print $2}')"
+      if [[ "${pid}" =~ ^[0-9]+$ ]] && [[ "${pid}" -gt 0 ]]; then
+        running="true"
+      fi
+    fi
+  fi
+  printf 'installed=%s\trunning=%s\tlabel=%s\tpid=%s\texit=%s\n' \
+    "${installed}" "${running}" "${LAUNCHD_LABEL}" "${pid:-}" "${exit_code:-}"
+}
+
+is_launchd_service_running() {
+  local line
+  line="$(launchctl list 2>/dev/null | awk -v label="${LAUNCHD_LABEL}" '$3 == label { print; exit }')"
+  if [[ -z "$line" ]]; then
+    return 1
+  fi
+
+  local pid
+  pid="$(printf '%s' "$line" | awk '{print $1}')"
+  [[ "$pid" =~ ^[0-9]+$ ]] && [[ "$pid" -gt 0 ]]
+}
+
+opencode_status() {
+  local opencode_config_path
+  opencode_config_path="$(resolve_opencode_config_path)"
+  printf 'opencode_home=%s\topencode_config=%s\topencode_config_dir=%s\tglobal_config_dir=%s\txdg_config_home=%s\n' \
+    "${OPENCODE_HOME}" "${opencode_config_path}" "${OPENCODE_HOME}" "${HOME}/.config/opencode" "${XDG_CONFIG_HOME:-}"
+}
+
+opencode_isolate_global() {
+  local apply=0
+  local global_dir="${HOME}/.config/opencode"
+  local backup_dir=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --apply)
+        apply=1
+        shift
+        ;;
+      --global-dir)
+        if [[ $# -lt 2 || -z "${2:-}" ]]; then
+          echo "opencode isolate-global --global-dir requires a value" >&2
+          return 2
+        fi
+        global_dir="${2:-}"
+        shift 2
+        ;;
+      --backup-dir)
+        if [[ $# -lt 2 || -z "${2:-}" ]]; then
+          echo "opencode isolate-global --backup-dir requires a value" >&2
+          return 2
+        fi
+        backup_dir="${2:-}"
+        shift 2
+        ;;
+      *)
+        echo "unknown opencode isolate-global option: $1" >&2
+        return 2
+        ;;
+    esac
+  done
+
+  if [[ -z "$backup_dir" ]]; then
+    backup_dir="${global_dir}.user-backup-$(date +%Y%m%d%H%M%S)"
+  fi
+
+  mkdir -p "${OPENCODE_HOME}"
+  if [[ ! -e "$global_dir" ]]; then
+    printf 'status=already_isolated\tglobal_dir=%s\topencode_home=%s\n' "${global_dir}" "${OPENCODE_HOME}"
+    return 0
+  fi
+  if [[ "$(cd "$(dirname "$global_dir")" && pwd -P)/$(basename "$global_dir")" == "$(cd "$(dirname "$OPENCODE_HOME")" && pwd -P)/$(basename "$OPENCODE_HOME")" ]]; then
+    echo "refusing to isolate: global config dir is the same as OPENCODE_HOME (${OPENCODE_HOME})" >&2
+    return 2
+  fi
+  if [[ -e "$backup_dir" ]]; then
+    echo "backup dir already exists: ${backup_dir}" >&2
+    return 2
+  fi
+  if [[ "$apply" -ne 1 ]]; then
+    printf 'status=dry_run\taction=move\tfrom=%s\tto=%s\tmessage=dry-run: would move global OpenCode config\n' "${global_dir}" "${backup_dir}"
+    return 0
+  fi
+  mkdir -p "$(dirname "$backup_dir")"
+  mv "$global_dir" "$backup_dir"
+  printf 'status=moved\tfrom=%s\tto=%s\tnexus_opencode_home=%s\tmessage=moved global OpenCode config\n' "${global_dir}" "${backup_dir}" "${OPENCODE_HOME}"
+}
+
+is_gateway_healthy() {
+  command -v curl >/dev/null 2>&1 || return 1
+  local gateway_port health_url
+  gateway_port="$(resolve_gateway_port)"
+  health_url="http://127.0.0.1:${gateway_port}/api/worker/health"
+  local json
+  json="$(curl -sS --max-time 1 "${health_url}" 2>/dev/null || true)"
+  [[ "$json" == *"\"status\":\"ok\""* ]]
+}
+
+is_gateway_port_listening() {
+  local gateway_port
+  gateway_port="$(resolve_gateway_port)"
+  if command -v lsof >/dev/null 2>&1; then
+    lsof -nP -iTCP:"${gateway_port}" -sTCP:LISTEN >/dev/null 2>&1
+    return $?
+  fi
+  return 1
+}
+
+wait_for_gateway_shutdown() {
+  local wait_left="$1"
+  local i=0
+  while [[ "$i" -lt "$wait_left" ]]; do
+    if ! is_gateway_port_listening; then
+      return 0
+    fi
+    sleep 1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+wait_for_health() {
+  local wait_left="$1"
+  local i=0
+  while [[ "$i" -lt "$wait_left" ]]; do
+    if is_gateway_healthy; then
+      return 0
+    fi
+    sleep 1
+    i=$((i + 1))
+  done
+  return 1
+}
+
+request_restart_drain() {
+  command -v curl >/dev/null 2>&1 || return 1
+  local gateway_port auth_token timeout_ms drain_url
+  gateway_port="$(resolve_gateway_port)"
+  auth_token="$(resolve_gateway_auth_token)" || {
+    echo "restart_drain_auth_token_missing" >&2
+    return 2
+  }
+  timeout_ms="${NEXUS_RESTART_DRAIN_TIMEOUT_MS:-300000}"
+  if [[ ! "$timeout_ms" =~ ^[0-9]+$ ]]; then
+    echo "invalid NEXUS_RESTART_DRAIN_TIMEOUT_MS: ${timeout_ms}" >&2
+    return 2
+  fi
+  drain_url="http://127.0.0.1:${gateway_port}/api/system/drain-for-restart"
+  printf 'authorization: Bearer %s\n' "${auth_token}" | curl -sS --fail-with-body \
+    --max-time "$((timeout_ms / 1000 + 10))" \
+    -X POST \
+    -H @- \
+    -H "content-type: application/json" \
+    --data "{\"timeoutMs\":${timeout_ms}}" \
+    "${drain_url}" >/dev/null
+}
+
+should_skip_restart_drain() {
+  [[ "${NEXUS_SKIP_RESTART_DRAIN:-0}" == "1" ]] || [[ "${NEXUS_SKIP_RESTART_DRAIN:-false}" == "true" ]]
+}
+
+should_force_restart_on_drain_failure() {
+  [[ "${NEXUS_RESTART_FORCE_ON_DRAIN_FAILURE:-0}" == "1" ]] || [[ "${NEXUS_RESTART_FORCE_ON_DRAIN_FAILURE:-false}" == "true" ]]
+}
+
+request_native_restart() {
+  command -v curl >/dev/null 2>&1 || return 1
+  local gateway_port auth_token request_url
+  gateway_port="$(resolve_gateway_port)"
+  auth_token="$(resolve_gateway_auth_token)" || {
+    echo "restart_request_auth_token_missing" >&2
+    return 2
+  }
+  request_url="http://127.0.0.1:${gateway_port}/api/system/activity/restart"
+  printf 'authorization: Bearer %s\n' "${auth_token}" | curl -sS --fail-with-body \
+    --max-time 30 \
+    -X POST \
+    -H @- \
+    -H "content-type: application/json" \
+    --data '{"force":false}' \
+    "${request_url}"
+}
+
+compact_runtime_db() {
+  local sqlite_path
+  sqlite_path="$(resolve_sqlite_path)"
+  if [[ ! -f "${sqlite_path}" ]]; then
+    echo "sqlite database not found: ${sqlite_path}" >&2
+    return 2
+  fi
+  ensure_launchd_installed
+  if is_gateway_healthy; then
+    request_restart_drain || return $?
+  fi
+  run_launchd_service_cmd stop >/dev/null
+  if ! wait_for_gateway_shutdown 15; then
+    echo "gateway_stop_timeout" >&2
+    return 3
+  fi
+  if ! command -v sqlite3 >/dev/null 2>&1; then
+    echo "sqlite3 command not found" >&2
+    return 2
+  fi
+  sqlite3 "${sqlite_path}" "PRAGMA wal_checkpoint(TRUNCATE); VACUUM;"
+  run_launchd_service_cmd start >/dev/null
+  if wait_for_health "${STARTUP_WAIT_SECONDS}"; then
+    printf 'status=compacted\truntime=daemon\n'
+    return 0
+  fi
+  echo "compact_restart_timeout" >&2
+  return 3
+}
+
+restart_daemon_with_health_check() {
+  append_daemon_audit_log "restart" "label=${LAUNCHD_LABEL}"
+  ensure_launchd_installed
+  if is_gateway_healthy; then
+    if should_skip_restart_drain; then
+      append_daemon_audit_log "restart-drain-skipped" "label=${LAUNCHD_LABEL}" "reason=env_skip"
+    elif request_restart_drain; then
+      :
+    else
+      local drain_status=$?
+      local force_on_failure="false"
+      if should_force_restart_on_drain_failure; then
+        force_on_failure="true"
+      fi
+      append_daemon_audit_log "restart-drain-failed" "label=${LAUNCHD_LABEL}" "status=${drain_status}" "force=${force_on_failure}"
+      if [[ "${force_on_failure}" != "true" ]]; then
+        return "${drain_status}"
+      fi
+    fi
+  fi
+  run_launchd_service_cmd restart >/dev/null
+  if wait_for_health "${STARTUP_WAIT_SECONDS}"; then
+    printf 'status=restarted\truntime=daemon\n'
+    return 0
+  fi
+  echo "restart_timeout" >&2
+  return 3
+}
+
+print_restart_usage() {
+  printf '%s\n' 'Usage:
+  nexusctl restart
+
+Defaults:
+  - public restart requests an authenticated graceful restart
+  - direct drain/restart is reserved for internal daemon flows such as daemon-restart'
+}
+
+restart_daemon_command() {
+  if [[ $# -gt 0 ]]; then
+    case "${1:-}" in
+      -h|--help)
+        print_restart_usage
+        return 0
+        ;;
+      *)
+        echo "nexusctl restart requests a graceful restart; no options are accepted" >&2
+        echo "use: nexusctl restart" >&2
+        return 2
+        ;;
+    esac
+  fi
+
+  append_daemon_audit_log "restart-request" "label=${LAUNCHD_LABEL}" "source=public_restart"
+  ensure_launchd_installed
+  request_native_restart
+}
+
+resolve_backend_runtime_commands() {
+  local nvm_root
+  launchd_init_runtime_env "$NEXUS_HOME"
+  nvm_root="$(launchd_resolve_nvm_root)"
+  launchd_prepend_nvm_bin "$nvm_root" >/dev/null 2>&1 || true
+  resolve_backend_tool_commands
+}
+
+backends_check() {
+  resolve_backend_runtime_commands
+  local backend env_name fallback command_path version
+  for backend in codex claude antigravity opencode; do
+    case "$backend" in
+      codex) env_name="CODEX_COMMAND"; fallback="codex" ;;
+      antigravity) env_name="ANTIGRAVITY_COMMAND"; fallback="agy" ;;
+      opencode) env_name="OPENCODE_COMMAND"; fallback="opencode" ;;
+      claude) env_name="CLAUDE_COMMAND"; fallback="claude" ;;
+    esac
+    command_path="$(backend_command_value "$env_name" "$fallback" || true)"
+    if [[ -z "$command_path" ]]; then
+      printf '%s\tstatus=missing\tconfigured=%s\n' "$backend" "${!env_name:-$fallback}"
+      continue
+    fi
+    version="$(backend_version "$command_path" || true)"
+    printf '%s\tstatus=ready\tcommand=%s\tversion=%s\n' "$backend" "$command_path" "${version:-unknown}"
+  done
+}
+
+backends_command() {
+  case "${1:-}" in
+    check) shift; [[ $# -eq 0 ]] || { echo "backends check does not accept options" >&2; return 2; }; backends_check ;;
+    status|operations|login-options|login|permissions|install|enable|update) node "${repo_dir}/scripts/cli/ops/provider-tool.mjs" "$@" ;;
+    *) print_subcommand_help backends; return 2 ;;
+  esac
+}
+
+print_paths_compact() {
+  local gateway_port sqlite_path claude_home nexus_context_home
+  gateway_port="$(resolve_gateway_port)"
+  sqlite_path="$(resolve_sqlite_path)"
+  claude_home="${CLAUDE_HOME:-${NEXUS_HOME}/.claude}"
+  nexus_context_home="${NEXUS_CONTEXT_HOME:-${NEXUS_HOME}}"
+  NEXUS_HOME="${NEXUS_HOME}" NEXUS_CONTEXT_HOME="${nexus_context_home}" CODEX_HOME="${CODEX_HOME}" OPENCODE_HOME="${OPENCODE_HOME}" CLAUDE_HOME="${claude_home}" \
+    NEXUS_WORKSPACE_DIR="${NEXUS_WORKSPACE_DIR}" REPO_DIR="${repo_dir}" GATEWAY_PORT="${gateway_port}" SQLITE_PATH="${sqlite_path}" \
+    python3 - <<'PY'
+import json
+import os
+
+print(json.dumps({
+    "nexusHome": os.environ["NEXUS_HOME"],
+    "nexusContextHome": os.environ["NEXUS_CONTEXT_HOME"],
+    "codexHome": os.environ["CODEX_HOME"],
+    "opencodeHome": os.environ["OPENCODE_HOME"],
+    "claudeHome": os.environ["CLAUDE_HOME"],
+    "workspaceDir": os.environ["NEXUS_WORKSPACE_DIR"],
+    "generatedDir": os.path.join(os.environ["NEXUS_WORKSPACE_DIR"], "generated"),
+    "repoDir": os.environ["REPO_DIR"],
+    "runtime": "launchd",
+    "gatewayPort": int(os.environ["GATEWAY_PORT"]),
+    "sqlitePath": os.environ["SQLITE_PATH"],
+}, separators=(",", ":")))
+PY
+}
+
+cmd="${1:-}"
+shift || true
+if [[ "$cmd" == *" "* ]]; then echo "Invalid command" >&2; exit 2; fi
+if [[ -z "${cmd}" || "${cmd}" == "--help" || "${cmd}" == "-h" ]]; then
+  print_main_usage
+  exit 0
+fi
+
+if [[ "${cmd}" == "help" ]]; then
+  if [[ $# -eq 0 ]]; then
+    print_main_usage
+  else
+    print_subcommand_help "${1}"
+  fi
+  exit $?
+fi
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" || "${1:-}" == "help" ]]; then
+  print_subcommand_help "${cmd}"
+  exit $?
+fi
+
+case "$cmd" in
+  daemon-install)
+    append_daemon_audit_log "daemon-install" "label=${LAUNCHD_LABEL}"
+    run_launchd_service_cmd install >/dev/null
+    printf 'status=installed\tlabel=%s\n' "${LAUNCHD_LABEL}"
+    ;;
+  daemon-uninstall)
+    append_daemon_audit_log "daemon-uninstall" "label=${LAUNCHD_LABEL}"
+    run_launchd_service_cmd uninstall >/dev/null
+    printf 'status=uninstalled\tlabel=%s\n' "${LAUNCHD_LABEL}"
+    ;;
+  daemon-status)
+    append_daemon_audit_log "daemon-status" "label=${LAUNCHD_LABEL}"
+    daemon_status_compact
+    ;;
+  daemon-stop|stop)
+    append_daemon_audit_log "${1:-stop}" "label=${LAUNCHD_LABEL}"
+    [[ -f "${LAUNCHD_PLIST_PATH}" ]] || { echo "gateway service not installed" >&2; exit 2; }
+    if is_gateway_healthy; then request_restart_drain || exit $?; fi
+    run_launchd_service_cmd stop >/dev/null
+    wait_for_gateway_shutdown 15 || { echo "gateway_stop_timeout" >&2; exit 3; }
+    printf 'status=stopped\truntime=daemon\n'
+    ;;
+  daemon-restart)
+    restart_daemon_with_health_check
+    exit $?
+    ;;
+  restart)
+    restart_daemon_command "$@"
+    exit $?
+    ;;
+  backends)
+    backends_command "$@"
+    exit $?
+    ;;
+  restart-request)
+    append_daemon_audit_log "restart-request" "label=${LAUNCHD_LABEL}"
+    request_native_restart
+    exit $?
+    ;;
+  daemon-logs)
+    tail -n 160 "${NEXUS_LOG_DIR}/daemon.log"
+    ;;
+  ensure)
+    append_daemon_audit_log "ensure" "label=${LAUNCHD_LABEL}"
+    ensure_launchd_installed
+    # start verifies installation ownership and waits for an already-loaded
+    # service. Do not terminate a candidate before its readiness receipt.
+    run_launchd_service_cmd start >/dev/null
+    if wait_for_health "${STARTUP_WAIT_SECONDS}"; then
+      printf 'status=running\truntime=daemon\n'
+      exit 0
+    fi
+    echo "ensure_start_timeout" >&2
+    exit 3
+    ;;
+  status)
+    if is_launchd_service_running; then
+      if is_gateway_healthy; then
+        printf 'status=running\truntime=daemon\n'
+        exit 0
+      fi
+      printf 'status=starting\truntime=daemon\n'
+      exit 2
+    fi
+    printf 'status=stopped\truntime=daemon\n'
+    exit 1
+    ;;
+  logs)
+    if [[ "${1:-}" == "--tail" ]]; then
+      shift
+      tail_lines="${1:-120}"
+      if [[ ! "$tail_lines" =~ ^[0-9]+$ ]]; then
+        echo "logs --tail requires numeric lines" >&2
+        exit 2
+      fi
+      exec tail -n "$tail_lines" "${NEXUS_LOG_DIR}/daemon.log"
+    fi
+    exec tail -n 120 "${NEXUS_LOG_DIR}/daemon.log"
+    ;;
+  run)
+    run_repo_cmd run_env_cmd pnpm dev
+    ;;
+  compact)
+    compact_runtime_db
+    ;;
+  config)
+    run_repo_cmd pnpm exec tsx scripts/config-cli.ts "$@"
+    ;;
+  features)
+    feature_cmd="${1:-list}"
+    shift || true
+    case "$feature_cmd" in
+      list)
+        run_repo_cmd pnpm exec tsx scripts/config-cli.ts features "$@"
+        ;;
+      explain)
+        feature_id="${1:-}"
+        [[ -n "$feature_id" ]] || { echo "Usage: nexusctl features explain <feature-id>" >&2; exit 2; }
+        shift
+        run_repo_cmd pnpm exec tsx scripts/config-cli.ts explain "features.${feature_id}" "$@"
+        ;;
+      enable|disable)
+        feature_id="${1:-}"
+        [[ -n "$feature_id" ]] || { echo "Usage: nexusctl features ${feature_cmd} <feature-id> [--cwd <path>]" >&2; exit 2; }
+        shift
+        run_repo_cmd pnpm exec tsx scripts/config-cli.ts "feature-${feature_cmd}" "$feature_id" >/dev/null
+        reload_status=0
+        run_repo_cmd pnpm exec tsx scripts/config-cli.ts feature-requires-skill-reload "$feature_id" || reload_status=$?
+        if [[ "$reload_status" -eq 0 ]]; then
+          caller_cwd="$(pwd)"
+          script_path="$(resolve_cli_script_path "ops/skills-tool.mjs")"
+          run_repo_cmd exec env NEXUS_HOME="${NEXUS_HOME}" CODEX_HOME="${CODEX_HOME}" OPENCODE_HOME="${OPENCODE_HOME}" OPENCODE_CONFIG="${OPENCODE_HOME}/opencode.json" OPENCODE_CONFIG_DIR="${OPENCODE_HOME}" NEXUS_WORKSPACE_DIR="${NEXUS_WORKSPACE_DIR}" NEXUS_REPO_DIR="${repo_dir}" NEXUS_CALLER_CWD="${caller_cwd}" node "${script_path}" reload "$@" >/dev/null
+        elif [[ "$reload_status" -ne 3 ]]; then
+          exit "$reload_status"
+        fi
+        reloaded="false"
+        [[ "$reload_status" -eq 0 ]] && reloaded="true"
+        feature_status="disabled"
+        [[ "$feature_cmd" == "enable" ]] && feature_status="enabled"
+        printf 'feature=%s\tstatus=%s\treloaded=%s\n' "${feature_id}" "${feature_status}" "${reloaded}"
+        ;;
+      *)
+        echo "Usage: nexusctl features <list|enable|disable|explain> ..." >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  settings)
+    run_cli_node_tool "ops/settings-tool.mjs" "$@"
+    ;;
+  bitwarden)
+    run_cli_node_tool "bitwarden/bitwarden-tool.mjs" "$@"
+    ;;
+  skills)
+    caller_cwd="$(pwd)"
+    script_path="$(resolve_cli_script_path "ops/skills-tool.mjs")"
+    skill_subcmd="${1:-}"
+    if [[ "$skill_subcmd" == "explain" ]]; then
+      shift
+      skill_name="${1:-}"
+      [[ -n "$skill_name" ]] || { echo "Usage: nexusctl skills explain <skill-name>" >&2; exit 2; }
+      shift
+      run_repo_cmd pnpm exec tsx scripts/config-cli.ts skills "$skill_name" "$@"
+    elif [[ "$skill_subcmd" == "list" && "${2:-}" == "--all" ]]; then
+      shift 2
+      run_repo_cmd pnpm exec tsx scripts/config-cli.ts skills "$@"
+    else
+      run_repo_cmd exec env NEXUS_HOME="${NEXUS_HOME}" CODEX_HOME="${CODEX_HOME}" OPENCODE_HOME="${OPENCODE_HOME}" OPENCODE_CONFIG="${OPENCODE_HOME}/opencode.json" OPENCODE_CONFIG_DIR="${OPENCODE_HOME}" NEXUS_WORKSPACE_DIR="${NEXUS_WORKSPACE_DIR}" NEXUS_REPO_DIR="${repo_dir}" NEXUS_CALLER_CWD="${caller_cwd}" node "${script_path}" "$@"
+    fi
+    ;;
+  hooks)
+    run_cli_node_tool "ops/hooks-tool.mjs" "$@"
+    ;;
+  context)
+    subcmd="${1:-}"
+    shift || true
+    case "${subcmd}" in
+      shared|prompts|prompt|prompt-save|prompt-delete)
+        run_cli_node_tool "ops/context-tool.mjs" "${subcmd}" "$@"
+        ;;
+      migrate)
+        for option in "$@"; do
+          case "$option" in
+            --dry-run|--full|--pretty) ;;
+            *) echo "Usage: nexusctl context migrate [--dry-run] [--full] [--pretty]" >&2; exit 2 ;;
+          esac
+        done
+        run_repo_cmd env NEXUS_CONTEXT_HOME="${NEXUS_CONTEXT_HOME:-${NEXUS_HOME}}" CODEX_HOME="${CODEX_HOME}" OPENCODE_HOME="${OPENCODE_HOME}" CLAUDE_HOME="${CLAUDE_HOME:-${NEXUS_HOME}/.claude}" pnpm exec tsx scripts/migrate-context-layout.ts "$@"
+        ;;
+      publish)
+        if [[ "${1:-}" == --hooks ]]; then
+          shift
+          run_cli_node_tool "ops/hooks-tool.mjs" publish "$@"
+          exit $?
+        fi
+        for option in "$@"; do
+          case "$option" in
+            --full|--pretty) ;;
+            *) echo "Usage: nexusctl context publish [--full] [--pretty]" >&2; exit 2 ;;
+          esac
+        done
+        run_repo_cmd env NEXUS_CONTEXT_HOME="${NEXUS_CONTEXT_HOME:-${NEXUS_HOME}}" CODEX_HOME="${CODEX_HOME}" OPENCODE_HOME="${OPENCODE_HOME}" CLAUDE_HOME="${CLAUDE_HOME:-${NEXUS_HOME}/.claude}" pnpm exec tsx scripts/sync-shared-context.ts "$@"
+        ;;
+      check)
+        if [[ "${1:-}" == --hooks ]]; then
+          shift
+          run_cli_node_tool "ops/hooks-tool.mjs" check "$@"
+          exit $?
+        fi
+        for option in "$@"; do
+          case "$option" in
+            --full|--pretty) ;;
+            *) echo "Usage: nexusctl context check [--full] [--pretty]" >&2; exit 2 ;;
+          esac
+        done
+        run_repo_cmd env NEXUS_CONTEXT_HOME="${NEXUS_CONTEXT_HOME:-${NEXUS_HOME}}" CODEX_HOME="${CODEX_HOME}" OPENCODE_HOME="${OPENCODE_HOME}" CLAUDE_HOME="${CLAUDE_HOME:-${NEXUS_HOME}/.claude}" pnpm exec tsx scripts/check-shared-context-sync.ts "$@"
+        ;;
+      audit)
+        for option in "$@"; do
+          case "$option" in
+            --full|--pretty) ;;
+            *) echo "Usage: nexusctl context audit [--full] [--pretty]" >&2; exit 2 ;;
+          esac
+        done
+        run_repo_cmd env NEXUS_CONTEXT_HOME="${NEXUS_CONTEXT_HOME:-${NEXUS_HOME}}" CODEX_HOME="${CODEX_HOME}" OPENCODE_HOME="${OPENCODE_HOME}" CLAUDE_HOME="${CLAUDE_HOME:-${NEXUS_HOME}/.claude}" pnpm exec tsx scripts/audit-context.ts "$@"
+        ;;
+      *) print_subcommand_help context >&2; exit 2 ;;
+    esac
+    ;;
+  mcp)
+    case "${1:-}" in
+      reload|native-status|native-login|remove-definition) run_cli_node_tool "ops/mcp-tool.mjs" "$@" ;;
+      status|login)
+        if [[ "$1" == status && ( "$#" == 1 || "${2:-}" == "--pretty" ) ]]; then
+          run_cli_node_tool "ops/mcp-tool.mjs" "$@"
+          exit $?
+        fi
+        operation="$1"; backend="${2:-}"; shift 2 || exit 2
+        if [[ "$operation" == status && "$backend" == codex ]]; then
+          run_cli_node_tool "ops/mcp-tool.mjs" status codex "$@"
+          exit $?
+        fi
+        resolve_backend_runtime_commands
+        case "$backend" in
+          codex) command_path="$(backend_command_value CODEX_COMMAND codex)" ;;
+          claude) command_path="$(backend_command_value CLAUDE_COMMAND claude)" ;;
+          opencode) command_path="$(backend_command_value OPENCODE_COMMAND opencode)" ;;
+          antigravity) command_path="$(backend_command_value ANTIGRAVITY_COMMAND agy)" ;;
+          *) echo "Unknown MCP backend" >&2; exit 2 ;;
+        esac
+        if [[ "$operation" == status && "$#" == 0 ]]; then
+          case "$backend" in
+            claude) run_repo_cmd pnpm exec tsx scripts/mcp-native-command.ts "$backend" "$command_path" mcp list ;;
+            opencode) run_repo_cmd pnpm exec tsx scripts/mcp-native-command.ts "$backend" "$command_path" mcp list --standalone ;;
+            antigravity) run_repo_cmd pnpm exec tsx scripts/mcp-native-command.ts "$backend" "$command_path" plugin list ;;
+          esac
+          exit $?
+        elif [[ "$operation" == login && "$#" == 1 && "$1" =~ ^[a-z][a-z0-9_-]{0,63}$ ]]; then
+          case "$backend" in
+            codex) run_repo_cmd pnpm exec tsx scripts/mcp-native-command.ts "$backend" "$command_path" mcp login "$1" ;;
+            claude) run_repo_cmd pnpm exec tsx scripts/mcp-native-command.ts "$backend" "$command_path" mcp login "$1" ;;
+            opencode) run_repo_cmd pnpm exec tsx scripts/mcp-native-command.ts "$backend" "$command_path" mcp auth "$1" ;;
+            antigravity) echo "Use Antigravity's native MCP authorization UI." >&2; exit 2 ;;
+          esac
+          exit $?
+        fi
+        echo "Usage: nexusctl mcp status <backend> | nexusctl mcp login <backend> <name>" >&2; exit 2
+        ;;
+      publish)
+        shift
+        run_repo_cmd env NEXUS_HOME="${NEXUS_HOME}" NEXUS_CONTEXT_HOME="${NEXUS_CONTEXT_HOME:-${NEXUS_HOME}}" CODEX_HOME="${CODEX_HOME}" OPENCODE_HOME="${OPENCODE_HOME}" CLAUDE_HOME="${CLAUDE_HOME:-${NEXUS_HOME}/.claude}" pnpm exec tsx scripts/sync-shared-context.ts "$@"
+        ;;
+      *) run_repo_cmd env NEXUS_HOME="${NEXUS_HOME}" NEXUS_CONTEXT_HOME="${NEXUS_CONTEXT_HOME:-${NEXUS_HOME}}" CODEX_HOME="${CODEX_HOME}" OPENCODE_HOME="${OPENCODE_HOME}" CLAUDE_HOME="${CLAUDE_HOME:-${NEXUS_HOME}/.claude}" pnpm exec tsx scripts/shared-mcp-cli.ts "$@" ;;
+    esac
+    ;;
+  opencode)
+    subcmd="${1:-}"
+    shift || true
+    case "${subcmd}" in
+      status|"")
+        opencode_status
+        ;;
+      isolate-global)
+        opencode_isolate_global "$@"
+        ;;
+      *)
+        print_subcommand_help opencode >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  subagents)
+    case "${1:-}" in
+      definitions|definition|definition-save|definition-delete)
+        NEXUS_CALLER_CWD="$(pwd -P)" run_cli_node_tool "ops/subagent-tool.mjs" "$@" ;;
+      *) print_subcommand_help subagents >&2; exit 2 ;;
+    esac
+    ;;
+  browser)
+    export NEXUS_CALLER_CWD="$(pwd -P)"
+    require_config_feature browser
+    run_cli_node_tool "browser/profile-tool.mjs" "$@"
+    ;;
+  host)
+    case "${1:-}" in
+      recovery-status|recover)
+        # Use the same Node selection as the installed launchd service.
+        command="$1"; shift
+        if [[ "$command" == recovery-status ]]; then
+          [[ $# -eq 0 ]] || { print_subcommand_help host >&2; exit 2; }
+        else
+          [[ $# -eq 3 && ( "$1" == retry || "$1" == rollback ) && "$2" == --confirm && "$3" == true ]] ||
+            { print_subcommand_help host >&2; exit 2; }
+          [[ "$(uname -s)" == Darwin ]] || { echo "local recovery requires macOS" >&2; exit 2; }
+          [[ -f "$LAUNCHD_PLIST_PATH" ]] || { echo "registered installation required" >&2; exit 2; }
+          owned_home="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:2' "$LAUNCHD_PLIST_PATH")"
+          owned_repo="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:3' "$LAUNCHD_PLIST_PATH")"
+          owned_launcher="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:1' "$LAUNCHD_PLIST_PATH")"
+          home_abs="$(cd "$NEXUS_HOME" && pwd -P)"
+          [[ "$owned_home" == "$home_abs" && "$owned_repo" == "$home_abs/runtime/current" &&
+             "$owned_launcher" == "$owned_repo/scripts/run-gateway-launchd.sh" ]] ||
+            { echo "release recovery installation ownership mismatch" >&2; exit 2; }
+          if launchctl print "gui/$(id -u)/$LAUNCHD_LABEL" >/dev/null 2>&1; then
+            echo "stop the registered service before recovery" >&2; exit 2
+          fi
+          launchd_select_installation_env "$home_abs"
+          if is_gateway_healthy; then echo "gateway still running" >&2; exit 2; fi
+          set -- "$1"
+        fi
+        launchd_init_runtime_env "$NEXUS_HOME"
+        nvm_root="$(launchd_resolve_nvm_root)"
+        launchd_prepend_nvm_bin "$nvm_root" >/dev/null 2>&1 || true
+        launchd_resolve_node_bin "$nvm_root" >/dev/null
+        exec "$NODE_BIN" "$repo_dir/scripts/runtime-release.mjs" "$command" "$NEXUS_HOME" "$@"
+        ;;
+      switch-release)
+        shift
+        [[ "$(uname -s)" == Darwin ]] || { echo "local release switch requires macOS" >&2; exit 2; }
+        [[ -f "$LAUNCHD_PLIST_PATH" ]] || { echo "registered installation required" >&2; exit 2; }
+        owned_home="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:2' "$LAUNCHD_PLIST_PATH")"
+        owned_repo="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:3' "$LAUNCHD_PLIST_PATH")"
+        owned_launcher="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:1' "$LAUNCHD_PLIST_PATH")"
+        home_abs="$(cd "$NEXUS_HOME" && pwd -P)"
+        [[ "$owned_home" == "$home_abs" && "$owned_repo" == "$home_abs/runtime/current" &&
+           "$owned_launcher" == "$owned_repo/scripts/run-gateway-launchd.sh" ]] ||
+          { echo "release switch installation ownership mismatch" >&2; exit 2; }
+        launchd_init_runtime_env "$NEXUS_HOME"
+        nvm_root="$(launchd_resolve_nvm_root)"
+        launchd_prepend_nvm_bin "$nvm_root" >/dev/null 2>&1 || true
+        launchd_resolve_node_bin "$nvm_root" >/dev/null
+        exec "$NODE_BIN" "$repo_dir/scripts/switch-host-release.mjs" --home "$home_abs" --log-dir "$NEXUS_LOG_DIR" "$@"
+        ;;
+      *) run_cli_node_tool "ops/host-tool.mjs" "$@" ;;
+    esac
+    ;;
+  mobile)
+    [[ "${1:-}" == pair ]] || { print_subcommand_help mobile >&2; exit 2; }
+    run_mobile "$@"
+    ;;
+  goal) run_cli_node_tool "ops/goal-tool.mjs" host "$@" ;;
+  automation)
+    NEXUS_CALLER_CWD="$(pwd)" run_cli_node_tool "ops/automation-tool.mjs" "$@"
+    ;;
+  pair)
+    run_cli_node_tool "ops/pair-tool.mjs" "$@"
+    ;;
+  devices)
+    run_cli_node_tool "ops/devices-tool.mjs" "$@"
+    ;;
+  project)
+    caller_cwd="$(pwd)"
+    script_path="$(resolve_cli_script_path "ops/project-tool.mjs")"
+    run_repo_cmd exec env NEXUS_HOME="${NEXUS_HOME}" NEXUS_CALLER_CWD="${caller_cwd}" node "${script_path}" "$@"
+    ;;
+  setup)
+    run_repo_cmd exec env NEXUS_HOME="${NEXUS_HOME}" node "${repo_dir}/scripts/setup.mjs" "$@"
+    ;;
+  paths)
+    print_paths_compact
+    ;;
+  *)
+    print_main_usage >&2
+    exit 2
+    ;;
+esac

@@ -1,0 +1,9 @@
+packages:
+  - mobile
+  - desktop
+  - packages/*
+allowBuilds:
+  '@firebase/util': false
+  electron: true
+  esbuild: true
+  protobufjs: false

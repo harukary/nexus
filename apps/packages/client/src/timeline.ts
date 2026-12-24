@@ -1,0 +1,128 @@
+import type { BackendKind, ConversationMessage, TimelineBlock, TimelinePage, TimelinePart } from "./types";
+
+export type TimelineEntry=
+  | {kind:"user"|"assistant";msg:ConversationMessage;firstId:number;lastId:number;running:boolean}
+  | {kind:"work";parts:TimelinePart[];firstId:number;lastId:number;running:boolean;backend:BackendKind|null;count:number};
+
+export const entryKey=(entry:TimelineEntry)=>`${entry.kind}:${entry.firstId}`;
+export const containsMessage=(entry:TimelineEntry,id:number)=>id>=entry.firstId&&id<=entry.lastId;
+
+const firstId=(part:TimelinePart)=>part.kind==="work"?part.firstId:part.message.messageId;
+const lastId=(part:TimelinePart)=>part.kind==="work"?part.lastId:part.message.messageId;
+
+const hasArtifacts=(msg:ConversationMessage)=>msg.artifactIds.length>0||(msg.artifacts?.length??0)>0;
+
+/** Preserve the canonical order, including when two display blocks share a native turn.
+ * Errors, finalized artifact replies, and the terminal answer stay in the main feed; only progress is nested. */
+export function buildTimeline(blocks:TimelineBlock[]):TimelineEntry[]{
+  const entries:TimelineEntry[]=[];
+  for(const block of blocks){
+    // A provider may not distinguish completed commentary from a final answer.
+    // The trailing non-commentary assistant response of a closed block is the answer.
+    const lastContent=block.parts.findLastIndex(part=>part.kind==="work"||
+      (part.message.direction==="outbound"&&part.message.kind!=="error"));
+    const tail=block.parts[lastContent];
+    const hasWork=block.parts.some(part=>part.kind==="work"||part.message.phase==="intermediate");
+    const finalId=tail?.kind==="message"&&tail.message.kind==="assistant"&&tail.message.phase!=="intermediate"&&
+      (!block.running||!hasWork||tail.message.phase==="partial")?tail.message.messageId:null;
+    let progress:Extract<TimelineEntry,{kind:"work"}>|undefined;
+    const flush=()=>{if(progress)entries.push(progress);progress=undefined;};
+    for(const part of block.parts){
+      const main=part.kind==="message"&&(part.message.direction==="inbound"||
+        part.message.kind!=="assistant"||part.message.messageId===finalId||
+        (part.message.phase==="final"&&hasArtifacts(part.message)));
+      if(main&&part.kind==="message"){
+        flush();
+        const msg=part.message;
+        entries.push({kind:msg.direction==="inbound"?"user":"assistant",msg,firstId:msg.messageId,lastId:msg.messageId,running:block.running});
+      }else{
+        if(!progress)progress={kind:"work",parts:[],firstId:firstId(part),lastId:lastId(part),running:block.running,backend:block.backend,count:0};
+        progress.parts.push(part);
+        progress.lastId=lastId(part);
+        progress.count+=part.kind==="work"?part.count:1;
+      }
+    }
+    flush();
+  }
+  return entries;
+}
+
+export const TIMELINE_WINDOW_LIMIT=20;
+
+/** Bound mounted history to complete input blocks, keeping the newly read
+ * edge. The opposite edge remains navigable, not deleted from history.
+ */
+export function boundTimelineWindow(page:TimelinePage,direction:"older"|"newer"):TimelinePage{
+  if(page.blocks.length<=TIMELINE_WINDOW_LIMIT)return page;
+  return {...page,
+    blocks:direction==="older"?page.blocks.slice(0,TIMELINE_WINDOW_LIMIT):page.blocks.slice(-TIMELINE_WINDOW_LIMIT),
+    hasMoreOlder:page.hasMoreOlder||direction==="newer",
+    hasMoreNewer:page.hasMoreNewer||direction==="older"};
+}
+
+/** Pages are complete input blocks. Preserve the opposite edge, and do not
+ * advance the refresh watermark for previously loaded blocks on a partial read. */
+export function extendTimelineWindow(current:TimelinePage,page:TimelinePage,direction:"older"|"newer"):TimelinePage{
+  const blocks=new Map(current.blocks.map(block=>[block.id,block]));
+  for(const block of page.blocks)if(!blocks.has(block.id)||page.latestSeq>=current.latestSeq)blocks.set(block.id,block);
+  return boundTimelineWindow({
+    blocks:[...blocks.values()].sort((a,b)=>a.id-b.id),
+    latestSeq:Math.min(current.latestSeq,page.latestSeq),
+    hasMoreOlder:direction==="older"?page.hasMoreOlder:current.hasMoreOlder,
+    hasMoreNewer:direction==="newer"?page.hasMoreNewer:current.hasMoreNewer
+  },direction);
+}
+
+export function timelineRefreshCursor(page:TimelinePage){
+  const first=page.blocks[0]?.id,last=page.blocks.at(-1)?.id;
+  return first===undefined?{}:{from:first,...(page.hasMoreNewer&&last!==undefined?{through:last}:{})};
+}
+
+export function containsBlockMessage(page:TimelinePage,id:number):boolean{
+  return page.blocks.some(block=>id>=block.id&&id<=block.lastId);
+}
+
+/** Scroll-driven history loading, shared by the Mobile and Desktop timelines. */
+export type HistoryDirection="older"|"newer";
+export const HISTORY_PAGE_SIZE=5;
+export const HISTORY_INITIAL_SIZE=HISTORY_PAGE_SIZE+1;
+export interface TimelineMetrics {
+  contentHeight: number;
+  viewportHeight: number;
+}
+
+// Prefetch before the visible edge, not only when a scroll reaches the end.
+export function historyPrefetchDirection(metrics:TimelineMetrics,offsetY:number,previousY:number):HistoryDirection|null{
+  if(metrics.viewportHeight<=0||metrics.contentHeight<=0)return null;
+  const delta=offsetY-previousY;
+  const threshold=metrics.viewportHeight*1.5;
+  if(delta<0&&offsetY<=threshold)return "older";
+  if(delta>0&&Math.max(0,metrics.contentHeight-metrics.viewportHeight)-offsetY<=threshold)return "newer";
+  return null;
+}
+
+export type HistoryCursors=Partial<Record<HistoryDirection,number>>;
+export function historyCursor(page:TimelinePage|null,direction:HistoryDirection):number|undefined{
+  if(!page||(direction==="older"?!page.hasMoreOlder:!page.hasMoreNewer))return undefined;
+  return direction==="older"?page.blocks[0]?.id:page.blocks.at(-1)?.id;
+}
+export function historyFailed(page:TimelinePage|null,errors:HistoryCursors,direction:HistoryDirection):boolean{
+  const cursor=historyCursor(page,direction);
+  return cursor!==undefined&&errors[direction]===cursor;
+}
+
+// Limit the request to what can safely be retained without removing visible input.
+export function historyRequestLimit(current:TimelinePage,direction:HistoryDirection,visibleMessageIds:readonly number[]):number{
+  const evictionOrder=direction==="older"?[...current.blocks].reverse():current.blocks;
+  const protectedIndex=evictionOrder.findIndex(block=>visibleMessageIds.some(id=>id>=block.id&&id<=block.lastId));
+  const safeEvictions=protectedIndex<0?evictionOrder.length:protectedIndex;
+  return Math.max(0,Math.min(HISTORY_PAGE_SIZE,TIMELINE_WINDOW_LIMIT-current.blocks.length+safeEvictions));
+}
+
+// A bounded window may discard the opposite edge, but never the reader's
+// currently visible input block. Defer that merge until they move away.
+export function extendVisibleHistory(current:TimelinePage,page:TimelinePage,direction:HistoryDirection,visibleMessageIds:readonly number[]):TimelinePage|null{
+  const merged=extendTimelineWindow(current,page,direction);
+  if(visibleMessageIds.some(id=>!merged.blocks.some(block=>id>=block.id&&id<=block.lastId)))return null;
+  return merged;
+}

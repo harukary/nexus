@@ -1,0 +1,3 @@
+interface:
+  display_name: "Nexus Development"
+  short_description: "Track and integrate Nexus development through GitHub Issues"

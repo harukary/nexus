@@ -1,0 +1,46 @@
+import {describe,expect,it,vi} from "vitest";
+import {NexusApiClient} from "@nexus/client/client";
+describe("Context Prompt client",()=>{
+  it("uses exact scopes, names and revisions without a raw host cwd",async()=>{
+    const fetchImpl=vi.fn(async(_url:RequestInfo|URL,_init?:RequestInit)=>Response.json({items:[],canCreate:true}));
+    const client=new NexusApiClient({origin:"https://host.test",fetchImpl});
+    const shared={kind:"shared"} as const;
+    const repo={kind:"repository",projectId:"project",rootId:"root_feature"} as const;
+    const revision="a".repeat(64);
+    await client.listPrompts(shared);
+    await client.listPrompts(repo);
+    await client.getPrompt(shared,"common","nested/review");
+    await client.savePrompt(repo,"repo","nested/review","Draft\r\n",null);
+    await client.savePrompt(repo,"repo","nested/review","Edited",revision);
+    await client.deletePrompt(repo,"repo","nested/review",revision);
+    const calls=fetchImpl.mock.calls.map(([url,init])=>({url:new URL(String(url)),method:init?.method,body:init?.body?JSON.parse(String(init.body)):null}));
+    expect(calls[0]!.url.searchParams.get("scope")).toBe("shared");
+    expect(calls[1]!.url.searchParams.get("rootId")).toBe("root_feature");
+    expect(calls[2]!.url.searchParams.get("name")).toBe("nested/review");
+    expect(calls[3]).toMatchObject({method:"PUT",body:{content:"Draft\r\n",expectedRevision:null}});
+    expect(calls[4]).toMatchObject({method:"PUT",body:{content:"Edited",expectedRevision:revision}});
+    expect(calls[5]).toMatchObject({method:"DELETE",body:{confirm:true,expectedRevision:revision}});
+    for(const call of calls)expect(call.url.searchParams.has("cwd")).toBe(false);
+  });
+  it("uses the same scope contract for Custom Subagent metadata and revisioned CRUD",async()=>{
+    const fetchImpl=vi.fn(async(_url:RequestInfo|URL,_init?:RequestInit)=>Response.json({}));
+    const client=new NexusApiClient({origin:"https://host.test",fetchImpl});
+    const repo={kind:"repository",projectId:"project",rootId:"feature"} as const;
+    const metadata={description:"Review",backend:"claude",model:"sonnet",reasoningEffort:"high",sandbox:"read-only"} as const;
+    const revision="a".repeat(64);
+    await client.listSubagents(repo);
+    await client.getSubagent({kind:"shared"},"common","reviewer");
+    await client.saveSubagent(repo,"repo","reviewer",metadata,"Review only.\r\n",null);
+    await client.saveSubagent(repo,"repo","reviewer",metadata,"Updated",revision);
+    await client.deleteSubagent(repo,"repo","reviewer",revision);
+    const calls=fetchImpl.mock.calls.map(([url,init])=>({url:new URL(String(url)),method:init?.method,body:init?.body?JSON.parse(String(init.body)):null}));
+    expect(calls[0]!.url.pathname).toBe("/api/context/subagents");
+    expect(calls[0]!.url.searchParams.get("rootId")).toBe("feature");
+    expect(calls[1]!.url.pathname).toBe("/api/context/subagents/entry");
+    expect(calls[1]!.url.searchParams.get("scope")).toBe("common");
+    expect(calls[2]).toMatchObject({method:"PUT",body:{metadata,instructions:"Review only.\r\n",expectedRevision:null}});
+    expect(calls[3]).toMatchObject({method:"PUT",body:{metadata,instructions:"Updated",expectedRevision:revision}});
+    expect(calls[4]).toMatchObject({method:"DELETE",body:{confirm:true,expectedRevision:revision}});
+    for(const call of calls)expect(call.url.searchParams.has("cwd")).toBe(false);
+  });
+});

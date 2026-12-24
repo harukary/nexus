@@ -1,0 +1,4 @@
+interface:
+  display_name: "Nexus Operations"
+  short_description: "Operate nexus tasks and cron, deploy and restart, settings, Context publish, backend reload, and runtime read-back."
+  default_prompt: "Use the nexus-ops Skill to fix the real host and backend homes, and verify through mutation, publish, reload, and runtime and control-plane read-back."

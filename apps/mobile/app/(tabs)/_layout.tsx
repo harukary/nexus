@@ -1,0 +1,65 @@
+import React, { useState } from "react";
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Tabs, usePathname, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Folder, Home, Layers, Settings } from "lucide-react-native";
+import { HostScope } from "../../src/state/authStore";
+import { ScreenActivityContext } from "../../src/state/screenActivity";
+import { useTheme } from "../../src/theme";
+import { useI18n } from "../../src/i18n/I18nProvider";
+import { TabHeader } from "../../src/features/tabs/TabHeader";
+import { ProjectsScreen } from "../../src/features/tabs/ProjectsScreen";
+import type { ConversationTarget } from "../../src/utils/conversationNavigation";
+import { ActivityScreen } from "../../src/features/tabs/ActivityScreen";
+import { UsageScreen } from "../../src/features/tabs/UsageScreen";
+import { SettingsScreen } from "../../src/features/tabs/SettingsScreen";
+import { ConversationShell } from "../../src/features/conversation/ConversationShell";
+import { NotificationsScreen } from "../../src/features/notifications/NotificationsScreen";
+import { resourceKey } from "@nexus/client/projectOrder";
+import { RetainedPane } from "../../src/components/RetainedPane";
+
+export const unstable_settings = { initialRouteName: "index" };
+
+function TabletAdaptiveLayout(){
+  const router=useRouter(),pathname=usePathname(),insets=useSafeAreaInsets();const {theme}=useTheme();const {t}=useI18n();const {colors}=theme;
+  const showingNotifications=pathname==="/notifications";
+  type TabletTab="activity"|"projects"|"providers"|"settings";
+  const [tab,setTab]=useState<TabletTab>("projects");
+  const [visited,setVisited]=useState<Set<TabletTab>>(()=>new Set(["projects"]));
+  const selectTab=(next:TabletTab)=>{
+    setTab(next);
+    setVisited(previous=>previous.has(next)?previous:new Set([...previous,next]));
+    if(showingNotifications)router.back();
+  };
+  const [selected,setSelected]=useState<ConversationTarget|null>(null);
+  const items=[{id:"activity" as const,label:t("tabActivity"),Icon:Home},{id:"projects" as const,label:t("tabProjects"),Icon:Folder},{id:"providers" as const,label:t("tabProviders"),Icon:Layers},{id:"settings" as const,label:t("tabSettings"),Icon:Settings}];
+  return <View style={{flex:1,flexDirection:"row",paddingTop:insets.top,backgroundColor:colors.bg.chrome}}>
+    <View style={[styles.rail,{borderRightColor:colors.border.subtle,paddingBottom:insets.bottom}]}>{items.map(({id,label,Icon})=>{const active=!showingNotifications&&tab===id;return <Pressable key={id} onPress={()=>selectTab(id)} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{selected:active}} style={[styles.railItem,active&&{backgroundColor:colors.accent.soft,borderRadius:theme.radius.sm}]}><Icon size={20} color={active?colors.accent.text:colors.fg.secondary}/><Text numberOfLines={1} maxFontSizeMultiplier={1.35} style={{fontSize:11,color:active?colors.accent.text:colors.fg.secondary}}>{label}</Text></Pressable>;})}</View>
+    {showingNotifications?<View style={{flex:1,backgroundColor:colors.bg.canvas,borderTopLeftRadius:theme.radius.sheet,borderTopRightRadius:theme.radius.sheet,overflow:"hidden"}}><NotificationsScreen embedded/></View>:<>
+    <View style={{width:340,borderRightWidth:StyleSheet.hairlineWidth,borderRightColor:colors.border.subtle,paddingBottom:insets.bottom,backgroundColor:colors.bg.chrome}}>
+      <TabHeader title={items.find(item=>item.id===tab)?.label??"Projects"}/>
+      <View style={{flex:1,position:"relative",backgroundColor:colors.bg.canvas}}>
+      {items.map(({id})=>visited.has(id)?<ScreenActivityContext.Provider key={id} value={tab===id}>
+        <RetainedPane active={tab===id}>
+          {id==="activity"?<ActivityScreen onSelectConversation={setSelected}/>:id==="projects"?<ProjectsScreen onOpenProject={({serverId,projectId,name})=>router.push({pathname:"/project/[projectId]",params:{projectId,serverId,name}})} selectedConversation={selected} onSelectConversation={setSelected} onOpenProjectFiles={({serverId,projectId})=>router.push({pathname:"/project-files/[projectId]",params:{projectId,serverId}})}/>:id==="providers"?<UsageScreen/>:<SettingsScreen/>}
+        </RetainedPane>
+      </ScreenActivityContext.Provider>:null)}
+      </View>
+    </View>
+    <View style={{flex:1,backgroundColor:colors.bg.canvas,borderTopLeftRadius:theme.radius.sheet,borderTopRightRadius:theme.radius.sheet,overflow:"hidden"}}>{selected?<HostScope serverId={selected.serverId}><ConversationShell key={resourceKey(selected.serverId,selected.conversationId)+":"+(selected.anchorMessageId??selected.focus??"")} conversationId={selected.conversationId} focus={selected.focus} anchorMessageId={selected.anchorMessageId} onOpenConversation={(conversationId,anchorMessageId)=>setSelected({serverId:selected.serverId,conversationId,anchorMessageId})}/></HostScope>:<View style={{flex:1,alignItems:"center",justifyContent:"center"}}><Text style={{color:colors.fg.muted}}>Select a chat</Text></View>}</View>
+    </>}
+  </View>;
+}
+export default function TabsLayout(){
+  const {width}=useWindowDimensions();const {theme}=useTheme();const {t}=useI18n();const insets=useSafeAreaInsets();const {colors}=theme;
+  if(width>=768)return <TabletAdaptiveLayout/>;
+  return <Tabs backBehavior="history" screenOptions={{headerShown:false,tabBarActiveTintColor:colors.accent.text,tabBarInactiveTintColor:colors.fg.secondary,tabBarStyle:{backgroundColor:colors.bg.chrome,borderTopColor:colors.border.subtle,height:50+insets.bottom,paddingBottom:Math.max(4,insets.bottom),paddingTop:4},tabBarLabelStyle:{fontSize:11,fontWeight:"500"},tabBarLabel:({color,children})=><Text numberOfLines={1} maxFontSizeMultiplier={1.35} style={{color,fontSize:11,fontWeight:"500"}}>{children}</Text>}}>
+    <Tabs.Screen name="activity" options={{title:t("tabActivity"),tabBarIcon:({color})=><Home size={20} color={color}/>}}/>
+    <Tabs.Screen name="index" options={{title:t("tabProjects"),tabBarIcon:({color})=><Folder size={20} color={color}/>}}/>
+    <Tabs.Screen name="projects" options={{href:null}}/>
+    <Tabs.Screen name="usage" options={{title:t("tabProviders"),tabBarIcon:({color})=><Layers size={20} color={color}/>}}/>
+    <Tabs.Screen name="settings" options={{title:t("tabSettings"),tabBarIcon:({color})=><Settings size={20} color={color}/>}}/>
+    <Tabs.Screen name="notifications" options={{tabBarButton:()=>null,tabBarItemStyle:{display:"none"}}}/>
+  </Tabs>;
+}
+const styles=StyleSheet.create({rail:{width:72,borderRightWidth:StyleSheet.hairlineWidth,alignItems:"center",paddingTop:8,gap:4},railItem:{width:60,height:52,alignItems:"center",justifyContent:"center",gap:3}});

@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/harukary/nexus/schemas/config.schema.json",
+  "title": "nexus configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "const": 1 },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": { "type": "string", "minLength": 1, "default": "127.0.0.1" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "default": 18889 },
+        "publicBaseUrl": { "type": "string", "default": "" },
+        "allowRemoteUpdate": { "type": "boolean", "default": false }
+      }
+    },
+    "security": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "webSearchMode": { "enum": ["disabled", "cached", "live"], "default": "live" },
+        "cwdPolicy": { "enum": ["restricted", "unrestricted"], "default": "restricted" },
+        "deviceProjectRoots": {
+          "description": "Parent folders in which paired devices may register projects.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^(?:/|~(?:/|$))" },
+          "default": ["~/workspace"]
+        },
+        "projectRemoteHosts": {
+          "description": "Git remote hosts from which projects may be cloned.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[1-9][0-9]{0,4})?$" },
+          "default": ["github.com", "gitlab.com", "bitbucket.org"]
+        }
+      }
+    },
+    "backends": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "default": { "enum": ["codex", "claude", "antigravity", "opencode"], "default": "codex" },
+        "codex": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "model": { "type": "string", "default": "" },
+            "sandboxMode": { "enum": ["read-only", "workspace-write", "danger-full-access"], "default": "workspace-write" },
+            "approvalPolicy": { "enum": ["untrusted", "on-failure", "on-request", "never"], "default": "on-request" },
+            "command": { "type": "string", "minLength": 1 }
+          }
+        },
+        "claude": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "model": { "type": "string", "default": "", "pattern": "^(?:|haiku|sonnet|opus|fable|claude-.+)$" },
+            "command": { "type": "string", "minLength": 1 }
+          }
+        },
+        "antigravity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "command": { "type": "string", "minLength": 1, "default": "agy" },
+            "permissions": {
+              "default": null,
+              "oneOf": [
+                { "type": "null" },
+                { "type": "object", "additionalProperties": false, "required": ["approvalPolicy", "terminalSandbox"], "properties": {
+                    "approvalPolicy": { "enum": ["on-request", "never"] },
+                    "terminalSandbox": { "type": "boolean" }
+                } }
+              ]
+            }
+          }
+        },
+        "opencode": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "command": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "features": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cron": { "type": "boolean", "default": true },
+        "heartbeat": { "type": "boolean", "default": false },
+        "browser": { "type": "boolean", "default": true },
+        "computer": { "type": "boolean", "default": true },
+        "mobile": { "type": "boolean", "default": true },
+        "notion": { "type": "boolean", "default": true },
+        "revenueCat": { "type": "boolean", "default": true }
+      }
+    },
+    "secrets": {
+      "default": { "provider": "local" },
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["provider"], "properties": { "provider": { "const": "local" } } },
+        { "type": "object", "additionalProperties": false, "required": ["provider", "projectId", "accessToken"],
+          "properties": {
+            "provider": { "const": "bitwarden" },
+            "projectId": { "type": "string", "minLength": 1 },
+            "executable": { "type": "string", "minLength": 1, "default": "bws" },
+            "accessToken": { "oneOf": [
+              { "type": "object", "additionalProperties": false, "required": ["source", "account"], "properties": {
+                "source": { "const": "keychain" }, "account": { "type": "string", "minLength": 1 }, "service": { "type": "string", "minLength": 1, "default": "nexus.bitwarden-secrets" } } },
+              { "type": "object", "additionalProperties": false, "required": ["source"], "properties": { "source": { "const": "environment" } } },
+              { "type": "object", "additionalProperties": false, "required": ["source", "path"], "properties": { "source": { "const": "file" }, "path": { "type": "string", "minLength": 1 } } }
+            ] }
+          }
+        }
+      ]
+    },
+    "skills": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "defaultMode": { "enum": ["auto", "manual", "disabled"], "default": "auto" },
+        "overrides": { "type": "object", "additionalProperties": { "enum": ["auto", "manual", "disabled"] }, "default": {} }
+      }
+    },
+    "retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "eventLogDays": { "type": "integer", "minimum": 1, "maximum": 3650, "default": 30 },
+        "backendEventDays": { "type": "integer", "minimum": 1, "maximum": 3650, "default": 30 }
+      }
+    }
+  }
+}

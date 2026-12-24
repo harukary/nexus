@@ -1,0 +1,536 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+repo_dir="$(cd -- "${script_dir}/.." && pwd -P)"
+readonly cli_name=nexus
+source "${repo_dir}/scripts/lib/nexus-cli.sh"
+
+# Model references are <backend>:<native model>. The native CLI decides whether a
+# model exists, so there is no registry to keep in step with it.
+subagents_resolve_reference() {
+  local reference="$1"
+  launcher_backend="${reference%%:*}"
+  cli_model="${reference#*:}"
+  local slug='^[a-zA-Z0-9][a-zA-Z0-9._-]*$'
+  local pattern label
+  [[ "${reference}" == *:* ]] || launcher_backend=""
+  case "${launcher_backend}" in
+    codex) pattern="${slug}"; label="Codex" ;;
+    claude) pattern='^[a-zA-Z0-9][a-zA-Z0-9._-]*(\[1m\])?$'; label="Claude" ;;
+    antigravity) pattern="${slug}"; label="Antigravity" ;;
+    opencode) pattern='^[^/#[:space:]]+/[^#[:space:]]+(#[^#[:space:]]+)?$'; label="OpenCode" ;;
+    *)
+      echo "subagent model must be <codex|claude|opencode|antigravity>:<model>: ${reference}" >&2
+      return 2
+      ;;
+  esac
+  if [[ ! "${cli_model}" =~ ${pattern} ]]; then
+    echo "invalid ${label} model reference: ${reference}" >&2
+    return 2
+  fi
+}
+
+subagents_print_models() {
+  if [[ $# -gt 0 ]]; then
+    echo "unknown subagent models option: $1" >&2
+    return 2
+  fi
+  resolve_backend_tool_commands
+  CODEX_COMMAND="$(backend_command_value CODEX_COMMAND codex || true)" \
+  CLAUDE_COMMAND="$(backend_command_value CLAUDE_COMMAND claude || true)" \
+  OPENCODE_COMMAND="$(backend_command_value OPENCODE_COMMAND opencode || true)" \
+  ANTIGRAVITY_COMMAND="$(backend_command_value ANTIGRAVITY_COMMAND agy || true)" \
+  python3 - <<'PY'
+import json
+import os
+import re
+import subprocess
+import sys
+
+def run(backend, env_name, args):
+    command = os.environ.get(env_name)
+    if not command:
+        print(f"{backend}: command not found", file=sys.stderr)
+        return None
+    try:
+        return subprocess.run([command, *args], check=True, capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        print(f"{backend}: model listing failed ({' '.join(args)})", file=sys.stderr)
+        return None
+
+def emit(backend, model, description=""):
+    print("\t".join([f"{backend}:{model}", backend, model, " ".join(description.split())]))
+
+output = run("codex", "CODEX_COMMAND", ["debug", "models"])
+if output is not None:
+    try:
+        for item in json.loads(output).get("models", []):
+            if item.get("slug") and item.get("visibility") != "hide":
+                emit("codex", item["slug"], item.get("description") or "")
+    except (ValueError, AttributeError):
+        print("codex: unreadable model listing", file=sys.stderr)
+
+# Claude Code has no listing command. Aliases follow the latest model of each family.
+if os.environ.get("CLAUDE_COMMAND"):
+    for alias in ("fable", "opus", "sonnet", "haiku"):
+        emit("claude", alias, "Claude Code alias; full model IDs are also accepted")
+else:
+    print("claude: command not found", file=sys.stderr)
+
+output = run("opencode", "OPENCODE_COMMAND", ["models"])
+for line in (output or "").splitlines():
+    if re.fullmatch(r"[^/\s#]+/[^\s#]+", line.strip()):
+        emit("opencode", line.strip())
+
+output = run("antigravity", "ANTIGRAVITY_COMMAND", ["models"])
+for line in (output or "").splitlines():
+    parts = line.strip().split(None, 1)
+    if parts and re.fullmatch(r"[a-z0-9]+(?:[._-][a-z0-9]+)+", parts[0]):
+        emit("antigravity", parts[0], parts[1] if len(parts) > 1 else "")
+PY
+}
+
+subagents_resolve() {
+  local model=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --model)
+        if [[ $# -lt 2 || -z "${2:-}" ]]; then
+          echo "subagent resolve --model requires a value" >&2
+          return 2
+        fi
+        model="${2:-}"
+        shift 2
+        ;;
+      *)
+        echo "unknown subagent resolve option: $1" >&2
+        return 2
+        ;;
+    esac
+  done
+  if [[ -z "${model}" ]]; then
+    echo "subagent resolve requires --model <backend:model>" >&2
+    return 2
+  fi
+  local launcher_backend cli_model
+  subagents_resolve_reference "${model}" || return $?
+  printf 'id=%s\tlauncher_backend=%s\tcli_model=%s\tdefault_sandbox=read-only\n' \
+    "${model}" "${launcher_backend}" "${cli_model}"
+}
+
+subagents_doctor() {
+  local model="" smoke="false" cwd="$(pwd -P)"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --model)
+        if [[ $# -lt 2 || -z "${2:-}" ]]; then
+          echo "subagent doctor --model requires a value" >&2
+          return 2
+        fi
+        model="${2:-}"
+        shift 2
+        ;;
+      --smoke)
+        smoke="true"
+        shift
+        ;;
+      --cwd)
+        if [[ $# -lt 2 || -z "${2:-}" ]]; then
+          echo "subagent doctor --cwd requires a value" >&2
+          return 2
+        fi
+        cwd="${2:-}"
+        shift 2
+        ;;
+      *)
+        echo "unknown subagent doctor option: $1" >&2
+        return 2
+        ;;
+    esac
+  done
+
+  resolve_backend_tool_commands
+  local codex_path="" opencode_path="" claude_path="" antigravity_path=""
+  codex_path="$(backend_command_value CODEX_COMMAND codex || true)"
+  opencode_path="$(backend_command_value OPENCODE_COMMAND opencode || true)"
+  claude_path="$(backend_command_value CLAUDE_COMMAND claude || true)"
+  antigravity_path="$(backend_command_value ANTIGRAVITY_COMMAND agy || true)"
+  printf 'codex_home=%s\tcodex_command=%s\topencode_command=%s\tclaude_command=%s' \
+    "${CODEX_HOME}" \
+    "${codex_path:-missing}" \
+    "${opencode_path:-missing}" \
+    "${claude_path:-missing}"
+  printf '\tantigravity_command=%s\t' "${antigravity_path:-missing}"
+  if [[ -n "${model}" ]]; then
+    subagents_resolve --model "${model}"
+  else
+    printf '\n'
+  fi
+  if [[ "${smoke}" == "true" ]]; then
+    if [[ -z "${model}" ]]; then
+      echo "subagent doctor --smoke requires --model <backend:model>" >&2
+      return 2
+    fi
+    if [[ ! -d "${cwd}" ]]; then
+      echo "subagent doctor cwd not found: ${cwd}" >&2
+      return 2
+    fi
+    local smoke_output=""
+    if ! smoke_output="$(subagents_run --no-thread --cwd "${cwd}" --model "${model}" --sandbox read-only "Reply with exactly NEXUS_SUBAGENT_SMOKE_OK. Do not use tools.")"; then
+      echo "subagent_smoke=failed" >&2
+      return 1
+    fi
+    if [[ "${smoke_output}" != *"NEXUS_SUBAGENT_SMOKE_OK"* ]]; then
+      echo "subagent_smoke=unexpected_output" >&2
+      printf '%s\n' "${smoke_output}" >&2
+      return 1
+    fi
+    printf 'subagent_smoke=ok\n'
+  fi
+}
+# shellcheck disable=SC1091
+source "${repo_dir}/scripts/lib/subagent-worker.sh"
+
+subagents_run() {
+  local cwd="" model="" reasoning_effort="" sandbox="" prompt_file="" prompt="" no_thread="false"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --help|-h)
+        print_agent_help subagent
+        return 0
+        ;;
+      --cwd)
+        if [[ $# -lt 2 || -z "${2:-}" ]]; then
+          echo "subagent run --cwd requires a value" >&2
+          return 2
+        fi
+        cwd="${2:-}"
+        shift 2
+        ;;
+      --model)
+        if [[ $# -lt 2 || -z "${2:-}" ]]; then
+          echo "subagent run --model requires a value" >&2
+          return 2
+        fi
+        model="${2:-}"
+        shift 2
+        ;;
+      --reasoning-effort)
+        if [[ $# -lt 2 || -z "${2:-}" ]]; then
+          echo "subagent run --reasoning-effort requires a value" >&2
+          return 2
+        fi
+        reasoning_effort="${2:-}"
+        shift 2
+        ;;
+      --sandbox)
+        if [[ $# -lt 2 || -z "${2:-}" ]]; then
+          echo "subagent run --sandbox requires a value" >&2
+          return 2
+        fi
+        sandbox="${2:-}"
+        shift 2
+        ;;
+      --prompt-file)
+        if [[ $# -lt 2 || -z "${2:-}" ]]; then
+          echo "subagent run --prompt-file requires a value" >&2
+          return 2
+        fi
+        prompt_file="${2:-}"
+        shift 2
+        ;;
+      --no-thread|--direct)
+        no_thread="true"
+        shift
+        ;;
+      --)
+        shift
+        break
+        ;;
+      -*)
+        echo "unknown subagent run option: $1" >&2
+        return 2
+        ;;
+      *)
+        break
+        ;;
+    esac
+  done
+  if [[ -z "${model}" ]]; then
+    echo "subagent run requires --model <backend:model>" >&2
+    return 2
+  fi
+  if [[ -n "${prompt_file}" ]]; then
+    if [[ ! -f "${prompt_file}" ]]; then
+      echo "subagents prompt file not found: ${prompt_file}" >&2
+      return 2
+    fi
+    prompt="$(cat "${prompt_file}")"
+  elif [[ $# -gt 0 ]]; then
+    prompt="$*"
+  else
+    echo "subagent run requires either --prompt-file <path> or <message...>" >&2
+    return 2
+  fi
+  if [[ -z "${cwd}" ]]; then
+    cwd="$(pwd -P)"
+  fi
+  if [[ ! -d "${cwd}" ]]; then
+    echo "subagents cwd not found: ${cwd}" >&2
+    return 2
+  fi
+  if [[ -z "${sandbox}" ]]; then
+    sandbox="read-only"
+  fi
+  case "${sandbox}" in
+    read-only|workspace-write|danger-full-access)
+      ;;
+    *)
+      echo "subagent run --sandbox must be one of read-only|workspace-write|danger-full-access" >&2
+      return 2
+      ;;
+  esac
+  if [[ -n "${reasoning_effort}" ]]; then
+    case "${reasoning_effort}" in
+      none|minimal|low|medium|high|xhigh|max|ultra)
+        ;;
+      *)
+        echo "subagent run --reasoning-effort must be one of none|minimal|low|medium|high|xhigh|max|ultra" >&2
+        return 2
+        ;;
+    esac
+  fi
+
+  local launcher_backend cli_model
+  subagents_resolve_reference "${model}" || return $?
+
+  resolve_backend_tool_commands
+  local executable=""
+  case "${launcher_backend}" in
+    codex) executable="$(backend_command_value CODEX_COMMAND codex || true)" ;;
+    claude) executable="$(backend_command_value CLAUDE_COMMAND claude || true)" ;;
+    opencode) executable="$(backend_command_value OPENCODE_COMMAND opencode || true)" ;;
+    antigravity) executable="$(backend_command_value ANTIGRAVITY_COMMAND agy || true)" ;;
+    *) echo "unsupported subagents launcher backend: ${launcher_backend}" >&2; return 2 ;;
+  esac
+  if [[ -z "${executable}" ]]; then
+    echo "${launcher_backend} command not found" >&2
+    return 2
+  fi
+  local -a worker_cmd
+  local worker_requires_cwd="false"
+  build_subagent_worker_command "${launcher_backend}" "${executable}" "${cwd}" "${cli_model}" "${reasoning_effort}" "${sandbox}" "${prompt}" || return $?
+  if [[ "${no_thread}" == "true" ]]; then
+    if [[ "${worker_requires_cwd}" == "true" ]]; then
+      (cd "${cwd}" && "${worker_cmd[@]}")
+      return $?
+    fi
+    "${worker_cmd[@]}"
+    return $?
+  fi
+  NEXUS_CALLER_CWD="$(pwd -P)" run_cli_node_tool "ops/task-tool.mjs" run --cwd "${cwd}" -- "${worker_cmd[@]}"
+}
+
+print_agent_help() {
+  case "${1:-}" in
+    "") printf '%s\n' 'Usage: nexus <tool> ...
+       nexus help <tool>
+  goal        get, create or update the current Goal
+  task        Run and inspect detached commands
+  subagent    Dispatch and inspect workers
+  browser     Operate a browser session
+  computer    Observe and operate desktop windows
+  thread      Work with Nexus conversations
+  history     Search or render conversation history
+  recall      Query or update the recall index
+  secrets     Check keys or inject them into a command
+  notion      Use Notion
+  revenuecat  Use RevenueCat
+  mobile      Observe and operate QA devices
+Use nexusctl help for installation, client pairing and host administration.'
+      ;;
+    secrets)
+      printf '%s\n' 'Usage:
+  nexus secrets check KEY [KEY ...]
+  nexus secrets run --env ENV=KEY [--env ENV=KEY ...] -- command [args...]'
+      ;;
+    notion)
+      printf '%s\n' 'Usage:
+  nexus notion <login|status|logout|list-tools|search|get-page|call> ...'
+      ;;
+    revenuecat)
+      printf '%s\n' 'Usage:
+  nexus revenuecat <status|list-tools|find-tools|describe-tool|call> ...'
+      ;;
+    thread)
+      node "${repo_dir}/scripts/cli/ops/thread-tool.mjs" --help
+      ;;
+    history)
+      printf '%s\n' 'Usage:
+  nexus history render --conversation-id <id> [--workspace-id <id>] [--output <path>] [--limit <n>] [--full]
+  nexus history search --keyword <word> [--conversation-id <id>] [--workspace-id <id>] [--limit <n>] [--full]
+  nexus history rollout --conversation-id <id> [--limit <n>] [--full]
+  nexus history jsonl-render --file <path> [--output <path>] [--limit <n>] [--full]'
+      ;;
+    recall)
+      printf '%s\n' 'Usage:
+  nexus recall <import|search|recent|context|annotate> ... [--full] [--pretty]
+  nexus recall search --query <text> [--since <date>] [--until <date>] [--role <role>] [--project <path>] [--state <current|superseded>] [--kind <kind>]
+  nexus recall context --chunk-id <id> [--before <0-50>] [--after <0-50>]
+  nexus recall annotate --chunk-id <id> --state <current|superseded> --kind <decision|constraint|evidence|note> [--superseded-by <id>]'
+      ;;
+    goal) printf '%s\n' 'Usage:
+  nexus goal get [--goal-id <id>]
+  nexus goal create --objective <text> [--min-usage-remaining-percent <0-100>]
+  nexus goal update [--goal-id <id>] --status complete
+  nexus goal update [--goal-id <id>] --status blocked --reason <text>
+All accept --full and --pretty. Use the exact Thread or supplied Goal ID.
+Create only on explicit request.'
+      ;;
+    task)
+      printf '%s\n' 'Usage:
+  nexus task [--cwd <path>] [--no-goal] [--goal-role <role>] -- <command...>
+  nexus task run [--cwd <path>] [--request-id <uuid>] [--no-goal] [--goal-role <role>] -- <command...>
+  nexus task list [--status <status>] [--limit <n>]
+  nexus task wait <task-id> [--timeout <seconds>]
+  nexus task status <task-id> [--full] [--pretty]
+  nexus task logs <task-id> [--tail <lines>]
+  nexus task inspect <task-id> [--pretty]
+  nexus task cancel <task-id> [--pretty]
+
+Notes:
+  - run uses the current Thread and the caller'\''s working directory unless --cwd is supplied.
+  - the request ID is printed before submission and is also the Task ID; recover an uncertain submission by that ID.
+  - wait is explicit, bounded and never cancels a task on timeout.
+  - Thread identity is resolved by the authenticated local gateway; shared provider shells must use exact conversation context. No cwd fallback.
+  - if the current thread cannot be resolved, run fails before submitting the task; thread_preflight / not_sent identifies this invocation.
+  - Tasks execute with Host OS authority, not inside the caller backend sandbox. Do not use this command to bypass denied or missing permissions; require authorization for the exact work.
+  - run is a handoff boundary: it should return acceptance immediately, then send a start notification and a finish notification later.
+  - after acceptance, do not keep polling in the same turn unless the user explicitly asked to wait or a blocking artifact is needed now.
+  - treat the task completed/failed notification as the normal trigger for follow-up work.
+  - task succeeded / exit_code 0 is only the runner process status; verify domain results such as artifacts, deploys, installs, or URLs separately.'
+      ;;
+    subagent)
+      printf '%s\n' 'Usage:
+  nexus subagent models
+  nexus subagent resolve --model <backend:model>
+  nexus subagent run [--cwd <path>] --model <backend:model> [--reasoning-effort <none|minimal|low|medium|high|xhigh|max|ultra>] [--sandbox <read-only|workspace-write|danger-full-access>] [--no-thread|--direct] [--prompt-file <path> | <message...>]
+  nexus subagent doctor [--model <backend:model>] [--smoke] [--cwd <path>]
+  nexus subagent dispatch <thread-id|current> --agent <name> --scope <common|user|repo> --prompt <text>
+  nexus subagent dispatch <thread-id|current> --model <backend:model> --prompt <text> [--sandbox <policy>]
+  nexus subagent dispatch <thread-id|current> --input-json <object> | --json-file <path|->
+  nexus subagent receipt <thread-id> <task-id>
+
+Notes:
+  - dispatch uses the managed Thread'\''s exact working target, selected revision and host policy. See nexus subagent dispatch --help.
+  - canonical model ids are backend-scoped, for example codex:gpt-5.4-mini, opencode:opencode-go/deepseek-v4-flash, claude:sonnet.
+  - models asks each installed CLI for its models; Claude Code has no listing command, so its family aliases are shown.
+  - resolve and run pass any native model reference to the backend CLI; no registration is needed. resolve checks the format only.
+  - run submits a long-running worker through nexus task run and returns task acceptance output by default.
+  - --no-thread / --direct runs the worker CLI directly and does not resolve or notify the current thread.
+  - prompt-file content is loaded before submission and passed as a single prompt message to the worker.
+  - --reasoning-effort is forwarded to the worker backend when supported; unsupported backends fail instead of silently ignoring it.
+  - --sandbox is enforced for every launcher: read-only blocks writes, workspace-write allows workspace edits, and danger-full-access bypasses approvals.
+  - doctor --smoke performs one real read-only request and fails on launcher/model config incompatibility.'
+      ;;
+    browser) node "${repo_dir}/scripts/cli/browser/agent-browser-tool.mjs" --help ;;
+    mobile)
+      node "${repo_dir}/scripts/cli/mobile/mobile-tool.mjs" --help
+      ;;
+    computer)
+      printf '%s\n' 'Usage:
+  nexus computer <status|install-driver|list-apps|launch-app|list-windows|activate-window|get-window-state|screenshot|click|double-click|drag|scroll|type|press-key|hotkey> ... [--full] [--pretty]'
+      ;;
+    *) echo "Unknown agent tool: $1" >&2; return 2 ;;
+  esac
+}
+
+cmd="${1:-}"
+shift || true
+if [[ "$cmd" == *" "* ]]; then echo "Invalid command" >&2; exit 2; fi
+
+case "$cmd" in
+  ""|--help|-h|help) print_agent_help "${1:-}"; exit $? ;;
+esac
+case "${1:-}" in
+  ""|--help|-h|help) print_agent_help "$cmd"; exit $? ;;
+esac
+
+case "$cmd" in
+  notion)
+    caller_cwd="$(pwd)"
+    require_config_feature notion
+    run_repo_tsx_tool "src/integrations/notion/cli.ts" "${caller_cwd}" "$@"
+    ;;
+  revenuecat)
+    caller_cwd="$(pwd)"
+    require_config_feature revenueCat
+    run_repo_tsx_tool "src/integrations/revenuecat/cli.ts" "${caller_cwd}" "$@"
+    ;;
+  subagent)
+    subcmd="${1:-}"
+    shift || true
+    case "${subcmd}" in
+      ""|models)
+        subagents_print_models "$@"
+        ;;
+      resolve)
+        subagents_resolve "$@"
+        ;;
+      run)
+        subagents_run "$@"
+        ;;
+      doctor)
+        subagents_doctor "$@"
+        ;;
+      dispatch|receipt)
+        NEXUS_CALLER_CWD="$(pwd -P)" run_cli_node_tool "ops/subagent-tool.mjs" "${subcmd}" "$@"
+        ;;
+      *)
+        print_agent_help subagent >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  browser)
+    [[ "$1" != profile ]] || { echo "Use nexusctl browser" >&2; exit 2; }
+    export NEXUS_CALLER_CWD="$(pwd -P)"
+    require_config_feature browser
+    run_cli_node_tool "browser/agent-browser-tool.mjs" "$@"
+    ;;
+  thread)
+    NEXUS_CALLER_CWD="$(pwd -P)" run_cli_node_tool "ops/thread-tool.mjs" "$@"
+    ;;
+  history)
+    run_cli_node_tool "ops/history-tool.mjs" "$@"
+    ;;
+  recall)
+    run_cli_node_tool "ops/recall-tool.mjs" "$@"
+    ;;
+  mobile)
+    [[ "$1" != pair ]] || { echo "Use nexusctl mobile pair" >&2; exit 2; }
+    run_mobile "$@"
+    ;;
+  computer)
+    require_config_feature computer
+    run_cli_node_tool "computer/computer-tool.mjs" "$@"
+    ;;
+  task)
+    subcmd="${1:-}"
+    case "${subcmd}" in
+      run|status|logs|inspect|cancel|list|wait)
+        NEXUS_CALLER_CWD="$(pwd -P)" run_cli_node_tool "ops/task-tool.mjs" "$@"
+        ;;
+      --*|"")
+        NEXUS_CALLER_CWD="$(pwd -P)" run_cli_node_tool "ops/task-tool.mjs" run "$@"
+        ;;
+      *)
+        print_agent_help task >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  goal) run_cli_node_tool "ops/goal-tool.mjs" agent "$@" ;;
+  *) print_agent_help >&2; exit 2 ;;
+esac

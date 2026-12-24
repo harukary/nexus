@@ -1,0 +1,88 @@
+import {describe,expect,it,vi} from "vitest";
+import {completionToken,consumeCompletion} from "../src/features/conversation/completion";
+import {NexusApiClient} from "@nexus/client/client";
+import {createPendingSend,parsePersistedDraft,parsePersistedPendingSend} from "../src/state/localStore";
+import {invocationKey,invocationLabel,isInvocationReference} from "../src/utils/invocationReference";
+describe("Composer reference completion",()=>{
+  const caret=(n:number)=>({start:n,end:n});
+  it("consumes only the active token at the caret, not ordinary text or stale candidates",()=>{
+    const text="Review @src/fi please";
+    const token=completionToken(text,caret(14));
+    expect(token).toEqual({kind:"file",start:7,end:14,query:"src/fi",raw:"@src/fi"});
+    expect(consumeCompletion(text,caret(14),token!)).toBe("Review please");
+    expect(consumeCompletion("Review @src/fo please",caret(14),token!)).toBeNull();
+    expect(consumeCompletion(text,caret(13),token!)).toBeNull();
+    expect(completionToken("mail@example.com",caret(16))).toBeNull();
+    expect(completionToken("Review @src",{start:7,end:11})).toBeNull();
+    expect(completionToken("@",caret(1))).toMatchObject({query:"",raw:"@"});
+    const slash=completionToken("Use /review",caret(11));
+    expect(slash).toEqual({kind:"context",start:4,end:11,query:"review",raw:"/review"});
+    expect(consumeCompletion("Use /review",caret(11),slash!)).toBe("Use ");
+    expect(completionToken("https://host/path",caret(17))).toBeNull();
+    expect(completionToken("/../private",caret(11))).toBeNull();
+  });
+  it("uses the thread-scoped cancellable completion endpoint and preserves directory selections in drafts and send receipts",async()=>{
+    const reference={kind:"directory",rootId:"root_feature",path:"src"} as const;
+    const result={items:[{kind:"directory",label:"src",detail:"src",reference}],truncated:false};
+    const fetchImpl=vi.fn(async(_url:RequestInfo|URL,_init?:RequestInit)=>Response.json(result));
+    const client=new NexusApiClient({origin:"https://host.test",fetchImpl});
+    const abort=new AbortController();
+    expect(await client.completeInput("thread/id","file","src/a",abort.signal)).toEqual(result);
+    const url=new URL(String(fetchImpl.mock.calls[0]![0]));
+    expect(url.pathname).toBe("/api/conversations/thread%2Fid/completions");
+    expect(url.searchParams.get("kind")).toBe("file");
+    expect(url.searchParams.get("query")).toBe("src/a");
+    const input={text:"Review",fileRefs:[reference],artifactIds:["art_1"]};
+    expect(parsePersistedDraft(JSON.stringify(input))).toMatchObject(input);
+    const pending=createPendingSend({clientRequestId:"request",...input});
+    expect(parsePersistedPendingSend(JSON.stringify(pending))).toEqual(pending);
+  });
+  it("preserves a restored draft even when its merged selections exceed the per-send limit",()=>{
+    const invocations=Array.from({length:21},(_,i)=>({kind:"prompt",scope:"user",id:`prompt-${i}`,name:`prompt-${i}`,revision:"a".repeat(64)}));
+    const input={text:"Keep my draft",fileRefs:[],artifactIds:[],invocations};
+    expect(parsePersistedDraft(JSON.stringify(input))).toMatchObject(input);
+  });
+  it("completes ampersand tokens without consuming ordinary punctuation and preserves exact worker selections",async()=>{
+    const text="Review &opencode:opencode/fixture please";
+    const caretIndex=text.indexOf(" please");
+    const token=completionToken(text,caret(caretIndex));
+    expect(token).toMatchObject({kind:"subagent",query:"opencode:opencode/fixture"});
+    expect(consumeCompletion(text,caret(caretIndex),token!)).toBe("Review please");
+    expect(completionToken("A&B",caret(3))).toBeNull();
+    expect(completionToken("&&",caret(2))).toBeNull();
+    const named={kind:"subagent",selection:{kind:"named",scope:"repository",name:"reviewer",revision:"a".repeat(64)}} as const;
+    const model={kind:"subagent",selection:{kind:"model",settings:{backend:"opencode",model:"opencode/fixture",reasoningEffort:null,sandbox:"read-only"}}} as const;
+    expect(invocationLabel(named)).toBe("&reviewer · repository");
+    expect(invocationLabel(model)).toBe("&opencode:opencode/fixture");
+    expect(invocationKey(named)).toBe(invocationKey({...named,selection:{...named.selection,revision:"b".repeat(64)}}));
+    expect(isInvocationReference({...model,selection:{...model.selection,settings:{...model.selection.settings,reasoningEffort:"high"}}})).toBe(false);
+    const input={text:"Review",fileRefs:[],artifactIds:[],invocations:[named,model]};
+    expect(parsePersistedDraft(JSON.stringify(input))).toMatchObject(input);
+    const pending=createPendingSend({clientRequestId:"workers",...input});
+    expect(parsePersistedPendingSend(JSON.stringify(pending))).toEqual(pending);
+    const fetchImpl=vi.fn(async(_url:RequestInfo|URL,_init?:RequestInit)=>Response.json({items:[],truncated:false,unavailableBackends:["claude"]}));
+    const client=new NexusApiClient({origin:"https://host.test",fetchImpl});
+    expect(await client.completeInput("thread","subagent","reviewer")).toMatchObject({unavailableBackends:["claude"]});
+    expect(new URL(String(fetchImpl.mock.calls[0]![0])).searchParams.get("kind")).toBe("subagent");
+    fetchImpl.mockResolvedValueOnce(Response.json({status:"accepted",conversationId:"thread"}));
+    await client.sendMessage("thread",{clientRequestId:"workers",...input});
+    expect(JSON.parse(String(fetchImpl.mock.calls[1]![1]?.body))).toMatchObject(input);
+    await client.createFork("thread",{boundary:{kind:"beforeInput",messageId:1,revision:1},intent:{kind:"edit",text:"Review again"},clientRequestId:"fork-workers",invocations:[named,model]});
+    expect(JSON.parse(String(fetchImpl.mock.calls[2]![1]?.body))).toMatchObject({invocations:[named,model]});
+  });
+  it("preserves ordered scoped invocations in drafts, receipts and send/fork requests",async()=>{
+    const invocation={kind:"skill",scope:"common",id:"skill_demo",name:"demo",revision:"a".repeat(64)} as const;
+    const prompt={kind:"prompt",scope:"repository",id:"outline",name:"outline",revision:"b".repeat(64)} as const;
+    const input={text:"",fileRefs:[],artifactIds:[],invocations:[prompt,invocation]};
+    const pending=createPendingSend({clientRequestId:"invoke",...input});
+    expect(parsePersistedDraft(JSON.stringify(input))).toMatchObject(input);
+    expect(parsePersistedPendingSend(JSON.stringify(pending))).toEqual(pending);
+    const fetchImpl=vi.fn(async(_url:RequestInfo|URL,_init?:RequestInit)=>Response.json({status:"accepted",conversationId:"thread"}));
+    const client=new NexusApiClient({origin:"https://host.test",fetchImpl});
+    await client.sendMessage("thread",{clientRequestId:"invoke",...input});
+    expect(JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body))).toMatchObject(input);
+    await client.createFork("thread",{boundary:{kind:"beforeInput",messageId:1,revision:1},
+      intent:{kind:"edit",text:""},clientRequestId:"fork",invocations:[invocation]});
+    expect(JSON.parse(String(fetchImpl.mock.calls[1]![1]?.body))).toMatchObject({invocations:[invocation]});
+  });
+});

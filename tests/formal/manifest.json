@@ -1,0 +1,2159 @@
+{
+  "tool": {
+    "version": "1.8.0",
+    "url": "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar",
+    "sha256": "28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b"
+  },
+  "toolArchive": {
+    "url": "https://open-vsx.org/api/tlaplus/vscode-ide/2026.12.60544/file/tlaplus.vscode-ide-2026.12.60544.vsix",
+    "sha256": "6cdd5d039194e9b5ca3bf4d99652b271bddbc15d3fade02ba5364132509b2630"
+  },
+  "models": [
+    {
+      "id": "hook-authorization",
+      "module": "HookAuthorization.tla",
+      "scope": "Two devices, two Context scopes, up to two distinct management request identities; independent runtime slice of one package/backend, two exact source digests and two distinct activation tokens. Checks admission guards, not arbitrary process execution, native trust or publication crash recovery. Independent disabled-backend projection reconciliation slice with selected, filtered-out, other-scope and unmanaged registrations. Runtime checks current publication and physical checkout replacement.",
+      "sources": [
+        {
+          "path": "src/context/hook-management-access.ts",
+          "contract": "Explicit current request approval, device/scope matching, expiry, closure and revocation; no pairing role mutation."
+        },
+        {
+          "path": "src/server/http/routes/hook-package-routes.ts",
+          "contract": "Current authenticated actor, scoped Context lookup and requireManage guard before source/approval/enablement/publication changes; host administrator alone confirms requests. Explicit backend filters are nonempty and validated."
+        },
+        {
+          "path": "src/context/hook-approvals.ts",
+          "contract": "Exact current digest approval, revision check, separate enablement with fresh activation UUID, disable and revoke."
+        },
+        {
+          "path": "src/context/hook-publication.ts",
+          "contract": "Only configured, enabled digest-approved sources receive new bindings; reconcile owned entries on disabled backends only when selected. Preserve omitted backends, other scopes and unmanaged entries. Cached registrations may still exist."
+        },
+        {
+          "path": "src/context/hook-runtime.ts",
+          "contract": "Exact cached activation, digest, source, snapshot, checkout and Antigravity launch-marker guards at invocation admission; no undo of previously admitted process. Committed ledger membership is required; pending journal admits intersection only."
+        },
+        {
+          "path": "src/backends/antigravity/client.ts",
+          "contract": "Nexus ACP session launcher supplies the selected Host marker."
+        },
+        {
+          "path": "src/runtime/subagent-dispatch.ts",
+          "contract": "Nexus managed Antigravity worker launcher supplies the selected Host marker."
+        },
+        {
+          "path": "src/server/index.ts",
+          "contract": "Production ACP launch scope is bound to Nexus home."
+        },
+        {
+          "path": "docs/hooks.md",
+          "contract": "Explicit management grants, publication, native trust and invocation boundaries."
+        },
+        {
+          "path": "src/context/hook-packages.ts",
+          "contract": "Project Hook identity binds directory dev/inode/birthtime; replacement cannot inherit old approval."
+        }
+      ],
+      "assumptions": [
+        "Management and runtime are independent slices; management mutations have already passed the authenticated Host API guard. One outstanding lease is modeled at a time. Expiration is an abstract transition, with real wall clock and exact API auth tested outside the model. Request and activation IDs do not repeat within the bound.",
+        "Only an administrator invokes Confirm; device requests cannot self-confirm. Host restart is represented by closing the volatile grant. Native account trust and backend invocation are external; a cached registration can be invoked arbitrarily, and current checkout/snapshot checks and Antigravity matching launch marker are abstract Boolean guards. A valid launch marker is assumed to be supplied only by the matching Nexus launch tree; this is not an OS security boundary against same-user spoofing or inherited markers.",
+        "Runtime source digests represent exact bytes, not monotonic versions. Reverting to identical approved bytes is allowed. The final authorization check is the admission boundary; already admitted processes, concurrent external filesystem mutation, durable write failure, native config collision/reload and OS execution semantics are outside this finite slice.",
+        "Projection slice tracks one owned registration on a disabled backend. Selection denotes a full or targeted reconciliation including it; exclusion denotes a retry on other backends. Assume successful ownership validation and native write/read-back. Native cache/reload, file conflict and crash recovery remain separate.",
+        "The runtime slice models old cached binding admission after removal or checkout replacement; physical filesystem identity and journal intersection are tested at the implementation boundary."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "HookAuthorization.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-wrong-scope",
+          "config": "UnsafeWrongScope.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ScopedManagement"
+        },
+        {
+          "id": "unsafe-old-request",
+          "config": "UnsafeOldRequest.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ScopedManagement"
+        },
+        {
+          "id": "unsafe-stale-token",
+          "config": "UnsafeStaleToken.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "CurrentHookAdmission"
+        },
+        {
+          "id": "unsafe-stale-digest",
+          "config": "UnsafeStaleDigest.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "CurrentHookAdmission"
+        },
+        {
+          "id": "unsafe-wrong-launch",
+          "config": "UnsafeWrongLaunch.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "CurrentHookAdmission"
+        },
+        {
+          "id": "unsafe-skip-disabled",
+          "config": "UnsafeSkipDisabled.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "DisabledReconciliation"
+        },
+        {
+          "id": "unsafe-removed-publication",
+          "config": "UnsafeRemovedPublication.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "CurrentHookAdmission"
+        },
+        {
+          "id": "unsafe-replaced-checkout",
+          "config": "UnsafeReplacedCheckout.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "CurrentHookAdmission"
+        },
+        {
+          "id": "unsafe-widen-retry",
+          "config": "UnsafeWidenRetry.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "PreserveOtherRegistrations"
+        }
+      ],
+      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
+      "fingerprint": "2b87e9bc7f3f7724f281f46a4240d5ebf6f5840dba1b731a741e183af4520a0d"
+    },
+    {
+      "id": "notification-context",
+      "module": "NotificationContext.tla",
+      "scope": "One logical notification key per enrollment across two enrollment scopes, explicit consent, a durable optional snapshot, local in-flight send, unknown remote admission, retry after opt-out and first accepted snapshot. Bounds one local flight; no liveness, text sanitization, HTTP authentication or cloud delivery-provider guarantees.",
+      "sources": [
+        {
+          "path": "src/storage/migrations/040_cloud_notification_context.sql",
+          "contract": "Capture optional snapshots in the source event transaction only when enrollment consent is on"
+        },
+        {
+          "path": "src/storage/cloud-outbox-repository.ts",
+          "contract": "configure resets queue on changed scope; setContext atomically scrubs pending labels; next scopes reads"
+        },
+        {
+          "path": "src/runtime/cloud-host-link.ts",
+          "contract": "serialize enrollment/opt-out; stop sender and await local flight before confirmed flag mutation"
+        },
+        {
+          "path": "src/runtime/cloud-notification-sender.ts",
+          "contract": "scope-aware serialization, stable event key, uncertainty and retry"
+        },
+        {
+          "path": "src/server/http/routes/cloud-host-routes.ts",
+          "contract": "strict account-bound authenticated setting mutation"
+        },
+        {
+          "path": "src/storage/migrations/045_cloud_notification_host_events.sql",
+          "contract": "added host, goal, queue and interruption captures share consent-gated snapshots and the opt-out scrub"
+        }
+      ],
+      "assumptions": [
+        "One Host owns the SQLite outbox and its sender; source capture, scope rotation and consent scrub are atomic SQLite operations. A canceled local network operation can still be accepted remotely; no remote recall guarantee.",
+        "Cloud admission is abstracted as current sender scope only and first accepted snapshot immutable per key; actual cross-repository D1 implementation is verified separately. Model does not explore quotas, remote revocation timing, multiple queued keys, payload encoding or arbitrary account/deployment states.",
+        "Unknown delivery retains the queue, confirmed admission removes it. A stable key may retry with fewer names after opt-out. Restart of the same scope is equivalent to losing an in-flight response; scope rotation resets consent and discards the prior queue."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "NotificationContext.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-backfill",
+          "config": "UnsafeBackfill.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoBackfill"
+        },
+        {
+          "id": "unsafe-optout",
+          "config": "UnsafeOptout.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoBackfill"
+        },
+        {
+          "id": "unsafe-enrollment",
+          "config": "UnsafeEnrollment.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ScopeIsolation"
+        },
+        {
+          "id": "unsafe-rewrite",
+          "config": "UnsafeRewrite.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "FirstAcceptedImmutable"
+        }
+      ],
+      "reviewedCommit": "c4bca4f1a87866924979e6c669987a0c2b01740c",
+      "fingerprint": "841d1823f7dc55b13d9156f7285e66eb0747ddc874d2b4a5c17cbc77e57ba4d0"
+    },
+    {
+      "id": "thread-execution",
+      "module": "ThreadExecution.tla",
+      "scope": "One immutable Thread, two initially queued inputs and one manual request. Claims, acceptance, uncertain receipts, irreversible closure, maintenance and queue mutation.",
+      "sources": [
+        {
+          "path": "src/storage/conversation-work.ts",
+          "contract": "Canonical Thread recovery predicate and receipt-aware retry admission"
+        },
+        {
+          "path": "docs/input-queue.md",
+          "contract": "Execution contract and API/CLI semantics"
+        },
+        {
+          "path": "src/conversations/input-queue.ts",
+          "contract": "InputQueue.dispatch, start, mutate"
+        },
+        {
+          "path": "src/conversations/service.ts",
+          "contract": "withQueueDispatch, sendInternal, execution closure"
+        },
+        {
+          "path": "src/conversations/native-idle.ts",
+          "contract": "observeThreadNativeIdle, assertThreadNativeIdle"
+        },
+        {
+          "path": "src/conversations/backend-forwarder.ts",
+          "contract": "Native start and dispatch boundary"
+        },
+        {
+          "path": "src/storage/conversation-queue-repository.ts",
+          "contract": "claim, finish, recoverClaim, mutate, busy"
+        },
+        {
+          "path": "src/storage/conversation-repository.ts",
+          "contract": "reserveSend, acceptedSend, releaseUnsentSend, markSendUncertain, execution closure"
+        },
+        {
+          "path": "src/storage/migrations/023_conversation_input_queue.sql",
+          "contract": "Durable queue identity and states"
+        },
+        {
+          "path": "src/storage/migrations/039_immutable_thread_execution.sql",
+          "contract": "Immutable Thread ownership and execution closure; historical disposition"
+        },
+        {
+          "path": "src/projects/work-target.ts",
+          "contract": "Exact equality of validated or persisted Queue execution targets without comparing serialization details"
+        },
+        {
+          "path": "tests/integration/routes/input-queue-routes.test.ts",
+          "contract": "SQLite and HTTP witnesses for Queue claims and changes"
+        }
+      ],
+      "assumptions": [
+        "An uncertain approval of a terminal turn counts as settled: that turn cannot use the reply, so it no longer blocks admission or requires recovery. The SQLite predicates are covered by tests, not by this model.",
+        "Side questions and native manual compaction (Codex/OpenCode) create no durable Nexus execution record and are outside this slice; Claude/Antigravity compaction is an ordinary send.",
+        "One host process owns the Thread lock; SQLite transactions are atomic.",
+        "Native acceptance has at most one effect per dispatched call; absence of a response does not establish that no effect occurred.",
+        "Native idle observation and requireStart prevent overlapping native turns; maintenance admission is checked before dispatch.",
+        "No fairness/liveness claim is made for Queue execution in this slice.",
+        "Thread execution identity is immutable. Historical context identifiers in SQLite are retained only for pre-existing ownership boundaries. Explicit closure is modeled after positive native idle (or a definitively missing known session) and no in-flight work; no external provider or filesystem guarantee is implied.",
+        "An unavailable catalog before entering the send service allows a safe requeue without a receipt. Explicit operator steer into an existing turn is outside this FIFO start model.",
+        "Creating a replacement Thread archives the source through the same durable pending-work predicate as ordinary Archive, atomically with the child and under the source Thread lock; it adds no execution ownership transition.",
+        "A user interruption also records a notification-only abort marker before the Queue pause; it is not read by admission, receipts, recovery or closure."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "ThreadExecution.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-replay",
+          "config": "UnsafeReplay.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "AtMostOnce"
+        }
+      ],
+      "reviewedCommit": "2d79f67f524786ee6a3e3381e1cd2c98d906bdf2",
+      "fingerprint": "5a10e56b8ffa38928c9f21f6a2890c308ea845212fd69af1ff394bf5ae84e7af"
+    },
+    {
+      "id": "task-goal",
+      "module": "TaskGoal.tla",
+      "scope": "One terminal direct Task result (ordinary or current-parent standalone worker), one stable receipt, a recovery fence and irreversible execution closure. Distinguishes deferred or abandoned notification from acceptance.",
+      "sources": [
+        {
+          "path": "docs/task-run-lifecycle.md",
+          "contract": "Notification and retry contract"
+        },
+        {
+          "path": "src/runtime/task-reconciler.ts",
+          "contract": "createTaskReconciler, createTaskNotifier"
+        },
+        {
+          "path": "src/storage/task-repository.ts",
+          "contract": "claimTaskFinishNotification, completeTaskFinishNotification, releaseTaskFinishNotification"
+        },
+        {
+          "path": "src/conversations/service.ts",
+          "contract": "sendRuntimeInput, sendInternal, restoreSend, execution closure"
+        },
+        {
+          "path": "src/storage/conversation-repository.ts",
+          "contract": "requiresRecovery, getSendRequest, execution closure"
+        },
+        {
+          "path": "src/storage/conversation-work.ts",
+          "contract": "hasPendingThreadWork; shared recovery fence and accepted receipt retry eligibility"
+        },
+        {
+          "path": "src/storage/migrations/039_immutable_thread_execution.sql",
+          "contract": "Immutable Thread ownership and execution closure; historical disposition"
+        }
+      ],
+      "assumptions": [
+        "Task execution has already completed successfully; notification delivery is distinct.",
+        "The ordinary Task claim observes recovery and its stable receipt synchronously; a recovery observation can race a pre-existing claim, which cannot admit a fresh native send through the canonical send fence (the model abstracts a successful reservation and admission check as Reserve). An accepted receipt remains settleable. The same direct-input predicate covers a current-parent standalone managed worker; Goal, Automation and stale-parent bookkeeping paths are outside this slice.",
+        "After recovery the reconciler runs fairly when claims/retries remain enabled; external acceptance is not assumed fair.",
+        "Thread execution identity is immutable. Historical context identifiers in SQLite are retained only for pre-existing ownership boundaries. Explicit closure is modeled after positive native idle (or a definitively missing known session) and no in-flight work; no external provider or filesystem guarantee is implied.",
+        "Directory/list/activity projections are read-only and outside the notification claim/settlement model; CLI naming does not change the durable receipt contract.",
+        "Creating a replacement Thread archives the source through the same durable pending-work predicate as ordinary Archive, atomically with the child and under the source Thread lock; it adds no execution ownership transition."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "TaskGoal.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-abandonment",
+          "config": "UnsafeAbandonment.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ClosedDisposition"
+        },
+        {
+          "id": "unsafe-recovery-retry",
+          "config": "UnsafeRecoveryRetry.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoBlockedClaim"
+        }
+      ],
+      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
+      "fingerprint": "dad5f792d54e3af02e704593874dbc21829e987e725bbf8f2c4ced1f1091ac51"
+    },
+    {
+      "id": "goal-continuation",
+      "module": "GoalContinuation.tla",
+      "scope": "One captured Goal or attached Task continuation, sibling completion, replacement Goal/request, shared recovery fence, irreversible closure and delayed native admission.",
+      "sources": [
+        {
+          "path": "src/storage/conversation-work.ts",
+          "contract": "Canonical Thread recovery predicate and receipt-aware retry admission"
+        },
+        {
+          "path": "docs/nexus-goal-design.md",
+          "contract": "Goal status, attached Tasks, continuation and usage admission contract"
+        },
+        {
+          "path": "src/goals/continuation.ts",
+          "contract": "isCurrentGoalRunnable, tryStartGoalContinuationIfIdle, maybeSendGoalTaskContinuation, sendPendingGoalContinuation"
+        },
+        {
+          "path": "src/goals/service.ts",
+          "contract": "Goal start, pause, resume, cancel and request replacement"
+        },
+        {
+          "path": "src/storage/nexus-goal-repository.ts",
+          "contract": "Claim by captured request ID and settle by token. A new Task atomically retires an unaccepted automatic request. Keep accepted receipts and Task-specific resume/terminal rules. goal-request-claim covers old receipt vs replacement."
+        },
+        {
+          "path": "src/storage/conversation-repository.ts",
+          "contract": "execution closure detaches managed worker attachments; durable send receipt"
+        },
+        {
+          "path": "src/runtime/subagent-dispatch.ts",
+          "contract": "historical ownership and immutable managed worker provenance"
+        },
+        {
+          "path": "src/runtime/task-reconciler.ts",
+          "contract": "createTaskNotifier historical ownership check and Goal continuation routing"
+        },
+        {
+          "path": "src/conversations/service.ts",
+          "contract": "sendRuntimeInput, canonical send lock and receipt replay"
+        },
+        {
+          "path": "src/goals/usage-guard.ts",
+          "contract": "quota admission decision"
+        },
+        {
+          "path": "src/storage/migrations/039_immutable_thread_execution.sql",
+          "contract": "Immutable Thread ownership and execution closure; historical disposition"
+        },
+        {
+          "path": "src/projects/work-target.ts",
+          "contract": "Exact execution-target tuple comparison used by managed worker provenance validation."
+        }
+      ],
+      "assumptions": [
+        "An uncertain approval of a terminal turn counts as settled: that turn cannot use the reply, so it no longer blocks admission or requires recovery. The SQLite predicates are covered by tests, not by this model.",
+        "One captured continuation identity and its possible stale preparation are modeled. AttachDuringIdle covers only an unaccepted automatic request; its Task result uses a different identity. Simultaneous preparation of different identities is outside this slice.",
+        "Native acceptance is a single effect per canonical receipt key; accepted receipt replay never starts a new turn. An ambiguous receipt is not automatically replayed.",
+        "QuotaOK represents the sampled admission decision, not a promise that provider quota cannot change later. Busy represents the final requireStart/native gate. Recovery may arise before a claim or while provider observation is in flight. The shared predicate blocks new claims but allows accepted-receipt settlement; terminal Goal bookkeeping remains independent. Quota stop is forbidden while recovery is required.",
+        "No liveness claim; external availability, attachment lease expiry/reclaim and cancellation timing are not exhaustively modeled.",
+        "Thread execution identity is immutable. Historical context identifiers in SQLite are retained only for pre-existing ownership boundaries. Explicit closure is modeled after positive native idle (or a definitively missing known session) and no in-flight work; no external provider or filesystem guarantee is implied.",
+        "Work target equality uses projectId, workingDir and checkoutRoot, not JSON serialization or path re-resolution; continuation input text and CLI spelling are not modeled.",
+        "A new Task attachment retires an unaccepted automatic idle request and sets the Goal waiting. Explicit requests and accepted receipt replay remain separately admitted. Candidate scan ordering and admission budgets are not modeled here.",
+        "Creating a replacement Thread archives the source through the same durable pending-work predicate as ordinary Archive, atomically with the child and under the source Thread lock; it adds no execution ownership transition."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "GoalContinuation.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-stale",
+          "config": "Unsafe.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoStaleContinuation"
+        },
+        {
+          "id": "unsafe-recovery",
+          "config": "UnsafeRecovery.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoRecoveryWork"
+        }
+      ],
+      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
+      "fingerprint": "3c58b29575a1a10cd40dde032b830eb8b217753ba4065ac30fc598d1495bfcca"
+    },
+    {
+      "id": "goal-request-claim",
+      "module": "GoalRequestClaim.tla",
+      "scope": "One eligible Goal row, a prior and a replacement request ID, a retained accepted receipt, one delayed poll snapshot, and token-fenced settlement.",
+      "sources": [
+        {
+          "path": "docs/nexus-goal-design.md",
+          "contract": "A sweep claims only the exact captured request; a prior receipt cannot acknowledge a replacement."
+        },
+        {
+          "path": "src/goals/continuation.ts",
+          "contract": "sendPendingGoalContinuation captures identity before the claim; durable accepted receipt lookup precedes native observation; settlement uses the attempt token."
+        },
+        {
+          "path": "src/storage/sqlite.ts",
+          "contract": "Passes the captured request ID and fresh token to the SQL repository."
+        },
+        {
+          "path": "src/storage/nexus-goal-repository.ts",
+          "contract": "The claim UPDATE compares the expected request ID atomically. Replacing a request clears the lease. Complete/release compare the active token."
+        },
+        {
+          "path": "src/storage/conversation-repository.ts",
+          "contract": "A previously accepted send receipt is durable and scoped to its canonical request identity."
+        },
+        {
+          "path": "tests/unit/goal-recovery-admission.test.ts",
+          "contract": "Synthetic acceptance of an older request through real SQLite; the next turn_completed or goal_resumed request remains visible and dispatches once."
+        },
+        {
+          "path": "tests/integration/storage/goal-continuation-leases.test.ts",
+          "contract": "Separate SQLite connections observe replacement; a stale snapshot cannot claim it and an old token cannot settle or release it."
+        }
+      ],
+      "assumptions": [
+        "One active eligible Goal row, two fresh non-reused request identities. Either operator resume or automatic rearm can replace the pending row. Paused/cancelled goals, lease expiry, and clocks are outside this slice.",
+        "A provider's accepted send receipt is not altered by replacement. Another worker accepts and acknowledges atomically in the abstraction; a delayed poll may hold the earlier pending-list snapshot. Losing the token precludes changing the row.",
+        "The negative control restores the old Goal-ID-only condition while retaining token settlement and the original receipt ID. No provider permissions or liveness are modeled."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "GoalRequestClaim.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-goal-id-only",
+          "config": "UnsafeGoalIdOnly.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "RequestReceiptMatch"
+        }
+      ],
+      "reviewedCommit": "1b0839a8ca73d9783698548708103c7d942f50a3",
+      "fingerprint": "e8051f881d3842d86a36e98c6c84a5428583adb66912b19b77aa79536f7a0181"
+    },
+    {
+      "id": "goal-idle-admission",
+      "module": "GoalIdleAdmission.tla",
+      "scope": "One Goal segment, four accepted automatic turns, three observed policy classes, native approval gate and one attached Task checkpoint.",
+      "sources": [
+        {
+          "path": "src/goals/continuation.ts",
+          "contract": "Final current-owner admission, native approval gate, three accepted idle continuation budget for non-direct mode"
+        },
+        {
+          "path": "src/storage/conversation-repository.ts",
+          "contract": "Atomic accepted-send budget charge, canonical terminal rearm, exact current-turn approval query"
+        },
+        {
+          "path": "src/storage/nexus-goal-repository.ts",
+          "contract": "Durable budget, receipt-aware candidate filtering, automatic idle handoff to a new Task, single terminal checkpoint and explicit reset"
+        },
+        {
+          "path": "src/storage/migrations/042_goal_idle_continuation_budget.sql",
+          "contract": "Persistent idle continuation count"
+        },
+        {
+          "path": "src/goals/service.ts",
+          "contract": "Explicit Goal resume resets budget"
+        },
+        {
+          "path": "src/runtime/task-delegation.ts",
+          "contract": "Canonical current execution identity and native observed capability"
+        },
+        {
+          "path": "src/backends/codex/task-delegation.ts",
+          "contract": "Native baseline and conservative classification"
+        },
+        {
+          "path": "docs/nexus-goal-design.md",
+          "contract": "Goal continuation and restricted admission contract"
+        },
+        {
+          "path": "tests/unit/goal-recovery-admission.test.ts",
+          "contract": "SQLite-backed approval, stale request, delayed quota, Task handoff, and restricted vs direct idle witnesses"
+        },
+        {
+          "path": "tests/integration/goal-idle-restart.test.ts",
+          "contract": "Receipt acknowledgement loss and SQLite reopening preserve the budget across duplicate notifications"
+        }
+      ],
+      "assumptions": [
+        "An uncertain approval of a terminal turn counts as settled: that turn cannot use the reply, so it no longer blocks admission or requires recovery. The SQLite predicates are covered by tests, not by this model.",
+        "The exact owner, generation, receipt, quota and recovery guards are modeled in GoalContinuation and ExecutionComposition; this slice assumes they hold.",
+        "A direct classification is a trusted observation, not a proof of OS isolation. Native policy acquisition and changing provider rules are tested separately.",
+        "One completed attached Task can reset the segment once. Explicit resume clears the prior denied decision for purposes of a fresh continuation; pending approval still prevents new admission.",
+        "Automatic native acceptance and its budget charge are atomic; duplicate callbacks, replay and process restart do not charge or reset. No liveness claim."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "GoalIdleAdmission.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-budget",
+          "config": "UnsafeBudget.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoRestrictedOverflow"
+        },
+        {
+          "id": "unsafe-approval",
+          "config": "UnsafeApproval.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoUnresolvedApprovalDispatch"
+        },
+        {
+          "id": "unsafe-waiting",
+          "config": "UnsafeWaiting.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoIdleWhileWaiting"
+        }
+      ],
+      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
+      "fingerprint": "c19603e2df6d04bfe1b8551adb9dbaf960acd0645d0c32ac7e055899ab05f89a"
+    },
+    {
+      "id": "interactions",
+      "module": "Interactions.tla",
+      "scope": "One approval and one question with competing revisions, uncertain replies and irreversible closure. Late outcomes retain source identity. An unanswered approval has no deadline and is claimed only by a client decision.",
+      "sources": [
+        {
+          "path": "src/storage/conversation-work.ts",
+          "contract": "Canonical Thread recovery predicate and receipt-aware retry admission"
+        },
+        {
+          "path": "docs/multi-client-interface-architecture.md",
+          "contract": "Interaction revision, durable uncertainty and irreversible execution closure contract"
+        },
+        {
+          "path": "src/conversations/interactions.ts",
+          "contract": "applyApprovalDecision, refreshQuestions, resolve"
+        },
+        {
+          "path": "src/approval/manager.ts",
+          "contract": "beginForwarding and finishForwarding"
+        },
+        {
+          "path": "src/storage/pending-approval-repository.ts",
+          "contract": "exclusive claims, finish and confirmApprovalReceipt"
+        },
+        {
+          "path": "src/storage/conversation-repository.ts",
+          "contract": "ensureQuestion, claimQuestionReply, finishQuestionReply, reopenUncertainQuestion, confirmQuestionReceipt, execution closure"
+        },
+        {
+          "path": "src/conversations/events.ts",
+          "contract": "native interaction receipt projection"
+        },
+        {
+          "path": "src/server/approval-dispatch.ts",
+          "contract": "registration identity and duplicate suppression"
+        },
+        {
+          "path": "src/storage/migrations/039_immutable_thread_execution.sql",
+          "contract": "Immutable Thread ownership and execution closure; historical disposition"
+        },
+        {
+          "path": "tests/integration/storage/pending-approval-repository.test.ts",
+          "contract": "SQLite regression keeping an old unanswered approval answerable"
+        }
+      ],
+      "assumptions": [
+        "The modeled approval belongs to a turn that has not ended. An uncertain approval of a terminal turn no longer requires recovery; that release is covered by route tests, not this model. Native cascaded rejections settle only pending requests and are not modeled.",
+        "One native effect per approval or question request; a successful native resolution removes the question from pending.",
+        "A positive native pending observation used to reopen uncertainty reflects current native state. A delayed pending-list observation racing a later reply is not modeled or proven.",
+        "A transport failure may occur before or after a native effect. Crash settlement is abstracted by uncertain states; late in-flight native effects after failure are outside the slice.",
+        "Thread execution identity is immutable. Historical context identifiers in SQLite are retained only for pre-existing ownership boundaries. Explicit closure is modeled after positive native idle (or a definitively missing known session) and no in-flight work; no external provider or filesystem guarantee is implied.",
+        "Navigation and Activity projection extraction does not own approval/question state; pending-list presentation, CLI names and extracted read-only queries are outside the interaction transition model.",
+        "Pending, forwarding and uncertain interactions block source replacement through the ordinary Archive predicate. Clients may hide settled interactions; stored state and revisions are unchanged."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "Interactions.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-revision",
+          "config": "Unsafe.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoStaleRevision"
+        }
+      ],
+      "reviewedCommit": "1b0839a8ca73d9783698548708103c7d942f50a3",
+      "fingerprint": "0a294dcc6d4696da1a379053b382760c823d801a8eea60ec880a8080d2770572"
+    },
+    {
+      "id": "automation",
+      "module": "Automation.tla",
+      "scope": "Two committed Automation events, one definition revision, FIFO dispatch, ancestry, callback settlement/recovery, archive/restore and irreversible closure.",
+      "sources": [
+        {
+          "path": "src/storage/conversation-work.ts",
+          "contract": "Canonical Thread recovery predicate and receipt-aware retry admission"
+        },
+        {
+          "path": "docs/automation.md",
+          "contract": "Committed source identity, ancestry, FIFO, invalidation and recovery contract"
+        },
+        {
+          "path": "src/storage/automation-provenance.ts",
+          "contract": "captureAgentSource, captureExecutionSource, durable ancestry"
+        },
+        {
+          "path": "src/storage/cron-repository.ts",
+          "contract": "enqueue and claim, begin dispatch, exact send or Task receipt, atomic finish/recovery and resulting definition timing"
+        },
+        {
+          "path": "src/runtime/cron-runtime.ts",
+          "contract": "runClaimedJob source check, dispatch, callback fallback and committed outcome publication"
+        },
+        {
+          "path": "src/runtime/task-reconciler.ts",
+          "contract": "Automation Tasks do not inject completion inputs"
+        },
+        {
+          "path": "src/conversations/service.ts",
+          "contract": "stable canonical automation send receipt"
+        },
+        {
+          "path": "src/storage/migrations/029_automation_hooks.sql",
+          "contract": "Historical introduction of durable Automation event identity and queue state"
+        },
+        {
+          "path": "src/storage/migrations/041_automation_event_triggers.sql",
+          "contract": "Transactional Event discriminator migration, retained queue identities and idle candidates"
+        },
+        {
+          "path": "src/runtime/automation-definition.ts",
+          "contract": "Definition revision fingerprint remains stable across the Event rename; immutable historical snapshot projection"
+        },
+        {
+          "path": "src/storage/migrations/039_immutable_thread_execution.sql",
+          "contract": "Immutable Thread ownership and execution closure; historical disposition"
+        },
+        {
+          "path": "src/projects/work-target.ts",
+          "contract": "Exact equality gate for an existing Thread before Automation dispatch"
+        },
+        {
+          "path": "src/runtime/cron-schedule.ts",
+          "contract": "Next occurrence calculation applied by the terminal transaction after evaluating durable receipt evidence"
+        }
+      ],
+      "assumptions": [
+        "Each modeled event identity is unique and committed once; duplicate insertion is represented by absence of a second transition. Human is the eligible configured origin; automation-derived origin is excluded.",
+        "Definition edits/disable cannot supersede a preparing/dispatching claim; an accepted live action can still prevent another run.",
+        "An accepted receipt is evidence of admission, not completion. Crash recovery settles the same run, disables the definition, and skips its queued runs; it does not automatically replay the ambiguous action.",
+        "One host runtime with atomic repository transactions. No fairness or schedule liveness claim.",
+        "Thread execution identity is immutable. Historical context identifiers in SQLite are retained only for pre-existing ownership boundaries. Explicit closure is modeled after positive native idle (or a definitively missing known session) and no in-flight work; no external provider or filesystem guarantee is implied.",
+        "Normal finalization also prefers durable acceptance/uncertainty over the callback fallback; uncertain outcomes pause and skip queued event runs. The separate automation-settlement model covers one-shot/recurring reschedule and retained manual request identity. Exact target equality is checked before existing-Thread dispatch; target resolution and filesystem behavior are excluded."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "Automation.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-ancestry",
+          "config": "Unsafe.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoRecursiveDispatch"
+        }
+      ],
+      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
+      "fingerprint": "a8d5b166f3f38a99f195cdef77343bdfb7abfc9490cebe9060f964015867c805"
+    },
+    {
+      "id": "host-lifecycle",
+      "module": "HostLifecycle.tla",
+      "scope": "One maintenance operation (graceful restart, forced restart, or approved update), one durable execution activity and one uncertain native-session probe. Models admission barrier, drain, build timeout, exact candidate build identity, durable schedule evidence, separate atomic release activation and arbitrary new-process startup. Excludes multiple successive operation IDs, provider maintenance, actual process scheduling and Git operations.",
+      "sources": [
+        {
+          "path": "docs/host-management.md",
+          "contract": "Restart/update contract, maintenance admission and build identity"
+        },
+        {
+          "path": "src/runtime/host-restart.ts",
+          "contract": "begin, current, drainForApprovedRestart, requestRestart, requestUpdate and scheduleDaemonRestart; supervisor availability gates remote admission and schedule evidence precedes process shutdown"
+        },
+        {
+          "path": "src/runtime/host-maintenance.ts",
+          "contract": "begin, apply, startDrain, readyToRestart, activate, recover and completeStartup; separate preparation reservation, owned selection and readiness confirmation; failed owner may discard only fresh unselected candidate"
+        },
+        {
+          "path": "scripts/runtime-release.mjs",
+          "contract": "Independent development checkout or packaged candidate; exact candidate verification; atomic owner-token lock, expected-active pointer replacement and durable handoff; explicit recovery and retention separately modeled in release-recovery-retention"
+        },
+        {
+          "path": "scripts/runtime-package.mjs",
+          "contract": "Published immutable release identity, digest and platform verification before staging; local operation ownership marker on fresh remote candidate (network, archive validation and marker tested outside bounded model)"
+        },
+        {
+          "path": "scripts/install-cli.sh",
+          "contract": "Standalone owned CLI wrappers and PATH links use the active release pointer; managed child calls retain their inherited installation and pinned physical release. Exact legacy migration and cross-home rejection are tested outside this lifecycle model."
+        },
+        {
+          "path": "src/storage/host-repository.ts",
+          "contract": "refreshRestartRuntimeState, maintenanceActive (exclusive maintenance), executionBlocked (execution admission), activeExecution, restartCandidates, settleUpdate"
+        },
+        {
+          "path": "src/runtime/restart-activity.ts",
+          "contract": "startupOperation and startupOutcome"
+        },
+        {
+          "path": "src/conversations/service.ts",
+          "contract": "maintenance guard before send reservation and native dispatch"
+        },
+        {
+          "path": "src/runtime/task-launcher.ts",
+          "contract": "maintenance guard before task launch"
+        },
+        {
+          "path": "src/runtime/cron-runtime.ts",
+          "contract": "maintenance and permanent shutdown guard for claims; wait for claimed dispatches, not native completion"
+        },
+        {
+          "path": "src/runtime/heartbeat-runtime.ts",
+          "contract": "Stop admitting heartbeat work and await an in-flight dispatch before releasing host resources"
+        },
+        {
+          "path": "src/server/index.ts",
+          "contract": "startup recovery, runtime event evidence and supervised shutdown after rechecking restart ownership"
+        },
+        {
+          "path": "scripts/run-gateway-launchd.sh",
+          "contract": "Explicitly opts the launchd gateway into supervised restart"
+        },
+        {
+          "path": "scripts/run-supervised-server.sh",
+          "contract": "Passes supervision flag; checks durable handoff and claims launch before spawning; reconciles owned CLI wrappers from the verified successor before spawning, failing closed on conflict; exits when the child exits"
+        },
+        {
+          "path": "scripts/setup-launchd-service.sh",
+          "contract": "Registers the gateway with launchd RunAtLoad/KeepAlive; start/ensure waits for existing registration without killing it, explicit restart replaces it, bootstrap is not followed by kickstart"
+        },
+        {
+          "path": "src/server/host-runtime.ts",
+          "contract": "Ordered recovery, candidate readiness fence, durable receipt, scheduler startup and shutdown of host-owned work"
+        },
+        {
+          "path": "src/server/http/app.ts",
+          "contract": "HTTP listener integration and exposure of lifecycle participants, not ownership of their timers"
+        }
+      ],
+      "assumptions": [
+        "Side questions and native manual compaction (Codex/OpenCode) create no durable Nexus execution record and are outside this slice; Claude/Antigravity compaction is an ordinary send.",
+        "A supervised gateway is assumed for modeled accepted operations; foreground restart/update is rejected before admission. The launcher and KeepAlive process replacement are tested separately. One operation identity, so schedule evidence matches its request; old callbacks for other request IDs are outside the slice.",
+        "All modeled admissions reserve durable work synchronously under the maintenance admission check. One work flag abstracts the activeExecution union.",
+        "Native probe may confirm idle, explicitly unavailable or error; the final durable idle and request-owner recheck is one abstract action. Forced restart bypasses drain only when explicitly selected.",
+        "Candidate build reserves maintenance while leaving execution admission open. Preparation success synchronously establishes drain and its barrier; preparation failure leaves the old release active. Activation requires an active scheduled update with a verified target. Bind correlates selected release, compiled identity and schedule evidence; only completed service startup settles the update. Failure before readiness is interrupted. Filesystem identity, independent dependency installation and pointer replacement are exercised by isolated runtime-release tests.",
+        "No liveness guarantee for native probes, processes or builds. No direct CLI drain-to-restart gap, active provider maintenance or external Git writers.",
+        "This slice models approved restart/update outcomes, not competing bootstrap and scheduler lifetime; listener-ownership separately explores binding, admission, startup heartbeat and graceful handoff. A startup receipt is emitted only after runtime.start returns and shutdown has not begun.",
+        "Fresh official update approval is required before Begin. A drain failure persists its code with failed operation state; specific reason strings and provider login are outside this model.",
+        "Notification capture and usage polling observe state without owning maintenance transitions. The supervisor resolves Node shims to the real executable so the gateway parent is the preflight process, and waits for its log readers after the child exits; gateway descendants do not inherit those log descriptors. Bounded log flushing is outside the model."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "HostLifecycle.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-admission",
+          "config": "UnsafeAdmission.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoAdmissionDuringMaintenance"
+        },
+        {
+          "id": "unsafe-startup",
+          "config": "UnsafeStartup.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "TruthfulCompletion"
+        },
+        {
+          "id": "unsafe-activation",
+          "config": "UnsafeActivation.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "SafeActivation"
+        }
+      ],
+      "reviewedCommit": "8b2956501577a12ef5fd5bfa736f853456acf688",
+      "fingerprint": "6368851e9bb59258843046ae6f9503e0b245a2972567b27c03138e7c1759dd6d"
+    },
+    {
+      "id": "client-sync",
+      "module": "ClientSync.tla",
+      "scope": "One Thread cache, bounded monotonic cursor and independent Queue revision, immutable execution closure, delayed snapshots/deltas and cursor invalidation.",
+      "sources": [
+        {
+          "path": "src/storage/conversation-work.ts",
+          "contract": "Canonical Thread recovery predicate and receipt-aware retry admission"
+        },
+        {
+          "path": "docs/multi-client-interface-architecture.md",
+          "contract": "Cursor, snapshot, revision and execution closure-required synchronization contract"
+        },
+        {
+          "path": "apps/packages/client/src/conversationSync.ts",
+          "contract": "mergeQueue, mergeConversationSnapshot, applyConversationSync"
+        },
+        {
+          "path": "apps/mobile/src/features/conversation/useThreadSync.ts",
+          "contract": "Cache commit merge, mutation response, resetRequired identity guard"
+        },
+        {
+          "path": "apps/desktop/src/renderer/useThreadSync.ts",
+          "contract": "Snapshot merge and scoped invalidation"
+        },
+        {
+          "path": "src/storage/conversation-repository.ts",
+          "contract": "Generation ownership and persistent conversation events"
+        }
+      ],
+      "assumptions": [
+        "Out-of-order responses are represented by one delayed response and fresh observations; the payload is abstracted to three counters and an identity.",
+        "Wrong-thread responses are rejected. Host and device identity are fixed; cross-host cache keys and stale connection disposal remain separate concerns.",
+        "Thread execution identity is immutable. Historical context identifiers in SQLite are retained only for pre-existing ownership boundaries. Explicit closure is modeled after positive native idle (or a definitively missing known session) and no in-flight work; no external provider or filesystem guarantee is implied.",
+        "The Thread cache uses canonical persistent events, independent of extracted navigation/Activity summaries and CLI naming. Navigation ordering, read markers and action-required presentation are outside this slice.",
+        "The delayed reset basis is the Mobile HTTP sync request. Desktop SSE reset is scoped to the Thread query prefix; its cache eviction and reconnection ordering are outside this model.",
+        "An assistant artifact link can add a message.upserted event without changing the message revision. Caches order responses by latestSeq/cursor, not message revision, so the event is an ordinary Advance."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "ClientSync.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-overwrite",
+          "config": "UnsafeOverwrite.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "MonotonicCache"
+        },
+        {
+          "id": "unsafe-reset",
+          "config": "UnsafeReset.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoStaleCursorReset"
+        }
+      ],
+      "reviewedCommit": "1b0839a8ca73d9783698548708103c7d942f50a3",
+      "fingerprint": "79c16290841efb330b797bba0ad7d590cb73515caa63a1ca1f4b69bdb6cf38a1"
+    },
+    {
+      "id": "worktree",
+      "module": "Worktree.tla",
+      "scope": "One scoped removal request key, one managed checkout, one possible replacement checkout revision at the same path, dirty/reference/access changes, synchronous final admission, ambiguous Git result, durable receipt and interrupted retry. Excludes creation operations, cross-actor key collisions, project registration, arbitrary filesystem races and actual path normalization.",
+      "sources": [
+        {
+          "path": "src/projects/worktrees.ts",
+          "contract": "worktreeRevision, worktreeRemovalBlocker, removeProjectWorktree; clean/non-force deletion"
+        },
+        {
+          "path": "src/storage/worktree-operation-repository.ts",
+          "contract": "reserve, finish, interruptRunning; scoped operation identity"
+        },
+        {
+          "path": "src/server/http/routes/project-detail-routes.ts",
+          "contract": "operate; request fingerprint and replay, DELETE confirmation"
+        },
+        {
+          "path": "src/server/http/routes/workspace-files-routes.ts",
+          "contract": "Worktree operation busy gate for file mutations"
+        },
+        {
+          "path": "src/storage/migrations/018_worktree_operations.sql",
+          "contract": "Durable operation primary key and state"
+        }
+      ],
+      "assumptions": [
+        "One fixed workspace/actor/project/request key. Existing identical requests observe the original receipt and conflicting fingerprints are rejected (no effect transition).",
+        "Revision is a bounded abstraction of the actual path/inode/birthtime/branch/head fingerprint; allowed represents the managed nonprimary unlocked writable root checks.",
+        "Final reference, dirty and revision checks plus non-force Git invocation execute synchronously relative to other server requests. Independent filesystem/Git writers racing the checks are not modeled.",
+        "An ambiguous operation may or may not have removed the checkout; the model represents a confirmed removal and an unconfirmed no-effect branch. Restart settles an outstanding receipt as interrupted, never re-executes it. No deletion liveness claim.",
+        "HTTP byte-range parsing and project icon paths are read or metadata operations outside the checkout removal and mutation gate."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "Worktree.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-revision",
+          "config": "UnsafeRevision.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoUnsafeRemoval"
+        },
+        {
+          "id": "unsafe-retry",
+          "config": "UnsafeRetry.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "AtMostOnceGit"
+        }
+      ],
+      "reviewedCommit": "1d3f4e394300abe0b86a3cc2ac26342d99b028c3",
+      "fingerprint": "e0aed245d608551d3f60b6465356e4324ec1e855c542d23ed08bc3d8e21f03fd"
+    },
+    {
+      "id": "context-publication",
+      "module": "ContextPublication.tla",
+      "scope": "One shared Skill of common or private-user origin, two managed files, one unrelated backend file, two source content versions, selection/collision/path checks, partial publication, manifest and origin update, tampering and stable observation. Models ordinary non-pruned backend Skill projection only; excludes Antigravity, MCP secret handling, project context, whole-tree atomicity and concurrent source edits during composition.",
+      "sources": [
+        {
+          "path": "docs/context-management.md",
+          "contract": "Source ownership and generated publication policy"
+        },
+        {
+          "path": "src/context/context-composer.ts",
+          "contract": "assertSkillSetsDoNotCollide, listFilesStrict, prepareContextComposition"
+        },
+        {
+          "path": "src/context/shared-context-sync.ts",
+          "contract": "Backend Skill projection and context-origin manifest publication"
+        },
+        {
+          "path": "src/context/sync-tree.ts",
+          "contract": "syncTree manifest-owned pruning and generated file readback"
+        },
+        {
+          "path": "src/context/context-origin-manifest.ts",
+          "contract": "buildContextOriginManifest and writeContextOriginManifest"
+        },
+        {
+          "path": "src/context/skill-publication.ts",
+          "contract": "inspectSkillPublication, inspectSurface, origin, manifest and byte comparison"
+        },
+        {
+          "path": "src/context/publication.ts",
+          "contract": "Publication versus native runtime reload distinction"
+        },
+        {
+          "path": "tests/unit/shared-context-sync.test.ts",
+          "contract": "Later backend collision leaves an earlier backend unchanged"
+        }
+      ],
+      "assumptions": [
+        "One package, one non-pruned backend projection, two known managed paths; unrelated backend file is outside package and manifest ownership. Source/common/user/system name conflict and unsafe path are abstract booleans.",
+        "Source and filesystem topology remain stable during one composition/publication; crash may interrupt between individual files, manifest and origin writes. Real concurrent external file writes and symlink TOCTOU are excluded.",
+        "Observation of actual source/target bytes, origin and manifest is one stable snapshot. Current does not imply a native catalog reload or continued validity after a later edit.",
+        "No claim of atomic whole-package publication, eventual convergence after interruption or other Context surfaces. The unsafe configurations independently bypass byte verification or prune an unmanaged file.",
+        "CLI spelling changes do not change the modeled shared Skill publication, manifest ownership or byte readback. CLI routing/authorization is separate.",
+        "A second ordinary backend is represented by its structural preflight result; writes to the modeled backend require both topology checks. Transient I/O failures after preflight can still leave partial publication."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "ContextPublication.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-manifest",
+          "config": "UnsafeManifest.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "TruthfulPublication"
+        },
+        {
+          "id": "unsafe-prune",
+          "config": "UnsafePrune.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "UnmanagedPreserved"
+        },
+        {
+          "id": "unsafe-preflight",
+          "config": "UnsafePreflight.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "PreflightBeforeWrite"
+        }
+      ],
+      "reviewedCommit": "a6fe90fa141a521b0c460a441662aa516e6369c7",
+      "fingerprint": "0c862c07a45629fa4e5afc0f12abfda75cda0878e055c54224a2e2e445a8f4ed"
+    },
+    {
+      "id": "execution-composition",
+      "module": "ExecutionComposition.tla",
+      "scope": "Competing Queue, Goal and ordinary Task input reservations on one immutable Thread, native acceptance, uncertain outcomes, explicit closure, archival and restoration.",
+      "sources": [
+        {
+          "path": "docs/input-queue.md",
+          "contract": "Queue idle/Goal ownership, ordered dispatch and uncertain recovery"
+        },
+        {
+          "path": "docs/nexus-goal-design.md",
+          "contract": "Goal Task continuation and status contract"
+        },
+        {
+          "path": "src/conversations/service.ts",
+          "contract": "sendInternal, withQueueDispatch, sendRuntimeInput, execution closure, patchAttributes"
+        },
+        {
+          "path": "src/conversations/input-queue.ts",
+          "contract": "dispatch: durable/native idle probes, final Goal guard, claims and receipts"
+        },
+        {
+          "path": "src/conversations/backend-forwarder.ts",
+          "contract": "requireStart vs steering and final beforeDispatch"
+        },
+        {
+          "path": "src/storage/conversation-queue-repository.ts",
+          "contract": "busy, claim, finish, recoverClaim, mutate"
+        },
+        {
+          "path": "src/storage/conversation-repository.ts",
+          "contract": "reserveSend, acceptedSend, requiresRecovery, execution closure"
+        },
+        {
+          "path": "src/storage/conversation-work.ts",
+          "contract": "hasPendingThreadWork archive readiness; shared recovery fence and accepted receipt retry eligibility"
+        },
+        {
+          "path": "src/goals/continuation.ts",
+          "contract": "tryStartGoalContinuationIfIdle, maybeSendGoalTaskContinuation, accepted receipt replay"
+        },
+        {
+          "path": "src/storage/nexus-goal-repository.ts",
+          "contract": "Goal Task claims/status and continuation ownership"
+        },
+        {
+          "path": "src/runtime/task-reconciler.ts",
+          "contract": "ordinary Task finish delivery and notification claim/release"
+        },
+        {
+          "path": "src/storage/task-repository.ts",
+          "contract": "Task notification durability and claim ownership"
+        },
+        {
+          "path": "src/storage/migrations/039_immutable_thread_execution.sql",
+          "contract": "Immutable Thread ownership and execution closure; historical disposition"
+        },
+        {
+          "path": "src/projects/work-target.ts",
+          "contract": "Stable Queue target identity across producer reservation and dispatch"
+        }
+      ],
+      "assumptions": [
+        "An uncertain approval of a terminal turn counts as settled: that turn cannot use the reply, so it no longer blocks admission or requires recovery. The SQLite predicates are covered by tests, not by this model.",
+        "Side questions and native manual compaction (Codex/OpenCode) create no durable Nexus execution record and are outside this slice; Claude/Antigravity compaction is an ordinary send.",
+        "One process owns the Thread lock. Producers can reserve before obtaining it, but their new notification claims are excluded while the shared recovery fence is active. Accepted receipts are still reconciled; uncertain receipts are not re-selected. Queue owns the lock from claim through settlement. Native admission is the final checked boundary, not asynchronous acknowledgement arrival. Native adapters enforce requireStart and one effect per admitted call; ordinary Task input can steer the active turn. Native effects after uncertain transport are represented by a branch with no effect or one effect.",
+        "One attached ordinary Task result is captured by one Goal; completion marks the Task terminal and its notification reconciliation is abstracted into readiness. Goal continuation ownership is modeled, not individual attachment claim expiry, Subagent parent binding, or changing continuation message content. Ordinary Task begins terminal with pending notification. Goal cancellation suppresses its continuation.",
+        "Crash maps durable reservations to uncertainty, settles Queue claim by accepted evidence, and abstracts eventual producer lease release. Native idle after crash is separately observed. No assumption of external delivery or scheduling fairness beyond the stated ordinary Task reconciliation.",
+        "Bounds are explicit finite experiments, not arbitrary-count proofs. All flags record whether a prohibited admission ever happened, so later recovery cannot erase a safety violation.",
+        "Simulation uses fixed seed, finite trace count and maximum depth; it checks sampled safety traces, not exhaustive coverage or liveness.",
+        "Thread execution identity is immutable. Historical context identifiers in SQLite are retained only for pre-existing ownership boundaries. Explicit closure is modeled after positive native idle (or a definitively missing known session) and no in-flight work; no external provider or filesystem guarantee is implied.",
+        "Queue target revalidation uses exact execution-target tuple equality (including missing historical checkout); navigation read projection and continuation message CLI text do not affect modeled reservation ownership. Filesystem/path resolution is not modeled.",
+        "Explicit operator Queue steer is outside this automatic Queue slice.",
+        "Creating a replacement Thread archives the source through the same durable pending-work predicate as ordinary Archive, atomically with the child and under the source Thread lock; it adds no execution ownership transition.",
+        "A user interruption also records a notification-only abort marker before the Queue pause; it is not read by admission, receipts, recovery or closure."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "ExecutionComposition.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-goal",
+          "config": "UnsafeGoal.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "GoalAdmission"
+        },
+        {
+          "id": "unsafe-closure",
+          "config": "UnsafeClosure.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "SafeClosure"
+        },
+        {
+          "id": "unsafe-retry",
+          "config": "UnsafeRetry.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "AtMostOnce"
+        },
+        {
+          "id": "unsafe-idle",
+          "config": "UnsafeIdle.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoOverlappingStart"
+        },
+        {
+          "id": "unsafe-recovery",
+          "config": "UnsafeRecovery.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoDispatchDuringRecovery"
+        },
+        {
+          "id": "expanded",
+          "config": "Expanded.cfg",
+          "kind": "extended",
+          "expect": "pass"
+        },
+        {
+          "id": "simulation",
+          "config": "Simulation.cfg",
+          "kind": "simulation",
+          "expect": "simulation",
+          "simulation": {
+            "traces": 1000,
+            "depth": 80,
+            "seed": 92
+          }
+        }
+      ],
+      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
+      "fingerprint": "2640ff384d1a2f51b6d698c93cfa695888a859001ac0cea3338dbbda10ad4fa4"
+    },
+    {
+      "id": "worker-composition",
+      "module": "WorkerComposition.tla",
+      "scope": "Managed and ordinary Task attachment claims, policy and definition revalidation, Goal replacement, receipt replay, token fencing and irreversible closure.",
+      "sources": [
+        {
+          "path": "src/storage/conversation-work.ts",
+          "contract": "Canonical Thread recovery predicate and receipt-aware retry admission"
+        },
+        {
+          "path": "docs/nexus-goal-design.md",
+          "contract": "waiting state, task attachment/terminal continuation and explicit resume"
+        },
+        {
+          "path": "src/runtime/subagent-dispatch.ts",
+          "contract": "parent, permission, prepareSelection and prepare: final parent/definition/policy validation and replay"
+        },
+        {
+          "path": "src/context/subagent-definitions.ts",
+          "contract": "selection, immutable provenance and model availability"
+        },
+        {
+          "path": "src/server/http/routes/task-routes.ts",
+          "contract": "managed dispatch: prepare outside parent lock, duplicate replay and launch inside lock; receipt reconciliation"
+        },
+        {
+          "path": "src/runtime/task-launcher.ts",
+          "contract": "task reservation, attachment and detached worker launch"
+        },
+        {
+          "path": "scripts/lib/subagent-worker.sh",
+          "contract": "worker launcher selection and permissions boundary"
+        },
+        {
+          "path": "src/storage/task-repository.ts",
+          "contract": "stable Task identity, terminal records and notification claims"
+        },
+        {
+          "path": "src/runtime/task-reconciler.ts",
+          "contract": "createTaskNotifier and pollTasks: stale worker suppression and terminal marking"
+        },
+        {
+          "path": "src/goals/continuation.ts",
+          "contract": "maybeSendGoalTaskContinuation, tryStartGoalContinuationIfIdle and retryPendingGoalContinuations: native receipt replay and current Goal/parent check"
+        },
+        {
+          "path": "src/goals/service.ts",
+          "contract": "pause/resume/cancel and Goal creation"
+        },
+        {
+          "path": "src/storage/nexus-goal-repository.ts",
+          "contract": "attachTaskToCurrentNexusGoal, claim/complete/releaseNexusGoalTaskResume, countUnfinishedNexusGoalTasks, retry selectors"
+        },
+        {
+          "path": "src/storage/conversation-repository.ts",
+          "contract": "Execution closure and historical provenance; requiresRecovery and send receipts"
+        },
+        {
+          "path": "src/conversations/service.ts",
+          "contract": "parent Thread lock, execution closure and canonical runtime send identity"
+        },
+        {
+          "path": "src/storage/conversation-queue-repository.ts",
+          "contract": "waiting Goal blocks Queue admission"
+        },
+        {
+          "path": "src/server/http/app.ts",
+          "contract": "Connect the Task notifier, pollTasks and Goal continuation sweep to the host-owned lifecycle"
+        },
+        {
+          "path": "src/storage/migrations/039_immutable_thread_execution.sql",
+          "contract": "Immutable Thread ownership and execution closure; historical disposition"
+        },
+        {
+          "path": "src/projects/work-target.ts",
+          "contract": "Revalidation of the selected Work Target after model capability discovery"
+        },
+        {
+          "path": "src/server/host-runtime.ts",
+          "contract": "Ownership of periodic Task reconciliation and awaiting in-flight polling during host shutdown"
+        }
+      ],
+      "assumptions": [
+        "An uncertain approval of a terminal turn counts as settled: that turn cannot use the reply, so it no longer blocks admission or requires recovery. The SQLite predicates are covered by tests, not by this model.",
+        "Observation models terminal marking and initial handoff to the attachment claim. A deferred attempt may release its claim while the Task notification itself is considered handled; subsequent sweeps retry active Goals with no unfinished current attachments. Sibling completion updates Goal status from authoritative Task state. Explicit resume retry ordering, SQLite lock fallback and usage quota arithmetic are excluded.",
+        "Expanded exhaustive exploration includes one ordinary sibling with policy/definition/replacement transitions disabled to bound the cross-product. The fixed-seed simulation explores two managed workers and one ordinary Task with those transitions enabled; no unbounded proof or native-provider guarantee.",
+        "Thread execution identity is immutable. Historical context identifiers in SQLite are retained only for pre-existing ownership boundaries. Explicit closure is modeled after positive native idle (or a definitively missing known session) and no in-flight work; no external provider or filesystem guarantee is implied.",
+        "Parent target revalidation compares exact execution fields; host-owned Task polling starts after recovery, is drained before graceful handoff, and is modeled separately in listener-ownership. Worker CLI error wording is not a launch policy.",
+        "Creating a replacement Thread archives the source through the same durable pending-work predicate as ordinary Archive, atomically with the child and under the source Thread lock; it adds no execution ownership transition."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "WorkerComposition.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-launch",
+          "config": "UnsafeLaunch.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoStaleLaunch"
+        },
+        {
+          "id": "unsafe-result",
+          "config": "UnsafeResult.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoStaleResult"
+        },
+        {
+          "id": "unsafe-replay",
+          "config": "UnsafeReplay.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "AtMostOnceResult"
+        },
+        {
+          "id": "unsafe-lease",
+          "config": "UnsafeLease.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "LeaseFence"
+        },
+        {
+          "id": "mixed-attachments",
+          "config": "MixedAttachments.cfg",
+          "kind": "extended",
+          "expect": "pass"
+        },
+        {
+          "id": "mixed-simulation",
+          "config": "MixedSimulation.cfg",
+          "kind": "simulation",
+          "expect": "simulation",
+          "simulation": {
+            "traces": 1000,
+            "depth": 80,
+            "seed": 94
+          }
+        }
+      ],
+      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
+      "fingerprint": "1e3af6006a4d671b7d6c4825b5a93684197d2d8a06c81144de912441dae042d0"
+    },
+    {
+      "id": "legacy-context-migration",
+      "module": "LegacyContextMigration.tla",
+      "scope": "One atomic migration of a legacy receipt, Task notification, Goal with attachment eligibility, Queue entry and retained history.",
+      "sources": [
+        {
+          "path": "src/storage/migrations/039_immutable_thread_execution.sql",
+          "contract": "Retire historical Task notification/Queue and pause orphaned waiting Goal"
+        },
+        {
+          "path": "tests/unit/storage-migrations.test.ts",
+          "contract": "Populated legacy SQLite regression"
+        },
+        {
+          "path": "docs/thread-execution-ownership.md",
+          "contract": "Private historical provenance and migration disposition"
+        }
+      ],
+      "assumptions": [
+        "One representative record per class; sibling eligibility abstracts the SQL EXISTS predicate. History is represented as retained context membership. No concurrent database writer during migration. The SQL and keys are verified by integration tests, not the abstraction."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "LegacyContextMigration.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-task",
+          "config": "UnsafeTask.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ObsoleteTaskSettled"
+        },
+        {
+          "id": "unsafe-goal",
+          "config": "UnsafeGoal.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoStrandedWait"
+        }
+      ],
+      "reviewedCommit": "0de744ea39b7e9b3d107db34e91019f52e906edf",
+      "fingerprint": "9961ab7c2f7d5962d7e03f729887e70208f5f69b46c849414703fe8da392c6cc"
+    },
+    {
+      "id": "recovery-fork",
+      "module": "RecoveryFork.tla",
+      "scope": "One recovery-required source Thread, one history-only fork receipt, idle evidence, disjoint work target and irreversible closure.",
+      "sources": [
+        {
+          "path": "src/storage/conversation-work.ts",
+          "contract": "Canonical Thread recovery predicate and receipt-aware retry admission"
+        },
+        {
+          "path": "src/conversations/fork-service.ts",
+          "contract": "Recovery-only intent, target isolation and idle checks; fork receipt replay"
+        },
+        {
+          "path": "src/conversations/native-idle.ts",
+          "contract": "Known native state observations and definitive absence"
+        },
+        {
+          "path": "src/storage/conversation-repository.ts",
+          "contract": "No in-flight execution, unbound uncertain sends, committed prefix and closure"
+        },
+        {
+          "path": "src/conversations/service.ts",
+          "contract": "Thread lock, admission and archive boundary"
+        },
+        {
+          "path": "src/storage/migrations/039_immutable_thread_execution.sql",
+          "contract": "Irreversible closure trigger"
+        },
+        {
+          "path": "docs/thread-execution-ownership.md",
+          "contract": "Recovery contract"
+        }
+      ],
+      "assumptions": [
+        "Source is already recovery-required. Native observation and the fork commit are abstracted at one locked decision; a disjoint work target is not a filesystem sandbox. One child identity represents the idempotent receipt. No automatic native execution by recovery fork.",
+        "Edit, Retry and a Fork carrying text are rejected while recovery is required (fork_recovery_history_only), so source replacement and its Archive are unreachable in this slice; the explicit Fork leaves the source unchanged."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "RecoveryFork.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-isolation",
+          "config": "UnsafeIsolation.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "SafeFork"
+        },
+        {
+          "id": "unsafe-history",
+          "config": "UnsafeHistory.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ConfirmedHistory"
+        },
+        {
+          "id": "unsafe-owner",
+          "config": "UnsafeOwner.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "IndependentChild"
+        },
+        {
+          "id": "unsafe-restore",
+          "config": "UnsafeRestore.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoClosedDispatch"
+        }
+      ],
+      "reviewedCommit": "2d79f67f524786ee6a3e3381e1cd2c98d906bdf2",
+      "fingerprint": "1de8f74c6d7cda4961c21f2a9bbd8dfcf0cd9f8fd07062002f4956f3add0086e"
+    },
+    {
+      "id": "native-fork",
+      "module": "NativeFork.tla",
+      "scope": "One live source Thread and one actor-scoped Fork, Edit or Retry request, persistent attempt, possible native allocation, lost response or crash, committed child, source replacement, restoration and replay.",
+      "sources": [
+        {
+          "path": "src/conversations/fork-service.ts",
+          "contract": "Replay before admission, reserve attempt before provider call, block an uncertain retry or handoff"
+        },
+        {
+          "path": "src/storage/conversation-repository.ts",
+          "contract": "Durable attempt scope, request mismatch, transactional child receipt and marker retirement; Edit/Retry archives an eligible source in the same transaction, while explicit Fork keeps it"
+        },
+        {
+          "path": "src/storage/migrations/044_native_fork_attempts.sql",
+          "contract": "Unique actor-scoped attempt per source Thread and request ID"
+        },
+        {
+          "path": "tests/unit/conversation-forks-and-handoff.test.ts",
+          "contract": "Successful concurrent replay and blocked retry after dropped provider acknowledgement"
+        }
+      ],
+      "assumptions": [
+        "A Fork carrying text follows the same child send path as Edit; the model does not distinguish the two.",
+        "One process owns the Thread lock; SQLite commits the child and receipt atomically. One provider call can allocate at most one native session.",
+        "The actor, source and request ID are fixed. Payload hash mismatch is rejected and has no transition. Source deletion and separately identified forks are outside the slice.",
+        "A lost attempt can have no provider effect or an unacknowledged effect. No automatic recovery or completion is promised under uncertainty.",
+        "busy abstracts every ordinary Archive blocker, including a linked schedule. The source revision is read inside the committing transaction, so a revision conflict cannot arise there. Child title is presentation. The Pin moves through the same archiveReplacedThread transition modeled in fresh-thread."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "NativeFork.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-retry",
+          "config": "UnsafeRetry.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "AtMostOneNativeFork"
+        },
+        {
+          "id": "unsafe-fallback",
+          "config": "UnsafeFallback.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoFallbackFromAttempt"
+        },
+        {
+          "id": "unsafe-archive-early",
+          "config": "UnsafeArchiveEarly.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ArchiveRequiresChild"
+        },
+        {
+          "id": "unsafe-archive-explicit",
+          "config": "UnsafeArchiveExplicit.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ExplicitForkKeepsSource"
+        },
+        {
+          "id": "unsafe-archive-busy",
+          "config": "UnsafeArchiveBusy.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "UnfinishedWorkKeepsSource"
+        },
+        {
+          "id": "unsafe-archive-replay",
+          "config": "UnsafeArchiveReplay.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ReplayKeepsRestoredSource"
+        }
+      ],
+      "reviewedCommit": "2d79f67f524786ee6a3e3381e1cd2c98d906bdf2",
+      "fingerprint": "378433ef3be1fb1b83184bd4296c7b82cab612c6b6c4307ac99c27ebadeb525b"
+    },
+    {
+      "id": "fresh-thread",
+      "module": "FreshThread.tla",
+      "scope": "One source Thread, one actor-scoped stable creation identity, two source revisions, ordinary Archive eligibility, Pin transfer, receipt replay and restoration.",
+      "sources": [
+        {
+          "path": "src/conversations/service.ts",
+          "contract": "createFreshThread resolves source settings and work target under source Thread lock, replays receipt without mutation"
+        },
+        {
+          "path": "src/storage/conversation-repository.ts",
+          "contract": "createThread and patchAttributesWithinTransaction commit receipt, distinct child and optional ordinary Archive atomically; archiveReplacedThread moves the source Pin to the child only when that Archive succeeds"
+        },
+        {
+          "path": "src/storage/conversation-work.ts",
+          "contract": "Durable pending work blocks ordinary Archive"
+        },
+        {
+          "path": "src/storage/migrations/037_thread_create_requests.sql",
+          "contract": "Actor-scoped durable creation identity survives deletion"
+        },
+        {
+          "path": "src/server/http/routes/conversation-routes.ts",
+          "contract": "freshFrom schema, request hash, actor identity and confirmed child receipt"
+        },
+        {
+          "path": "docs/thread-execution-ownership.md",
+          "contract": "Fresh context shortcut contract"
+        }
+      ],
+      "assumptions": [
+        "An uncertain approval of a terminal turn counts as settled: that turn cannot use the reply, so it no longer blocks admission or requires recovery. The SQLite predicates are covered by tests, not by this model.",
+        "One valid request identity with captured revision zero; other source edits and ordinary archive blockers abstract all work classes. Successful creation is a single SQLite transaction; invalid target, SQL failure and authentication rejection leave no mutation. Receipt replay after loss or reconnect leaves the source unchanged. Two independent creation identities are intentionally distinct. No native launch or context inheritance; actual database/target/authorization checks are covered by implementation tests.",
+        "The Pin transfer is shared with Edit/Retry replacement. Explicit Pin changes after the creation, directory ordering and client tab replacement are outside this slice. Assistant artifact messages neither create Threads nor change source attributes."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "FreshThread.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-duplicate",
+          "config": "UnsafeDuplicate.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "OneChild"
+        },
+        {
+          "id": "unsafe-archive",
+          "config": "UnsafeArchive.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "OrdinaryArchive"
+        },
+        {
+          "id": "unsafe-inheritance",
+          "config": "UnsafeInheritance.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "Independent"
+        },
+        {
+          "id": "unsafe-replay",
+          "config": "UnsafeReplay.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ReceiptOnlyReplay"
+        },
+        {
+          "id": "unsafe-pin-copy",
+          "config": "UnsafePinCopy.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "SinglePin"
+        },
+        {
+          "id": "unsafe-pin-drop",
+          "config": "UnsafePinDrop.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "PinRetained"
+        },
+        {
+          "id": "unsafe-pin-move",
+          "config": "UnsafePinMove.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "PinMovesOnlyWithArchive"
+        }
+      ],
+      "reviewedCommit": "2d79f67f524786ee6a3e3381e1cd2c98d906bdf2",
+      "fingerprint": "80d80516e4f3224f41b98fd78e226264c9ead74c33406cf1c7ded714984b006d"
+    },
+    {
+      "id": "listener-ownership",
+      "module": "ListenerOwnership.tla",
+      "scope": "Two competing processes, one listener, one lifetime per process, ownership recovery after binding, readiness, startup heartbeat, recurring Task reconciliation, a Cron claim and graceful drain versus deadline exit.",
+      "sources": [
+        {
+          "path": "src/server/index.ts",
+          "contract": "Binding precedes ownership recovery; supervised restart invokes the same shutdown path as termination signals; startup/shutdown checks, await startup and owned in-flight work before app.close and store.close; deadline terminates the process."
+        },
+        {
+          "path": "src/server/host-runtime.ts",
+          "contract": "Ordinary activate starts queue/poll before async heartbeat; candidate startup is separately fenced in release-handoff. Start guards stopping; stop removes admission, clears timer, awaits owned services and prevents late cron.start."
+        },
+        {
+          "path": "src/server/http/app.ts",
+          "contract": "onRequest rejects until runtime.accepting; preClose delegates to idempotent runtime.stop."
+        },
+        {
+          "path": "src/runtime/cron-runtime.ts",
+          "contract": "shutdown prevents new claims and waits for owned dispatches; it does not await detached native work."
+        },
+        {
+          "path": "src/runtime/heartbeat-runtime.ts",
+          "contract": "shutdown permanently closes heartbeat scheduling and awaits in-flight dispatch."
+        }
+      ],
+      "assumptions": [
+        "Both processes attempt the same exclusive OS listener. A failed bind cannot invoke recoverOwnership. Database ownership before opening the database is independently enforced and explored in release-handoff. Schema migration and shared Context synchronization before binding are outside this model.",
+        "Ordinary startup transitions abstract synchronous recovery and initial service activation; accepting begins before the startup heartbeat finishes, while Cron starts only after it returns and only if still active. Managed candidate startup suppresses startup heartbeat and requires the additional release-handoff receipt. Three representative pending work classes stand for the finite set of promises/owned participants awaited by graceful shutdown; actual HTTP request drain and external resources are tested separately.",
+        "Normal port handoff follows completed or settled shutdown participants. Deadline/abrupt exit removes the process without a graceful completion guarantee; durable uncertainty, detached Task/native effects and the next owner's recovery outcomes are outside this slice. No liveness or external provider guarantee.",
+        "The usage alert monitor starts only after runtime.start returns without shutdown, stops rearming and is awaited with the other shutdown participants. Lost-turn notification capture extends the awaited startup reconciliation. Both belong to the abstract awaited work class."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "ListenerOwnership.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-recovery",
+          "config": "UnsafeRecovery.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "OnlyBoundOwnerRecovers"
+        },
+        {
+          "id": "unsafe-handoff",
+          "config": "UnsafeHandoff.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "GracefulHandoffDrained"
+        },
+        {
+          "id": "unsafe-rearm",
+          "config": "UnsafeRearm.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoLateSchedulerStart"
+        }
+      ],
+      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
+      "fingerprint": "61e5a28e77d2cb269b071d19e7c6b348c6916f9477f77b28460f2d8eefba9627"
+    },
+    {
+      "id": "automation-settlement",
+      "module": "AutomationSettlement.tla",
+      "scope": "One retained manual run UUID, exact request fingerprint, one initially enabled definition, recurring/one-shot keep/one-shot delete schedule, durable receipt competing with a normal callback or stale-claim recovery, disposition and same-key replay.",
+      "sources": [
+        {
+          "path": "docs/automation.md",
+          "contract": "Exact terminal outcome, next occurrence and definition disposition from the settled receipt."
+        },
+        {
+          "path": "docs/scheduled-executions.md",
+          "contract": "Manual run identity and retained response recovery."
+        },
+        {
+          "path": "src/storage/cron-repository.ts",
+          "contract": "getManualRunReceipt, claimCronJobForManualRun, receipt, taskReceipt, finish, recoverStaleRunningCronJobs; atomic retained identity, settlement, and reschedule."
+        },
+        {
+          "path": "src/runtime/cron-runtime.ts",
+          "contract": "runJobNow observes retained receipt before claim; runClaimedJob and error fallback; committed outcome controls publication."
+        },
+        {
+          "path": "src/runtime/cron-schedule.ts",
+          "contract": "nextRunAfterSuccess/Error abstracted by normal/error timing classes."
+        },
+        {
+          "path": "src/server/http/routes/automation-routes.ts",
+          "contract": "Authenticated manual run, request ID, actor/job/revision fingerprint and conflict response."
+        },
+        {
+          "path": "src/storage/migrations/038_manual_automation_requests.sql",
+          "contract": "Persisted manual request hash."
+        },
+        {
+          "path": "apps/packages/client/src/client.ts",
+          "contract": "Manual run response validation and stable supplied request ID."
+        }
+      ],
+      "assumptions": [
+        "One fixed valid UUID and initially enabled definition. The actor/job/revision/workspace hash is represented by exact versus conflicting fingerprint; authentication and permission checks, hash cryptography, client UI persistence and history expiry are not modeled. Identical retries observe the retained run even after definition deletion. Different valid UUIDs may create distinct runs.",
+        "One atomic repository transaction resolves the exact durable receipt before updating run and definition. An accepted agent receipt or recorded command Task abstracts accepted evidence; reserved/uncertain send takes priority over a failure fallback. A confirmed successful runtime callback has durable acceptance evidence. Terminal callback attempts after settlement are no-ops; concurrent writers and SQL rollback are covered by implementation tests.",
+        "Timing is abstracted as normal/error/none, not the clock calculation. Recovery passes disable=true without normal reschedule, preserving accepted history but pausing the definition even for a delete-after-run schedule. Explicit enable/edit, already disabled definitions, event FIFO and execution effects after dispatch are separate concerns."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "AutomationSettlement.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-evidence",
+          "config": "UnsafeEvidence.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "DurableEvidenceWins"
+        },
+        {
+          "id": "unsafe-disposition",
+          "config": "UnsafeDisposition.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "DispositionFollowsOutcome"
+        },
+        {
+          "id": "unsafe-retry",
+          "config": "UnsafeRetry.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "OneRunPerRequest"
+        },
+        {
+          "id": "unsafe-fingerprint",
+          "config": "UnsafeFingerprint.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ConflictRejected"
+        }
+      ],
+      "reviewedCommit": "2d79f67f524786ee6a3e3381e1cd2c98d906bdf2",
+      "fingerprint": "594a909a782f79e441727b52bcf396ca54684444c1c55f149e4084f04dc5ac02"
+    },
+    {
+      "id": "release-handoff",
+      "module": "ReleaseHandoff.tla",
+      "scope": "One managed candidate, previous release, journal-before-selection crash boundary, two competing gateway identities and pre-launch-only rollback.",
+      "sources": [
+        {
+          "path": "scripts/runtime-release.mjs",
+          "contract": "activate revokes candidate cleanup authority and records selection before pointer replacement; preflight claims launch, fails closed after uncertain launch, and automatically rolls back only before launch; beginStartup and confirmStartup bind the exact owner; discardPrepared checks operation marker and active/journal exclusion. Operator recovery and older-root retention are explored separately."
+        },
+        {
+          "path": "scripts/run-supervised-server.sh",
+          "contract": "Preflight claims launch before child spawn and blocks on unresolved journal. Wrapper reconciliation occurs after the conservative claim, before spawn; failure blocks startup and is covered by the existing missing-startup-receipt recovery boundary."
+        },
+        {
+          "path": "src/storage/runtime-owner.ts",
+          "contract": "Separate SQLite exclusive transaction held for gateway lifetime before opening application DB."
+        },
+        {
+          "path": "src/server/index.ts",
+          "contract": "Acquire DB owner, claim candidate, correlate remote operation, confirm release during owned startup."
+        },
+        {
+          "path": "src/server/host-runtime.ts",
+          "contract": "Candidate remains closed and task reconciliation waits until durable receipt."
+        },
+        {
+          "path": "src/server/http/app.ts",
+          "contract": "HTTP and queue dispatch require readiness."
+        },
+        {
+          "path": "docs/host-management.md",
+          "contract": "Persistent handoff and pre-launch-only rollback contract."
+        }
+      ],
+      "assumptions": [
+        "One update identity; two candidate process identities and the old DB owner. Atomic exclusive owner-token lock serializes journal and pointer transitions; file durability, PID liveness checks, process scheduling, and SQLite OS lock are tested outside the model. Old gateway exits before the candidate is spawned. No unrelated process bypasses the gateway ownership protocol.",
+        "A launch claim is conservative evidence of possible side effects even if the child was not spawned, including interruption or failure during the owned CLI wrapper reconciliation. After that point a missing startup receipt requires recovery and never automatically restores the database. No time bound on process exit. Explicit recovery and retention are separately modeled in release-recovery-retention; this slice never restores a database or cleans external workers.",
+        "The ready receipt binds the exact claim, selected root and target revision; operation/revision matching are abstracted by the matching identity. The model includes no second update or operator recovery after a failure.",
+        "The named-pipe log readers are created after the launch claim and before the child spawn. A failure or signal in that interval has the same conservative outcome as a claim without a spawned child. The real Node executable is spawned directly, preserving the supervisor PID bound by preflight."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "ReleaseHandoff.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-owner",
+          "config": "UnsafeOwner.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ExclusiveDatabaseOwner"
+        },
+        {
+          "id": "unsafe-receipt",
+          "config": "UnsafeReceipt.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "MatchingReadyReceipt"
+        },
+        {
+          "id": "unsafe-rollback",
+          "config": "UnsafeRollback.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoRollbackAfterLaunch"
+        }
+      ],
+      "reviewedCommit": "8b2956501577a12ef5fd5bfa736f853456acf688",
+      "fingerprint": "26166196416214765b41e22bd7faa2b7ea9443a0330dd03778955f594adab67b"
+    },
+    {
+      "id": "release-recovery-retention",
+      "module": "ReleaseRecoveryRetention.tla",
+      "scope": "One explicit recovery or subsequent selection, four release roots including one unrecognized root, SQLite owner and schema-compatibility guards, and reclamation observation across a changed selection epoch.",
+      "sources": [
+        {
+          "path": "scripts/runtime-release.mjs",
+          "contract": "recover requires offline exclusive database ownership, a dead uncertain startup owner, known release and compatible migration history; fence pointer change before a new local selection receipt. activate records older known roots; pruneRetired observes use and rechecks exact operation, root and retention membership under activation lock."
+        },
+        {
+          "path": "bin/nexusctl",
+          "contract": "Offline local recovery status and explicit retry/rollback, exact launchd installation ownership and stopped-service check. Static help has no write dependency; recovery operation semantics are unchanged."
+        },
+        {
+          "path": "src/storage/runtime-owner.ts",
+          "contract": "Exclusive SQLite gateway lifetime ownership also excludes concurrent offline recovery."
+        },
+        {
+          "path": "src/server/index.ts",
+          "contract": "Best-effort reclamation only after readiness, with existing startup/periodic retention cadence, skips active maintenance/work."
+        },
+        {
+          "path": "docs/host-management.md",
+          "contract": "Operator recovery, schema guard, retained evidence, and current/previous plus known inactive-root retention."
+        }
+      ],
+      "assumptions": [
+        "The stopped-service check and actual SQLite lock establish exclusive database ownership. Schema compatibility abstracts integrity, ordered migration names and identical shared migration SQL, not arbitrary external/manual database changes or application semantic compatibility. Recovery always needs explicit confirmation and never restores an old database.",
+        "The current and previous are known roots; only journaled roots may enter the retired set. OS process observation (arguments/environment, open files, and observation failures) is checked in implementation tests. Under supported stable entry points no new managed reference to an already retired root is introduced; outstanding references may disappear. Arbitrary manually launched programs using internal physical paths are outside this assumption.",
+        "Selection epoch abstracts the exact operation ID checked under the activation lock. Filesystem identity, recovery intent durability, incomplete deletion and observation errors are implementation boundaries. The ready transition abstracts the correlated startup protocol modeled separately in release-handoff.",
+        "The detached switch-release operation is a separate explicit activation path. This model covers offline repair and retention of existing releases only."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "ReleaseRecoveryRetention.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-owner",
+          "config": "UnsafeOwner.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "SafeOperatorRecovery"
+        },
+        {
+          "id": "unsafe-schema",
+          "config": "UnsafeSchema.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "SafeOperatorRecovery"
+        },
+        {
+          "id": "unsafe-recheck",
+          "config": "UnsafeRecheck.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "SafeReclamation"
+        },
+        {
+          "id": "unsafe-use",
+          "config": "UnsafeUse.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "SafeReclamation"
+        }
+      ],
+      "reviewedCommit": "8b2956501577a12ef5fd5bfa736f853456acf688",
+      "fingerprint": "38412da045d5df6d688151d298bb46ed179fc75e91576393537db4c5b989aedb"
+    },
+    {
+      "id": "timeline-navigation",
+      "module": "TimelineNavigation.tla",
+      "scope": "Two prefetch request identities, one explicit navigation at a time, and late transport completion after cancellation. Separate follow intent and delayed scroll-frame epochs.",
+      "sources": [
+        {
+          "path": "apps/mobile/src/features/conversation/useThreadTimeline.ts",
+          "contract": "cancelHistoryPrefetch detaches owner before abort; returnToLatest and jumpInput supersede history; loadHistory rejects cancelled or non-current result and only clears matching owner. Explicit latest navigation retains ownership through native scroll settlement and blocks background history and refresh; drag or new navigation invalidates deferred scroll callbacks by epoch. Geometry correction preserves follow intent. Geometry callbacks from an obsolete range cannot replace measured scroll state (tested at the hook boundary outside this model). Coalesced layout/content follow rechecks navigation epoch, range identity, and current ownership in requestAnimationFrame."
+        },
+        {
+          "path": "apps/mobile/src/features/conversation/ConversationShell.tsx",
+          "contract": "Explicit navigation and interaction jump remain enabled during background prefetch."
+        },
+        {
+          "path": "docs/async-ui-design.md",
+          "contract": "Explicit navigation takes precedence over background history; no stale merge or loading-state ownership."
+        },
+        {
+          "path": "apps/mobile/src/utils/timelineScroll.ts",
+          "contract": "Retain follow on history merge only when at latest and following. Exact physical end for explicit latest navigation is a separate native geometry predicate outside this model."
+        }
+      ],
+      "assumptions": [
+        "Finite abstract request identities never repeat within the bound. Explicit navigation and cancellation occur synchronously before another prefetch can be admitted; late completion may still be delivered. View geometry, native scroll anchoring and actual HTTP transport are outside the slice.",
+        "Two scroll intent changes and one deferred frame. Abstract explicit navigation remains pending through scroll ownership; native layout observation, repeated physical-end measurements, retry timing and animation are not modeled.",
+        "The frame captures one representative rendered range. The explicit navigation and current range guards represent all in-flight navigation owners together. React Native scroll geometry and Android keyboard transitions remain outside the slice.",
+        "Attachment rendering, copy feedback, read acknowledgements, replacement navigation to another Thread and the position of the latest button do not alter history ownership, follow intent or scroll epochs."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "TimelineNavigation.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-block-navigation",
+          "config": "UnsafeBlockNavigation.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ExplicitNavigationAvailable"
+        },
+        {
+          "id": "unsafe-late-merge",
+          "config": "UnsafeLateMerge.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "CurrentWindowOwner"
+        },
+        {
+          "id": "unsafe-late-clear",
+          "config": "UnsafeLateClear.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "CurrentLoadingOwner"
+        },
+        {
+          "id": "unsafe-drop-follow",
+          "config": "UnsafeDropFollow.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "PreserveFollowIntent"
+        },
+        {
+          "id": "unsafe-late-scroll",
+          "config": "UnsafeLateScroll.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "CurrentScrollOwner"
+        },
+        {
+          "id": "unsafe-late-window",
+          "config": "UnsafeLateWindow.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "CurrentScrollOwner"
+        }
+      ],
+      "reviewedCommit": "dcb2c0a6b0b5a292a23e86d3fa5443ec0a267262",
+      "fingerprint": "84b22e2dbd55472cdb834787770afd9490ffdaa809085a6ac21f64f7a5688755"
+    },
+    {
+      "id": "task-runner",
+      "module": "TaskRunner.tla",
+      "scope": "One queued Task, one runner and one owned POSIX process group; deadline, direct child exit, result publication, PID observation and reconciliation.",
+      "sources": [
+        {
+          "path": "src/runtime/task-launcher.ts",
+          "contract": "Parent PID registration and fallback to runner start receipt"
+        },
+        {
+          "path": "src/runtime/task-runner-script.ts",
+          "contract": "Atomic result publication before exit, POSIX timeout group probe and bounded cleanup"
+        },
+        {
+          "path": "src/runtime/task-reconciler.ts",
+          "contract": "Recovery from runner start receipt and result reread after PID disappearance"
+        },
+        {
+          "path": "tests/unit/task-reconciler.test.ts",
+          "contract": "SQLite witness for lost start registration and publication between result/PID observations"
+        },
+        {
+          "path": "tests/integration/routes/automation-routes.test.ts",
+          "contract": "macOS process group witness with a child surviving leader exit"
+        }
+      ],
+      "assumptions": [
+        "The runner ID and process group identity do not change. PID reuse, escaped descendants and filesystem failures are outside the slice.",
+        "Start/result files use atomic rename. Once a runner has exited it cannot publish a result; a group may survive leader exit. The bounded cleanup confirmation window is abstracted by allowing the unconfirmed outcome while the group exists.",
+        "No absolute deadline or progress claim. This slice starts by recovering a valid runner receipt and does not model malformed files or absence of start evidence."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "TaskRunner.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-leader",
+          "config": "UnsafeLeader.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "TimeoutRequiresGroupExit"
+        },
+        {
+          "id": "unsafe-read",
+          "config": "UnsafeRead.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ResultBeforeMissing"
+        }
+      ],
+      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
+      "fingerprint": "23725ef5eac88efdd5d5f25c52d2206e5193fa8e761c2106bf21c41c1967cb89"
+    },
+    {
+      "id": "task-result-routing",
+      "module": "TaskResultRouting.tla",
+      "scope": "One terminal Task with fixed Goal or ordinary owner; one lock failure before attachment lookup, claim or receipt acknowledgement. Distinct Goal and ordinary input identities.",
+      "sources": [
+        {
+          "path": "src/goals/continuation.ts",
+          "contract": "Only confirmed absence of attachment returns false; lock failures propagate; accepted Goal receipt replays by stable key."
+        },
+        {
+          "path": "src/runtime/task-reconciler.ts",
+          "contract": "Ordinary route only after positive absence; error releases durable finish notification for retry."
+        }
+      ],
+      "assumptions": [
+        "The attachment owner is fixed for this terminal result; detach and closure dispositions are covered by WorkerComposition. A successful native acceptance has a durable receipt; retry of the same key replays it. Unknown native acceptance is modeled separately."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "TaskResultRouting.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-fallback",
+          "config": "UnsafeFallback.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ExclusiveResultRoute"
+        }
+      ],
+      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
+      "fingerprint": "2ca43d6ba193a2d6acff4eac0e2d4fbde53c8c9359bd3e4f8f66180c4d7ce87b"
+    },
+    {
+      "id": "hook-lock",
+      "module": "HookLock.tla",
+      "scope": "Two competing publishers or approvers sharing one SQLite lock; one crash, release and acquisition by a surviving process.",
+      "sources": [
+        {
+          "path": "src/context/hook-lock.ts",
+          "contract": "Private persistent SQLite file, BEGIN IMMEDIATE exclusive writer ownership, close releases; OS releases lock on process death."
+        },
+        {
+          "path": "src/context/hook-approvals.ts",
+          "contract": "Approval updates hold lock through revision check and atomic write."
+        },
+        {
+          "path": "src/context/hook-publication.ts",
+          "contract": "Host publication and shared Antigravity native file use crash-released locks."
+        }
+      ],
+      "assumptions": [
+        "SQLite and supported local filesystem enforce cross-process writer exclusion and release on process exit. No liveness fairness or recovery from corrupted SQLite file or mixed old publisher protocol is claimed."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "HookLock.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-orphan",
+          "config": "UnsafeOrphan.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoOrphanLock"
+        }
+      ],
+      "reviewedCommit": "244c52d6c9bc6988d8b15aa9ab259723181e0873",
+      "fingerprint": "cdc0989a28e4be6579f2ae9419d4e22390218a644fec49df18e42ceaedd99a90"
+    }
+  ]
+}

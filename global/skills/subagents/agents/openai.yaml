@@ -1,0 +1,4 @@
+interface:
+  display_name: "Subagent Delegation"
+  short_description: "Manage scope, sandbox, artifacts, and acceptance of worker delegation."
+  default_prompt: "Use the subagents Skill to fix the execution path and worker contract, and have the main agent accept artifact and domain evidence rather than terminal state."

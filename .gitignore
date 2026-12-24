@@ -1,0 +1,85 @@
+# Local configuration and credentials
+.env*
+*.env
+*.pem
+*.p8
+*.p12
+*.key
+/config.jsonc*
+.secret
+!env.sample
+
+# Runtime and generated output
+/.nexus/
+/.codex/
+/.claude/
+/.opencode/
+/.agents/skills/*
+!/.agents/skills/nexus-development/
+!/.agents/skills/verify-formal/
+/browser-tool/
+/gdrive
+/scripts/archive/
+/$HOME/
+/.worktree/
+/.worktrees/
+/data/
+/logs/
+/tasks/
+/tmp/
+/generated/
+/.local-dev-mcp/
+/reviews/
+/coverage/
+/dist/
+/node_modules/
+/apps/node_modules/
+/apps/packages/*/node_modules/
+/apps/desktop/node_modules/
+/apps/desktop/dist/
+/apps/desktop/out/
+/apps/desktop/test-results/
+/apps/desktop/playwright-report/
+/apps/mobile/node_modules/
+/apps/mobile/.expo/
+/apps/mobile/ios/
+/apps/mobile/android/
+/apps/mobile/dist/
+/.pnpm-store/
+/.dev/
+/discord/
+*.sqlite
+*.sqlite3
+*.log
+browser-shot-*.png
+
+# Keep the workspace scaffold, not generated user files
+/workspace/*
+!/workspace/.gitignore
+!/workspace/README.md
+
+# Host-local optional integrations (not public product defaults)
+/opencode.json
+/opencode.jsonc
+/docs/openrouter-rd.md
+/scripts/with-openrouter-rd.sh
+
+# Local reference repositories and editor files
+/reference/
+/references/
+.DS_Store
+*.swp
+*.swo
+selfIdentity.plist
+
+# Host-specific inputs
+/global/skills/browser/scripts/environments/
+
+# Optional third-party assets are obtained separately, not redistributed
+/global/skills/contents-creation/references/video/workflows/embedded-captions/modes/standard/fonts/fonts.css
+/global/skills/contents-creation/references/video/hyperframes/hyperframes-animation/examples/assets/
+/global/skills/contents-creation/references/video/hyperframes/hyperframes-media/assets/sfx/*.mp3
+/global/skills/contents-creation/references/video/workflows/embedded-captions/assets/strokefonts/
+/global/skills/contents-creation/references/video/workflows/embedded-captions/modes/standard/fonts/files/
+/global/skills/contents-creation/references/video/workflows/music-to-video/references/templates/logo-split-lockup-pulse/assets/
+/global/skills/contents-creation/references/video/workflows/talking-head-recut/assets/fonts/
