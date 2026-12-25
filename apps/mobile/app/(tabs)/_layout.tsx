@@ -11,7 +11,7 @@ import { useTheme } from "../../src/theme";
 import { useI18n } from "../../src/i18n/I18nProvider";
 import { TabHeader } from "../../src/features/tabs/TabHeader";
 import { ProjectsScreen } from "../../src/features/tabs/ProjectsScreen";
-import type { ConversationTarget } from "../../src/utils/conversationNavigation";
+import { conversationRouteParams, type ConversationTarget } from "../../src/utils/conversationNavigation";
 import { ActivityScreen } from "../../src/features/tabs/ActivityScreen";
 import { UsageScreen } from "../../src/features/tabs/UsageScreen";
 import { SettingsScreen } from "../../src/features/tabs/SettingsScreen";
@@ -39,17 +39,19 @@ function TabletAdaptiveLayout(){
   return <View style={{flex:1,flexDirection:"row",paddingTop:insets.top,backgroundColor:colors.bg.chrome}}>
     <View style={[styles.rail,{borderRightColor:colors.border.subtle,paddingBottom:insets.bottom}]}>{items.map(({id,label,Icon})=>{const active=!showingNotifications&&tab===id;return <Pressable key={id} onPress={()=>selectTab(id)} accessibilityRole="tab" accessibilityLabel={id==="bots"&&needsYou?label+", Needs you "+needsYou:label} accessibilityState={{selected:active}} style={[styles.railItem,active&&{backgroundColor:colors.accent.soft,borderRadius:theme.radius.sm}]}><Icon size={20} color={active?colors.accent.text:colors.fg.secondary}/>{id==="bots"&&needsYou?<View style={[styles.railBadge,{backgroundColor:colors.status.attention}]}><Text maxFontSizeMultiplier={1} style={{fontSize:10,fontWeight:"700",color:colors.fg.onAccent}}>{needsYou>99?"99+":needsYou}</Text></View>:null}<Text numberOfLines={1} maxFontSizeMultiplier={1.35} style={{fontSize:11,color:active?colors.accent.text:colors.fg.secondary}}>{label}</Text></Pressable>;})}</View>
     {showingNotifications?<View style={{flex:1,backgroundColor:colors.bg.canvas,borderTopLeftRadius:theme.radius.sheet,borderTopRightRadius:theme.radius.sheet,overflow:"hidden"}}><NotificationsScreen embedded/></View>:<>
-    <View style={{width:340,borderRightWidth:StyleSheet.hairlineWidth,borderRightColor:colors.border.subtle,paddingBottom:insets.bottom,backgroundColor:colors.bg.chrome}}>
-      <TabHeader title={items.find(item=>item.id===tab)?.label??"Projects"}/>
+    <View style={{...(tab==="bots"?{flex:1}:{width:340,borderRightWidth:StyleSheet.hairlineWidth}),borderRightColor:colors.border.subtle,paddingBottom:insets.bottom,backgroundColor:colors.bg.chrome}}>
+      {tab!=="bots"?<TabHeader title={items.find(item=>item.id===tab)?.label??"Projects"}/>:null}
       <View style={{flex:1,position:"relative",backgroundColor:colors.bg.canvas}}>
       {items.map(({id})=>visited.has(id)?<ScreenActivityContext.Provider key={id} value={tab===id}>
         <RetainedPane active={tab===id}>
-          {id==="activity"?<ActivityScreen onSelectConversation={setSelected}/>:id==="projects"?<ProjectsScreen onOpenProject={({serverId,projectId,name})=>router.push({pathname:"/project/[projectId]",params:{projectId,serverId,name}})} selectedConversation={selected} onSelectConversation={setSelected} onOpenProjectFiles={({serverId,projectId})=>router.push({pathname:"/project-files/[projectId]",params:{projectId,serverId}})}/>:id==="bots"?<BotsScreen onSelectConversation={setSelected}/>:id==="providers"?<UsageScreen/>:<SettingsScreen/>}
+          {id==="activity"?<ActivityScreen onSelectConversation={setSelected}/>:id==="projects"?<ProjectsScreen onOpenProject={({serverId,projectId,name})=>router.push({pathname:"/project/[projectId]",params:{projectId,serverId,name}})} selectedConversation={selected} onSelectConversation={setSelected} onOpenProjectFiles={({serverId,projectId})=>router.push({pathname:"/project-files/[projectId]",params:{projectId,serverId}})}/>:id==="bots"?<BotsScreen onSelectConversation={target=>router.push({pathname:"/conversation/[id]",params:conversationRouteParams(target)})}/>:id==="providers"?<UsageScreen/>:<SettingsScreen/>}
         </RetainedPane>
       </ScreenActivityContext.Provider>:null)}
       </View>
     </View>
-    <View style={{flex:1,backgroundColor:colors.bg.canvas,borderTopLeftRadius:theme.radius.sheet,borderTopRightRadius:theme.radius.sheet,overflow:"hidden"}}>{selected?<HostScope serverId={selected.serverId}><ConversationShell key={resourceKey(selected.serverId,selected.conversationId)+":"+(selected.anchorMessageId??selected.focus??"")} conversationId={selected.conversationId} focus={selected.focus} anchorMessageId={selected.anchorMessageId} onOpenConversation={(conversationId,anchorMessageId)=>setSelected({serverId:selected.serverId,conversationId,anchorMessageId})}/></HostScope>:<View style={{flex:1,alignItems:"center",justifyContent:"center"}}><Text style={{color:colors.fg.muted}}>Select a chat</Text></View>}</View>
+    <ScreenActivityContext.Provider value={tab!=="bots"}>
+    <View style={{display:tab==="bots"?"none":"flex",flex:1,backgroundColor:colors.bg.canvas,borderTopLeftRadius:theme.radius.sheet,borderTopRightRadius:theme.radius.sheet,overflow:"hidden"}}>{selected?<HostScope serverId={selected.serverId}><ConversationShell key={resourceKey(selected.serverId,selected.conversationId)+":"+(selected.anchorMessageId??selected.focus??"")} conversationId={selected.conversationId} focus={selected.focus} anchorMessageId={selected.anchorMessageId} onOpenConversation={(conversationId,anchorMessageId)=>setSelected({serverId:selected.serverId,conversationId,anchorMessageId})}/></HostScope>:<View style={{flex:1,alignItems:"center",justifyContent:"center"}}><Text style={{color:colors.fg.muted}}>Select a chat</Text></View>}</View>
+    </ScreenActivityContext.Provider>
     </>}
   </View>;
 }

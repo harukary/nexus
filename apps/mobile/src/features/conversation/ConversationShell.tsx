@@ -135,12 +135,15 @@ export function ConversationShell({
   anchorMessageId,
   focus,
   onBack,
+  embedded,
   onOpenConversation
 }: {
   conversationId: string;
   anchorMessageId?: number;
   focus?: "interaction" | "latest";
   onBack?: () => void;
+  /** The tab supplies both safe areas. Keep the Thread header for file navigation. */
+  embedded?: { header: React.ReactNode; aboveComposer?: React.ReactNode };
   onOpenConversation: (id: string, anchorMessageId?: number, replace?: boolean) => void;
 }) {
   const { apiClient, activeProfile } = useAuth();
@@ -846,9 +849,9 @@ export function ConversationShell({
   );
 
   return (
-    <KeyboardAvoidingScreen style={{ backgroundColor: colors.bg.chrome, paddingTop: insets.top }}>
+    <KeyboardAvoidingScreen style={{ backgroundColor: colors.bg.chrome, paddingTop: embedded ? 0 : insets.top }}>
       {/* 1-line quiet chrome header (52pt) */}
-      <View style={styles.header}>
+      {embedded && showChat ? embedded.header : <View style={styles.header}>
         {onBack ? (
           <Pressable
             onPress={() => {
@@ -898,7 +901,7 @@ export function ConversationShell({
             <MoreHorizontal size={21} color={colors.fg.secondary} strokeWidth={1.75} />
           </Pressable>
         </View>
-      </View>
+      </View>}
 
       {/* Main 24pt top-rounded canvas sheet */}
       <View
@@ -1122,6 +1125,7 @@ export function ConversationShell({
         onMutate={handleQueueMutation}/>:null}
       {showChat&&aside?.threadId===conversationId?<SideQuestionCard item={aside} close={()=>setAside(null)}
         retry={()=>void askAside(aside.question)} fork={()=>forkAside(aside.question)}/>:null}
+      {showChat && embedded?.aboveComposer}
       {/* Floating pill composer (shown on Chat) */}
       {showChat ? (
         <FloatingComposer
@@ -1160,7 +1164,7 @@ export function ConversationShell({
           runningBackend={activeTurn?.backendKind ?? null}
           isRunning={isRunning}
           disabled={!snapshot || snapshotQuery.isError || !isHydrated || busyAction || Boolean(pendingSend)}
-          bottomInset={keyboardVisible ? 0 : insets.bottom}
+          bottomInset={keyboardVisible || embedded ? 0 : insets.bottom}
         />
       ) : null}
 

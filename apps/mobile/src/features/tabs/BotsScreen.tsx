@@ -1,14 +1,15 @@
 import React, { useRef, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronRight, CircleAlert, Plus } from "lucide-react-native";
+import { Bot, Check, ChevronDown, ChevronRight, CircleAlert, Menu, Pause, Play, Plus, X } from "lucide-react-native";
 import {
-  BOT_NEEDS_YOU_LABELS, botAgo, botCheckLiveness, botCreationPrompt, botNeedsYouText,botWorkRows, orderBots, selectedBot,
+  BOT_NEEDS_YOU_LABELS, botNeedsYouText, orderBots, selectedBot,
   type BotDetail, type BotNeedsYouItem, type BotSummary, type BotWorkRow
 } from "@nexus/client/bots";
 import { NexusApiError } from "@nexus/client/client";
-import type { HostConnection } from "../../state/authStore";
-import { useReadMarkerStore } from "../../state/localStore";
+import { HostScope, useAuth, type HostConnection } from "../../state/authStore";
+import { useLocalStore } from "../../state/localStore";
 import { useScreenActive } from "../../state/screenActivity";
 import { useTheme } from "../../theme";
 import { useI18n } from "../../i18n/I18nProvider";
@@ -16,8 +17,10 @@ import { ScreenTabs } from "../../components/ScreenTabs";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
 import type { ConversationTarget } from "../../utils/conversationNavigation";
 import { botKey, useBotNeedsYou } from "./botQueries";
+import { ConversationShell } from "../conversation/ConversationShell";
+import { assignedWorkRows, botAttention, checkStatus, creationDraft, workTime } from "./botPresentation";
 
-type Segment = "chat" | "work" | "setup";
+type Segment = "work" | "setup";
 type Localize = (ja: string, en: string) => string;
 type Open = (target: ConversationTarget) => void;
 
@@ -41,7 +44,7 @@ function failureText(error: unknown, L: Localize): string {
 }
 
 /** Runs one Bot mutation at a time and refreshes every Bot projection of the host afterwards. */
-function useBotAction(serverId: string) {
+function useBotAction(serverId: string, homeId?: string | null) {
   const cache = useQueryClient(), L = useL();
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -56,8 +59,9 @@ function useBotAction(serverId: string) {
       Alert.alert(L("操作できませんでした", "Could not complete"), failureText(error, L));
       return false;
     } finally {
-      void cache.invalidateQueries({ queryKey: ["bots", serverId] });
+      if (homeId) void cache.invalidateQueries({ queryKey: ["snapshot", serverId, homeId] });
       void cache.invalidateQueries({ queryKey: ["conversations", serverId] });
+      await cache.invalidateQueries({ queryKey: ["bots", serverId] });
       lock.current = false;
       setBusy(false);
     }
@@ -92,97 +96,109 @@ function Line({ title, sub, onPress }: { title: string; sub?: string; onPress?: 
   </Pressable>;
 }
 
-function NeedsYou({ host, items, bots, onOpen }: { host: HostConnection; items: BotNeedsYouItem[]; bots: BotSummary[]; onOpen: Open }) {
+type Ask = Extract<BotNeedsYouItem, { kind: "bot_ask" }>;
+
+function AskCard({ host, ask, homeId, showName = false }: { host: HostConnection; ask: Ask; homeId?: string | null; showName?: boolean }) {
   const { theme: { colors } } = useTheme();
   const L = useL();
-  const [open, setOpen] = useState(false);
-  const { busy, run } = useBotAction(host.profile.serverId);
-  if (!items.length) return null;
-  return <View style={{ borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border.subtle, backgroundColor: colors.bg.subtle }}>
-    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(value => !value)} style={styles.banner}>
-      <CircleAlert size={16} color={colors.status.attention} />
-      <Text style={{ flex: 1, color: colors.fg.primary, fontWeight: "600" }}>Needs you · {items.length}</Text>
-      {open ? <ChevronDown size={16} color={colors.fg.secondary} /> : <ChevronRight size={16} color={colors.fg.secondary} />}
-    </Pressable>
-    {open ? <ScrollView style={{ maxHeight: 280 }} contentContainerStyle={{ paddingHorizontal: 12, paddingBottom: 12, gap: 10 }}>
-      {items.map(item => {
-        const threadId = item.threadId ?? bots.find(bot => bot.id === item.botId)?.homeConversationId ?? null;
-        return <View key={item.kind + ":" + item.id} style={[styles.card, { borderColor: colors.border.default, backgroundColor: colors.bg.canvas }]}>
-          <Text style={{ color: colors.status.attention, fontSize: 12, fontWeight: "600" }}>{BOT_NEEDS_YOU_LABELS[item.kind]} · {item.botName}</Text>
-          <Text style={{ color: colors.fg.primary }}>{botNeedsYouText(item)}</Text>
-          {item.kind === "bot_ask" && item.scope === "rule_candidate" ? <Text style={{ color: colors.fg.secondary, fontSize: 12 }}>{L("今後のルール候補です", "May become a standing rule")}</Text> : null}
-          <View style={styles.wrap}>
-            {item.kind === "bot_ask" ? item.options.map(option => <Button key={option} label={option} disabled={busy || !host.client}
-              onPress={() => void run(() => host.client!.answerBotAsk(item.botId, item.id, option))} />) : null}
-            {threadId ? <Button label={L("スレッドを開く", "Open thread")} onPress={() => onOpen({ serverId: host.profile.serverId, conversationId: threadId,
-              ...(item.kind === "approval" || item.kind === "question" ? { focus: "interaction" as const } : {}) })} /> : null}
-          </View>
-        </View>;
-      })}
-    </ScrollView> : null}
+  const { busy, run } = useBotAction(host.profile.serverId, homeId);
+  const [answer, setAnswer] = useState("");
+  const submit = (value: string) => void run(() => host.client!.answerBotAsk(ask.botId, ask.id, value));
+  return <View style={[styles.card, { backgroundColor: colors.bg.raised, borderColor: colors.border.default }]}>
+    {showName ? <Text style={[styles.caption, { color: colors.status.attention }]}>Bot asks · {ask.botName}</Text> : null}
+    <Text style={{ color: colors.fg.primary, fontSize: 15, lineHeight: 22, fontWeight: "500" }}>{ask.text}</Text>
+    {ask.scope === "rule_candidate" ? <Text style={{ color: colors.fg.secondary, fontSize: 12 }}>{L("今後のルール候補です", "May become a standing rule")}</Text> : null}
+    {ask.options.length ? <View style={styles.wrap}>
+      {ask.options.map((option, index) => <Pressable key={index} accessibilityRole="button" disabled={busy || !host.client}
+        onPress={() => submit(option)} style={({ pressed }) => [styles.choice, { backgroundColor: colors.accent.soft, opacity: busy || pressed ? 0.55 : 1 }]}>
+        <Text style={{ color: colors.accent.text, fontWeight: "600" }}>{option}</Text>
+      </Pressable>)}
+    </View> : <View style={styles.row}>
+      <TextInput accessibilityLabel={L("回答", "Answer")} placeholder={L("回答を入力", "Type an answer")} placeholderTextColor={colors.fg.muted}
+        value={answer} onChangeText={setAnswer} style={[styles.input, { flex: 1, borderRadius: 12, color: colors.fg.primary, borderColor: colors.border.default }]} />
+      <Button label={L("回答", "Answer")} disabled={busy || !host.client || !answer.trim()} onPress={() => submit(answer.trim())} />
+    </View>}
   </View>;
 }
 
-function ChatSegment({ host, detail, onOpen }: { host: HostConnection; detail: BotDetail; onOpen: Open }) {
+function NeedsGroup({ host, items, onOpen }: { host: HostConnection; items: BotNeedsYouItem[]; onOpen: Open }) {
   const { theme: { colors } } = useTheme();
   const L = useL();
-  const active = useScreenActive();
-  const { busy, run } = useBotAction(host.profile.serverId);
-  const homeId = detail.bot.homeConversationId;
-  const home = useQuery({
-    queryKey: ["conversations", host.profile.serverId, host.profile.deviceId, "bot-home", homeId],
-    enabled: Boolean(host.client && homeId && active),
-    queryFn: () => host.client!.getConversation(homeId!),
-    refetchInterval: active ? 15_000 : false
+  const list = useQuery({
+    queryKey: [...botKey(host), "list"],
+    enabled: !!host.client && items.some(item => item.kind === "bot_ask" || (item.kind === "uncertain" && !item.threadId)),
+    queryFn: ({ signal }) => host.client!.listBots(signal)
   });
-  return <ScrollView contentContainerStyle={styles.body}>
-    {detail.memoryUndo?.canUndo ? <View style={[styles.undo, { backgroundColor: colors.bg.subtle }]}>
-      <Text numberOfLines={1} style={{ flex: 1, color: colors.fg.primary, fontSize: 13 }}>{L("記憶が更新されました", "Memory was updated")}</Text>
-      <Pressable accessibilityRole="button" disabled={busy || !host.client} onPress={() => void run(() => host.client!.undoBotMemory(detail.bot.id))} style={styles.undoAction}>
-        <Text style={{ color: colors.accent.text, fontWeight: "600" }}>{L("戻す", "Undo")}</Text>
-      </Pressable>
-    </View> : null}
-    {home.data?.lastMessagePreview ? <Text numberOfLines={8} style={{ color: colors.fg.secondary }}>{home.data.lastMessagePreview}</Text> : null}
-    {home.data && (home.data.pendingApprovalCount || home.data.pendingQuestionCount) ? <Text style={{ color: colors.status.attention }}>{L("返答を待っています", "Waiting for your answer")}</Text>
-      : home.data?.activeTurn?.status === "running" ? <Text style={{ color: colors.status.running }}>{L("実行中", "Running")}</Text> : null}
-    {homeId ? <Button solid label={L("チャットを開く", "Open chat")} onPress={() => onOpen({ serverId: host.profile.serverId, conversationId: homeId })} />
-      : <Text style={{ color: colors.fg.muted }}>{L("Botのチャットは準備中です。", "The Bot chat is not ready yet.")}</Text>}
-  </ScrollView>;
+  return <>
+    <Text style={[styles.caption, { color: colors.fg.secondary }]}>{host.profile.displayName}</Text>
+    {items.map(item => {
+      const key = item.kind + ":" + item.botId + ":" + item.id;
+      const homeId = list.data?.bots.find(bot => bot.id === item.botId)?.homeConversationId;
+      if (item.kind === "bot_ask") return <AskCard key={key} host={host} ask={item} homeId={homeId} showName />;
+      const threadId = item.threadId ?? homeId;
+      return <View key={key} style={[styles.card, { borderColor: colors.border.default, backgroundColor: colors.bg.canvas }]}>
+        <Text style={[styles.caption, { color: colors.status.attention }]}>{BOT_NEEDS_YOU_LABELS[item.kind]} · {item.botName}</Text>
+        <Text style={{ color: colors.fg.primary }}>{botNeedsYouText(item)}</Text>
+        {threadId ? <Button label={L("スレッドを開く", "Open thread")} onPress={() => onOpen({
+          serverId: host.profile.serverId, conversationId: threadId, focus: item.kind === "uncertain" ? undefined : "interaction"
+        })} /> : null}
+      </View>;
+    })}
+  </>;
+}
+
+function MemoryUndo({ host, detail }: { host: HostConnection; detail: BotDetail }) {
+  const { theme: { colors } } = useTheme();
+  const L = useL();
+  const { busy, run } = useBotAction(host.profile.serverId, detail.bot.homeConversationId);
+  if (!detail.memoryUndo?.canUndo) return null;
+  return <View style={[styles.undo, { backgroundColor: colors.bg.subtle }]}>
+    <Text numberOfLines={1} style={{ flex: 1, color: colors.fg.primary, fontSize: 13 }}>{L("記憶を更新しました", "Memory updated")}</Text>
+    <Pressable accessibilityRole="button" disabled={busy || !host.client} onPress={() => void run(() => host.client!.undoBotMemory(detail.bot.id))} style={styles.undoAction}>
+      <Text style={{ color: colors.accent.text, fontWeight: "600" }}>{L("戻す", "Undo")}</Text>
+    </Pressable>
+  </View>;
 }
 
 function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: BotDetail; onOpen: Open }) {
   const { theme: { colors } } = useTheme();
   const L = useL();
   const active = useScreenActive();
+  const [expanded, setExpanded] = useState(true);
+  const { locale } = useI18n();
   const threads = useQuery({
     queryKey: ["conversations", host.profile.serverId, host.profile.deviceId, "bot-work"],
     enabled: Boolean(host.client && active),
     queryFn: () => host.client!.listConversations({ botFilter: "bots", limit: 100 }),
     refetchInterval: active ? 15_000 : false
   });
-  const rows = botWorkRows(detail.workThreads, threads.data?.conversations ?? []);
+  const rows = assignedWorkRows(detail.workThreads, threads.data?.conversations ?? []);
   const states: Record<BotWorkRow["state"], string> = {
     attention: L("要対応", "Needs attention"), running: L("実行中", "Running"), failed: L("失敗", "Failed"), done: L("完了", "Finished"), unknown: L("状態未確認", "Unconfirmed")
   };
   const line = (row: BotWorkRow) => <Line key={row.conversationId} title={row.title ?? L("無題", "Untitled")}
-    sub={[states[row.state], row.projectName, botAgo(row.updatedAt)].filter(Boolean).join(" · ")}
+    sub={[states[row.state], row.projectName, workTime(row.updatedAt, locale === "ja")].filter(Boolean).join(" · ")}
     onPress={() => onOpen({ serverId: host.profile.serverId, conversationId: row.conversationId })} />;
   return <ScrollView>
-    <Section title={L("作業中のスレッド", "Active work")} />
-    {rows.active.map(line)}
-    {!rows.active.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("作業中のスレッドはありません", "No active work")}</Text> : null}
-    <Section title={L("チェックと予定", "Checks and schedules")} />
-    {detail.checks.map(check => {
-      const liveness = botCheckLiveness(check, Boolean(detail.bot.pausedAt));
-      return <View key={check.id} style={[styles.line, { borderBottomColor: colors.border.subtle }]}>
-        <View style={{ flex: 1, gap: 3 }}>
-          <Text style={{ color: colors.fg.primary, fontSize: 15 }}>{check.name}</Text>
-          <Text style={{ fontSize: 12, color: liveness.tone === "error" ? colors.status.danger : liveness.tone === "paused" ? colors.status.attention : colors.fg.secondary }}>{liveness.text}</Text>
-        </View>
+    <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
+      style={[styles.line, { borderBottomColor: colors.border.subtle }]}>
+      <Text style={{ flex: 1, fontWeight: "600", color: colors.fg.primary }}>
+        {L(`予定・監視（${detail.checks.length}件）`, `Schedules and checks (${detail.checks.length})`)}
+      </Text>
+      {expanded ? <ChevronDown size={18} color={colors.fg.secondary} /> : <ChevronRight size={18} color={colors.fg.secondary} />}
+    </Pressable>
+    {expanded ? detail.checks.map(check => {
+      const liveness = checkStatus(check, !!detail.bot.pausedAt, locale === "ja");
+      const tone = liveness.tone === "error" ? colors.status.danger : liveness.tone === "paused" ? colors.status.attention : colors.fg.secondary;
+      return <View key={check.id} style={{ paddingHorizontal: 16, paddingVertical: 10, gap: 4 }}>
+        <Text style={{ color: colors.fg.primary, fontSize: 15 }}>{check.name}</Text>
+        <Text style={{ color: tone, fontSize: 13 }}>{liveness.text}</Text>
       </View>;
-    })}
-    {!detail.checks.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("チェックはありません", "No checks")}</Text> : null}
-    {rows.completed.length ? <><Section title={L("最近の完了", "Recently finished")} />{rows.completed.map(line)}</> : null}
+    }) : null}
+    {expanded && !detail.checks.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("予定・監視はありません", "No schedules or checks")}</Text> : null}
+    <Section title={L("担当スレッド", "Assigned threads")} />
+    {rows.map(line)}
+    {!detail.workThreads.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("担当スレッドはありません", "No assigned threads")}</Text> : null}
   </ScrollView>;
 }
 
@@ -257,12 +273,11 @@ function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detai
     <Section title={L("指示と記憶", "Instructions and memory")} />
     <Line title="AGENTS.md" sub={detail.agentsMd?.trim().split("\n")[0] || L("未設定", "Empty")} onPress={() => setSheet("agentsMd")} />
     <Line title="MEMORY.md" sub={detail.memoryMd?.trim().split("\n")[0] || L("未設定", "Empty")} onPress={() => setSheet("memoryMd")} />
+    <View style={{ paddingHorizontal: 16 }}><MemoryUndo host={host} detail={detail} /></View>
     <Section title={L("動作", "Behavior")} />
     <Line title={L("対象プロジェクト", "Target Projects")} sub={bot.projectIds === null ? L("すべて", "All") : L(`${bot.projectIds.length}件`, `${bot.projectIds.length} selected`)} onPress={() => setSheet("projects")} />
     <Line title={L("1日の起動上限", "Daily wake limit")} sub={String(bot.dailyWakeLimit)} onPress={() => setSheet("limit")} />
     <View style={styles.body}>
-      <Button label={bot.pausedAt ? L("再開", "Resume") : L("一時停止", "Pause")} disabled={disabled}
-        onPress={() => void run(() => bot.pausedAt ? client!.resumeBot(bot.id) : client!.pauseBot(bot.id))} />
       <Button danger label="Stop All" disabled={disabled} onPress={() => confirm("Stop All", L("Botを一時停止し、実行中の作業を中断します。", "Pause the Bot and interrupt its running work."), "Stop All",
         () => void run(async () => partial((await client!.stopAllBot(bot.id)).failed.length)))} />
       <Button danger label="Reset Home" disabled={disabled} onPress={() => confirm("Reset Home", L("新しいチャットに切り替えます。ファイル・チェック・作業スレッドは残ります。", "Switch to a new chat. Files, checks and work threads remain."), "Reset",
@@ -280,74 +295,132 @@ function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detai
   </ScrollView>;
 }
 
-function BotPane({ host, botId, onOpen, onDeleted }: { host: HostConnection; botId: string; onOpen: Open; onDeleted: () => void }) {
-  const { theme: { colors } } = useTheme();
+function BotDetailSheet({ host, bot, detail, error, retry, onClose, onOpen, onDeleted }: {
+  host: HostConnection; bot: BotSummary; detail?: BotDetail; error: boolean; retry: () => void;
+  onClose: () => void; onOpen: Open; onDeleted: () => void;
+}) {
+  const { theme: { colors, radius } } = useTheme();
+  const insets = useSafeAreaInsets();
   const L = useL();
-  const active = useScreenActive();
-  const [segment, setSegment] = useState<Segment>("chat");
-  const detail = useQuery({
-    queryKey: [...botKey(host), "detail", botId],
-    enabled: Boolean(host.client && active),
-    queryFn: ({ signal }) => host.client!.getBot(botId, signal),
-    refetchInterval: active ? 15_000 : false
-  });
-  return <View style={{ flex: 1 }}>
-    <ScreenTabs tabs={[{ id: "chat", label: "Chat" }, { id: "work", label: "Work" }, { id: "setup", label: "Setup" }] as const} value={segment} onChange={setSegment} />
-    {detail.data?.bot.pausedAt ? <Text style={[styles.notice, { color: colors.status.attention }]}>{L("一時停止中", "Paused")}</Text> : null}
-    {detail.data && detail.isError ? <Text style={[styles.notice, { color: colors.status.attention }]}>{L("状態未確認（前回の内容）", "Unconfirmed · showing last known")}</Text> : null}
-    {!detail.data ? detail.isError ? <View style={styles.body}><Button label={L("読み込めません · 再試行", "Could not load · Retry")} onPress={() => void detail.refetch()} /></View>
-      : <ActivityIndicator style={{ margin: 24 }} color={colors.accent.text} />
-      : segment === "chat" ? <ChatSegment host={host} detail={detail.data} onOpen={onOpen} />
-      : segment === "work" ? <WorkSegment host={host} detail={detail.data} onOpen={onOpen} />
-      : <SetupSegment host={host} detail={detail.data} onDeleted={onDeleted} />}
+  const [segment, setSegment] = useState<Segment>("work");
+  const { busy, run } = useBotAction(host.profile.serverId);
+  const paused = !!bot.pausedAt;
+  const ToggleIcon = paused ? Play : Pause;
+  return <Modal visible transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+    <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: colors.bg.scrim, paddingTop: insets.top }}>
+      <Pressable accessibilityLabel={L("閉じる", "Close")} style={StyleSheet.absoluteFill} onPress={onClose} />
+      <View accessibilityViewIsModal style={{
+        height: "84%", paddingBottom: Math.max(12, insets.bottom), borderTopLeftRadius: radius.sheet,
+        borderTopRightRadius: radius.sheet, backgroundColor: colors.bg.raised
+      }}>
+        <View style={[styles.bar, { justifyContent: "space-between" }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel={L("閉じる", "Close")} style={styles.target} onPress={onClose}>
+            <X size={21} color={colors.fg.primary} />
+          </Pressable>
+          <Pressable accessibilityRole="button" disabled={busy || !host.client}
+            onPress={() => void run(() => paused ? host.client!.resumeBot(bot.id) : host.client!.pauseBot(bot.id))}
+            style={[styles.target, { opacity: busy ? 0.5 : 1 }]}>
+            <View style={[styles.pill, { backgroundColor: colors.bg.subtle }]}>
+              <ToggleIcon size={14} color={colors.fg.primary} />
+              <Text style={{ color: colors.fg.primary, fontWeight: "600" }}>{paused ? L("再開", "Resume") : L("一時停止", "Pause")}</Text>
+            </View>
+          </Pressable>
+        </View>
+        <View style={[styles.row, { paddingHorizontal: 20, paddingVertical: 12, gap: 14 }]}>
+          <View style={[styles.avatar, { backgroundColor: colors.accent.soft }]}>
+            <Bot size={26} color={colors.accent.text} />
+          </View>
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: 20, fontWeight: "600", color: colors.fg.primary }}>{bot.name}</Text>
+            <View style={styles.row}>
+              <StatusDot bot={bot} />
+              <Text numberOfLines={1} style={{ flex: 1, color: colors.fg.secondary }}>{statusLabel(bot, L)} · {host.profile.displayName}</Text>
+            </View>
+          </View>
+        </View>
+        <View style={[styles.segments, { backgroundColor: colors.bg.subtle }]}>
+          {(["work", "setup"] as const).map(id => (
+            <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: segment === id }}
+              onPress={() => setSegment(id)} style={[styles.segment, segment === id && { backgroundColor: colors.bg.canvas }]}>
+              <Text style={{ fontWeight: "600", color: segment === id ? colors.fg.primary : colors.fg.secondary }}>
+                {id === "work" ? "Work" : "Setup"}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+        {error ? <View style={styles.body}><Button label={L("最新の状態を取得できません · 再試行", "Unable to refresh · Retry")} onPress={retry} /></View> : null}
+        {detail ? segment === "work" ? <WorkSegment host={host} detail={detail} onOpen={onOpen} />
+          : <SetupSegment host={host} detail={detail} onDeleted={onDeleted} />
+          : !error ? <ActivityIndicator style={styles.body} color={colors.accent.text} /> : null}
+      </View>
+    </View>
+  </Modal>;
+}
+
+function statusLabel(bot: BotSummary, L: Localize) {
+  return bot.pausedAt ? L("一時停止中", "Paused") : bot.status === "provisioning" ? L("準備中", "Preparing") : L("オンライン", "Online");
+}
+
+function StatusDot({ bot }: { bot: BotSummary }) {
+  const { theme: { colors } } = useTheme();
+  const color = bot.pausedAt ? colors.status.attention : bot.status === "active" ? colors.status.success : colors.fg.muted;
+  return <View style={[styles.dot, { backgroundColor: color }]} />;
+}
+
+function CountBadge({ count }: { count: number }) {
+  const { theme: { colors } } = useTheme();
+  return <View style={[styles.pill, { backgroundColor: colors.status.attentionBg, paddingHorizontal: 9, gap: 4 }]}>
+    <CircleAlert size={15} color={colors.status.attention} />
+    <Text maxFontSizeMultiplier={1.2} style={{ color: colors.status.attention, fontWeight: "700", fontSize: 13 }}>{count > 99 ? "99+" : count}</Text>
   </View>;
 }
 
-function CreateSheet({ host, leader, onClose, onOpen }: { host: HostConnection; leader: BotSummary; onClose: () => void; onOpen: Open }) {
-  const { theme: { colors, radius } } = useTheme();
+type Sheet = "switcher" | "detail" | "needs";
+
+function BotBar({ bot, total, open }: { bot: BotSummary | null; total: number; open: (sheet: Sheet) => void }) {
+  const { theme: { colors } } = useTheme();
   const L = useL();
-  const local = useReadMarkerStore();
-  const [value, setValue] = useState("");
-  const [busy, setBusy] = useState(false);
-  const serverId = host.profile.serverId;
-  // The request goes into the Leader's composer so the operator sends it with the normal receipt handling.
-  const submit = async () => {
-    const id = leader.homeConversationId;
-    if (!id || busy) return;
-    setBusy(true);
-    try {
-      const generation = local.generation(serverId);
-      await local.hydrateThread(serverId, id);
-      if (!local.isThreadHydrated(serverId, id)) throw new Error(L("下書きを読み込めませんでした。", "Could not load the existing draft."));
-      const existing = local.getDraft(serverId, id).text;
-      local.setDraft(serverId, id, { text: [existing, botCreationPrompt(value)].filter(Boolean).join("\n\n") }, generation);
-      await local.flushThread(serverId, id);
-      onClose();
-      onOpen({ serverId, conversationId: id });
-    } catch (error) {
-      Alert.alert(L("作成依頼を用意できませんでした", "Could not prepare the request"), failureText(error, L));
-      setBusy(false);
-    }
-  };
-  return <BottomSheetModal visible title={L("Botを追加", "New Bot")} onClose={onClose}
-    footer={<Button solid label={L("Leader Botで確認して送信", "Review with Leader Bot")} disabled={busy || !value.trim() || !leader.homeConversationId} onPress={() => void submit()} />}>
-    <TextInput multiline autoFocus value={value} onChangeText={setValue} placeholder={L("任せたい役割", "What should the Bot take care of?")} placeholderTextColor={colors.fg.muted}
-      accessibilityLabel={L("任せたい役割", "Bot role")} style={[styles.input, { minHeight: 96, textAlignVertical: "top", color: colors.fg.primary, borderColor: colors.border.default, borderRadius: radius.sm }]} />
-  </BottomSheetModal>;
+  return <View style={[styles.bar, { backgroundColor: colors.bg.chrome }]}>
+    <View style={{ width: 68, alignItems: "flex-start" }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={L("Botとホストを切り替え", "Switch Bot and host")}
+        onPress={() => open("switcher")} style={styles.target}>
+        <View style={[styles.circle, { backgroundColor: colors.bg.canvas }]}>
+          <Menu size={19} color={colors.fg.primary} />
+          {total > 0 ? <View style={[styles.badgeDot, { backgroundColor: colors.accent.solid, borderColor: colors.bg.chrome }]} /> : null}
+        </View>
+      </Pressable>
+    </View>
+    <View style={{ flex: 1, alignItems: "center" }}>
+      {bot ? <Pressable accessibilityRole="button" accessibilityLabel={bot.name + ", " + statusLabel(bot, L)}
+        accessibilityHint={L("Botの詳細を開く", "Open Bot details")} onPress={() => open("detail")} style={styles.target}>
+        <View style={[styles.pill, { backgroundColor: colors.bg.canvas }]}>
+          <StatusDot bot={bot} />
+          <Text numberOfLines={1} style={{ flexShrink: 1, fontWeight: "600", color: colors.fg.primary, fontSize: 15 }}>{bot.name}</Text>
+          <ChevronDown size={15} color={colors.fg.secondary} />
+        </View>
+      </Pressable> : null}
+    </View>
+    <View style={{ width: 68, alignItems: "flex-end" }}>
+      {total > 0 ? <Pressable accessibilityRole="button" accessibilityLabel={"Needs you " + total} style={styles.target} onPress={() => open("needs")}>
+        <CountBadge count={total} />
+      </Pressable> : null}
+    </View>
+  </View>;
 }
 
 export function BotsScreen({ onSelectConversation }: { onSelectConversation: Open }) {
   const { theme: { colors } } = useTheme();
+  const { locale } = useI18n();
   const L = useL();
   const active = useScreenActive();
-  const cache = useQueryClient();
+  const local = useLocalStore();
+  const { activeProfile } = useAuth();
   const needsYou = useBotNeedsYou(active);
   const hosts = needsYou.hosts.filter(host => host.client);
   const [hostId, setHostId] = useState<string | null>(null);
   const [selection, setSelection] = useState<Record<string, string>>({});
-  const [creating, setCreating] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const host = hosts.find(item => item.profile.serverId === hostId) ?? hosts[0];
+  const [sheet, setSheet] = useState<Sheet | null>(null);
+  const host = hosts.find(item => item.profile.serverId === (hostId ?? activeProfile?.serverId)) ?? hosts[0];
   const serverId = host?.profile.serverId ?? "";
   const list = useQuery({
     queryKey: host ? [...botKey(host), "list"] : ["bots", "none"],
@@ -357,55 +430,133 @@ export function BotsScreen({ onSelectConversation }: { onSelectConversation: Ope
     refetchInterval: active ? 30_000 : false
   });
   const bots = orderBots(list.data?.bots ?? []);
-  const bot = selectedBot(bots, selection[serverId] ?? null);
-  const leader = bots.find(item => item.isLeader);
-  const needs = needsYou.queries[needsYou.hosts.findIndex(item => item === host)]?.data;
-  const refresh = async () => {
-    setRefreshing(true);
-    try { await cache.invalidateQueries({ queryKey: ["bots", serverId] }); } finally { setRefreshing(false); }
-  };
+  const selected = selectedBot(bots, selection[serverId] ?? null);
+  const detail = useQuery({
+    queryKey: host && selected ? [...botKey(host), "detail", selected.id] : ["bots", "none", "detail"],
+    enabled: Boolean(host && selected && active),
+    queryFn: ({ signal }) => host!.client!.getBot(selected!.id, signal),
+    refetchInterval: active ? 15_000 : false
+  });
   if (!host) return <Text style={[styles.empty, { color: colors.fg.secondary }]}>{L("ホストを追加してください。", "Add a host in Settings.")}</Text>;
+  // A reset or pause may have reached one query before the other.
+  const bot = selected && detail.data && detail.data.bot.revision >= selected.revision
+    ? { ...detail.data.bot, counts: detail.data.counts } : selected;
+  const leader = bot?.isLeader ? bot : bots.find(item => item.isLeader);
+  const homeId = bot?.homeConversationId;
+  const needsFor = (item: HostConnection) => needsYou.queries[needsYou.hosts.indexOf(item)]?.data;
+  const { counts, ask } = botAttention(needsFor(host)?.items ?? [], bot?.id ?? "");
+  const close = () => setSheet(null);
+  const openThread = (target: ConversationTarget) => {
+    close();
+    onSelectConversation(target);
+  };
+  const select = (id: string) => {
+    setSelection(old => ({ ...old, [serverId]: id }));
+    close();
+  };
+  const create = async () => {
+    const id = leader?.homeConversationId;
+    if (!leader || !id) return;
+    select(leader.id);
+    const generation = local.generation(serverId);
+    try {
+      await local.hydrateThread(serverId, id);
+      if (!local.isCurrent(serverId, generation)) return;
+      if (!local.isThreadHydrated(serverId, id)) throw new Error(L("下書きを読み込めませんでした。", "Could not load the existing draft."));
+      const existing = local.getDraft(serverId, id).text;
+      local.setDraft(serverId, id, { text: creationDraft(existing, locale === "ja") }, generation);
+      await local.flushThread(serverId, id);
+    } catch (error) {
+      Alert.alert(L("作成依頼を用意できませんでした", "Could not prepare the request"), failureText(error, L));
+    }
+  };
+  const header = <BotBar bot={bot} total={needsYou.totalCount} open={next => { Keyboard.dismiss(); setSheet(next); }} />;
+  const aboveComposer = ask || detail.data?.memoryUndo?.canUndo ? (
+    <View style={styles.inline}>
+      {ask ? <ScrollView key={ask.id} style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled">
+        <AskCard host={host} ask={ask} homeId={homeId} />
+      </ScrollView> : null}
+      {detail.data ? <MemoryUndo host={host} detail={detail.data} /> : null}
+    </View>
+  ) : null;
   const unsupported = list.error instanceof NexusApiError && list.error.kind === "not_found";
-  return <View style={{ flex: 1, backgroundColor: colors.bg.canvas }}>
-    {hosts.length > 1 ? <ScreenTabs compact tabs={hosts.map((item, index) => ({ id: item.profile.serverId, label: item.profile.displayName,
-      ...(needsYou.queries[needsYou.hosts.indexOf(hosts[index])]?.data?.totalCount ? { count: needsYou.queries[needsYou.hosts.indexOf(hosts[index])]!.data!.totalCount } : {}) }))}
-      value={serverId} onChange={setHostId} /> : null}
-    {bot ? <>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={styles.pills}>
-        {bots.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: item.id === bot.id }}
-          onPress={() => setSelection(old => ({ ...old, [serverId]: item.id }))}
-          style={[styles.pill, { borderColor: item.id === bot.id ? colors.accent.text : colors.border.default, backgroundColor: item.id === bot.id ? colors.accent.soft : "transparent" }]}>
-          <Text numberOfLines={1} style={{ color: item.id === bot.id ? colors.accent.text : colors.fg.primary, fontWeight: "600", fontSize: 13, maxWidth: 160 }}>{item.name}</Text>
-        </Pressable>)}
-        {leader ? <Pressable accessibilityRole="button" accessibilityLabel={L("Botを追加", "New Bot")} onPress={() => setCreating(true)} style={[styles.pill, { borderColor: colors.border.default }]}>
-          <Plus size={16} color={colors.fg.primary} />
-        </Pressable> : null}
-      </ScrollView>
-      <NeedsYou key={serverId} host={host} items={needs?.items ?? []} bots={bots} onOpen={onSelectConversation} />
-      <BotPane key={serverId + ":" + bot.id} host={host} botId={bot.id} onOpen={onSelectConversation}
-        onDeleted={() => setSelection(old => ({ ...old, [serverId]: "" }))} />
-    </> : <ScrollView refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}>
-      {list.isLoading ? <ActivityIndicator style={{ margin: 24 }} color={colors.accent.text} />
-        : <Text style={[styles.empty, { color: colors.fg.secondary }]}>{unsupported ? L("このホストはBotに未対応です。ホストを更新してください。", "This host does not support Bots yet. Update the host.")
-          : list.isError ? L("読み込めませんでした。下に引いて再試行してください。", "Could not load. Pull to retry.") : L("Botはありません", "No Bots")}</Text>}
-    </ScrollView>}
-    {creating && leader ? <CreateSheet host={host} leader={leader} onClose={() => setCreating(false)} onOpen={onSelectConversation} /> : null}
+  const unavailable = <View style={styles.body}>
+    {list.isLoading ? <ActivityIndicator color={colors.accent.text} /> : <>
+      <Text style={{ color: colors.fg.secondary }}>{unsupported ? L("このホストはBotに未対応です。ホストを更新してください。", "This host does not support Bots yet. Update the host.")
+        : list.isError ? L("読み込めませんでした。", "Could not load Bots.")
+        : bot ? L("Botのチャットは準備中です。", "The Bot chat is not ready yet.") : L("Botはありません", "No Bots")}</Text>
+      <Button label={L("再試行", "Retry")} onPress={() => void list.refetch()} />
+    </>}
   </View>;
+
+  return <>
+    {homeId ? <HostScope serverId={serverId}>
+      <ConversationShell key={homeId} conversationId={homeId} embedded={{ header, aboveComposer }}
+        onOpenConversation={(conversationId, anchorMessageId) => openThread({ serverId, conversationId, anchorMessageId })} />
+    </HostScope> : <>{header}{unavailable}</>}
+
+    {sheet === "detail" && bot ? <BotDetailSheet key={JSON.stringify([serverId, bot.id])} host={host} bot={bot} detail={detail.data}
+      error={detail.isError} retry={() => void detail.refetch()} onOpen={openThread} onClose={close} onDeleted={() => select(leader?.id ?? "")} /> : null}
+
+    {sheet === "needs" ? <BottomSheetModal visible title="Needs you" onClose={close}>
+      {hosts.map(item => {
+        const items = needsFor(item)?.items;
+        return items?.length ? <NeedsGroup key={item.profile.serverId} host={item} items={items} onOpen={openThread} /> : null;
+      })}
+      {needsYou.totalCount === 0 ? <Text style={{ color: colors.fg.secondary }}>{L("要対応の項目はありません", "Nothing needs your attention")}</Text> : null}
+    </BottomSheetModal> : null}
+
+    {sheet === "switcher" ? <BottomSheetModal visible title={L("Botを切り替え", "Switch Bot")} onClose={close} scrollResetKey={serverId}
+      fixedTop={hosts.length > 1 ? <ScreenTabs compact value={serverId} onChange={setHostId}
+        tabs={hosts.map(item => ({ id: item.profile.serverId, label: item.profile.displayName, count: needsFor(item)?.totalCount || undefined }))} /> : null}
+      footer={<Pressable accessibilityRole="button" disabled={!leader?.homeConversationId} onPress={() => void create()}
+        style={[styles.create, { backgroundColor: colors.accent.solid, opacity: leader?.homeConversationId ? 1 : 0.5 }]}>
+        <Plus size={18} color={colors.fg.onAccent} />
+        <Text style={{ fontWeight: "600", color: colors.fg.onAccent }}>{L("新しい Bot を作る", "Create a new Bot")}</Text>
+      </Pressable>}>
+      {!bots.length ? unavailable : bots.map(item => {
+        const current = item.id === bot?.id;
+        const row = current ? bot : item;
+        const count = counts.get(item.id) ?? 0;
+        return <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: current }} onPress={() => select(item.id)}
+          style={({ pressed }) => [styles.botRow, { backgroundColor: pressed ? colors.bg.pressed : current ? colors.accent.soft : "transparent" }]}>
+          <StatusDot bot={row} />
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text numberOfLines={1} style={{ color: colors.fg.primary, fontWeight: "600", fontSize: 15 }}>{row.name}</Text>
+            <Text style={{ color: colors.fg.secondary, fontSize: 12 }}>{statusLabel(row, L)}</Text>
+          </View>
+          {count > 0 ? <CountBadge count={count} /> : null}
+          {current ? <Check size={18} color={colors.accent.text} /> : null}
+        </Pressable>;
+      })}
+    </BottomSheetModal> : null}
+  </>;
 }
 
 const styles = StyleSheet.create({
-  pills: { paddingHorizontal: 12, paddingVertical: 6, gap: 8 },
-  pill: { minHeight: 44, minWidth: 44, paddingHorizontal: 14, borderWidth: StyleSheet.hairlineWidth, borderRadius: 22, alignItems: "center", justifyContent: "center" },
-  banner: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16 },
-  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8, padding: 12, gap: 8 },
+  bar: { minHeight: 54, flexDirection: "row", alignItems: "center", paddingHorizontal: 10 },
+  target: { minWidth: 48, minHeight: 48, maxWidth: "100%", alignItems: "center", justifyContent: "center" },
+  circle: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  pill: { flexDirection: "row", gap: 7, borderRadius: 22, minHeight: 36, paddingHorizontal: 13, alignItems: "center", justifyContent: "center" },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  badgeDot: { position: "absolute", right: 0, top: 0, width: 11, height: 11, borderWidth: 2, borderRadius: 6 },
+  segments: { flexDirection: "row", marginHorizontal: 16, marginVertical: 8, padding: 3, borderRadius: 16 },
+  segment: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: 44, borderRadius: 13 },
+  avatar: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center" },
+  row: { flexDirection: "row", alignItems: "center", gap: 8 },
+  botRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: 14, minHeight: 60, gap: 12, borderRadius: 16 },
+  create: { flexDirection: "row", gap: 6, minHeight: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
+  inline: { maxHeight: "34%", flexShrink: 1, paddingHorizontal: 12, paddingTop: 6, gap: 4 },
+  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 14, gap: 10 },
+  caption: { fontWeight: "600", fontSize: 13 },
+  choice: { maxWidth: "100%", borderRadius: 18, minHeight: 44, paddingHorizontal: 14, justifyContent: "center", paddingVertical: 8 },
   wrap: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   button: { minHeight: 44, paddingHorizontal: 14, paddingVertical: 10, borderWidth: StyleSheet.hairlineWidth, alignItems: "center", justifyContent: "center" },
   body: { padding: 16, gap: 12 },
   section: { fontSize: 12, fontWeight: "600", paddingHorizontal: 16, paddingTop: 16, paddingBottom: 4 },
   line: { minHeight: 56, flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth },
   empty: { paddingHorizontal: 16, paddingVertical: 12 },
-  notice: { paddingHorizontal: 16, paddingTop: 8, fontSize: 12 },
-  undo: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 12, borderRadius: 8 },
+  undo: { flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 12, borderRadius: 12 },
   undoAction: { minHeight: 44, justifyContent: "center", paddingHorizontal: 12 },
   option: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 8 },
   input: { borderWidth: StyleSheet.hairlineWidth, padding: 12, fontSize: 15, minHeight: 44 },

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { NexusApiClient } from "@nexus/client/client";
-import { botCheckLiveness, botNeedsYouText, botWorkRows,orderBots, selectedBot } from "@nexus/client/bots";
+import { botCheckLiveness, botNeedsYouText, botWorkRows, orderBots, selectedBot } from "@nexus/client/bots";
+import { assignedWorkRows, botAttention, checkStatus, creationDraft } from "../src/features/tabs/botPresentation";
 import type { ConversationSummary } from "@nexus/client/types";
 
 function client(body: unknown) {
@@ -75,6 +76,47 @@ describe("Bot presentation", () => {
     expect(selectedBot(bots, null)?.id).toBe("lead");
     expect(selectedBot(bots, "gone")?.id).toBe("lead");
     expect(selectedBot(bots, "a")?.id).toBe("a");
+  });
+
+  it("counts all Needs you kinds but only puts the selected Bot’s next ask above the composer", () => {
+    const base = { botId: "a", botName: "A", createdAt: "2026-01-01", threadId: "thread" };
+    const ask = { ...base, kind: "bot_ask" as const, id: "ask", options: ["Yes", "No"], text: "Proceed?", scope: "once" as const };
+    const other = { ...ask, botId: "lead", id: "other" };
+    const thread = { ...base, threadRole: "work" as const, title: null };
+    const { counts, ask: inline } = botAttention([
+      other, { ...thread, kind: "approval", id: "approval", method: "exec" },
+      { ...thread, kind: "question", id: "question", prompts: [] },
+      { ...base, kind: "uncertain", id: "wake", source: "wake" },
+      ask, { ...ask, id: "next" }
+    ], "a");
+    expect([...counts]).toEqual([["lead", 1], ["a", 5]]);
+    expect(inline).toEqual(ask);
+    expect(botAttention([other], "a").ask).toBeUndefined();
+    expect(botAttention([], "lead").counts.size).toBe(0);
+  });
+
+  it("prefills the Leader’s composer without dropping an existing draft or duplicating the prompt", () => {
+    const draft = creationDraft("Keep this", true);
+    expect(draft).toMatch(/^Keep this\n\n.*新しい Bot/);
+    expect(creationDraft(draft + "翻訳", true)).toBe(draft + "翻訳");
+    expect(creationDraft("", false)).toMatch(/^Create a new specialist Bot/);
+  });
+
+  it("localizes check outcomes without treating paused or failed checks as healthy", () => {
+    const now = Date.parse("2026-01-01T00:12:00Z");
+    const check = { lastCheckedAt: "2026-01-01 00:00:00", lastStatus: "ok_unchanged" };
+    expect(checkStatus(check, false, true, now).text).toBe("✓ 12分前に確認・異常なし");
+    expect(checkStatus(check, true, true, now).text).toContain("一時停止中");
+    expect(checkStatus({ ...check, lastStatus: "failed" }, false, true, now).text).toContain("確認エラー");
+    expect(checkStatus(check, false, false, now)).toEqual(botCheckLiveness(check, false, now));
+  });
+
+  it("keeps older completed assignments and their Projects in the Work sheet", () => {
+    const threads = Array.from({ length: 12 }, (_, i) => ({ conversationId: String(i), title: "Work", updatedAt: "2026-01-01" }));
+    const summaries = threads.map(thread => ({ ...thread, project: { name: "Project " + thread.conversationId } } as ConversationSummary));
+    const rows = assignedWorkRows(threads, summaries);
+    expect(rows).toHaveLength(12);
+    expect(rows[11]).toMatchObject({ projectName: "Project 11", state: "done" });
   });
 
   it("does not report an unobserved work Thread as finished", () => {
