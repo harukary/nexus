@@ -397,7 +397,7 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
   const listItems=hosts.flatMap(h=>{
     const serverId=h.profile.serverId;
     const projectRows=shownRows.filter(row=>byId.get(row.key)?.serverId===serverId).map(row=>({kind:"project" as const,...row}));
-    const loose=unassignedGroups.filter(g=>g.host.profile.serverId===serverId&&(searchMode||withThreadsOnly?g.rows.length>0:true)).map(g=>({kind:"unassigned" as const,key:g.key}));
+    const loose=unassignedGroups.filter(g=>g.host.profile.serverId===serverId&&(searchMode?g.rows.length>0:!withThreadsOnly)).map(g=>({kind:"unassigned" as const,key:g.key}));
     const pages=searchMode?scopes.filter(scope=>scope.host.profile.serverId===serverId&&(scopeInfo(scope.key)?.last?.nextCursor||scopeInfo(scope.key)?.loading||scopeInfo(scope.key)?.error)).map(scope=>({kind:"search-more" as const,key:scope.key,serverId})):[];
     return [{kind:"host" as const,key:JSON.stringify(["host",serverId,h.profile.deviceId]),serverId},...projectRows,...loose,...pages];
   });

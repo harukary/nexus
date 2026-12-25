@@ -57,7 +57,7 @@ test("sidebar projects and threads keep the order set by drag and drop or Alt+ar
     if(await page.getByRole("button",{name:"Expand Alpha project",exact:true}).count())await page.getByRole("button",{name:"Expand Alpha project",exact:true}).click();
     await expect.poll(titles).toEqual([first[1],first[0]]);
 
-    // Filtered, empty groups drop out and the button shows that it is on.
+    // Filtered, empty projects and "No project" drop out and the button shows that it is on.
     const filter=page.getByRole("button",{name:"Show only projects with threads",exact:true});
     await filter.click();
     await expect(filter).toHaveAttribute("aria-pressed","true");

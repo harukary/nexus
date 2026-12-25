@@ -122,7 +122,6 @@ export function HostSection({host,selection,projectSelection,openThreadIds,openP
   const archive=useNavigation(host,{archived:true,limit:100},archived&&!query);
   // Projects are hidden only once every archived thread is known.
   const archiveRows=archived&&!query&&archive.isSuccess&&!archive.hasNextPage?navigationRows(archive.data?.pages):undefined;
-  const loose=useNavigation(host,{unassigned:true,archived:false},withThreads&&!query&&!archived);
   const selectedId=sameHost(selection,host)?selection!.threadId:undefined;
   const snapshot=useQuery<ConversationSnapshot>({queryKey:[...threadKey(host,selectedId??""),"snapshot"],queryFn:()=>window.nexus.call(host.serverId,"getSnapshot",selectedId!).then(unwrap),enabled:false});
   // Bot Threads live in the Bots view, not in the project lists.
@@ -146,8 +145,8 @@ export function HostSection({host,selection,projectSelection,openThreadIds,openP
     archiveRows?new Set(registered.filter(p=>archiveRows.some(t=>t.project?.id===p.id)).flatMap(p=>[...projectAncestors(tree,p.id)])):
     withThreads?new Set(registered.filter(p=>(p.activeConversationCount??p.conversationCount)>0||p.id===selectedProject).flatMap(p=>[...projectAncestors(tree,p.id)])):undefined;
   const visible=visibleProjectTree(tree,key=>expanded.has(key),filtered);
-  // The filter applies to "No project" too, once it is known to be empty.
-  const emptyLoose=withThreads&&!query&&!archived&&selectedGroup!=="unassigned"&&loose.isSuccess&&!loose.hasNextPage&&!navigationRows(loose.data?.pages).length;
+  // The filter lists projects only; search and the archive still include "No project".
+  const hideLoose=withThreads&&!query&&!archived;
   const selectedProjectId=sameHost(projectSelection,host)?projectSelection!.projectId:undefined;
   const choose:ThreadChoice=(id,action,placement,jump)=>select(threadLocation(host,id),action,placement,jump);
   const nameCounts=registered.reduce((map,p)=>{map.set(p.name,(map.get(p.name)??0)+1);return map;},new Map<string,number>());
@@ -188,7 +187,7 @@ export function HostSection({host,selection,projectSelection,openThreadIds,openP
       {query&&searching.isLoading&&<div className="empty-small">Searching…</div>}
       {query&&!searching.data&&searching.isError&&<div className="empty-small error">Search unavailable. <button onClick={()=>void searching.refetch()}>Retry</button></div>}
       {visible.map(({key,depth})=>{const project=registered.find(p=>p.id===key)!;return group(key,project.name,project,depth);})}
-      {(!archiveRows||archiveRows.some(t=>!t.project))&&!emptyLoose&&group("unassigned","No project")}
+      {(!archiveRows||archiveRows.some(t=>!t.project))&&!hideLoose&&group("unassigned","No project")}
       {archiveRows?.length===0&&<div className="empty-small">No archived threads</div>}
       {query&&matches.some(t=>t.project&&!registered.some(p=>p.id===t.project!.id))&&<div className="thread-list"><ThreadRows q={query} host={host} rows={matches.filter(t=>t.project&&!registered.some(p=>p.id===t.project!.id))} reads={reads} selected={selectedId} choose={choose}/></div>}
       {query&&searching.hasNextPage&&<button className="nav-button" disabled={!enabled||searching.isFetchingNextPage} onClick={()=>void searching.fetchNextPage()}>More search results</button>}
