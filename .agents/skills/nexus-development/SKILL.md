@@ -26,6 +26,12 @@ Chosen design, implementation, and relevant trade-offs.
 Actual outcome, tests/measurements, commit links, and any remaining limits or delivery status.
 ```
 
+## Labels & status
+
+- Label each Issue with its kind (`bug`, `enhancement`, `documentation`) and the affected `area:mobile`, `area:desktop` or `area:daemon`.
+- Track status in the maintainer's GitHub Project, not with labels: `Todo`, `In progress` (including uncommitted work), `Verify` (integrated, waiting for device, daemon or release checks), `Done` (Issue closed). Update it whenever the state changes. If the Project cannot be accessed, say so instead of substituting labels.
+- Maintainers integrate directly. A pull request is an option when CI should pass first, such as for migrations, authentication, permissions, sandboxing or public API changes; CI does not run on direct pushes.
+
 ## Implement, verify & integrate
 
 1. Implement the smallest coherent change satisfying the Goal, then run required checks (`pnpm lint`, affected Vitest suites, `pnpm build`, and `pnpm context:audit:public`). For modeled state/lifecycle contracts, follow [verify-formal](../verify-formal/SKILL.md), review affected source/model mappings and run `pnpm verify:formal --check-sync` and `pnpm verify:formal --gate`.

@@ -26,6 +26,8 @@ Client applications live in `apps/` and are installed with `pnpm --dir apps inst
 
 ## Pull requests
 
+External changes come in through pull requests. Maintainers may push directly to `main`, so rebase on the latest `main` before requesting review.
+
 - Keep each pull request focused and describe how you verified it.
 - Do not include secrets, personal paths, account IDs, logs or databases.
 - Contributions are accepted under the MIT License in [LICENSE](LICENSE). Only submit work you have the right to license.
