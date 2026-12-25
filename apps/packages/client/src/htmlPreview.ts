@@ -8,6 +8,8 @@ export const DEFAULT_HTML_PREVIEW_HEIGHT = 380;
 export const MIN_HTML_PREVIEW_HEIGHT = 120;
 export const MAX_HTML_PREVIEW_HEIGHT = 900;
 export const MAX_HTML_PREVIEW_TITLE_LENGTH = 80;
+/** Inline previews grow to their content so they never trap scrolling; this only bounds runaway layouts. */
+export const MAX_INLINE_PREVIEW_HEIGHT = 4000;
 
 export type HtmlPreviewTheme = "light" | "dark";
 
@@ -194,7 +196,7 @@ function findRealStartTag(html: string, tagName: string, from = 0): { start: num
 }
 
 /** Wraps an untrusted static HTML/CSS/SVG snippet or full document in a CSP-locked,
- * theme-matched `srcdoc` payload. Always pair with `<iframe sandbox="" referrerPolicy="no-referrer">`. */
+ * theme-matched `srcdoc` payload. Always pair with a script-less `<iframe sandbox>` (no `allow-scripts`) and `referrerPolicy="no-referrer"`. */
 export function buildSandboxedHtmlDocument(rawHtml: string, theme: HtmlPreviewTheme): string {
   const cleaned = sanitizeStaticHtml(rawHtml).trim();
   const headTags = injectedHeadTags(theme);

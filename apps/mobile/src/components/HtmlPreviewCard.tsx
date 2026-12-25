@@ -1,19 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { WebView } from "react-native-webview";
+import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import * as Clipboard from "expo-clipboard";
 import { Check, Code2, Copy, Eye, Maximize2, X } from "lucide-react-native";
 import {
   buildSandboxedHtmlDocument,
   isAllowedStaticPreviewUrl,
+  MAX_INLINE_PREVIEW_HEIGHT,
   parseHtmlPreview,
   type HtmlPreviewTheme,
 } from "@nexus/client/htmlPreview";
 import { MONO_FONT_FAMILY, useTheme } from "../theme";
 
-const INLINE_MIN_HEIGHT = 140;
-const INLINE_MAX_HEIGHT = 560;
+const SOURCE_MAX_HEIGHT = 560;
+// Injected by the app; the document CSP still blocks every script in the preview itself.
+const MEASURE_SCRIPT = `(function(){var width;function send(){if(innerWidth===width)return;width=innerWidth;window.ReactNativeWebView.postMessage(String(Math.ceil(Math.max(document.documentElement.getBoundingClientRect().height,document.body.scrollHeight))));}addEventListener("resize",send);send();})();true;`;
+// Keeps a remounted list row at its measured height instead of jumping.
+const measuredHeights = new Map<string, number>();
 
 export function HtmlPreviewCard({
   raw,
@@ -41,13 +45,15 @@ export function HtmlPreviewCard({
     return buildSandboxedHtmlDocument(parsed.value.html, previewTheme);
   }, [parsed, previewTheme]);
 
+  const [measured, setMeasured] = useState<{ doc: string; height: number } | null>(null);
+
   if (!parsed.ok) {
     return <>{fallback}</>;
   }
 
   const { title, height, isSvgOnly } = parsed.value;
   const badge = isSvgOnly ? "SVG" : "HTML";
-  const inlineHeight = Math.min(Math.max(height, INLINE_MIN_HEIGHT), INLINE_MAX_HEIGHT);
+  const inlineHeight = (measured?.doc === srcDoc ? measured.height : measuredHeights.get(srcDoc)) ?? height;
 
   const handleCopy = async () => {
     try {
@@ -59,7 +65,7 @@ export function HtmlPreviewCard({
   };
 
   const openExpanded = () => {
-    setModalMode("preview");
+    setModalMode(showSource ? "source" : "preview");
     setModalOpen(true);
   };
 
@@ -73,7 +79,15 @@ export function HtmlPreviewCard({
       source={{ html: srcDoc, baseUrl: "about:blank" }}
       originWhitelist={["about:blank"]}
       onShouldStartLoadWithRequest={(req) => isAllowedStaticPreviewUrl(req.url)}
-      javaScriptEnabled={false}
+      javaScriptEnabled={inline}
+      injectedJavaScript={inline ? MEASURE_SCRIPT : undefined}
+      onMessage={inline ? (event: WebViewMessageEvent): void => {
+        const next = Math.min(Number(event.nativeEvent.data), MAX_INLINE_PREVIEW_HEIGHT);
+        if (!(next > 0)) return;
+        measuredHeights.set(srcDoc, next);
+        setMeasured({ doc: srcDoc, height: next });
+      } : undefined}
+      scrollEnabled={!inline}
       domStorageEnabled={false}
       sharedCookiesEnabled={false}
       thirdPartyCookiesEnabled={false}
@@ -84,35 +98,35 @@ export function HtmlPreviewCard({
       incognito
       mixedContentMode="never"
       setSupportMultipleWindows={false}
-      nestedScrollEnabled
+      nestedScrollEnabled={!inline}
+      overScrollMode={inline ? "never" : "always"}
       showsVerticalScrollIndicator={!inline}
     />
   );
 
-  const renderSourceBlock = (expanded = false) => (
+  const sourceText = (
+    <Text
+      selectable
+      style={{
+        fontFamily: MONO_FONT_FAMILY,
+        fontSize: codeSurface.fontSize,
+        lineHeight: codeSurface.lineHeight,
+        color: colors.fg.primary,
+        padding: codeSurface.padding,
+      }}
+    >
+      {raw}
+    </Text>
+  );
+
+  const renderSourceBlock = () => (
     <ScrollView
       nestedScrollEnabled
       showsVerticalScrollIndicator
-      style={[
-        styles.sourceScroll,
-        expanded
-          ? { flex: 1, backgroundColor: colors.code.bg }
-          : { maxHeight: inlineHeight, backgroundColor: colors.code.bg },
-      ]}
+      style={[styles.sourceScroll, { flex: 1, backgroundColor: colors.code.bg }]}
     >
       <ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator>
-        <Text
-          selectable
-          style={{
-            fontFamily: MONO_FONT_FAMILY,
-            fontSize: codeSurface.fontSize,
-            lineHeight: codeSurface.lineHeight,
-            color: colors.fg.primary,
-            padding: codeSurface.padding,
-          }}
-        >
-          {raw}
-        </Text>
+        {sourceText}
       </ScrollView>
     </ScrollView>
   );
@@ -221,10 +235,15 @@ export function HtmlPreviewCard({
             Generating visual preview…
           </Text>
         </View>
-      ) : showSource ? (
-        renderSourceBlock(false)
       ) : (
-        renderWebView(true)
+        // Inline content takes no touches, so the conversation keeps scrolling; a tap expands it.
+        <Pressable accessible={false} onPress={openExpanded}>
+          <View pointerEvents="none">
+            {showSource
+              ? <View style={[styles.sourceScroll, { maxHeight: Math.min(inlineHeight, SOURCE_MAX_HEIGHT), backgroundColor: colors.code.bg }]}>{sourceText}</View>
+              : renderWebView(true)}
+          </View>
+        </Pressable>
       )}
 
       <Modal
@@ -303,7 +322,7 @@ export function HtmlPreviewCard({
             </View>
           </View>
 
-          {modalMode === "source" ? renderSourceBlock(true) : renderWebView(false)}
+          {modalMode === "source" ? renderSourceBlock() : renderWebView(false)}
         </SafeAreaView>
       </Modal>
     </View>
@@ -363,6 +382,7 @@ const styles = StyleSheet.create({
   },
   sourceScroll: {
     width: "100%",
+    overflow: "hidden",
   },
   modalRoot: {
     flex: 1,

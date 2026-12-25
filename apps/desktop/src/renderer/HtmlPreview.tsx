@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Code2, Eye, Maximize2 } from "lucide-react";
 import {
   buildSandboxedHtmlDocument,
+  MAX_INLINE_PREVIEW_HEIGHT,
+  MIN_HTML_PREVIEW_HEIGHT,
   parseHtmlPreview,
   type HtmlPreviewTheme,
 } from "@nexus/client/htmlPreview";
@@ -28,6 +30,39 @@ function useEffectiveTheme(): HtmlPreviewTheme {
     };
   }, []);
   return theme;
+}
+
+/** Sizes the frame to its content. Scripts stay disabled; same-origin only lets the app measure the layout. */
+function InlineFrame({ title, height, srcDoc }: { title: string; height: number; srcDoc: string }) {
+  const ref = useRef<HTMLIFrameElement>(null);
+  const width = useRef(0);
+  const fit = () => {
+    const frame = ref.current, doc = frame?.contentDocument;
+    if (!frame || !doc?.body || !frame.clientWidth) return;
+    width.current = frame.clientWidth;
+    // Measure from a short viewport so vh-based layouts cannot feed back into the height.
+    frame.style.height = `${MIN_HTML_PREVIEW_HEIGHT}px`;
+    const content = Math.max(doc.documentElement.getBoundingClientRect().height, doc.body.scrollHeight);
+    frame.style.height = `${Math.min(Math.ceil(content), MAX_INLINE_PREVIEW_HEIGHT)}px`;
+    doc.documentElement.style.overflow = "hidden";
+  };
+  useEffect(() => {
+    const observer = new ResizeObserver(() => { if (ref.current?.clientWidth !== width.current) fit(); });
+    observer.observe(ref.current!);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <iframe
+      ref={ref}
+      className="html-preview-frame"
+      style={{ height }}
+      title={title}
+      sandbox="allow-same-origin"
+      referrerPolicy="no-referrer"
+      srcDoc={srcDoc}
+      onLoad={fit}
+    />
+  );
 }
 
 export function HtmlPreview({
@@ -99,31 +134,25 @@ export function HtmlPreview({
       </div>
 
       {mode === "source" ? (
-        <pre className="html-preview-source"><code>{raw}</code></pre>
+        <div className="html-preview-inline" onClick={() => setExpanded(true)}><pre className="html-preview-source"><code>{raw}</code></pre></div>
       ) : streaming ? (
         <div className="html-preview-placeholder" style={{ minHeight: Math.min(height, 140) }}>
           <span>Generating visual preview…</span>
         </div>
       ) : (
-        <iframe
-          className="html-preview-frame"
-          style={{ height }}
-          title={title}
-          sandbox=""
-          referrerPolicy="no-referrer"
-          srcDoc={srcDoc}
-        />
+        // The frame takes no input, so scrolling always reaches the conversation; a click expands it.
+        <div className="html-preview-inline" onClick={() => setExpanded(true)}><InlineFrame title={title} height={height} srcDoc={srcDoc} /></div>
       )}
 
       {expanded && !streaming && (
         <Modal title={title} wide close={() => setExpanded(false)}>
-          <iframe
+          {mode === "source" ? <pre className="html-preview-modal-source"><code>{raw}</code></pre> : <iframe
             className="html-preview-modal-frame"
             title={title}
             sandbox=""
             referrerPolicy="no-referrer"
             srcDoc={srcDoc}
-          />
+          />}
         </Modal>
       )}
     </div>

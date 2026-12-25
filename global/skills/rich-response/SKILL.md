@@ -44,7 +44,7 @@ Here are the generated chart and audio preview.
 
 ## Static preview output format (`nexus-html`)
 
-Nexus Desktop and Mobile render a fenced code block `` ```nexus-html `` as a static preview in an **isolated sandbox with no JS and no external requests** (on Mobile, tapping the card in the chat opens a full-screen modal). An optional metadata comment can be the first line (`title` up to 80 characters, `height` `120` to `900` px, default `380`).
+Nexus Desktop and Mobile render a fenced code block `` ```nexus-html `` as a static preview in an **isolated sandbox with no JS and no external requests** (on Mobile, tapping the card in the chat opens a full-screen modal). An optional metadata comment can be the first line (`title` up to 80 characters, `height` `120` to `900` px, default `380`). The inline frame resizes to fit its content; `height` is only the initial size before measurement.
 
 ````markdown
 Write the conclusion or key point here, briefly, in plain text.
@@ -74,5 +74,5 @@ Write the conclusion or key point here, briefly, in plain text.
 - **Light and dark**: the host injects `data-theme="light" | "dark"` and the CSS variables below, so avoid fixed white or black backgrounds (except intentional dark UI mocks and the like).
   - `--bg` / `--fg` / `--muted` / `--surface` / `--border`
   - Choose custom accent colors with contrast in both light and dark, or switch with `html[data-theme="dark"]`.
-- **UI mock tips**: center a rounded frame of about `width: 320px` to `375px` for Mobile UI, build Web UI responsively with `grid` / `flex`, and set `height` to the real height so nothing is cut off.
+- **UI mock tips**: center a rounded frame of about `width: 320px` to `375px` for Mobile UI, build Web UI responsively with `grid` / `flex`. Do not add inner scroll areas or size the layout with `vh`: they trap the conversation's scroll.
 - **SVG tips**: add `<svg viewBox="0 0 W H" role="img" aria-label="...">`, use `fill="var(--fg)"` / `fill="var(--muted)"` for text and `stroke="var(--border)"` for borders. For a lone `<svg>`, you may write just the `<svg>` after `<!-- nexus-preview: title="..." height=... -->`.
