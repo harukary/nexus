@@ -4,25 +4,15 @@
 
 **A meta-harness for Codex, Claude Code, Antigravity, and OpenCode.**
 
-[日本語](README_ja.md) · HARUKARY Nexus ("Nexus" below)
+[日本語](README_ja.md) · [Docs](docs/README.md) · [Releases](https://github.com/harukary/nexus/releases) · HARUKARY Nexus ("Nexus" below)
 
 Nexus does not replace your coding agents. It adds one operating layer outside them: conversations, shared instructions and Skills, tools, tasks, approvals, events, and logs, while each backend keeps its own way of running.
 
-```text
-         Desktop / Mobile / CLI
-                    |
-          +---------+----------+
-          |       Nexus        |
-          | Sessions / Context |
-          | Skills / Tools     |
-          | Tasks / Approvals  |
-          | Events / Operations|
-          +---------+----------+
-                    |
-             Backend adapters
-         /      |       |       \
-     Codex  Claude Code  Antigravity  OpenCode
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg" />
+  <img src="docs/assets/architecture-light.svg" alt="Nexus architecture: Desktop, Mobile, and CLI connect through Nexus (Sessions &amp; Context, Skills &amp; Tools, Tasks &amp; Approvals, Events &amp; Operations) and Backend adapters to Codex, Claude Code, Antigravity, and OpenCode." width="800" />
+</picture>
 
 Nexus does not provide any LLM. Model access, billing, authentication, and permissions follow the terms and settings of each backend.
 
@@ -42,7 +32,7 @@ Self-hosted use needs no Nexus account and is free. **Nexus Connect**, an option
 
 - Git, Node.js 22.13 or later, pnpm 10 or later
 - At least one supported backend CLI
-- macOS for the resident (launchd) service
+- macOS for release packages (Apple Silicon) and the resident (launchd) service; macOS or Linux for running from source in the foreground
 - GitHub CLI (`gh`) to verify a release installer
 
 On first setup, installed CLIs are detected in the order Codex, Claude Code, OpenCode, Antigravity.
@@ -112,8 +102,8 @@ pnpm build
 pnpm dev
 ```
 
-- **Desktop**: pair with the local Nexus CLI from Connections, or enter the QR payload from `nexusctl pair --json true` for another host. See [Nexus Desktop](apps/desktop/README.md).
-- **Mobile**: connect the host and phone to the same Tailscale tailnet, run `nexusctl pair` on the host, approve the private HTTPS setup if asked, and scan the QR code in the app.
+- **Desktop**: download the macOS Apple Silicon app from [Releases](https://github.com/harukary/nexus/releases/latest) or build from `apps/desktop/` (see [Nexus Desktop](apps/desktop/README.md)). Pair with the local Nexus CLI from Connections, or enter the QR payload from `nexusctl pair --json true` for another host.
+- **Mobile**: build from `apps/mobile/` (Expo / React Native). Connect the host and phone to the same Tailscale tailnet, run `nexusctl pair` on the host, approve the private HTTPS setup if asked, and scan the QR code in the app.
 
 Pairing uses a one-time code; you never enter the daemon's admin token. Register any allowed directory as a Project with `nexusctl project add .`.
 
@@ -207,7 +197,7 @@ Tests live in `tests/unit/`, `tests/integration/`, `tests/contracts/`, and `test
 | `src/storage/` | SQLite persistence |
 | `global/` | shared instructions and Skills |
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+See [docs/README.md](docs/README.md) for architecture and specifications, [Releases](https://github.com/harukary/nexus/releases) for release notes, and [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) for contributing and security reporting.
 
 ## License
 

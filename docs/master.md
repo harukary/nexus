@@ -1,11 +1,11 @@
-## Nexus architecture and product contract
+# Nexus architecture and product contract
 
 Nexus orchestrates Codex, Claude Code, Antigravity, and OpenCode without replacing their agent loops. Desktop, Mobile and CLI share host-local conversations and operations.
 
 ## Architecture
 
 - **Backend contracts** (`src/backends/contract.ts`, `src/backends/port.ts`): required conversation operations and optional native session, runtime, and provider capabilities. The shared contract does not depend on any specific backend SDK.
-- **Backend adapters and model selection** (`src/backends/adapters/`, `src/backends/composite.ts`, `src/backends/model-resolution.ts`): translate backend-specific operations, resolve model catalogs and defaults, and route calls to Codex, Claude Code, or OpenCode. The native backend owns its agent loop.
+- **Backend adapters and model selection** (`src/backends/adapters/`, `src/backends/composite.ts`, `src/backends/model-resolution.ts`): translate backend-specific operations, resolve model catalogs and defaults, and route calls to Codex, Claude Code, Antigravity, or OpenCode. The native backend owns its agent loop.
 - **Logical conversations** (`src/conversations/`, `src/projects/`): durable conversation identities, idempotent sends, backend session bindings, working directories, and backend-event projection. `ConversationService` owns runtime and user sends, execution interruption, and generation changes. `backend-policy.ts` owns effective settings, backend resolution, and settings validation. `interactions.ts` owns durable approval and question forwarding. A logical conversation is not a backend thread.
 - **Client boundaries** (`apps/desktop/`, `apps/mobile/`, `apps/packages/client/`, `src/server/http/routes/conversation-routes.ts`): authenticated REST/SSE and native clients. Clients share conversation state and operations.
 - **Output projection** (`src/stream/`, `src/conversations/`): normalize assistant content and references, and persist user-visible conversation output.

@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 436" width="800" height="436" role="img" aria-label="Nexus architecture diagram">
+  <defs>
+    <linearGradient id="nexus-plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#24272C"/>
+      <stop offset="100%" stop-color="#101214"/>
+    </linearGradient>
+    <linearGradient id="canvas-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FAFBFC"/>
+      <stop offset="100%" stop-color="#F3F5F8"/>
+    </linearGradient>
+  </defs>
+
+  <style>
+    text {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+    }
+  </style>
+
+  <!-- Outer frame -->
+  <rect x="0.5" y="0.5" width="799" height="435" rx="16" fill="url(#canvas-bg)" stroke="#D8DEE6" stroke-width="1"/>
+
+  <!-- Connectors: Clients -> Nexus -->
+  <g fill="none" stroke="#94A3B8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 216 78 L 216 90 Q 216 96 222 96 L 578 96 Q 584 96 584 90 L 584 78"/>
+    <line x1="400" y1="78" x2="400" y2="117"/>
+  </g>
+  <polygon points="400,122 395.5,114 404.5,114" fill="#64748B"/>
+
+  <!-- Top tier: Clients -->
+  <g>
+    <!-- Desktop -->
+    <rect x="132" y="28" width="168" height="50" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+    <g transform="translate(174, 45)" fill="none" stroke="#475569" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="1" y="1" width="16" height="11" rx="2"/>
+      <line x1="6" y1="15" x2="12" y2="15"/>
+      <line x1="9" y1="12" x2="9" y2="15"/>
+    </g>
+    <text x="201" y="58" font-size="14.5" font-weight="600" fill="#0F172A">Desktop</text>
+
+    <!-- Mobile -->
+    <rect x="316" y="28" width="168" height="50" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+    <g transform="translate(364, 44.5)" fill="none" stroke="#475569" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="1" width="10" height="15" rx="2"/>
+      <line x1="7" y1="13" x2="9" y2="13"/>
+    </g>
+    <text x="387" y="58" font-size="14.5" font-weight="600" fill="#0F172A">Mobile</text>
+
+    <!-- CLI -->
+    <rect x="500" y="28" width="168" height="50" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+    <g transform="translate(555, 45.5)" fill="none" stroke="#475569" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="2,3 7,7.5 2,12"/>
+      <line x1="9" y1="12" x2="15" y2="12"/>
+    </g>
+    <text x="580" y="58" font-size="14.5" font-weight="600" fill="#0F172A">CLI</text>
+  </g>
+
+  <!-- Middle tier: Nexus operating layer -->
+  <g>
+    <rect x="80" y="122" width="640" height="164" rx="16" fill="url(#nexus-plate)"/>
+    <rect x="80.75" y="122.75" width="638.5" height="162.5" rx="15.25" fill="none" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.2"/>
+
+    <!-- Nexus header: mini N mark + title + subtitle badge -->
+    <g transform="translate(298, 139)">
+      <g transform="scale(0.375)">
+        <rect width="64" height="64" rx="14" fill="#FFFFFF" fill-opacity="0.12"/>
+        <path d="M14.5 17.9 Q14.5 14.5 17.9 14.5 L22.8 14.5 Q24.8 14.5 26 16.3 L49.5 45.6 Q49.5 49.5 46.1 49.5 L41.2 49.5 Q39.2 49.5 38 47.7 L24 29.225 L24 46.1 Q24 49.5 20.6 49.5 L17.9 49.5 Q14.5 49.5 14.5 46.1 Z" fill="#FFFFFF"/>
+        <path d="M40 17.9 Q40 14.5 43.4 14.5 L46.1 14.5 Q49.5 14.5 49.5 17.9 L49.5 32.95 L40 22.31 Z" fill="#C9D1D9"/>
+      </g>
+      <text x="34" y="17.5" font-size="17" font-weight="700" fill="#FFFFFF" letter-spacing="-0.2">Nexus</text>
+      <rect x="94" y="1" width="110" height="22" rx="11" fill="#FFFFFF" fill-opacity="0.1"/>
+      <text x="149" y="15.5" font-size="11.5" font-weight="500" fill="#CBD5E1" text-anchor="middle">Operating layer</text>
+    </g>
+
+    <!-- Capability tiles (2x2) -->
+    <g>
+      <rect x="104" y="180" width="290" height="40" rx="10" fill="#FFFFFF" fill-opacity="0.07" stroke="#FFFFFF" stroke-opacity="0.13" stroke-width="1"/>
+      <text x="249" y="205" font-size="14" font-weight="500" fill="#F1F5F9" text-anchor="middle">Sessions &amp; Context</text>
+
+      <rect x="406" y="180" width="290" height="40" rx="10" fill="#FFFFFF" fill-opacity="0.07" stroke="#FFFFFF" stroke-opacity="0.13" stroke-width="1"/>
+      <text x="551" y="205" font-size="14" font-weight="500" fill="#F1F5F9" text-anchor="middle">Skills &amp; Tools</text>
+
+      <rect x="104" y="230" width="290" height="40" rx="10" fill="#FFFFFF" fill-opacity="0.07" stroke="#FFFFFF" stroke-opacity="0.13" stroke-width="1"/>
+      <text x="249" y="255" font-size="14" font-weight="500" fill="#F1F5F9" text-anchor="middle">Tasks &amp; Approvals</text>
+
+      <rect x="406" y="230" width="290" height="40" rx="10" fill="#FFFFFF" fill-opacity="0.07" stroke="#FFFFFF" stroke-opacity="0.13" stroke-width="1"/>
+      <text x="551" y="255" font-size="14" font-weight="500" fill="#F1F5F9" text-anchor="middle">Events &amp; Operations</text>
+    </g>
+  </g>
+
+  <!-- Connectors: Nexus -> Backend adapters -> Backends -->
+  <g fill="none" stroke="#94A3B8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="400" y1="286" x2="400" y2="302"/>
+    <line x1="400" y1="326" x2="400" y2="340"/>
+    <path d="M 130 352 L 130 346 Q 130 340 136 340 L 664 340 Q 670 340 670 346 L 670 352"/>
+    <line x1="310" y1="340" x2="310" y2="352"/>
+    <line x1="490" y1="340" x2="490" y2="352"/>
+  </g>
+  <!-- Small arrowheads into backends -->
+  <g fill="#64748B">
+    <polygon points="130,356 126,349 134,349"/>
+    <polygon points="310,356 306,349 314,349"/>
+    <polygon points="490,356 486,349 494,349"/>
+    <polygon points="670,356 666,349 674,349"/>
+  </g>
+
+  <!-- Backend adapters pill -->
+  <rect x="325" y="302" width="150" height="24" rx="12" fill="#E2E8F0" stroke="#CBD5E1" stroke-width="1"/>
+  <text x="400" y="318" font-size="12" font-weight="600" fill="#334155" text-anchor="middle">Backend adapters</text>
+
+  <!-- Bottom tier: Backends -->
+  <g>
+    <rect x="48" y="356" width="164" height="52" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+    <text x="130" y="387" font-size="15" font-weight="600" fill="#0F172A" text-anchor="middle">Codex</text>
+
+    <rect x="228" y="356" width="164" height="52" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+    <text x="310" y="387" font-size="15" font-weight="600" fill="#0F172A" text-anchor="middle">Claude Code</text>
+
+    <rect x="408" y="356" width="164" height="52" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+    <text x="490" y="387" font-size="15" font-weight="600" fill="#0F172A" text-anchor="middle">Antigravity</text>
+
+    <rect x="588" y="356" width="164" height="52" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+    <text x="670" y="387" font-size="15" font-weight="600" fill="#0F172A" text-anchor="middle">OpenCode</text>
+  </g>
+</svg>

@@ -1,4 +1,4 @@
-## Multi-client architecture
+# Multi-client architecture
 
 ## Purpose and principles
 

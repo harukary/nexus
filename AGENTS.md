@@ -1,6 +1,6 @@
 ## Repository development guide
 
-Nexus is a TypeScript/Node.js orchestration layer for Codex, Claude Code, and OpenCode. This repository contains reusable product source, not individual users' runtime configuration or credentials.
+Nexus is a TypeScript/Node.js orchestration layer for Codex, Claude Code, Antigravity, and OpenCode. This repository contains reusable product source, not individual users' runtime configuration or credentials.
 
 ## Source layout
 
@@ -9,7 +9,7 @@ Nexus is a TypeScript/Node.js orchestration layer for Codex, Claude Code, and Op
 - `src/context/` and `global/`: shared instructions, Skills, and publication
 - `src/server/`, `src/runtime/`, `src/storage/`: HTTP API, tasks, scheduling, and SQLite
 - `scripts/`: setup, verification, and optional administration
-- `tests/` and `testdata/`: automated tests and their fixtures; `tests/formal/` contains bounded TLA+ models and their source mappings
+- `tests/`: automated tests and fixtures (`tests/fixtures/`); `tests/formal/` contains bounded TLA+ models and their source mappings
 - `docs/`: current specifications and explicitly identified design proposals
 
 Common Context belongs in `global/`; user-specific Context belongs in `$NEXUS_CONTEXT_HOME/user/`; project-local instructions belong in each project's own `AGENTS.md` or `.agents/skills/`. Generated backend Context files are publication outputs, not editable sources.
