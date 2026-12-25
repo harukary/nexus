@@ -26,7 +26,7 @@ Nexus does not replace your coding agents. It adds one operating layer outside t
 
 Nexus does not provide any LLM. Model access, billing, authentication, and permissions follow the terms and settings of each backend.
 
-Self-hosted use needs no Nexus account and is free. **Nexus Connect** is an optional paid cloud service for notifications; see <https://nexus.harukary.com>.
+Self-hosted use needs no Nexus account and is free. **Nexus Connect**, an optional paid cloud service for notifications, is planned and not yet available for purchase; see <https://nexus.harukary.com>.
 
 ## Features
 
