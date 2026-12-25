@@ -1,9 +1,9 @@
+import { ZoomableImage } from "../../components/ZoomableImage";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   Keyboard,
   PixelRatio,
   Pressable,
@@ -479,12 +479,7 @@ function ScopedFilesViewerPane({
             {imageQuery.isLoading ? (
               <ActivityIndicator color={colors.fg.secondary} />
             ) : imageQuery.data ? (
-              <Image
-                source={{ uri: imageQuery.data }}
-                resizeMode="contain"
-                accessibilityLabel={openFilePath}
-                style={styles.imagePreview}
-              />
+              <ZoomableImage key={openFilePath} uri={imageQuery.data} label={openFilePath!} />
             ) : (
               <Text style={{ color: colors.fg.secondary, fontSize: 14, textAlign: "center" }}>
                 {imageQuery.error instanceof Error ? imageQuery.error.message : t("missingField")}
@@ -1019,10 +1014,6 @@ const styles = StyleSheet.create({
   gutter: {
     alignItems: "flex-end",
     paddingRight: 8
-  },
-  imagePreview: {
-    width: "100%",
-    height: 360
   },
   downloadBtn: {
     flexDirection: "row",

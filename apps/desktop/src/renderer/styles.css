@@ -388,6 +388,9 @@ svg{flex:none}
 .html-preview-badge{flex:none;font-size:11px;padding:1px 6px;border-radius:999px;border:1px solid var(--border);background:var(--canvas);color:var(--muted)}
 .html-preview-actions{display:flex;align-items:center;gap:4px;flex:none}
 .html-preview-actions .icon-button{display:inline-flex;align-items:center;gap:4px;font-size:12px}
+.zoomable-image{display:flex;max-width:100%;max-height:72vh;overflow:hidden;cursor:zoom-in}
+.zoomable-image.zoomed{overflow:auto;cursor:zoom-out}
+.zoomable-image img{flex:none;margin:auto}
 .html-preview-inline{cursor:zoom-in;overflow:hidden}
 .html-preview-frame{display:block;width:100%;border:0;background:var(--canvas);pointer-events:none}
 .html-preview-modal-frame{display:block;width:100%;height:min(72vh,760px);border:1px solid var(--border);border-radius:8px;background:var(--canvas)}

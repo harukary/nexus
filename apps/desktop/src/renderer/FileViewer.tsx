@@ -7,6 +7,7 @@ import { CopyText } from "./Markdown";
 import { HtmlPreview } from "./HtmlPreview";
 import { AskBar, useLineSelection, type Ask } from "./lineSelection";
 import { useBlobUrl, useWorkspaceImage } from "./useHostImage";
+import { ZoomableImage } from "./ZoomableImage";
 
 const AUDIO = new Set(["audio/mpeg", "audio/mp4", "audio/aac", "audio/wav", "audio/ogg", "audio/webm", "audio/flac"]);
 const VIDEO = new Set(["video/mp4", "video/quicktime", "video/webm"]);
@@ -28,7 +29,7 @@ export function BinaryFile({ host, scope, path, sizeBytes }: { host: HostStatus;
   useEffect(() => { if (pdf) void window.nexus.namePreview(pdf, path.split("/").at(-1)!); }, [pdf, path]);
   return <div className="binary-file">
     <div className="binary-actions"><SaveFile host={host} scope={scope} path={path} /></div>
-    {pdf ? <iframe className="pdf-preview" src={pdf+"#navpanes=0"} title={path} /> : file.url ? <img className="artifact-modal-media" src={file.url} alt={path} /> : audio ? <audio controls src={audio} /> : video ? <video className="artifact-modal-media" controls src={video} />
+    {pdf ? <iframe className="pdf-preview" src={pdf+"#navpanes=0"} title={path} /> : file.url ? <ZoomableImage key={path} src={file.url} alt={path} /> : audio ? <audio controls src={audio} /> : video ? <video className="artifact-modal-media" controls src={video} />
       : <p className="meta">{file.isLoading ? "Loading preview…" : file.isError ? "Preview unavailable" : "Binary file"} · {sizeBytes.toLocaleString()} bytes</p>}
   </div>;
 }

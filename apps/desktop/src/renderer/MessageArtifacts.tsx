@@ -3,6 +3,7 @@ import { Download, ExternalLink, FileAudio, FileText, FileVideo, Loader2, Maximi
 import type { ConversationArtifactMeta, ConversationMessage } from "@nexus/client/types";
 import { unwrap, type HostStatus } from "../shared/bridge";
 import { Modal } from "./Modal";
+import { ZoomableImage } from "./ZoomableImage";
 
 const INLINE_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const INLINE_AUDIO_MIMES = new Set(["audio/mpeg", "audio/mp4", "audio/aac", "audio/wav", "audio/ogg", "audio/webm", "audio/flac"]);
@@ -176,7 +177,7 @@ function ArtifactItem({
         {expanded && url && (
           <Modal title={fileName} wide close={() => setExpanded(false)}>
             <div className="artifact-modal-body">
-              <img className="artifact-modal-media" src={url} alt={fileName} />
+              <ZoomableImage src={url} alt={fileName} />
               <div className="artifact-modal-actions">
                 <SaveArtifactButton host={host} artifactId={artifactId} fileName={fileName} />
               </div>

@@ -1,3 +1,4 @@
+import { ZoomableImage } from "../../components/ZoomableImage";
 import { BackendIcon } from "../../components/BackendIcon";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {openInteractions} from "../../utils/openInteractions";
@@ -5,7 +6,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   Linking,
   Modal,
   Platform,
@@ -1618,7 +1618,7 @@ export function ConversationShell({
             </Pressable>
           </View>
           {viewer?.uri ? (
-            <Image source={{ uri: viewer.uri }} resizeMode="contain" style={styles.viewerImage} accessibilityLabel={viewer.title} />
+            <ZoomableImage key={viewer.uri} uri={viewer.uri} label={viewer.title} />
           ) : (
             <ActivityIndicator style={{ flex: 1 }} color="#FFFFFF" />
           )}
@@ -1829,8 +1829,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     minHeight: 48
   },
-  viewerImage: {
-    flex: 1,
-    width: "100%"
-  }
 });
