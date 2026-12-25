@@ -2,6 +2,10 @@
 
 Thank you for your interest in Nexus. Issues and pull requests are welcome in English or Japanese.
 
+## Project stance
+
+Nexus is an author-led, opinionated open-source project. The local-first runtime and protocol in this repository are maintained under the MIT License. We welcome issues and pull requests, but may decline changes that do not fit the project's direction or maintenance scope.
+
 ## Before you start
 
 For anything larger than a small fix, open an issue first that states the problem and the goal. Report security problems privately as described in [SECURITY.md](SECURITY.md).
