@@ -215,6 +215,9 @@ export interface ConversationSummary {
   archivedAt: string | null;
   attrRevision: number;
   parentConversationId: string | null;
+  /** Set on Bot Homes and Bot work Threads. */
+  botId?: string | null;
+  botRole?: "home" | "work" | null;
   forkMode: "native_fork" | "context_handoff" | "fresh" | null;
   handoffMeta: Record<string, unknown> | null;
   executionHead: {

@@ -15,7 +15,7 @@ export function projectCronRun(store:SqliteStore,run:CronRunEntry){
     eventType:source?.type??null,sourceConversationId:source?.conversationId??null,sourceTaskId:source?.taskId??null,
     definitionRevision:run.definitionRevision??null,triggerIdentity:run.triggerIdentity??null,
     actionKind:run.actionKind??"agent",taskId:ownedTask?.id??null,taskStatus:ownedTask?.status??null,
-    actionStatus:run.state==="accepted"?(run.actionKind==="command"?ownedTask?.status??"unknown":turn?.status??"unknown"):run.state,
+    actionStatus:run.state==="accepted"&&run.actionKind!=="bot"?(run.actionKind==="command"?ownedTask?.status??"unknown":turn?.status??"unknown"):run.state,
     jobName:run.jobName,mode:run.mode,targetKind:run.targetKind,
     forkMode:run.targetKind==="fork"?conversation?.forkMode??null:null,
     scheduledForMs:run.scheduledForMs,startedAtMs:run.startedAtMs,finishedAtMs:run.finishedAtMs,
@@ -28,7 +28,7 @@ export function projectCronRun(store:SqliteStore,run:CronRunEntry){
     }):null,
     projectId:run.projectId,
     backendKind:run.backendKind,turnId:run.turnId,
-    turnStatus:run.state==="accepted"&&run.actionKind!=="command"?turn?.status??"unknown":null,
+    turnStatus:run.state==="accepted"&&run.actionKind!=="command"&&run.actionKind!=="bot"?turn?.status??"unknown":null,
     turnUpdatedAt:turn?.updatedAt??null,
     definitionAvailable:store.getCronJob(run.jobId)?.workspaceId===run.workspaceId
   };

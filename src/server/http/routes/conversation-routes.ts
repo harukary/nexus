@@ -258,6 +258,9 @@ function errorStatus(error: unknown): {code: number; error: string} {
     message === "conversation_archived" ||
     message === "conversation_has_pending_work" ||
     message === "conversation_has_linked_schedule" ||
+    message === "bot_home_managed" ||
+    message === "bot_home_reset_required" ||
+    message === "bot_home_fork_unsupported" ||
     message === "conversation_system_managed" ||
     message === "fork_generation_conflict" ||
     message === "conversation_generation_conflict" ||
@@ -601,7 +604,9 @@ export function registerConversationRoutes(secured: FastifyInstance, deps: {
       includeArchived: z.enum(["true", "false"]).optional(),
       includeSystem: z.enum(["true", "false"]).default("true"),
       view: z.enum(["all", "activity","summary"]).default("all"),
-      order: z.enum(["recent", "created"]).default("recent")
+      order: z.enum(["recent", "created"]).default("recent"),
+      // "active" lists ordinary Threads; archived rows are governed by includeArchived.
+      botFilter: z.enum(["active", "bots", "all"]).default("active")
     }).safeParse(request.query);
     if (!query.success) return reply.code(400).send({error:"invalid_query"});
     const includeArchived = query.data.includeArchived === "true";
@@ -613,7 +618,8 @@ export function registerConversationRoutes(secured: FastifyInstance, deps: {
       ...(query.data.projectId ? { projectId: query.data.projectId } : {}),
       includeArchived,
       includeSystem: query.data.includeSystem === "true",
-      order: query.data.order
+      order: query.data.order,
+      botFilter: ({active: "exclude", bots: "bots_only", all: "all"} as const)[query.data.botFilter]
     });
     if(query.data.view==="summary")return {conversations:repo.summarizePage(ws,filtered.items.map(row=>row.conversationId)),nextCursor:filtered.nextCursor};
     const present = <T,>(item: T | null): item is T => item !== null;

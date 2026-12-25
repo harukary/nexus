@@ -44,6 +44,10 @@ const envSchema = z.object({
   CODEX_HOME: z.string().default(""),
   CODEX_APP_SERVER_ARGS: z.string().default("app-server"),
   OPENROUTER_API_KEY: z.string().default(""),
+  // Nexus Bots Decision endpoint (OpenAI-compatible chat completions). Empty = no Decision calls.
+  NEXUS_BOT_DECISION_URL: z.string().default(""),
+  NEXUS_BOT_DECISION_MODEL: z.string().default(""),
+  NEXUS_BOT_DECISION_API_KEY: z.string().default(""),
   CODEX_WORKSPACE_PATH: z.string().default(""),
   CODEX_MODEL_PRIMARY: z.string().default("openai-codex/gpt-5.3-codex-spark"),
   CODEX_APPROVAL_POLICY: z.enum(["untrusted", "on-failure", "on-request", "never"]).default("on-request"),

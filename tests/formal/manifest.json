@@ -291,8 +291,8 @@
           "property": "AtMostOnce"
         }
       ],
-      "reviewedCommit": "2d79f67f524786ee6a3e3381e1cd2c98d906bdf2",
-      "fingerprint": "5a10e56b8ffa38928c9f21f6a2890c308ea845212fd69af1ff394bf5ae84e7af"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "d92ca937089c18c784da6bf0f02ebfff43300950ccba918961a2549193834f5a"
     },
     {
       "id": "task-goal",
@@ -358,8 +358,8 @@
           "property": "NoBlockedClaim"
         }
       ],
-      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
-      "fingerprint": "dad5f792d54e3af02e704593874dbc21829e987e725bbf8f2c4ced1f1091ac51"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "ea3a37a5655572097c78d662fa8dcd97da919b647a1ecf91ba506cd20f7c4109"
     },
     {
       "id": "goal-continuation",
@@ -448,8 +448,8 @@
           "property": "NoRecoveryWork"
         }
       ],
-      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
-      "fingerprint": "3c58b29575a1a10cd40dde032b830eb8b217753ba4065ac30fc598d1495bfcca"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "29613fe94921139bfef61185b90b802035b5bf4125174850ea3773e625b3432c"
     },
     {
       "id": "goal-request-claim",
@@ -505,8 +505,8 @@
           "property": "RequestReceiptMatch"
         }
       ],
-      "reviewedCommit": "1b0839a8ca73d9783698548708103c7d942f50a3",
-      "fingerprint": "e8051f881d3842d86a36e98c6c84a5428583adb66912b19b77aa79536f7a0181"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "00b9563c6f6a411e61f0499aa892690cf11e4a1523b950bfe333b0cb6cb783e0"
     },
     {
       "id": "goal-idle-admission",
@@ -590,8 +590,8 @@
           "property": "NoIdleWhileWaiting"
         }
       ],
-      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
-      "fingerprint": "c19603e2df6d04bfe1b8551adb9dbaf960acd0645d0c32ac7e055899ab05f89a"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "43a1f0b081d3e9e99a97226ecaf15ba47a020fd3945820eec6a183f3b35cde2a"
     },
     {
       "id": "interactions",
@@ -663,8 +663,8 @@
           "property": "NoStaleRevision"
         }
       ],
-      "reviewedCommit": "1b0839a8ca73d9783698548708103c7d942f50a3",
-      "fingerprint": "0a294dcc6d4696da1a379053b382760c823d801a8eea60ec880a8080d2770572"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "766ebeed1ec472608b265bb28c5cd244566a3ce02680db3659b05b13b3ee377a"
     },
     {
       "id": "automation",
@@ -747,8 +747,8 @@
           "property": "NoRecursiveDispatch"
         }
       ],
-      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
-      "fingerprint": "a8d5b166f3f38a99f195cdef77343bdfb7abfc9490cebe9060f964015867c805"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "5c569955beda2c4222a3fe493bcd7ead9eed1461e3511cc73d7dfedcefc4ad72"
     },
     {
       "id": "host-lifecycle",
@@ -868,8 +868,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "8b2956501577a12ef5fd5bfa736f853456acf688",
-      "fingerprint": "6368851e9bb59258843046ae6f9503e0b245a2972567b27c03138e7c1759dd6d"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "2a13462bfb93e008c18be008179b39e34221b6b05beb5254772587efd1425882"
     },
     {
       "id": "client-sync",
@@ -931,8 +931,8 @@
           "property": "NoStaleCursorReset"
         }
       ],
-      "reviewedCommit": "1b0839a8ca73d9783698548708103c7d942f50a3",
-      "fingerprint": "79c16290841efb330b797bba0ad7d590cb73515caa63a1ca1f4b69bdb6cf38a1"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "2ab04a26d3e64f9d16a4df8c2d0a31ab39ff708a8675cf2ac1d77700560b1718"
     },
     {
       "id": "worktree",
@@ -1206,8 +1206,8 @@
           }
         }
       ],
-      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
-      "fingerprint": "2640ff384d1a2f51b6d698c93cfa695888a859001ac0cea3338dbbda10ad4fa4"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "eabf651487085cad8c8b42df7a587b12cdc0b2b1194a40cceaab80abee87f5dd"
     },
     {
       "id": "worker-composition",
@@ -1352,8 +1352,8 @@
           }
         }
       ],
-      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
-      "fingerprint": "1e3af6006a4d671b7d6c4825b5a93684197d2d8a06c81144de912441dae042d0"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "a1ee89d8f519aa799acacaf1b538ba56aa28e81cd19f940c7b1f91963d5ecd9a"
     },
     {
       "id": "legacy-context-migration",
@@ -1475,8 +1475,8 @@
           "property": "NoClosedDispatch"
         }
       ],
-      "reviewedCommit": "2d79f67f524786ee6a3e3381e1cd2c98d906bdf2",
-      "fingerprint": "1de8f74c6d7cda4961c21f2a9bbd8dfcf0cd9f8fd07062002f4956f3add0086e"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "5e5b77e730176bee473b2657796fd6c7d31e4d522b56ed06dff9f5aa973f0a56"
     },
     {
       "id": "native-fork",
@@ -1557,8 +1557,8 @@
           "property": "ReplayKeepsRestoredSource"
         }
       ],
-      "reviewedCommit": "2d79f67f524786ee6a3e3381e1cd2c98d906bdf2",
-      "fingerprint": "378433ef3be1fb1b83184bd4296c7b82cab612c6b6c4307ac99c27ebadeb525b"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "2112d845908bcf30d1f3dbd28c181c440a3eeb95dc828620449163f745f0a4a5"
     },
     {
       "id": "fresh-thread",
@@ -1652,8 +1652,8 @@
           "property": "PinMovesOnlyWithArchive"
         }
       ],
-      "reviewedCommit": "2d79f67f524786ee6a3e3381e1cd2c98d906bdf2",
-      "fingerprint": "80d80516e4f3224f41b98fd78e226264c9ead74c33406cf1c7ded714984b006d"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "e8a70bd40be6f6fbcb5de1e0a249466ccbf6485ee08eb0e83221fc93a158845a"
     },
     {
       "id": "listener-ownership",
@@ -1716,8 +1716,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
-      "fingerprint": "61e5a28e77d2cb269b071d19e7c6b348c6916f9477f77b28460f2d8eefba9627"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "402d9d07c6e98957392e31c282fbe01a4df5588b65bcbc36d57b574c069b3ba2"
     },
     {
       "id": "automation-settlement",
@@ -1798,8 +1798,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "2d79f67f524786ee6a3e3381e1cd2c98d906bdf2",
-      "fingerprint": "594a909a782f79e441727b52bcf396ca54684444c1c55f149e4084f04dc5ac02"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "f6488eddd94af23a1e7b966614fe307661bf86966607c6350834b829f5d72f12"
     },
     {
       "id": "release-handoff",
@@ -1870,8 +1870,8 @@
           "property": "NoRollbackAfterLaunch"
         }
       ],
-      "reviewedCommit": "8b2956501577a12ef5fd5bfa736f853456acf688",
-      "fingerprint": "26166196416214765b41e22bd7faa2b7ea9443a0330dd03778955f594adab67b"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "b079d6ef5bbc87ff8fad707dbf88ba34f53f4e1099a1eb443235f669ef878868"
     },
     {
       "id": "release-recovery-retention",
@@ -1941,8 +1941,8 @@
           "property": "SafeReclamation"
         }
       ],
-      "reviewedCommit": "8b2956501577a12ef5fd5bfa736f853456acf688",
-      "fingerprint": "38412da045d5df6d688151d298bb46ed179fc75e91576393537db4c5b989aedb"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "c74be8b8c8651f7134604af90f3fd6baf9384c63ea034b5543f02635c526c771"
     },
     {
       "id": "timeline-navigation",
@@ -2022,8 +2022,8 @@
           "property": "CurrentScrollOwner"
         }
       ],
-      "reviewedCommit": "dcb2c0a6b0b5a292a23e86d3fa5443ec0a267262",
-      "fingerprint": "84b22e2dbd55472cdb834787770afd9490ffdaa809085a6ac21f64f7a5688755"
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "707f5c98d0802c848beb185391e38f122a7c60c61643d3aa1c180fd9c3c9c7e9"
     },
     {
       "id": "task-runner",
@@ -2154,6 +2154,56 @@
       ],
       "reviewedCommit": "244c52d6c9bc6988d8b15aa9ab259723181e0873",
       "fingerprint": "cdc0989a28e4be6579f2ae9419d4e22390218a644fec49df18e42ceaedd99a90"
+    },
+    {
+      "id": "bot-wake-admission",
+      "module": "BotWakeAdmission.tla",
+      "scope": "One Bot, two wakes, one in-flight fixed batch, one revision change, one Home reset, Pause toggles and Delete; crash before send and between native send and durable receipt.",
+      "sources": [
+        {
+          "path": "src/bots/wake-runtime.ts",
+          "contract": "claimPendingBatch fixes pending wakes and prompt; beforeDispatch revalidates deleted, paused, revision and Home; never-sent batches return to pending (cancelled only on delete); recoverStaleClaims requeues unsent claims and marks unknown sends uncertain without retry."
+        },
+        {
+          "path": "src/storage/bot-repository.ts",
+          "contract": "recordBotTurnWake deduplicates per (bot, turn); compare-and-set wake transitions; releaseBatch touches only in-flight wakes of the batch; send receipt lookup by stable actor and request id."
+        }
+      ],
+      "assumptions": [
+        "The canonical send path is the only native dispatch: it persists a reservation before beforeDispatch, removes it only when nothing reached the backend, and startup turns abandoned reservations into uncertain receipts before wake recovery.",
+        "At most one batch per Bot is in flight. Claim context is volatile; losing it returns the batch to pending. Daily limits, Home busy checks, prompt content and wake creation from turns are covered by implementation tests."
+      ],
+      "cases": [
+        {
+          "id": "current",
+          "config": "BotWakeAdmission.cfg",
+          "kind": "gate",
+          "expect": "pass"
+        },
+        {
+          "id": "unsafe-skip-send-time-check",
+          "config": "UnsafeSkipSendTimeCheck.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "ValidAtSendTime"
+        },
+        {
+          "id": "unsafe-retry-uncertain",
+          "config": "UnsafeRetryUncertain.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "AtMostOncePerWake"
+        },
+        {
+          "id": "unsafe-cancel-on-revision",
+          "config": "UnsafeCancelOnRevision.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoCancelWithoutDelete"
+        }
+      ],
+      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
+      "fingerprint": "f604738e1e796878c8fe1e7c8924d02d14ef2f30e1fe70d8c5cee541887d90fb"
     }
   ]
 }

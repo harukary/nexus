@@ -60,6 +60,7 @@ import { ArtifactRepository } from "./artifact-repository.js";
 import { TaskRepository } from "./task-repository.js";
 import { MonitoringRepository } from "./monitoring-repository.js";
 import { CloudOutboxRepository } from "./cloud-outbox-repository.js";
+import { BotRepository } from "./bot-repository.js";
 export type { ConversationRecord, ConversationMessage, ConversationTurn, ConversationEvent, ConversationAiOverride, ConversationSendRequest } from "./conversation-repository.js";
 
 export type SqliteRetryOptions = {
@@ -89,6 +90,7 @@ export class SqliteStore implements BackendSessionStorePort {
   readonly devices: DeviceRepository;
   readonly cloudOutbox: CloudOutboxRepository;
   readonly artifacts: ArtifactRepository;
+  readonly bots: BotRepository;
   private readonly nexusGoals: NexusGoalRepository;
   private readonly tasks: TaskRepository;
   private readonly monitoring: MonitoringRepository;
@@ -117,6 +119,7 @@ export class SqliteStore implements BackendSessionStorePort {
     this.devices = new DeviceRepository(this.db);
     this.cloudOutbox = new CloudOutboxRepository(this.db);
     this.artifacts = new ArtifactRepository(this.db);
+    this.bots = new BotRepository(this.db);
     this.conversationQueue=new ConversationQueueRepository(this.db,this.conversations,this.artifacts);
     this.nexusGoals = new NexusGoalRepository(this.db, executeWithRetry);
     this.tasks = new TaskRepository(this.db, executeWithRetry,event=>this.cronJobs.enqueueAutomationEvent(event));
@@ -840,6 +843,9 @@ export class SqliteStore implements BackendSessionStorePort {
   }
   beginCronDispatch(workspaceId:string,runId:string,conversationId:string):void{
     this.cronJobs.beginCronDispatch(workspaceId,runId,conversationId);
+  }
+  beginCronBotDispatch(workspaceId:string,runId:string):void{
+    this.cronJobs.beginCronBotDispatch(workspaceId,runId);
   }
   beginCronTaskDispatch(workspaceId:string,runId:string,projectId:string):void{
     this.cronJobs.beginCronTaskDispatch(workspaceId,runId,projectId);

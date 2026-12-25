@@ -1,0 +1,228 @@
+/** Nexus Bots: Host API shapes and the small projections Mobile and Desktop share. */
+import type { ConversationSummary } from "./types";
+
+/** `active` lists ordinary Threads, `bots` lists Bot-owned Threads, `all` lists both. */
+export type BotFilter = "active" | "bots" | "all";
+
+export interface Bot {
+  id: string;
+  workspaceId: string;
+  slug: string;
+  name: string;
+  icon: string | null;
+  isLeader: boolean;
+  status: "provisioning" | "active" | "deleted";
+  homeConversationId: string | null;
+  /** `null` allows every Project. */
+  projectIds: string[] | null;
+  dailyWakeLimit: number;
+  pausedAt: string | null;
+  revision: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BotCounts {
+  workThreads: number;
+  checks: number;
+  pendingAsks: number;
+  pendingWakes: number;
+}
+
+export type BotSummary = Bot & { counts: BotCounts };
+
+export interface BotCheck {
+  id: string;
+  botId: string;
+  automationId: string | null;
+  name: string;
+  mechanicalRuleJson: string | null;
+  decisionRules: string | null;
+  lastObservationText: string | null;
+  lastCheckedAt: string | null;
+  lastStatus: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface BotAsk {
+  id: string;
+  botId: string;
+  threadId: string | null;
+  text: string;
+  optionsJson: string | null;
+  scope: "once" | "rule_candidate";
+  state: string;
+  createdAt: string;
+}
+
+export interface BotWorkThread {
+  conversationId: string;
+  title: string | null;
+  updatedAt: string;
+}
+
+export interface BotDetail {
+  bot: Bot;
+  agentsMd: string | null;
+  memoryMd: string | null;
+  /** The latest MEMORY.md edit by the Bot, while it can still be undone. Absent on older Hosts. */
+  memoryUndo?: { canUndo: boolean; changedAt: string; afterHash: string } | null;
+  workThreads: BotWorkThread[];
+  checks: BotCheck[];
+  pendingAsks: BotAsk[];
+  counts: BotCounts;
+}
+
+export interface BotPatch {
+  expectedRevision?: number;
+  name?: string;
+  icon?: string | null;
+  projectIds?: string[] | null;
+  dailyWakeLimit?: number;
+  paused?: boolean;
+  agentsMd?: string;
+  memoryMd?: string;
+}
+
+export interface BotStopResult {
+  interrupted: string[];
+  cancelledTasks: string[];
+  failed: string[];
+}
+
+export type BotDeleteResult = BotStopResult & { archiveFailed: string[] };
+
+export interface BotAskAnswer {
+  ask: { id: string; state: string; answeredAt: string | null; deliveredToHomeAt: string | null };
+}
+
+export type BotNeedsYouKind = "approval" | "question" | "bot_ask" | "uncertain";
+
+interface NeedsYouBase {
+  id: string;
+  botId: string;
+  botName: string;
+  createdAt: string;
+}
+type NeedsYouThread = NeedsYouBase & { threadId: string; threadRole: "home" | "work"; title: string | null };
+
+export type BotNeedsYouItem =
+  | (NeedsYouThread & { kind: "approval"; method: string })
+  | (NeedsYouThread & { kind: "question"; prompts: import("./types").QuestionPrompt[] })
+  | (NeedsYouBase & { kind: "bot_ask"; threadId: string | null; text: string; options: string[]; scope: "once" | "rule_candidate" })
+  | (NeedsYouBase & { kind: "uncertain"; source: "wake" | "thread"; threadId: string | null });
+
+export function botNeedsYouText(item: BotNeedsYouItem): string {
+  switch (item.kind) {
+    case "bot_ask": return item.text;
+    case "approval": return [item.title, item.method].filter(Boolean).join(" · ");
+    case "question": return item.prompts[0]?.question || item.title || "A question is waiting";
+    case "uncertain": return item.source === "wake"
+      ? "A Bot start could not be confirmed. It is not retried automatically."
+      : "Delivery to a thread could not be confirmed.";
+  }
+}
+
+export interface BotNeedsYou {
+  totalCount: number;
+  items: BotNeedsYouItem[];
+}
+
+export const BOT_NEEDS_YOU_LABELS: Record<BotNeedsYouKind, string> = {
+  approval: "Approval",
+  question: "Question",
+  bot_ask: "Bot asks",
+  uncertain: "Unconfirmed"
+};
+
+/** The Leader comes first; the rest keep the Host order. */
+export function orderBots<T extends Pick<Bot, "isLeader">>(bots: readonly T[]): T[] {
+  return [...bots.filter(bot => bot.isLeader), ...bots.filter(bot => !bot.isLeader)];
+}
+
+/** Falls back to the Leader when nothing, or a Bot that no longer exists, is selected. */
+export function selectedBot<T extends Pick<Bot, "id" | "isLeader">>(bots: readonly T[], selectedId: string | null): T | null {
+  return bots.find(bot => bot.id === selectedId) ?? bots.find(bot => bot.isLeader) ?? bots[0] ?? null;
+}
+
+export interface BotWorkRow {
+  conversationId: string;
+  title: string | null;
+  projectName: string | null;
+  updatedAt: string;
+  state: "attention" | "running" | "failed" | "done" | "unknown";
+}
+
+/**
+ * Splits a Bot's work Threads into unfinished and finished ones. A Thread missing from the
+ * conversation page has an unknown state and is never reported as finished.
+ */
+export function botWorkRows(
+  threads: readonly BotWorkThread[],
+  conversations: readonly ConversationSummary[]
+): { active: BotWorkRow[]; completed: BotWorkRow[] } {
+  const byId = new Map(conversations.map(row => [row.conversationId, row]));
+  const rows = threads.map((thread): BotWorkRow => {
+    const row = byId.get(thread.conversationId);
+    const state = !row ? "unknown"
+      : row.pendingApprovalCount > 0 || row.pendingQuestionCount > 0 ? "attention"
+      : row.activeTurn?.status === "running" ? "running"
+      : row.hasFailedTurn ? "failed"
+      : "done";
+    return {
+      conversationId: thread.conversationId,
+      title: row?.title || thread.title || row?.firstUserMessagePreview || null,
+      projectName: row?.project?.name ?? null,
+      updatedAt: thread.updatedAt,
+      state
+    };
+  });
+  return { active: rows.filter(row => row.state !== "done"), completed: rows.filter(row => row.state === "done").slice(0, 10) };
+}
+
+/** Host timestamps are UTC, with or without an explicit zone. */
+function timestamp(value: string): number {
+  return Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : value.replace(" ", "T") + "Z");
+}
+
+export function botAgo(value: string, now = Date.now()): string {
+  const at = timestamp(value);
+  if (!Number.isFinite(at)) return value;
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return minutes + "m ago";
+  if (minutes < 1440) return Math.floor(minutes / 60) + "h ago";
+  return Math.floor(minutes / 1440) + "d ago";
+}
+
+export interface BotCheckLiveness {
+  tone: "ok" | "error" | "paused" | "idle";
+  text: string;
+}
+
+const CHECK_OUTCOMES: Record<string, string> = { ok_unchanged: "no issues", triggered: "change handled" };
+
+/** The Bot keeps its own schedule pause inside the rule JSON. */
+function pausedByBot(ruleJson: string | null | undefined): boolean {
+  try { return ruleJson ? (JSON.parse(ruleJson) as { botPaused?: unknown }).botPaused === true : false; } catch { return false; }
+}
+
+export function botCheckLiveness(
+  check: Pick<BotCheck, "lastStatus" | "lastCheckedAt"> & { mechanicalRuleJson?: string | null },
+  botPaused: boolean,
+  now = Date.now()
+): BotCheckLiveness {
+  const ago = check.lastCheckedAt ? botAgo(check.lastCheckedAt, now) : null;
+  if (botPaused || pausedByBot(check.mechanicalRuleJson)) return { tone: "paused", text: ago ? "Paused · last checked " + ago : "Paused" };
+  if (!ago) return { tone: "idle", text: "Not checked yet" };
+  const status = check.lastStatus ?? "unknown";
+  const outcome = CHECK_OUTCOMES[status];
+  // Anything that is not a known success is shown as a failure.
+  return outcome ? { tone: "ok", text: "✓ Checked " + ago + " · " + outcome } : { tone: "error", text: "✕ " + status + " · " + ago };
+}
+
+/** Sent to the Leader Bot, which creates specialist Bots itself. */
+export function botCreationPrompt(description: string): string {
+  return "Create a new specialist Bot for the following role. Ask me if anything important is unclear.\n\n" + description.trim();
+}

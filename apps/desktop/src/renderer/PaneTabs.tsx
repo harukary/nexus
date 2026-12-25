@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {useQueryClient} from "@tanstack/react-query";
 import type {ConversationSnapshot,NavigationConversation,ProjectSummary} from "@nexus/client/types";
-import {Activity,ChevronsUpDown,Columns2,File as FileIcon,Folder,X} from "lucide-react";
+import {Activity,Bot,ChevronsUpDown,Columns2,File as FileIcon,Folder,X} from "lucide-react";
 import type {HostStatus} from "../shared/bridge";
 import {AnchoredPanel} from "./AnchoredPanel";
 import {hostKey,sameHost,threadLabel} from "./Navigation";
@@ -28,6 +28,7 @@ export function TabLabel({tab,context}:{tab:WorkspaceTab;context:TabContext}){
   const target=tab.target;
   const host=context.hosts.find(h=>sameHost(target,h));
   if(target.kind==="activity")return <><Activity size={13}/><span className="pane-tab-label">Activity</span></>;
+  if(target.kind==="bots")return <><Bot size={13}/><span className="pane-tab-label">Bots</span></>;
   if(target.kind==="project"){
     const projects=qc.getQueryData<{projects:ProjectSummary[]}>([...hostKey(target),"projects"]);
     return <><Folder size={13}/><span className="pane-tab-label">{projects?.projects.find(p=>p.id===target.projectId)?.name??target.projectId}</span></>;

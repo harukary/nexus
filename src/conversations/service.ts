@@ -21,6 +21,9 @@ import type { TurnHandoff } from "./handoff.js";
 import type { ArtifactRecord } from "../storage/artifact-repository.js";
 import {MAX_INVOCATIONS,renderInvocations,type InvocationCatalog,type InvocationRef,type ResolvedSubagentInvocation} from "../context/invocation-catalog.js";
 import type {SubagentDispatcher} from "../runtime/subagent-dispatch.js";
+import {buildBotInitialInput} from "../bots/files.js";
+import {beginMemoryTurn,clearMemoryCorrectionNotice,discardMemoryTurn,memoryCorrectionNotice,settleMemoryTurn} from "../bots/memory-undo.js";
+import {resolveBotHomeCwd} from "../bots/paths.js";
 
 /** Total artifact bytes accepted in one send (design 7.4: 50 MiB per send). */
 export const MAX_SEND_ARTIFACT_BYTES = 50 * 1024 * 1024;
@@ -147,8 +150,22 @@ export class ConversationService {
     invocationCatalog?:InvocationCatalog;
     subagents?:()=>SubagentDispatcher;
     resolveBackend?:(conversationId:string)=>BackendKind;
+    /** Context home that owns Bot Home folders. */
+    contextHome?:string;
   }) {
+    if(deps.contextHome){
+      deps.store.conversations.onTurnTerminal=(workspaceId,conversationId)=>{
+        if(workspaceId===deps.workspaceId)this.settleHomeMemory(conversationId);
+      };
+    }
+  }
 
+  /** Records what the finished Home turn changed in MEMORY.md. */
+  private settleHomeMemory(conversationId:string):void {
+    const conversation=this.get(conversationId);
+    if(conversation?.botRole!=="home")return;
+    const {bot,contextHome}=this.botForHome(conversation);
+    settleMemoryTurn(contextHome,bot.slug);
   }
 
   private verifyArtifacts(conversationId: string, artifactIds: string[]): Array<{ record: ArtifactRecord; localPath: string | null }> {
@@ -180,6 +197,17 @@ export class ConversationService {
       .find(root=>root.canonicalPath===target.checkoutRoot)??null;
   }
 
+  /** A Bot Home sits inside the private context home and exposes no file root. */
+  private isBotHome(conversationId:string):boolean{
+    return this.get(conversationId)?.botRole==="home";
+  }
+
+  private botForHome(conversation:ConversationRecord){
+    const bot=conversation.botId?this.deps.store.bots.getBot(this.deps.workspaceId,conversation.botId):null;
+    if(!bot||bot.status==="deleted"||!this.deps.contextHome)throw new WorkTargetError("work_target_unavailable");
+    return {bot,contextHome:this.deps.contextHome};
+  }
+
   private fileReferenceRoot(target:SourceWorkTarget|undefined){
     if(!target)return null;
     return target.projectId===null?
@@ -191,7 +219,7 @@ export class ConversationService {
    * exclusions as Composer, never a guessed cwd or Git root. */
   resolveLocalFileScope(conversationId:string){
     const thread=this.get(conversationId);
-    if(!thread||thread.archivedAt||this.deps.store.conversations.isDeleted(this.deps.workspaceId,conversationId))return null;
+    if(!thread||thread.archivedAt||thread.botRole==="home"||this.deps.store.conversations.isDeleted(this.deps.workspaceId,conversationId))return null;
     const target=this.resolveConversationWorkTarget(conversationId);
     const root=this.fileReferenceRoot(target);
     return target&&root?{workingDir:target.workingDir,canonicalPath:root.canonicalPath,
@@ -200,7 +228,7 @@ export class ConversationService {
 
   /** Browser and Composer share the exact same authorization and root identity. */
   resolveUnassignedFileRoot(conversationId:string){
-    if(!this.get(conversationId)||this.deps.store.conversations.isDeleted(this.deps.workspaceId,conversationId))return null;
+    if(!this.get(conversationId)||this.isBotHome(conversationId)||this.deps.store.conversations.isDeleted(this.deps.workspaceId,conversationId))return null;
     const target=this.resolveConversationWorkTarget(conversationId);
     return target?.projectId===null?this.fileReferenceRoot(target):null;
   }
@@ -215,7 +243,7 @@ export class ConversationService {
       if(!this.deps.invocationCatalog||!this.deps.resolveBackend)throw new Error("invocation_unavailable");
       return this.deps.invocationCatalog.complete(this.repositoryFileRoot(target),this.deps.resolveBackend(conversationId),query);
     }
-    const root=this.fileReferenceRoot(target);
+    const root=this.isBotHome(conversationId)?null:this.fileReferenceRoot(target);
     return root?completeFileReferences(root,query):{items:[],truncated:false};
   }
 
@@ -263,6 +291,13 @@ export class ConversationService {
   /** Resolve the immutable target again before every execution, including automation. */
   resolveConversationWorkTarget(conversationId:string):SourceWorkTarget|undefined {
     const ws=this.deps.workspaceId;
+    const conversation=this.get(conversationId);
+    if(conversation?.botRole==="home"){
+      // Derived from the DB slug on every execution; no stored or client path is used.
+      const {bot,contextHome}=this.botForHome(conversation);
+      try{return {projectId:null,workingDir:resolveBotHomeCwd(contextHome,bot.slug)};}
+      catch{throw new WorkTargetError("work_target_unavailable");}
+    }
     const binding=this.deps.store.getConversationProjectBinding({workspaceId:ws,conversationId});
     if(binding)return resolveWorkTarget(this.deps.store,{workspaceId:ws,projectId:binding.projectId,
       workingDir:binding.workingDir,expectedCheckoutRoot:binding.checkoutRoot??null});
@@ -271,13 +306,14 @@ export class ConversationService {
   }
 
   create(input: {projectId?:string;workingDir?:string;selection?:WorkTargetSelection;cwd?:string;title?:string;
-    aiSettings?:{backendKind:BackendKind|null;model:string|null;reasoningEffort:string|null};origin?:"human"|"system";caller?:AgentCaller;request?:{actorId:string;id:string;hash:string}} = {}): ConversationRecord {
+    aiSettings?:{backendKind:BackendKind|null;model:string|null;reasoningEffort:string|null};origin?:"human"|"system";caller?:AgentCaller;request?:{actorId:string;id:string;hash:string};bot?:{id:string;role:"work"}} = {}): ConversationRecord {
     const conversationId="conv_"+randomUUID(),workspaceId=this.deps.workspaceId;
     if((input.projectId&&input.cwd!==undefined)||(!input.projectId&&input.selection))throw new WorkTargetError("work_target_invalid",400);
     const workTarget:SourceWorkTarget|undefined=input.projectId?resolveWorkTarget(this.deps.store,{
       workspaceId,projectId:input.projectId,...(input.workingDir?{workingDir:input.workingDir}:{}),...(input.selection?{selection:input.selection}:{})
     }):input.cwd!==undefined?{projectId:null,workingDir:this.resolveUnassignedCwd(input.cwd)}:undefined;
     return this.deps.store.conversations.createThread({workspaceId,conversationId,origin:input.origin??"system",...(input.request?{request:input.request}:{}),
+      ...(input.bot?{bot:input.bot}:{}),
       ...(input.caller?{caller:input.caller}:{}),...(workTarget?{workTarget}:{}),...(input.title?{title:input.title}:{}),...(input.aiSettings?{aiSettings:input.aiSettings}:{})});
   }
 
@@ -296,6 +332,7 @@ export class ConversationService {
       }
       const source=repo.get(workspaceId,input.sourceId);
       if(!source)throw new Error("conversation_not_found");
+      if(source.botRole==="home")throw new Error("bot_home_reset_required");
       const workTarget=this.resolveConversationWorkTarget(input.sourceId);
       const title=(source.title??repo.firstUserMessage(workspaceId,input.sourceId)?.text.slice(0,200)??"").trim();
       const settings=input.settings();
@@ -303,6 +340,7 @@ export class ConversationService {
       // event trigger execution. This command creates an empty context only.
       return repo.createThread({workspaceId,conversationId:"conv_"+randomUUID(),origin:"system",request:input.request,
         ...(workTarget?{workTarget}:{}),...(title?{title}:{}),
+        ...(source.botId&&source.botRole?{bot:{id:source.botId,role:source.botRole}}:{}),
         aiSettings:{backendKind:settings.backend,model:settings.model,reasoningEffort:settings.reasoningEffort},
         archiveSource:{conversationId:source.conversationId,expectedRevision:input.expectedRevision}});
     });
@@ -416,6 +454,7 @@ export class ConversationService {
         ...(input.invocations?.length?{invocations:input.invocations}:{})} });
     const execute=async ():Promise<SendResult>=>{
       let dispatched = false;
+      let homeMemory:{contextHome:string;slug:string;started:boolean}|null=null;
       try {
         const current = stored.getSendRequest(identity);
         if (!current) throw new Error("send_reservation_conflict");
@@ -458,12 +497,27 @@ export class ConversationService {
         const localAttachments=currentArtifacts.filter((a):a is {record:ArtifactRecord;localPath:string}=>Boolean(a.localPath))
           .map(a=>({id:a.record.id,name:a.record.originalName,mimeType:a.record.mimeType,path:a.localPath,sizeBytes:a.record.sizeBytes}));
         const resolvedRefs=fileRefs.map(file=>file.ref);
+        // A Home session that has not seen this input's backend yet gets the Bot context.
+        let botContext="",botCorrection="";
+        if(conversation.botRole==="home"){
+          const {bot,contextHome}=this.botForHome(conversation);
+          // A steered input joins the running turn, which keeps its own snapshot.
+          const started=this.deps.store.bots.runningTurnIds(ws,input.conversationId).length===0;
+          homeMemory={contextHome,slug:bot.slug,started};
+          if(started)beginMemoryTurn(contextHome,bot.slug);
+          botCorrection=memoryCorrectionNotice(contextHome,bot.slug);
+          const target=backend??this.deps.resolveBackend?.(input.conversationId);
+          if(!conversation.executionHeadSessionId||conversation.executionHeadGeneration!==conversation.generation||
+              (target&&conversation.executionHeadBackend!==target)){
+            botContext=buildBotInitialInput({...this.botForHome(conversation),backend:target});
+          }
+        }
         if(resolvedRefs.length||workTarget)stored.updateReservedSendReferences(identity,resolvedRefs,workTarget);
         const configuredCodexModel=this.deps.store.getSettings().model;
         dispatched = true;
         const result = await this.deps.forward({
           conversationId: input.conversationId,
-          message:[referenceContext,invocationContext,input.message].filter(Boolean).join("\n\n"),
+          message:[botContext,botCorrection,referenceContext,invocationContext,input.message].filter(Boolean).join("\n\n"),
           displayText,
           ...(localAttachments.length > 0 ? { localAttachments } : {}),
           ...(input.intent ? {intent: input.intent} : {}),
@@ -501,10 +555,17 @@ export class ConversationService {
         } catch {
           // The durable accepted send is authoritative; projection can catch up.
         }
+        if(botCorrection&&homeMemory){
+          try{clearMemoryCorrectionNotice(homeMemory.contextHome,homeMemory.slug);}
+          catch{/* Repeating the correction is harmless; the send is already accepted. */}
+        }
         return accepted;
       } catch (error) {
         // Settle the durable receipt before releasing the Thread lock. A queued caller must observe uncertainty.
-        if (!dispatched || error instanceof BackendMessageNotSentError) stored.releaseUnsentSend(identity);
+        if (!dispatched || error instanceof BackendMessageNotSentError) {
+          stored.releaseUnsentSend(identity);
+          if(homeMemory?.started)discardMemoryTurn(homeMemory.contextHome,homeMemory.slug);
+        }
         else stored.markSendUncertain(identity);
         throw error;
       }

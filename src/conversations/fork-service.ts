@@ -120,6 +120,8 @@ export class ConversationForkService {
     const repo = this.deps.store.conversations;
     const source = this.deps.service.get(input.sourceConversationId);
     input.expectedSource?.assertCurrent();
+    // Rejected before any native fork is attempted.
+    if(source?.botRole==="home")throw new Error("bot_home_fork_unsupported");
     if(input.intent.kind!=="fork"&&input.boundary.kind!=="beforeInput")throw new Error("fork_boundary_not_input");
     if (!source) {
       throw new Error("conversation_not_found");

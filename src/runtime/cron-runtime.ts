@@ -14,6 +14,7 @@ import {cronJobConfigVersion} from "./automation-definition.js";
 import {validateAutomationAgent,resolveAutomationWorkTarget,resolveAutomationSourceTarget,resolveAutomationAgentSettings,needsAutomationSource} from "./automation-contract.js";
 import type {ConversationForkService} from "../conversations/fork-service.js";
 import type {TaskLauncher} from "./task-launcher.js";
+import type {BotCheckRunner} from "../bots/check-runner.js";
 import {observeThreadNativeIdle} from "../conversations/native-idle.js";
 import type {AutomationEvent} from "../storage/types.js";
 
@@ -236,6 +237,8 @@ export class CronRuntime {
   setTaskLauncher(launcher:TaskLauncher):void{this.taskLauncher=launcher;}
   private forkService?:ConversationForkService;
   setForkService(service:ConversationForkService):void{this.forkService=service;}
+  private botChecks?:Pick<BotCheckRunner,"run">;
+  setBotCheckRunner(runner:Pick<BotCheckRunner,"run">):void{this.botChecks=runner;}
 
   start(input?: { recoverStale?: boolean }): void {
     if (this.closing || this.timer) return;
@@ -638,7 +641,8 @@ export class CronRuntime {
         });
         probeContext = { probe: job.probe, result };
         const condition = resolveCronCondition(job);
-        if (!doesProbeMatch(condition, result)) {
+        // A Bot check has its own rule, so only an explicit condition filters its probe.
+        if (!(job.actionOptions?.kind==="bot"&&!job.condition) && !doesProbeMatch(condition, result)) {
           this.finishSkippedJob(job,`condition_not_matched:${condition.kind}`,{
             condition,
             exitCode: result.exitCode
@@ -647,6 +651,28 @@ export class CronRuntime {
         }
       }
       if(!await sourceReady()){this.finishSkippedJob(job,"source_changed",{});return;}
+      if(job.actionOptions?.kind==="bot"){
+        const {botId,checkId}=job.actionOptions;
+        if(!this.botChecks)throw new Error("automation_bot_runner_unavailable");
+        const result=await this.botChecks.run({
+          botId,...(checkId?{checkId}:{}),sourceKey:"automation:"+runId,reason:"scheduled_check",
+          ...(probeContext?{observation:{text:probeContext.result.stdout,exitCode:probeContext.result.exitCode}}:{})
+        });
+        // Decision failures are skips, so they never shorten the schedule interval.
+        if(result.status!=="triggered"){
+          this.finishSkippedJob(job,"bot_"+result.status,{},result.status==="gone");
+          return;
+        }
+        this.deps.store.beginCronBotDispatch(this.deps.workspaceId,runId);
+        const finalized=this.deps.store.finishCronJob({
+          id:job.id,runId,outcome:"accepted",finishedAtMs:Date.now(),reschedule:job
+        });
+        if(!finalized.updated)throw new Error("cron_run_claim_lost");
+        this.deps.store.addEventLog({workspaceId:this.deps.workspaceId,source:"system",eventType:"cron.run_finished",
+          payloadJson:JSON.stringify({id:job.id,jobName:job.name,mode,runId,botId})});
+        this.deps.eventBus.publish({type:"logs_changed",payload:{source:"system",action:"cron_run_finished"}});
+        return;
+      }
       if(job.actionOptions?.kind==="command"){
         const options=job.actionOptions;
         if(!this.taskLauncher)throw new Error("automation_task_launcher_unavailable");
@@ -793,11 +819,12 @@ export class CronRuntime {
   private finishSkippedJob(
     job:CronJobClaim,
     reason:string,
-    details: Record<string, unknown> = {}
+    details: Record<string, unknown> = {},
+    disable = false
   ): void {
     const finishedAt = Date.now();
     const finalize = this.deps.store.finishCronJob({
-      id:job.id,runId:job.runId,outcome:"skipped",
+      id:job.id,runId:job.runId,outcome:"skipped",disable,
       finishedAtMs:finishedAt,reasonCode:reason,error:reason,reschedule:job
     });
     if (!finalize.updated) {

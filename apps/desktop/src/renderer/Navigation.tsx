@@ -125,7 +125,8 @@ export function HostSection({host,selection,projectSelection,openThreadIds,openP
   const loose=useNavigation(host,{unassigned:true,archived:false},withThreads&&!query&&!archived);
   const selectedId=sameHost(selection,host)?selection!.threadId:undefined;
   const snapshot=useQuery<ConversationSnapshot>({queryKey:[...threadKey(host,selectedId??""),"snapshot"],queryFn:()=>window.nexus.call(host.serverId,"getSnapshot",selectedId!).then(unwrap),enabled:false});
-  const selectedRow=snapshot.data?{...snapshot.data.conversation,project:snapshot.data.project,latestSeq:snapshot.data.latestSeq}:undefined;
+  // Bot Threads live in the Bots view, not in the project lists.
+  const selectedRow=snapshot.data&&!snapshot.data.conversation.botId?{...snapshot.data.conversation,project:snapshot.data.project,latestSeq:snapshot.data.latestSeq}:undefined;
   const selectedProject=sameHost(projectSelection,host)?projectSelection!.projectId:selectedRow?.project?.id;
   const registered=projects.data?.projects??[];
   const [order,saveOrder]=useHostOrder(host);

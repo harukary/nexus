@@ -1,6 +1,7 @@
 import type { StatementSync } from "node:sqlite";
 import type { ConversationRecord } from "./conversation-repository.js";
 import { likePattern, matchSnippet } from "./message-match.js";
+import { botThreadAttentionSql } from "./conversation-work.js";
 
 /** Directory projections share the repository connection, not its command or transaction API. */
 interface DirectoryReader {
@@ -16,6 +17,9 @@ export interface ConversationPageQuery {
   includeArchived?: boolean;
   includeSystem?: boolean;
   order?: "recent" | "created";
+  /** Bot Threads are excluded unless requested here or by `botId`. */
+  botFilter?: "exclude" | "bots_only" | "all";
+  botId?: string;
 }
 
 export interface NavigationQuery {
@@ -56,6 +60,14 @@ export function readConversationPage(
   const conditions: string[] = ["c.workspace_id = ?"];
   const params: Array<string | number> = [input.workspaceId];
 
+  if (input.botId) {
+    conditions.push("c.bot_id = ?");
+    params.push(input.botId);
+  } else if (input.botFilter === "bots_only") {
+    conditions.push("c.bot_id IS NOT NULL");
+  } else if (input.botFilter !== "all") {
+    conditions.push("c.bot_id IS NULL");
+  }
   if (!input.includeArchived) {
     conditions.push("c.archived_at IS NULL");
   }
@@ -117,6 +129,7 @@ export function readConversationPage(
     "c.fork_boundary_revision AS forkBoundaryRevision,",
     "c.fork_intent AS forkIntent, c.fork_mode AS forkMode,",
     "c.handoff_meta_json AS handoffMetaJson,",
+    "c.bot_id AS botId, c.bot_role AS botRole,",
     "c.created_at AS createdAt, c.updated_at AS updatedAt",
     "FROM conversations c WHERE", conditions.join(" AND "),
     input.order === "created"
@@ -169,6 +182,7 @@ export function readPageSummaries(db: DirectoryReader, workspaceId: string, ids:
 export function readNavigationPage(db: DirectoryReader, input: NavigationQuery) {
   const conditions = ["c.workspace_id = ?", input.archived ? "c.archived_at IS NOT NULL" : "c.archived_at IS NULL"];
   const args: Array<string|number> = [input.workspaceId];
+  conditions.push(input.activity ? "(c.bot_id IS NULL OR " + botThreadAttentionSql("c") + ")" : "c.bot_id IS NULL");
   if (input.projectId) {conditions.push("p.id = ?");args.push(input.projectId);}
   if (input.unassigned) conditions.push("p.id IS NULL");
   if (input.q?.trim()) {
@@ -190,11 +204,11 @@ export function readNavigationPage(db: DirectoryReader, input: NavigationQuery) 
   // completion between snapshots can be distinguished from historic activity.
   const activityCursor=input.activity?Number((db.prepare("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='conversation_events'),0) AS seq").get() as {seq:number}).seq):undefined;
   const rows=db.prepare(query(
-    "WITH page AS (SELECT c.workspace_id,c.conversation_id,c.generation,c.created_at,c.title,c.pinned,c.archived_at,c.parent_conversation_id AS parentConversationId,p.id AS projectId,p.name AS projectName",
+    "WITH page AS (SELECT c.workspace_id,c.conversation_id,c.generation,c.bot_id AS botId,c.created_at,c.title,c.pinned,c.archived_at,c.parent_conversation_id AS parentConversationId,p.id AS projectId,p.name AS projectName",
     "FROM conversations c LEFT JOIN conversation_project_bindings b ON b.workspace_id=c.workspace_id AND b.conversation_id=c.conversation_id",
     "LEFT JOIN projects p ON p.workspace_id=b.workspace_id AND p.id=b.project_id WHERE",conditions.join(" AND "),
     "ORDER BY c.created_at "+direction+",c.conversation_id "+direction,input.activity?"":"LIMIT ?", ")",
-    "SELECT page.conversation_id AS conversationId,page.created_at AS createdAt,page.title,page.pinned,page.archived_at AS archivedAt,page.parentConversationId,page.projectId,page.projectName,",
+    "SELECT page.conversation_id AS conversationId,page.botId,page.created_at AS createdAt,page.title,page.pinned,page.archived_at AS archivedAt,page.parentConversationId,page.projectId,page.projectName,",
     // Same precedence as resolveBackendForConversation; the route supplies the default.
     "COALESCE((SELECT a.backend_kind FROM conversation_ai_settings a WHERE a.workspace_id=page.workspace_id AND a.conversation_id=page.conversation_id),",
     "(SELECT bs.backend_kind FROM conversation_backend_sessions bs WHERE bs.workspace_id=page.workspace_id AND bs.conversation_id=page.conversation_id ORDER BY bs.updated_at DESC LIMIT 1)) AS backend,",
@@ -225,7 +239,9 @@ export function readNavigationPage(db: DirectoryReader, input: NavigationQuery) 
     const pendingApprovalCount=Number(row.pendingApprovalCount);
     const pendingQuestionCount=Number(row.pendingQuestionCount);
     const lastTurnStatus=row.lastTurnStatus==null?null:String(row.lastTurnStatus);
-    const activityBucket=classifyActivity({pendingApprovalCount,pendingQuestionCount,lastTurnStatus,lastDirection:row.lastDirection==null?null:String(row.lastDirection)});
+    // Activity admits a Bot row only when it needs attention.
+    const activityBucket=input.activity&&row.botId!=null?"needs_attention" as const:
+      classifyActivity({pendingApprovalCount,pendingQuestionCount,lastTurnStatus,lastDirection:row.lastDirection==null?null:String(row.lastDirection)});
     return {conversationId,backend:row.backend==null?null:String(row.backend),createdAt:String(row.createdAt),lastMessageAt:String(row.lastMessageAt),title:row.title==null?null:String(row.title),pinned:Boolean(row.pinned),
       archivedAt:row.archivedAt==null?null:String(row.archivedAt),
       parentConversationId:row.parentConversationId==null?null:String(row.parentConversationId),

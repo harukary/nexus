@@ -189,7 +189,8 @@ export const commandOptionsSchema=z.object({
   kind:z.literal("command"),shell:z.enum(["/bin/sh","/bin/bash"]),timeoutSec:z.number().int().min(1).max(86400),checkoutRoot:z.string().min(1).optional(),
   workTarget:automationTargetSchema
 }).strict();
-export const automationActionOptionsSchema=z.union([agentOptionsSchema,commandOptionsSchema.refine(value=>Boolean(value.workTarget!=="source")===Boolean(value.checkoutRoot),"incomplete work target")]);
+export const botOptionsSchema=z.object({kind:z.literal("bot"),botId:z.string().min(1).max(128),checkId:z.string().min(1).max(128).optional()}).strict();
+export const automationActionOptionsSchema=z.union([agentOptionsSchema,commandOptionsSchema.refine(value=>Boolean(value.workTarget!=="source")===Boolean(value.checkoutRoot),"incomplete work target"),botOptionsSchema]);
 
 type AgentOptions=Extract<AutomationActionOptions,{kind:"agent"}>;
 type ConcreteAgentOptions={kind:"agent";backend?:import("../backends/contract.js").BackendKind;model?:string;reasoningEffort?:z.infer<typeof effortSchema>};

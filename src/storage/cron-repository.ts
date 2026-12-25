@@ -11,7 +11,8 @@ const RUN_COLUMNS=`seq,id,workspace_id AS workspaceId,job_id AS jobId,job_name A
   scheduled_for_ms AS scheduledForMs,started_at_ms AS startedAtMs,
   finished_at_ms AS finishedAtMs,state,reason_code AS reasonCode,conversation_id AS conversationId,
   request_key AS requestKey,generation,backend_kind AS backendKind,backend_session_id AS backendSessionId,
-  turn_id AS turnId,project_id AS projectId,task_id AS taskId,action_kind AS actionKind,
+  turn_id AS turnId,project_id AS projectId,task_id AS taskId,
+  CASE WHEN json_extract(definition_json,'$.actionOptions.kind')='bot' THEN 'bot' ELSE action_kind END AS actionKind,
   definition_revision AS definitionRevision,trigger_identity AS triggerIdentity,queued_at_ms AS queuedAtMs,event_json AS eventJson,
   CASE WHEN mode='event' OR json_extract(definition_json,'$.eventTrigger.kind')='event' OR json_extract(definition_json,'$.hook.kind')='hook' THEN 'event' ELSE 'schedule' END AS triggerKind`;
 // An unknown current native turn is unresolved, not complete. A reset abandons its old generation.
@@ -22,6 +23,8 @@ const ACTIVE_ACTION_SQL=`SELECT 1 FROM cron_runs r WHERE r.job_id=cron_jobs.id A
     AND t.conversation_id=r.conversation_id AND t.generation=r.generation AND t.status IN ('running','unknown'))
 )`;
 const receiptActor="legacy:cron";
+// The column only separates detached Commands; Bot runs are identified by their definition snapshot.
+const storedActionKind=(job:CronJobEntry)=>job.actionOptions?.kind==="command"?"command":"agent";
 
 export class CronRepository {
   constructor(
@@ -187,7 +190,7 @@ export class CronRepository {
       action_kind,definition_revision,definition_json,trigger_identity,queued_at_ms,event_json,finished_at_ms,reason_code)
       VALUES(?,?,?,?,'event',?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id,job.workspaceId,job.id,job.name,job.target.kind,event.occurredAtMs,reason?"skipped":"queued",requestKey,
-        job.actionOptions?.kind??"agent",cronJobConfigVersion(job),serializeAutomationDefinition(job),event.id,event.occurredAtMs,
+        storedActionKind(job),cronJobConfigVersion(job),serializeAutomationDefinition(job),event.id,event.occurredAtMs,
         JSON.stringify(event),reason?event.occurredAtMs:null,reason);
   }
 
@@ -282,7 +285,7 @@ export class CronRepository {
       started_at_ms,state,request_key,action_kind,definition_revision,definition_json,trigger_identity,manual_request_hash)
       VALUES(?,?,?,?,?,?,?,?,'preparing',?,?,?,?,?,?)`)
       .run(runId,job.workspaceId,job.id,job.name,mode,job.target.kind,mode==="scheduled"?job.nextRunAtMs??null:null,nowMs,requestKey,
-        job.actionOptions?.kind??"agent",cronJobConfigVersion(job),serializeAutomationDefinition(job),triggerIdentity,identity?.hash??null);
+        storedActionKind(job),cronJobConfigVersion(job),serializeAutomationDefinition(job),triggerIdentity,identity?.hash??null);
     return {...job,running:true,runId,runMode:mode,claimedAtMs:nowMs,requestKey};
   }
 
@@ -373,6 +376,15 @@ export class CronRepository {
       WHERE workspace_id=? AND id=? AND state='preparing'
         AND EXISTS(SELECT 1 FROM cron_jobs WHERE id=cron_runs.job_id AND running=1 AND workspace_id=cron_runs.workspace_id)`)
       .run(conversationId,workspaceId,runId),"beginCronDispatch");
+    if(changed.changes!==1)throw new Error("cron_run_claim_lost");
+  }
+
+  /** A Bot run has no send or task receipt; its caller's outcome is authoritative. */
+  beginCronBotDispatch(workspaceId:string,runId:string):void{
+    const changed=this.executeWithRetry(()=>this.db.prepare(`UPDATE cron_runs SET state='dispatching'
+      WHERE workspace_id=? AND id=? AND state='preparing'
+        AND EXISTS(SELECT 1 FROM cron_jobs WHERE id=cron_runs.job_id AND running=1 AND workspace_id=cron_runs.workspace_id)`)
+      .run(workspaceId,runId),"beginCronBotDispatch");
     if(changed.changes!==1)throw new Error("cron_run_claim_lost");
   }
 

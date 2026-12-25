@@ -1,0 +1,100 @@
+import { describe, expect, it, vi } from "vitest";
+import { NexusApiClient } from "@nexus/client/client";
+import { botCheckLiveness, botNeedsYouText, botWorkRows,orderBots, selectedBot } from "@nexus/client/bots";
+import type { ConversationSummary } from "@nexus/client/types";
+
+function client(body: unknown) {
+  const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => Response.json(body));
+  const api = new NexusApiClient({ origin: "https://host.example", token: "fixture", fetchImpl: fetchImpl as typeof fetch });
+  const calls = () => fetchImpl.mock.calls.map(([url, init]) => [
+    init?.method, String(url).replace("https://host.example", ""), init?.body === undefined ? undefined : JSON.parse(String(init.body))
+  ]);
+  return { api, calls };
+}
+
+describe("Bot client", () => {
+  it("uses the Host Bot endpoints with encoded identifiers", async () => {
+    const { api, calls } = client({});
+    await api.listBots();
+    await api.getBot("bot/1");
+    await api.updateBot("b", { expectedRevision: 2, memoryMd: "note" });
+    await api.pauseBot("b");
+    await api.resumeBot("b");
+    await api.stopAllBot("b");
+    await api.deleteBot("b");
+    await api.resetBotHome("b");
+    await api.undoBotMemory("b");
+    await api.answerBotAsk("b", "ask/1", "yes");
+    expect(calls()).toEqual([
+      ["GET", "/api/bots", undefined],
+      ["GET", "/api/bots/bot%2F1", undefined],
+      ["PATCH", "/api/bots/b", { expectedRevision: 2, memoryMd: "note" }],
+      ["POST", "/api/bots/b/pause", {}],
+      ["POST", "/api/bots/b/resume", {}],
+      ["POST", "/api/bots/b/stop-all", {}],
+      ["DELETE", "/api/bots/b", undefined],
+      ["POST", "/api/bots/b/reset-home", {}],
+      ["POST", "/api/bots/b/memory/undo", {}],
+      ["POST", "/api/bots/b/asks/ask%2F1/answer", { answer: "yes" }]
+    ]);
+  });
+
+  it("asks the Host to narrow Needs you to one Bot", async () => {
+    const { api, calls } = client({ totalCount: 0, items: [] });
+    await api.listBotNeedsYou();
+    await api.listBotNeedsYou("bot/1");
+    expect(calls().map(call => call[1])).toEqual(["/api/bots/needs-you", "/api/bots/needs-you?botId=bot%2F1"]);
+  });
+
+  it("describes Needs you items that carry no text of their own", () => {
+    const base = { id: "1", botId: "b", botName: "B", createdAt: "2026-01-01" };
+    const thread = { ...base, threadId: "t", threadRole: "work" as const, title: "Release" };
+    expect(botNeedsYouText({ ...thread, kind: "approval", method: "exec" })).toBe("Release · exec");
+    expect(botNeedsYouText({ ...thread, kind: "question", prompts: [] })).toBe("Release");
+    expect(botNeedsYouText({ ...base, kind: "uncertain", source: "wake", threadId: null })).toContain("could not be confirmed");
+  });
+
+  it("serializes botFilter only when given", async () => {
+    const { api, calls } = client({ conversations: [], nextCursor: null });
+    await api.listConversations({ projectId: "p", botFilter: "bots" });
+    await api.listConversations({ botFilter: "all", includeArchived: true });
+    await api.listConversations({ projectId: "p" });
+    expect(calls().map(call => call[1])).toEqual([
+      "/api/conversations?projectId=p&botFilter=bots",
+      "/api/conversations?includeArchived=true&botFilter=all",
+      "/api/conversations?projectId=p"
+    ]);
+  });
+});
+
+describe("Bot presentation", () => {
+  const bots = [{ id: "a", isLeader: false }, { id: "lead", isLeader: true }];
+
+  it("defaults to the Leader", () => {
+    expect(orderBots(bots).map(bot => bot.id)).toEqual(["lead", "a"]);
+    expect(selectedBot(bots, null)?.id).toBe("lead");
+    expect(selectedBot(bots, "gone")?.id).toBe("lead");
+    expect(selectedBot(bots, "a")?.id).toBe("a");
+  });
+
+  it("does not report an unobserved work Thread as finished", () => {
+    const threads = ["done", "running", "missing"].map(id => ({ conversationId: id, title: id, updatedAt: "2026-01-01" }));
+    const row = (conversationId: string, status: string) => ({
+      conversationId, title: conversationId, project: null, pendingApprovalCount: 0, pendingQuestionCount: 0,
+      hasFailedTurn: false, activeTurn: { status }
+    }) as unknown as ConversationSummary;
+    const result = botWorkRows(threads, [row("done", "completed"), row("running", "running")]);
+    expect(result.completed.map(item => item.conversationId)).toEqual(["done"]);
+    expect(result.active.map(item => [item.conversationId, item.state])).toEqual([["running", "running"], ["missing", "unknown"]]);
+  });
+
+  it("describes check liveness from UTC timestamps", () => {
+    const now = Date.parse("2026-01-01T00:10:00Z");
+    const check = { lastCheckedAt: "2026-01-01 00:05:00", lastStatus: "ok_unchanged" };
+    expect(botCheckLiveness(check, false, now)).toEqual({ tone: "ok", text: "✓ Checked 5m ago · no issues" });
+    expect(botCheckLiveness({ ...check, lastStatus: "decision_limit" }, false, now).tone).toBe("error");
+    expect(botCheckLiveness({ ...check, mechanicalRuleJson: '{"botPaused":true}' }, false, now).tone).toBe("paused");
+    expect(botCheckLiveness(check, true, now).tone).toBe("paused");
+    expect(botCheckLiveness({ lastCheckedAt: null, lastStatus: null }, false, now).tone).toBe("idle");
+  });
+});

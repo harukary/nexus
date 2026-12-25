@@ -255,7 +255,9 @@ export type AutomationWorkTarget = {
 export type AutomationTargetSelection = AutomationWorkTarget | {workTarget:"source";checkoutRoot?:never};
 export type AutomationActionOptions =
   | ({kind:"agent";backend?:BackendKind|"inherit";model?:string;reasoningEffort?:import("../backends/contract.js").SessionTurnOverrides["reasoningEffort"]|"inherit";sourceContext?:"fork"}&Partial<AutomationTargetSelection>)
-  | ({kind:"command";shell:"/bin/sh"|"/bin/bash";timeoutSec:number}&AutomationTargetSelection);
+  | ({kind:"command";shell:"/bin/sh"|"/bin/bash";timeoutSec:number}&AutomationTargetSelection)
+  /** Evaluates a Nexus Bot check; it has no Thread or work target of its own. */
+  | {kind:"bot";botId:string;checkId?:string;workTarget?:never};
 
 export const AUTOMATION_EVENTS=["thread.created","input.accepted","turn.started","turn.completed","turn.failed","turn.interrupted","thread.idle","task.completed"] as const;
 export type AutomationEventType=typeof AUTOMATION_EVENTS[number];
@@ -307,7 +309,7 @@ export interface CronRunEntry {
   workspaceId:string;
   jobId:string;
   taskId?:string|null;
-  actionKind?:"agent"|"command";
+  actionKind?:"agent"|"command"|"bot";
   definitionRevision?:string|null;
   triggerIdentity?:string|null;
   triggerKind?:"schedule"|"event";

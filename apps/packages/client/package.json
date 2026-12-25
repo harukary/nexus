@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./types": "./src/types.ts",
+    "./bots": "./src/bots.ts",
     "./approvalView": "./src/approvalView.ts",
     "./client": "./src/client.ts",
     "./sse": "./src/sse.ts",

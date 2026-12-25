@@ -1,0 +1,130 @@
+import path from "node:path";
+import Fastify from "fastify";
+import { afterEach, describe, expect, it } from "vitest";
+import { isMobileOperatorRouteAllowed } from "../../src/server/http/device-auth.js";
+import { registerBotRoutes } from "../../src/server/http/routes/bot-routes.js";
+import { createBotHarness, ws } from "../helpers/botHarness.js";
+
+const cleanups: Array<() => unknown> = [];
+afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
+
+function setup() {
+  const harness = createBotHarness();
+  const app = Fastify();
+  registerBotRoutes(app, { service: harness.bots, agent: harness.agent, checks: { run: async () => ({ status: "gone" }) },
+    notifyChanged: () => undefined, kickWakes: () => undefined });
+  cleanups.push(async () => { await app.close(); harness.close(); });
+  const leader = harness.bots.ensureLeaderBot();
+  const call = async (url: string, payload?: object, method: "POST" | "DELETE" = "POST") => {
+    const response = await app.inject({ method, url, ...(payload ? { payload } : {}) });
+    return { status: response.statusCode, body: response.json() };
+  };
+  const agent = (command: string, conversationId: string, body: object = {}) =>
+    call("/api/bots/agent/" + command, { conversationId, ...body });
+  const create = (slug: string, conversationId = leader.homeConversationId!, requestId = "create-" + slug) =>
+    agent("create", conversationId, { requestId, name: slug, slug, projectIds: ["p"] });
+  const newBot = async (slug: string) => {
+    const id = (await create(slug)).body.bot.id as string;
+    return harness.store.bots.getBot(ws, id)!;
+  };
+  const dispatch = (home: string, requestId: string) =>
+    agent("dispatch", home, { requestId, projectId: "p", title: requestId, prompt: "work" });
+  return { ...harness, leader, call, agent, create, newBot, dispatch };
+}
+
+describe("nexus bot routes", () => {
+  it("lets only the Leader create Bots, idempotently and up to ten", async () => {
+    const h = setup();
+    const first = await h.create("one");
+    expect(first).toMatchObject({ status: 200, body: { bot: { slug: "one", status: "active" } } });
+    expect((await h.create("one")).body.bot.id).toBe(first.body.bot.id);
+    expect((await h.create("two", first.body.bot.homeConversationId)).body.error).toBe("bot_leader_required");
+    for (let index = 2; index < 10; index += 1) expect((await h.create("bot-" + index)).status).toBe(200);
+    expect((await h.create("eleventh")).body.error).toBe("bot_limit_reached");
+  });
+
+  it("accepts only the current Home as the caller", async () => {
+    const h = setup();
+    const bot = await h.newBot("one");
+    const { threadId } = (await h.dispatch(bot.homeConversationId!, "d1")).body;
+    expect((await h.agent("overview", threadId)).status).toBe(403);
+    const previous = bot.homeConversationId!;
+    await h.bots.resetBotHome(bot.id);
+    expect((await h.agent("overview", previous)).status).toBe(403);
+  });
+
+  it("dispatches once per request id and limits running work threads", async () => {
+    const h = setup();
+    const bot = await h.newBot("one");
+    const home = bot.homeConversationId!;
+    const first = await h.dispatch(home, "d1");
+    expect((await h.dispatch(home, "d1")).body.threadId).toBe(first.body.threadId);
+    expect(h.forward).toHaveBeenCalledTimes(1);
+    await h.dispatch(home, "d2");
+    await h.dispatch(home, "d3");
+    expect((await h.dispatch(home, "d4")).body.error).toBe("bot_concurrency_limit");
+
+    expect((await h.agent("organize", home, { threadId: first.body.threadId, rename: "renamed" })).body.title).toBe("renamed");
+    expect((await h.agent("organize", home, { threadId: first.body.threadId, archive: true })).body.error)
+      .toBe("conversation_has_pending_work");
+  });
+
+  it("shows sibling work on the same Project and every Bot to the Leader", async () => {
+    const h = setup();
+    const bot = await h.newBot("one");
+    const sibling = h.conversations.create({ projectId: "p", title: "operator work" });
+    await h.send(sibling.conversationId, "operator");
+    await h.dispatch(bot.homeConversationId!, "d1");
+    const own = (await h.agent("overview", bot.homeConversationId!)).body;
+    expect(own.otherRunningThreads).toMatchObject([{ conversationId: sibling.conversationId }]);
+    expect(own.workThreads).toHaveLength(1);
+    expect(own.bots).toBeUndefined();
+    expect((await h.agent("overview", h.leader.homeConversationId!)).body.bots).toHaveLength(2);
+  });
+
+  it("delivers a human answer to Home", async () => {
+    const h = setup();
+    const bot = await h.newBot("one");
+    const { askId } = (await h.agent("ask", bot.homeConversationId!, { text: "Ship?", options: ["yes", "no"] })).body;
+    expect((await h.call(`/api/bots/${bot.id}/asks/${askId}/answer`, { answer: "yes" })).status).toBe(200);
+    expect((await h.call(`/api/bots/${bot.id}/asks/${askId}/answer`, { answer: "no" })).body.error).toBe("bot_ask_closed");
+    await h.runtime.sweep();
+    expect(h.forward.mock.calls[0]![0].displayText).toContain('answer: "yes"');
+    expect(h.store.bots.getAsk(bot.id, askId)?.deliveredToHomeAt).not.toBeNull();
+  });
+
+  it("pauses, stops and deletes a Bot but never the Leader", async () => {
+    const h = setup();
+    const bot = await h.newBot("one");
+    const home = bot.homeConversationId!;
+    const { threadId } = (await h.dispatch(home, "d1")).body;
+
+    await h.call(`/api/bots/${bot.id}/pause`);
+    expect((await h.dispatch(home, "d2")).body.error).toBe("bot_paused");
+    await h.call(`/api/bots/${bot.id}/resume`);
+
+    expect((await h.call(`/api/bots/${bot.id}/stop-all`)).body).toMatchObject({ interrupted: [threadId], failed: [] });
+    expect(h.interruptTurn).toHaveBeenCalledTimes(1);
+    expect(h.store.bots.getBot(ws, bot.id)?.pausedAt).not.toBeNull();
+
+    expect((await h.call(`/api/bots/${h.leader.id}`, undefined, "DELETE")).body.error).toBe("bot_leader_undeletable");
+    expect((await h.call(`/api/bots/${bot.id}`, undefined, "DELETE")).body.archiveFailed).toEqual([]);
+    expect(h.store.bots.getBot(ws, bot.id)?.status).toBe("deleted");
+    expect(h.store.conversations.get(ws, threadId)?.archivedAt).not.toBeNull();
+    expect(h.store.bots.listWakes(bot.id, "pending")).toEqual([]);
+  });
+
+  it("keeps agent endpoints away from paired devices", () => {
+    expect(isMobileOperatorRouteAllowed("POST", "/api/bots/b/pause")).toBe(true);
+    expect(isMobileOperatorRouteAllowed("POST", "/api/bots/b/asks/a/answer")).toBe(true);
+    expect(isMobileOperatorRouteAllowed("POST", "/api/bots/agent/dispatch")).toBe(false);
+  });
+
+  it("builds CLI requests without a caller identity", async () => {
+    const tool = await import(path.resolve("scripts/cli/ops/bot-tool.mjs"));
+    expect(tool.buildBotRequest(["dispatch", "--thread-id", "t", "--prompt", "go", "--request-id", "r"]))
+      .toMatchObject({ endpoint: "/api/bots/agent/dispatch", body: { threadId: "t", prompt: "go", requestId: "r" } });
+    expect(tool.buildBotRequest(["ask", "--text", "q", "--options", '["a"]']).body).toEqual({ text: "q", options: ["a"] });
+    expect(() => tool.buildBotRequest(["organize", "--thread-id", "t"])).toThrow();
+  });
+});

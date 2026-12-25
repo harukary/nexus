@@ -1,0 +1,349 @@
+import { randomUUID } from "node:crypto";
+import type { AgentBackendPort } from "../backends/port.js";
+import type { ConversationService } from "../conversations/service.js";
+import type { SqliteStore, ConversationRecord } from "../storage/sqlite.js";
+import { assertBotFileSize, initializeBotFiles, readBotFile, writeBotFile } from "./files.js";
+import { settleMemoryTurn, undoableMemoryChange, undoMemoryChange } from "./memory-undo.js";
+import { botHomeDir, ensureBotHomeDir } from "./paths.js";
+import type { BotAskRecord, BotAskScope, BotHomeSeed, BotRecord } from "./types.js";
+
+interface NeedsYouBase {
+  id: string;
+  botId: string;
+  botName: string;
+  createdAt: string;
+}
+type NeedsYouThread = NeedsYouBase & { threadId: string; threadRole: "home" | "work"; title: string | null };
+
+export type BotNeedsYouItem =
+  | (NeedsYouThread & { kind: "approval"; method: string })
+  | (NeedsYouThread & { kind: "question"; prompts: unknown[] })
+  | (NeedsYouBase & { kind: "bot_ask"; threadId: string | null; text: string; options: string[]; scope: BotAskScope })
+  | (NeedsYouBase & { kind: "uncertain"; source: "wake" | "thread"; threadId: string | null });
+
+export interface BotPatch {
+  expectedRevision?: number;
+  name?: string;
+  icon?: string | null;
+  projectIds?: string[] | null;
+  dailyWakeLimit?: number;
+  paused?: boolean;
+  agentsMd?: string;
+  memoryMd?: string;
+}
+
+const EXCERPT_MESSAGES = 6;
+const EXCERPT_CHARS = 600;
+export const MAX_ACTIVE_BOTS = 10;
+
+/** Host operations needed to stop Bot work. Absent in storage-only callers. */
+export interface BotWorkControl {
+  agent: Pick<AgentBackendPort, "getActiveTurn" | "interruptTurn" | "waitUntilThreadIdle">;
+  pauseQueue: (conversationId: string) => void;
+  cancelTask: (taskId: string) => void;
+}
+
+export interface BotStopResult {
+  interrupted: string[];
+  cancelledTasks: string[];
+  failed: string[];
+}
+
+export class BotService {
+  constructor(private readonly deps: {
+    store: SqliteStore;
+    workspaceId: string;
+    contextHome: string;
+    conversations: ConversationService;
+    work?: BotWorkControl;
+  }) {}
+
+  private require(botId: string): BotRecord {
+    const bot = this.deps.store.bots.getBot(this.deps.workspaceId, botId);
+    if (!bot || bot.status === "deleted") throw new Error("bot_not_found");
+    return bot;
+  }
+
+  /** Idempotent and resumable: each step completes whatever an earlier attempt left. */
+  ensureLeaderBot(): BotRecord {
+    const { store, workspaceId } = this.deps;
+    const bot = store.bots.getLeader(workspaceId)
+      ?? store.bots.createBot({ id: "bot_" + randomUUID(), workspaceId, slug: "leader", name: "Leader", isLeader: true });
+    return this.provision(bot);
+  }
+
+  /** `provisioning -> active`, idempotent on the create request id. */
+  createBot(input: { slug: string; name: string; projectIds: string[] | null; agentsMd?: string; requestId: string }): BotRecord {
+    const { store, workspaceId, contextHome } = this.deps;
+    this.ensureLeaderBot();
+    let bot = store.bots.findByCreateRequest(workspaceId, input.requestId);
+    if (bot && bot.slug !== input.slug) throw new Error("client_request_id_conflict");
+    if (bot?.status === "deleted") throw new Error("bot_deleted");
+    if (bot?.status === "active") return bot;
+    if (input.agentsMd !== undefined) assertBotFileSize("AGENTS.md", input.agentsMd);
+    if (!bot) {
+      botHomeDir(contextHome, input.slug);
+      for (const projectId of input.projectIds ?? []) {
+        if (!store.getProject({ workspaceId, projectId })) throw new Error("project_not_found");
+      }
+      if (store.bots.listBots(workspaceId).length >= MAX_ACTIVE_BOTS) throw new Error("bot_limit_reached");
+      if (store.bots.isSlugUsed(workspaceId, input.slug)) throw new Error("bot_slug_conflict");
+      bot = store.bots.transaction(() => {
+        const created = store.bots.createBot({
+          id: "bot_" + randomUUID(), workspaceId, slug: input.slug, name: input.name, createRequestId: input.requestId
+        });
+        return store.bots.updateBot({ workspaceId, id: created.id, projectIds: input.projectIds });
+      });
+    }
+    return this.provision(bot, input.agentsMd);
+  }
+
+  /** Completes whatever an earlier attempt left. */
+  private provision(bot: BotRecord, agentsMd?: string): BotRecord {
+    if (bot.status === "active" && bot.homeConversationId) return bot;
+    const { store, workspaceId, contextHome } = this.deps;
+    ensureBotHomeDir(contextHome, bot.slug);
+    initializeBotFiles(contextHome, bot);
+    if (agentsMd !== undefined) writeBotFile(contextHome, bot.slug, "AGENTS.md", agentsMd);
+    const home = store.conversations.createThread({
+      workspaceId, conversationId: "conv_" + randomUUID(), origin: "system", title: bot.name,
+      bot: { id: bot.id, role: "home" }, request: { actorId: "nexus:bots", id: "home:" + bot.id, hash: bot.id }
+    });
+    return store.bots.updateBot({ workspaceId, id: bot.id, status: "active", homeConversationId: home.conversationId });
+  }
+
+  setPaused(botId: string, paused: boolean): BotRecord {
+    this.require(botId);
+    return this.deps.store.bots.updateBot({ workspaceId: this.deps.workspaceId, id: botId, paused });
+  }
+
+  /** Pause first so nothing new starts, then interrupt what is already running. */
+  async stopAll(botId: string): Promise<BotStopResult> {
+    this.setPaused(botId, true);
+    return this.interruptWork(botId);
+  }
+
+  private async interruptWork(botId: string): Promise<BotStopResult> {
+    const { store, workspaceId, conversations, work } = this.deps;
+    const result: BotStopResult = { interrupted: [], cancelledTasks: [], failed: [] };
+    for (const { conversationId } of store.bots.listWorkThreads(workspaceId, botId, true)) {
+      try {
+        if (store.bots.hasQueuedInput(workspaceId, conversationId)) work?.pauseQueue(conversationId);
+        // Let an in-flight send record its turn before looking for one.
+        await conversations.withThreadLock(conversationId, () => undefined);
+        for (const turnId of store.bots.runningTurnIds(workspaceId, conversationId)) {
+          if (!work) { result.failed.push(conversationId); continue; }
+          const aborted = await conversations.abortTurn(conversationId, turnId, work.agent, () => work.pauseQueue(conversationId));
+          (aborted.statusCode === 200 ? result.interrupted : result.failed).push(conversationId);
+        }
+      } catch {
+        result.failed.push(conversationId);
+      }
+    }
+    for (const taskId of store.bots.listActiveTaskIds(workspaceId, botId)) {
+      try {
+        if (!work) throw new Error("task_cancel_unavailable");
+        work.cancelTask(taskId);
+        result.cancelledTasks.push(taskId);
+      } catch {
+        result.failed.push(taskId);
+      }
+    }
+    return result;
+  }
+
+  /** Keeps Thread history. Repeating it retries whatever could not be stopped or archived. */
+  async deleteBot(botId: string): Promise<BotStopResult & { archiveFailed: string[] }> {
+    const { store, workspaceId, conversations } = this.deps;
+    const bot = store.bots.getBot(workspaceId, botId);
+    if (!bot) throw new Error("bot_not_found");
+    if (bot.isLeader) throw new Error("bot_leader_undeletable");
+    // Outside the transaction: removal owns one. A run in progress disables itself on its next firing.
+    for (const check of store.bots.listChecks(botId)) {
+      if (check.automationId) store.removeCronJob(check.automationId);
+    }
+    store.bots.transaction(() => {
+      if (bot.status !== "deleted") store.bots.updateBot({ workspaceId, id: botId, status: "deleted", paused: true });
+      store.bots.cancelPendingWakes(botId);
+      store.bots.cancelPendingAsks(botId);
+      for (const check of store.bots.listChecks(botId)) store.bots.deleteCheck(botId, check.id);
+    });
+    const stopped = await this.interruptWork(botId);
+    const archiveFailed: string[] = [];
+    const threads = store.bots.listWorkThreads(workspaceId, botId).map(thread => thread.conversationId);
+    if (bot.homeConversationId) threads.push(bot.homeConversationId);
+    for (const conversationId of threads) {
+      const current = store.conversations.get(workspaceId, conversationId);
+      if (!current || current.archivedAt) continue;
+      try {
+        await conversations.patchAttributes(conversationId, { expectedRevision: current.attrRevision, archived: true });
+      } catch {
+        archiveFailed.push(conversationId);
+      }
+    }
+    return { ...stopped, archiveFailed };
+  }
+
+  /** Operator answer. The wake that carries it to Home commits with it. */
+  answerAsk(botId: string, askId: string, answer: string): BotAskRecord {
+    this.require(botId);
+    const { store } = this.deps;
+    const answerJson = JSON.stringify(answer);
+    return store.bots.transaction(() => {
+      const ask = store.bots.getAsk(botId, askId);
+      if (!ask) throw new Error("bot_ask_not_found");
+      if (ask.state === "answered" && ask.answerJson === answerJson) return ask;
+      if (ask.state !== "pending" || !store.bots.answerAsk({ botId, id: askId, answerJson })) throw new Error("bot_ask_closed");
+      store.bots.enqueueWake({
+        id: "wake_" + randomUUID(), botId, reason: "ask_answered", sourceKey: "ask:" + askId,
+        payloadJson: JSON.stringify({ askId, threadId: ask.threadId, text: ask.text, answer })
+      });
+      return store.bots.getAsk(botId, askId)!;
+    });
+  }
+
+  list() {
+    this.ensureLeaderBot();
+    const { store, workspaceId } = this.deps;
+    return store.bots.listBots(workspaceId).map(bot => ({ ...this.publicBot(bot), counts: store.bots.summaryCounts(workspaceId, bot.id) }));
+  }
+
+  publicBot(bot: BotRecord) {
+    const { homeSeed: _homeSeed, createRequestId: _createRequestId, ...rest } = bot;
+    return rest;
+  }
+
+  needsYou(botId?: string): { items: BotNeedsYouItem[]; totalCount: number } {
+    if (botId !== undefined) this.require(botId);
+    const rows = this.deps.store.bots.listNeedsYou(this.deps.workspaceId, botId ?? null);
+    const wakeThreads = new Set(rows.uncertainWakes.map(wake => wake.threadId));
+    const items: BotNeedsYouItem[] = [
+      ...rows.approvals.map(({ requestKey, ...row }) => ({ kind: "approval" as const, id: requestKey, ...row })),
+      ...rows.questions.map(({ requestId, promptsJson, ...row }) =>
+        ({ kind: "question" as const, id: requestId, ...row, prompts: JSON.parse(promptsJson) as unknown[] })),
+      ...rows.asks.map(ask => ({
+        kind: "bot_ask" as const, id: ask.id, botId: ask.botId, botName: ask.botName, threadId: ask.threadId, text: ask.text,
+        options: ask.optionsJson ? JSON.parse(ask.optionsJson) as string[] : [], scope: ask.scope, createdAt: ask.createdAt
+      })),
+      ...rows.uncertainWakes.map(({ batchId, ...wake }) => ({ kind: "uncertain" as const, id: batchId, source: "wake" as const, ...wake })),
+      // A Home blocked by its uncertain wake is one item, not two.
+      ...rows.recoveryThreads.filter(thread => !wakeThreads.has(thread.threadId)).map(thread => ({
+        kind: "uncertain" as const, id: thread.threadId, source: "thread" as const, botId: thread.botId,
+        botName: thread.botName, threadId: thread.threadId, createdAt: thread.createdAt
+      }))
+    ];
+    return { items, totalCount: items.length };
+  }
+
+  /** Catches a turn end that was not observed. A running or unsettled Home is left alone. */
+  private settleIdleMemory(bot: BotRecord): void {
+    const { store, workspaceId, contextHome } = this.deps;
+    const home = bot.homeConversationId;
+    if (!home || store.bots.isThreadExecuting(workspaceId, home) || store.conversations.requiresRecovery(workspaceId, home)) return;
+    settleMemoryTurn(contextHome, bot.slug);
+  }
+
+  async undoMemory(botId: string): Promise<void> {
+    const home = this.require(botId).homeConversationId;
+    if (!home) throw new Error("bot_home_unavailable");
+    const { store, workspaceId, contextHome, conversations } = this.deps;
+    await conversations.withThreadLock(home, () => {
+      const bot = this.require(botId);
+      if (bot.homeConversationId !== home) throw new Error("bot_revision_conflict");
+      if (store.bots.isThreadExecuting(workspaceId, home)) throw new Error("bot_home_busy");
+      this.settleIdleMemory(bot);
+      undoMemoryChange(contextHome, bot.slug);
+    });
+  }
+
+  detail(botId: string) {
+    const bot = this.require(botId);
+    const { store, workspaceId, contextHome } = this.deps;
+    this.settleIdleMemory(bot);
+    const change = undoableMemoryChange(contextHome, bot.slug);
+    return {
+      memoryUndo: change ? { changedAt: change.changedAt, afterHash: change.afterHash, canUndo: true as const } : null,
+      bot: this.publicBot(bot),
+      agentsMd: readBotFile(contextHome, bot.slug, "AGENTS.md"),
+      memoryMd: readBotFile(contextHome, bot.slug, "MEMORY.md"),
+      workThreads: this.listWorkThreads(bot.id),
+      checks: store.bots.listChecks(bot.id),
+      pendingAsks: store.bots.listPendingAsks(bot.id),
+      counts: store.bots.summaryCounts(workspaceId, bot.id)
+    };
+  }
+
+  private listWorkThreads(botId: string): Array<{ conversationId: string; title: string | null; updatedAt: string }> {
+    const page = this.deps.store.conversations.listFiltered({ workspaceId: this.deps.workspaceId, botId, limit: 200 });
+    return page.items.filter(row => row.botRole === "work")
+      .map(row => ({ conversationId: row.conversationId, title: row.title, updatedAt: row.updatedAt }));
+  }
+
+  async update(botId: string, patch: BotPatch): Promise<BotRecord> {
+    const bot = this.require(botId);
+    const apply = (): BotRecord => {
+      const { store, workspaceId, contextHome } = this.deps;
+      const current = this.require(botId);
+      if (patch.expectedRevision !== undefined && current.revision !== patch.expectedRevision) throw new Error("bot_revision_conflict");
+      for (const projectId of patch.projectIds ?? []) {
+        if (!store.getProject({ workspaceId, projectId })) throw new Error("project_not_found");
+      }
+      if (patch.agentsMd !== undefined || patch.memoryMd !== undefined) {
+        if (current.homeConversationId && store.bots.isThreadExecuting(workspaceId, current.homeConversationId)) {
+          throw new Error("bot_home_busy");
+        }
+        // Validate both before writing either.
+        if (patch.agentsMd !== undefined) assertBotFileSize("AGENTS.md", patch.agentsMd);
+        if (patch.memoryMd !== undefined) assertBotFileSize("MEMORY.md", patch.memoryMd);
+        // The operator's edit must not be recorded as the last turn's change.
+        if (patch.memoryMd !== undefined) this.settleIdleMemory(current);
+        if (patch.agentsMd !== undefined) writeBotFile(contextHome, current.slug, "AGENTS.md", patch.agentsMd);
+        if (patch.memoryMd !== undefined) writeBotFile(contextHome, current.slug, "MEMORY.md", patch.memoryMd);
+      }
+      return store.bots.updateBot({
+        workspaceId, id: botId,
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.icon !== undefined ? { icon: patch.icon } : {}),
+        ...(patch.projectIds !== undefined ? { projectIds: patch.projectIds } : {}),
+        ...(patch.dailyWakeLimit !== undefined ? { dailyWakeLimit: patch.dailyWakeLimit } : {}),
+        ...(patch.paused !== undefined ? { paused: patch.paused } : {})
+      });
+    };
+    return bot.homeConversationId ? this.deps.conversations.withThreadLock(bot.homeConversationId, apply) : apply();
+  }
+
+  private overview(bot: BotRecord): string {
+    const { store } = this.deps;
+    const lines = [
+      ...this.listWorkThreads(bot.id).slice(0, 10).map(thread => `Work thread: ${thread.title ?? thread.conversationId}`),
+      ...store.bots.listChecks(bot.id).map(check => `Check: ${check.name} (${check.lastStatus ?? "not run"})`),
+      ...store.bots.listPendingAsks(bot.id).map(ask => `Pending ask: ${ask.text.slice(0, 200)}`)
+    ];
+    return lines.join("\n") || "No work threads, checks or pending asks.";
+  }
+
+  /** Replaces the Home Thread. Bot files, checks, schedules and work threads stay. */
+  async resetBotHome(botId: string): Promise<ConversationRecord> {
+    const previousId = this.require(botId).homeConversationId;
+    if (!previousId) throw new Error("bot_home_unavailable");
+    const { store, workspaceId, contextHome, conversations } = this.deps;
+    return conversations.withThreadLock(previousId, () => {
+      const bot = this.require(botId);
+      if (bot.homeConversationId !== previousId) throw new Error("bot_revision_conflict");
+      ensureBotHomeDir(contextHome, bot.slug);
+      initializeBotFiles(contextHome, bot);
+      const excerpts: BotHomeSeed["excerpts"] = store.conversations.listMessages(workspaceId, previousId, 50)
+        .filter(message => message.kind === "user" || message.kind === "assistant")
+        .slice(-EXCERPT_MESSAGES)
+        .map(message => ({ role: message.kind === "user" ? "user" : "assistant", text: message.text.slice(0, EXCERPT_CHARS) }));
+      return store.conversations.replaceBotHome({
+        workspaceId, botId, previousId, conversationId: "conv_" + randomUUID(), title: bot.name,
+        // A Home reset again before its first reply keeps the earlier excerpt.
+        seed: {
+          previousConversationId: previousId, createdAt: new Date().toISOString(), overview: this.overview(bot),
+          excerpts: excerpts.length ? excerpts : bot.homeSeed?.excerpts ?? []
+        }
+      });
+    });
+  }
+}

@@ -4,7 +4,8 @@ import type {AgentBackendPort} from "../../../backends/port.js";
 import {APP_WORKSPACE_ID as ws} from "../../../config/workspace.js";
 import type {AutomationActionOptions,AutomationEventTrigger,CronJobEntry,CronJobTiming,SqliteStore} from "../../../storage/sqlite.js";
 import {cronJobConfigVersion,type CronRuntime} from "../../../runtime/cron-runtime.js";
-import {agentOptionsSchema,commandOptionsSchema,automationBackendSchema,automationEffortSchema,automationTargetSchema,automationActionOptionsSchema,resolveAutomationWorkTarget,validateAutomationAgent,resolveAutomationAgentSettings,needsAutomationSource,eventTriggerSchema,eventFilterSchema,validEventTiming} from "../../../runtime/automation-contract.js";
+import {clearBotPause} from "../../../bots/rules.js";
+import {agentOptionsSchema,botOptionsSchema,commandOptionsSchema,automationBackendSchema,automationEffortSchema,automationTargetSchema,automationActionOptionsSchema,resolveAutomationWorkTarget,validateAutomationAgent,resolveAutomationAgentSettings,needsAutomationSource,eventTriggerSchema,eventFilterSchema,validEventTiming} from "../../../runtime/automation-contract.js";
 import {cronScheduleSchema,cronJobTargetSchema,cronJobProbeSchema,cronJobConditionSchema,normalizeCronCondition,normalizeCronProbe} from "../../../runtime/automation-contract.js";
 import {getRequestActor,actorIdFromRequest,type AuthActor} from "../device-auth.js";
 import {createHash} from "node:crypto";
@@ -14,7 +15,8 @@ const actionSchema=z.discriminatedUnion("kind",[
   z.object({kind:z.literal("agent"),target:z.union([cronJobTargetSchema,z.object({kind:z.literal("fork")}).strict()]),backend:automationBackendSchema.optional(),
     model:z.string().trim().min(1).max(256).optional(),reasoningEffort:automationEffortSchema.optional(),
     workTarget:automationTargetSchema.optional(),prompt:z.string().max(256*1024).refine(value=>Boolean(value.trim()))}).strict(),
-  commandOptionsSchema.omit({checkoutRoot:true}).extend({script:z.string().max(64*1024).refine(value=>Boolean(value.trim()))}).strict()
+  commandOptionsSchema.omit({checkoutRoot:true}).extend({script:z.string().max(64*1024).refine(value=>Boolean(value.trim()))}).strict(),
+  botOptionsSchema
 ]);
 const definitionFields={
   name:z.string().trim().min(1).max(200),
@@ -41,7 +43,7 @@ const scheduleEditSchema=enabledSchema.extend({
   filter:z.object({condition:cronJobConditionSchema.nullable()}).strict().optional()
 }).strict();
 const patchSchema=z.union([enabledSchema,scheduleEditSchema]);
-const isAgentSchedule=(job:CronJobEntry)=>!job.eventTrigger&&job.actionOptions?.kind!=="command";
+const isAgentSchedule=(job:CronJobEntry)=>!job.eventTrigger&&(job.actionOptions?.kind??"agent")==="agent";
 const idSchema=z.object({id:z.string().min(1).max(256)});
 type Definition=z.infer<typeof definitionSchema>;
 
@@ -56,7 +58,9 @@ function publicDefinition(job:CronJobEntry,full=false,actor:AuthActor|null=null)
   const options=job.actionOptions??{kind:"agent" as const};
   return {id:job.id,name:job.name,enabled:job.enabled,revision:cronJobConfigVersion(job),conversationId:job.conversationId??null,
     trigger:job.eventTrigger?{kind:"event" as const,event:job.eventTrigger.event,...(job.eventTrigger.idleSeconds!==undefined?{idleSeconds:job.eventTrigger.idleSeconds}:{})}:{kind:"schedule" as const,schedule:job.schedule,deleteAfterRun:job.deleteAfterRun},
-    action:options.kind==="command"?
+    // `target` keeps existing clients, which read it for every non-Command action, working.
+    action:options.kind==="bot"?{kind:options.kind,botId:options.botId,checkId:options.checkId,target:job.target}:
+    options.kind==="command"?
       {kind:options.kind,shell:options.shell,timeoutSec:options.timeoutSec,workTarget:options.workTarget,...(full?{script:job.message}:{})}:
       {kind:options.kind,backend:options.backend,model:options.model,reasoningEffort:options.reasoningEffort,
         workTarget:options.workTarget,target:options.sourceContext==="fork"?{kind:"fork"}:job.target,...(full?{prompt:job.message}:{})},
@@ -97,7 +101,14 @@ export function registerAutomationRoutes(app:FastifyInstance,deps:{
     const probe=normalizeCronProbe(def.filter?.probe),condition=normalizeCronCondition(def.filter?.condition);
     const {action}=def;
     let target: CronJobEntry["target"],message:string,actionOptions:AutomationActionOptions;
-    if(action.kind==="agent"){
+    if(action.kind==="bot"){
+      if(def.trigger.kind!=="schedule")throw new Error("bot_action_requires_schedule");
+      const bot=deps.store.bots.getBot(ws,action.botId);
+      if(bot?.status!=="active"||action.checkId&&!deps.store.bots.getCheck(bot.id,action.checkId))
+        throw new Error("automation_bot_unavailable");
+      actionOptions=botOptionsSchema.parse(action) as AutomationActionOptions;
+      target={kind:"new_each_run"};message="Bot check";
+    }else if(action.kind==="agent"){
       const {prompt,target:destination,...options}=action;
       target=destination.kind==="fork"?{kind:"new_each_run"}:destination;message=prompt;
       if(options.workTarget&&(destination.kind==="conversation"||destination.kind==="fork"))throw new Error("automation_target_conflict");
@@ -131,7 +142,7 @@ export function registerAutomationRoutes(app:FastifyInstance,deps:{
     const known=["scheduled_time_must_be_future","condition_requires_probe","event_filter_requires_event","invalid_event_timing","automation_target_unavailable",
       "automation_work_target_unavailable","automation_source_requires_event","automation_target_conflict","work_target_unavailable","work_target_invalid","project_not_found",
       "project_working_dir_outside_roots","backend_unavailable","backend_models_unavailable","invalid_ai_model",
-      "default_model_unavailable","invalid_reasoning_effort"];
+      "default_model_unavailable","invalid_reasoning_effort","automation_bot_unavailable","bot_action_requires_schedule"];
     return reply.code(message==="backend_models_unavailable"?503:400).send({error:known.includes(message)?message:"invalid_automation"});
   };
   const mutationAllowed=(reply:FastifyReply)=>{
@@ -209,6 +220,7 @@ export function registerAutomationRoutes(app:FastifyInstance,deps:{
       const input=await normalize(definition);
       if(!mutationAllowed(reply))return;
       const result=runtime!.updateJob(id,input,expectedRevision);
+      if(result.status==="updated"&&result.job.actionOptions?.kind==="bot")clearBotPause(deps.store,result.job.actionOptions);
       return result.status==="updated"?publicDefinition(result.job,true,getRequestActor(request)):reply.code(result.status==="not_found"?404:409).send({error:result.status});
     }catch(error){return invalid(reply,error);}
   });
@@ -235,6 +247,7 @@ export function registerAutomationRoutes(app:FastifyInstance,deps:{
         reply.code(result.status==="not_found"?404:409).send({error:result.status});
     }
     const result=runtime!.setJobEnabled(id,patch.enabled,patch.expectedRevision);
+    if(result.status==="updated"&&result.job.actionOptions?.kind==="bot")clearBotPause(deps.store,result.job.actionOptions);
     return result.status==="updated"?publicDefinition(result.job,true,getRequestActor(request)):reply.code(result.status==="not_found"?404:409).send({error:result.status});
   });
   app.delete(root+"/:id",async(request,reply)=>{

@@ -1,0 +1,238 @@
+import type { FastifyInstance, FastifyReply } from "fastify";
+import { z } from "zod";
+import type { BotAgentService, BotScheduleInput } from "../../../bots/agent-service.js";
+import type { BotCheckRunner } from "../../../bots/check-runner.js";
+import type { BotService } from "../../../bots/service.js";
+import type { BotRecord } from "../../../bots/types.js";
+import { WorkTargetError } from "../../../projects/worktrees.js";
+
+const params = z.object({ id: z.string().min(1).max(128) });
+const patchSchema = z.object({
+  expectedRevision: z.number().int().positive().optional(),
+  name: z.string().trim().min(1).max(80).optional(),
+  icon: z.string().trim().min(1).max(64).nullable().optional(),
+  projectIds: z.array(z.string().min(1).max(128)).max(100).nullable().optional(),
+  dailyWakeLimit: z.number().int().min(0).max(1000).optional(),
+  paused: z.boolean().optional(),
+  agentsMd: z.string().max(65_536).optional(),
+  memoryMd: z.string().max(8192).optional()
+}).strict();
+
+const STATUS: Record<string, number> = {
+  bot_not_found: 404, project_not_found: 404, bot_file_too_large: 413,
+  bot_revision_conflict: 409, bot_home_busy: 409, bot_home_unavailable: 409,
+  memory_undo_conflict: 409, memory_undo_unavailable: 404,
+  conversation_has_pending_work: 409, conversation_has_linked_schedule: 409,
+  invalid_bot_request: 400, invalid_bot_slug: 400,
+  bot_caller_forbidden: 403, bot_leader_required: 403, bot_project_not_allowed: 403, bot_leader_undeletable: 409,
+  bot_thread_not_found: 404, bot_check_not_found: 404, bot_ask_not_found: 404,
+  bot_deleted: 409, bot_slug_conflict: 409, bot_limit_reached: 409, bot_paused: 409, bot_ask_closed: 409,
+  bot_thread_busy: 409, bot_dispatch_limit: 429, bot_concurrency_limit: 429,
+  bot_thread_repeated_failure: 409, bot_approval_declined: 409,
+  client_request_id_conflict: 409, conversation_archived: 409, conversation_recovery_required: 409,
+  conversation_execution_closed: 409, conversation_attr_revision_conflict: 409, host_maintenance_in_progress: 503,
+  bot_rule_invalid: 400, bot_schedule_interval_too_short: 400, bot_schedule_limit: 409, bot_schedule_user_paused: 409,
+  bot_schedule_running: 409, automation_unavailable: 503, bot_event_target_not_found: 404, bot_event_payload_too_large: 413
+};
+
+/** What the agent should do instead of retrying. */
+const HINTS: Record<string, string> = {
+  bot_thread_repeated_failure: "The last two turns of this thread failed. Do not retry; use `nexus bot ask` to consult the operator.",
+  bot_approval_declined: "The operator declined an approval in the latest turn you started. Do not repeat that operation; use `nexus bot ask`.",
+  bot_paused: "This Bot is paused. Wait for the operator to resume it.",
+  bot_dispatch_limit: "The daily dispatch limit is reached.",
+  bot_concurrency_limit: "Too many Bot work threads are running. Wait for one to finish.",
+  bot_schedule_interval_too_short: "Schedules run at most every 30 minutes (--every 1800 or more).",
+  bot_schedule_user_paused: "The operator paused or removed this schedule. Do not recreate it; use `nexus bot ask`."
+};
+
+const MAX_EVENT_PAYLOAD_BYTES = 64 * 1024;
+const eventSchema = z.object({
+  sourceKey: z.string().trim().min(1).max(200),
+  payload: z.union([z.string(), z.record(z.string(), z.unknown()), z.array(z.unknown())]),
+  checkId: z.string().min(1).max(128).optional()
+}).strict();
+
+const id = z.string().min(1).max(128);
+const requestId = z.string().trim().min(1).max(128);
+const caller = { conversationId: id };
+const createSchema = z.object({
+  ...caller, requestId, name: z.string().trim().min(1).max(80), slug: z.string().trim().min(1).max(64),
+  projectIds: z.array(id).max(100).nullable().default(null), agentsMd: z.string().max(65_536).optional()
+}).strict();
+const dispatchSchema = z.object({
+  ...caller, requestId, threadId: id.optional(), projectId: id.optional(), title: z.string().trim().min(1).max(200).optional(),
+  prompt: z.string().trim().min(1).max(100_000), backend: z.enum(["codex", "claude", "opencode", "antigravity"]).optional(),
+  model: z.string().trim().min(1).max(200).optional()
+}).strict().refine(body => Boolean(body.threadId) !== Boolean(body.projectId || body.title), "threadId or projectId and title");
+const organizeSchema = z.object({
+  ...caller, threadId: id, rename: z.string().trim().min(1).max(200).optional(),
+  archive: z.literal(true).optional(), resume: z.literal(true).optional()
+}).strict().refine(body => [body.rename, body.archive, body.resume].filter(value => value !== undefined).length === 1, "one operation");
+const scheduleSchema = z.discriminatedUnion("action", [
+  z.object({ ...caller, action: z.literal("list") }).strict(),
+  z.object({
+    ...caller, action: z.literal("upsert"), checkId: id.optional(), name: z.string().trim().min(1).max(80),
+    everySec: z.number().int().min(60).max(31_536_000).optional(), rule: z.record(z.string(), z.unknown()).optional(),
+    decisionRules: z.string().max(8192).optional()
+  }).strict(),
+  z.object({ ...caller, action: z.literal("pause"), checkId: id }).strict(),
+  z.object({ ...caller, action: z.literal("delete"), checkId: id }).strict()
+]);
+const notifySchema = z.object({ ...caller, requestId, message: z.string().trim().min(1).max(2000) }).strict();
+const askSchema = z.object({
+  ...caller, text: z.string().trim().min(1).max(4000), options: z.array(z.string().trim().min(1).max(200)).min(1).max(10),
+  threadId: id.optional(), scope: z.enum(["once", "rule_candidate"]).default("once")
+}).strict();
+const profileSchema = z.object({ ...caller, name: z.string().trim().min(1).max(80), icon: z.string().trim().min(1).max(64).optional() }).strict();
+const askParams = z.object({ id, askId: id });
+const answerSchema = z.object({ answer: z.string().trim().min(1).max(4000) }).strict();
+const needsYouQuery = z.object({ botId: z.string().min(1).max(128).optional() }).strict();
+
+/** Drops keys that were not supplied. */
+const defined = <T extends object>(value: T) =>
+  Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as { [K in keyof T]: Exclude<T[K], undefined> };
+
+function sendError(reply: FastifyReply, error: unknown) {
+  if (error instanceof WorkTargetError) return reply.code(error.statusCode).send({ error: error.code });
+  const message = error instanceof Error ? error.message : "";
+  const code = STATUS[message];
+  if (!code) throw error;
+  return reply.code(code).send({ error: message, ...(HINTS[message] ? { message: HINTS[message] } : {}) });
+}
+
+export function registerBotRoutes(secured: FastifyInstance, deps: {
+  service: BotService; agent: BotAgentService; checks: Pick<BotCheckRunner, "run">;
+  notifyChanged: () => void; kickWakes: () => void;
+}): void {
+  const respond = async (reply: FastifyReply, operation: () => unknown, changed = true) => {
+    try {
+      const result = await operation();
+      if (changed) deps.notifyChanged();
+      return result;
+    } catch (error) { return sendError(reply, error); }
+  };
+  /** `nexus bot` endpoints: the owning Bot comes only from the caller Home. */
+  const agentRoute = <T extends z.ZodType<{ conversationId: string }>>(
+    path: string, schema: T, operation: (bot: BotRecord, body: z.output<T>) => unknown, changed = true
+  ) => {
+    secured.post(path, async (request, reply) => {
+      const parsed = schema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
+      return respond(reply, () => operation(deps.agent.resolveCaller(parsed.data.conversationId), parsed.data), changed);
+    });
+  };
+
+  agentRoute("/api/bots/agent/create", createSchema, (bot, { conversationId: _caller, ...body }) =>
+    ({ bot: deps.agent.create(bot, defined(body)) }));
+  agentRoute("/api/bots/agent/overview", z.object(caller).strict(), bot => deps.agent.overview(bot), false);
+  agentRoute("/api/bots/agent/dispatch", dispatchSchema, (bot, { conversationId: _caller, ...body }) =>
+    deps.agent.dispatch(bot, defined(body)));
+  agentRoute("/api/bots/agent/organize", organizeSchema, (bot, { conversationId: _caller, ...body }) =>
+    deps.agent.organize(bot, defined(body)));
+  agentRoute("/api/bots/agent/schedule", scheduleSchema, (bot, { conversationId: _caller, ...body }) =>
+    deps.agent.schedule(bot, defined(body) as BotScheduleInput));
+  agentRoute("/api/bots/agent/notify", notifySchema, (bot, body) => deps.agent.notify(bot, body.message, body.requestId), false);
+  agentRoute("/api/bots/agent/ask", askSchema, (bot, { conversationId: _caller, ...body }) => deps.agent.ask(bot, defined(body)));
+  agentRoute("/api/bots/agent/profile", profileSchema, (bot, { conversationId: _caller, ...body }) =>
+    deps.agent.profile(bot, defined(body)));
+
+  /** Host-only event ingest. The same source key is safe to send again. */
+  secured.post("/api/bots/:id/events", { bodyLimit: 512 * 1024 }, async (request, reply) => {
+    const { id } = params.parse(request.params);
+    const parsed = eventSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
+    const { payload, sourceKey, checkId } = parsed.data;
+    const text = typeof payload === "string" ? payload : JSON.stringify(payload);
+    return respond(reply, async () => {
+      if (Buffer.byteLength(text) > MAX_EVENT_PAYLOAD_BYTES) throw new Error("bot_event_payload_too_large");
+      const exitCode = typeof payload === "object" && "exitCode" in payload ? payload.exitCode : undefined;
+      const result = await deps.checks.run({
+        botId: id, ...(checkId ? { checkId } : {}), sourceKey: "event:" + sourceKey, reason: "event",
+        observation: { text, ...(typeof exitCode === "number" ? { exitCode } : {}) }
+      });
+      if (result.status === "gone") throw new Error("bot_event_target_not_found");
+      if (result.status === "paused") throw new Error("bot_paused");
+      return result;
+    }, false);
+  });
+
+  secured.post("/api/bots/:id/pause", async (request, reply) => {
+    const { id } = params.parse(request.params);
+    return respond(reply, () => ({ bot: deps.service.publicBot(deps.service.setPaused(id, true)) }));
+  });
+  secured.post("/api/bots/:id/resume", async (request, reply) => {
+    const { id } = params.parse(request.params);
+    return respond(reply, () => {
+      const bot = deps.service.publicBot(deps.service.setPaused(id, false));
+      deps.kickWakes();
+      return { bot };
+    });
+  });
+  secured.post("/api/bots/:id/stop-all", async (request, reply) => {
+    const { id } = params.parse(request.params);
+    return respond(reply, () => deps.service.stopAll(id));
+  });
+  secured.delete("/api/bots/:id", async (request, reply) => {
+    const { id } = params.parse(request.params);
+    return respond(reply, () => deps.service.deleteBot(id));
+  });
+  secured.post("/api/bots/:id/asks/:askId/answer", async (request, reply) => {
+    const { id, askId } = askParams.parse(request.params);
+    const parsed = answerSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
+    return respond(reply, () => {
+      const ask = deps.service.answerAsk(id, askId, parsed.data.answer);
+      deps.kickWakes();
+      return { ask: { id: ask.id, state: ask.state, answeredAt: ask.answeredAt, deliveredToHomeAt: ask.deliveredToHomeAt } };
+    });
+  });
+
+  secured.get("/api/bots", async (_request, reply) => {
+    try { return { bots: deps.service.list() }; } catch (error) { return sendError(reply, error); }
+  });
+  secured.get("/api/bots/needs-you", async (request, reply) => {
+    const parsed = needsYouQuery.safeParse(request.query);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
+    try { return deps.service.needsYou(parsed.data.botId); } catch (error) { return sendError(reply, error); }
+  });
+  secured.post("/api/bots/:id/memory/undo", async (request, reply) => {
+    const { id } = params.parse(request.params);
+    return respond(reply, async () => {
+      await deps.service.undoMemory(id);
+      return { undone: true };
+    });
+  });
+  secured.get("/api/bots/:id", async (request, reply) => {
+    const { id } = params.parse(request.params);
+    try { return deps.service.detail(id); } catch (error) { return sendError(reply, error); }
+  });
+  secured.post("/api/bots/:id/reset-home", async (request, reply) => {
+    const { id } = params.parse(request.params);
+    try {
+      const home = await deps.service.resetBotHome(id);
+      deps.notifyChanged();
+      return { homeConversationId: home.conversationId };
+    } catch (error) { return sendError(reply, error); }
+  });
+  secured.patch("/api/bots/:id", async (request, reply) => {
+    const { id } = params.parse(request.params);
+    const parsed = patchSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
+    const body = parsed.data;
+    try {
+      const bot = await deps.service.update(id, {
+        ...(body.expectedRevision !== undefined ? { expectedRevision: body.expectedRevision } : {}),
+        ...(body.name !== undefined ? { name: body.name } : {}),
+        ...(body.icon !== undefined ? { icon: body.icon } : {}),
+        ...(body.projectIds !== undefined ? { projectIds: body.projectIds } : {}),
+        ...(body.dailyWakeLimit !== undefined ? { dailyWakeLimit: body.dailyWakeLimit } : {}),
+        ...(body.paused !== undefined ? { paused: body.paused } : {}),
+        ...(body.agentsMd !== undefined ? { agentsMd: body.agentsMd } : {}),
+        ...(body.memoryMd !== undefined ? { memoryMd: body.memoryMd } : {})
+      });
+      deps.notifyChanged();
+      return { bot: deps.service.publicBot(bot) };
+    } catch (error) { return sendError(reply, error); }
+  });
+}

@@ -278,6 +278,30 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
       return fn();
     });
   return {
+    listBots: () => client.listBots(),
+    getBot: id => client.getBot(text(id,128)),
+    updateBot: (id, raw) => {
+      const value=object(raw);
+      keys(value,["expectedRevision","dailyWakeLimit","projectIds","agentsMd","memoryMd"]);
+      number(value.expectedRevision);
+      if(value.dailyWakeLimit!==undefined)number(value.dailyWakeLimit,1000);
+      if(value.projectIds!==undefined&&value.projectIds!==null){
+        if(!Array.isArray(value.projectIds)||value.projectIds.length>100)throw new Error("Invalid projects.");
+        value.projectIds.forEach(project=>text(project,128));
+      }
+      // Empty files are allowed; the Host enforces the byte limits.
+      for(const key of ["agentsMd","memoryMd"])if(value[key]!==undefined&&(typeof value[key]!=="string"||(value[key] as string).length>65_536))throw new Error("Invalid Bot file.");
+      return client.updateBot(text(id,128),raw);
+    },
+    pauseBot: id => client.pauseBot(text(id,128)),
+    resumeBot: id => client.resumeBot(text(id,128)),
+    stopAllBot: id => client.stopAllBot(text(id,128)),
+    deleteBot: id => client.deleteBot(text(id,128)),
+    resetBotHome: id => client.resetBotHome(text(id,128)),
+    undoBotMemory: id => client.undoBotMemory(text(id,128)),
+    answerBotAsk: (botId, askId, answer) => client.answerBotAsk(text(botId,128), text(askId,128), text(answer,4000)),
+    listBotNeedsYou: () => client.listBotNeedsYou(),
+    listBotThreads: () => client.listConversations({botFilter:"bots",limit:100}),
     listProjects: () => client.listProjects(),
     searchMessages: (id, q) => client.searchMessages(text(id), text(q,200)),
     listNavigation: filter=>{

@@ -52,6 +52,7 @@ Operations:
   backends    Inspect or explicitly update managed backend CLIs
   opencode    OpenCode runtime config isolation helpers
   automation  Configure and run automations (administrator)
+  bot         Send an event to a Nexus Bot
 
 Host and client operations:
   project     Inspect registered projects and manage worktrees
@@ -300,6 +301,7 @@ Use `nexusctl skills reload --cwd <repo>` for clean-source publish + runtime Ski
   nexusctl automation help
 Use JSON files or stdin for definitions and --expected-revision for existing definition mutations.'
       ;;
+    bot) node "${repo_dir}/scripts/cli/ops/bot-tool.mjs" host --help ;;
     paths)
       printf '%s\n' 'Usage:
   nexusctl paths
@@ -1043,6 +1045,7 @@ case "$cmd" in
     run_mobile "$@"
     ;;
   goal) run_cli_node_tool "ops/goal-tool.mjs" host "$@" ;;
+  bot) run_cli_node_tool "ops/bot-tool.mjs" host "$@" ;;
   automation)
     NEXUS_CALLER_CWD="$(pwd)" run_cli_node_tool "ops/automation-tool.mjs" "$@"
     ;;

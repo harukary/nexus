@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type {AutomationEvent,AutomationEventType} from "./types.js";
-import {hasPendingThreadWork,recoveryRequiredSql,runtimeInputReadySql} from "./conversation-work.js";
+import {botThreadAttentionSql,hasPendingThreadWork,recoveryRequiredSql,runtimeInputReadySql} from "./conversation-work.js";
+import type {BotHomeSeed,BotRole} from "../bots/types.js";
+import {recordBotTurnWake} from "./bot-repository.js";
 import {captureAgentSource,continuationExecutionSource,parseAgentSource,type AgentCaller,type AgentOperationSource} from "./automation-provenance.js";
 import type { BackendKind, BackendQuestionPrompt } from "../backends/port.js";
 import { advanceTurnMetadata, type TurnMetadata, type TurnMetadataFact } from "../conversations/turn-metadata.js";
@@ -96,6 +98,8 @@ export interface ConversationRecord {
   forkIntent: ForkIntent["kind"] | null;
   forkMode: ForkMode | null;
   handoffMeta: Record<string, unknown> | null;
+  botId: string | null;
+  botRole: BotRole | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -310,6 +314,9 @@ export function computeForkRequestHash(input: {
 export class ConversationRepository {
   constructor(private readonly db: DatabaseSync,private readonly enqueueAutomationEvent?:(event:AutomationEvent)=>void) {}
 
+  /** Observes terminal turns. It must not write to the database. */
+  onTurnTerminal?:(workspaceId:string,conversationId:string)=>void;
+
   private transaction<T>(operation: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -352,7 +359,8 @@ export class ConversationRepository {
   /** Explicit creation owns the initial settings, target and creation event.
    * Low-level ensure/binding calls have no authenticated creation origin. */
   createThread(input:{workspaceId:string;conversationId:string;workTarget?:SourceWorkTarget;title?:string;
-    aiSettings?:{backendKind:BackendKind|null;model:string|null;reasoningEffort:string|null};origin:"human"|"system";caller?:AgentCaller;request?:{actorId:string;id:string;hash:string};archiveSource?:{conversationId:string;expectedRevision:number}}):ConversationRecord{
+    aiSettings?:{backendKind:BackendKind|null;model:string|null;reasoningEffort:string|null};origin:"human"|"system";caller?:AgentCaller;request?:{actorId:string;id:string;hash:string};archiveSource?:{conversationId:string;expectedRevision:number};
+    bot?:{id:string;role:BotRole}}):ConversationRecord{
     return this.transaction(()=>{
       const {workspaceId,conversationId,workTarget,title,aiSettings,origin,request}=input;
       if(request){
@@ -372,6 +380,7 @@ export class ConversationRepository {
         VALUES(?,?,?,?,?)`).run(workspaceId,conversationId,workTarget.projectId,workTarget.workingDir,workTarget.checkoutRoot??null);
       if(aiSettings)this.db.prepare(`INSERT INTO conversation_ai_settings(workspace_id,conversation_id,backend_kind,model,reasoning_effort,revision)
         VALUES(?,?,?,?,?,1)`).run(workspaceId,conversationId,aiSettings.backendKind,aiSettings.model,aiSettings.reasoningEffort);
+      if(input.bot)this.assignBot(workspaceId,conversationId,input.bot);
       const boundarySeq=this.insertEvent(workspaceId,conversationId,"conversation.created",{});
       // The fresh creation receipt and the ordinary Archive decision commit
       // together. A replay returns above, without repeating source archival.
@@ -397,6 +406,49 @@ export class ConversationRepository {
     }
     if(source.pinned)this.db.prepare("UPDATE conversations SET pinned = 1 WHERE workspace_id = ? AND conversation_id = ?")
       .run(workspaceId,childId);
+  }
+
+  assignBot(workspaceId:string,conversationId:string,bot:{id:string;role:BotRole}):void {
+    const changed=this.db.prepare("UPDATE conversations SET bot_id=?,bot_role=? WHERE workspace_id=? AND conversation_id=?")
+      .run(bot.id,bot.role,workspaceId,conversationId);
+    if(changed.changes!==1)throw new Error("conversation_not_found");
+  }
+
+  private isCurrentBotHome(workspaceId:string,conversationId:string):boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM bots WHERE workspace_id=? AND home_conversation_id=? AND status<>'deleted'")
+      .get(workspaceId,conversationId));
+  }
+
+  /** Point a Bot at a fresh Home and archive the previous one in one transaction.
+   * Schedules follow the new Home; unfinished work on the old one rejects the reset. */
+  replaceBotHome(input:{workspaceId:string;botId:string;previousId:string;conversationId:string;title:string;seed:BotHomeSeed}):ConversationRecord{
+    return this.transaction(()=>{
+      const {workspaceId,botId,previousId,conversationId}=input;
+      const previous=this.get(workspaceId,previousId);
+      this.db.prepare("INSERT INTO conversations(workspace_id,conversation_id,title,attr_revision,bot_id,bot_role) VALUES(?,?,?,1,?,'home')")
+        .run(workspaceId,conversationId,input.title,botId);
+      this.db.prepare(`INSERT INTO conversation_ai_settings(workspace_id,conversation_id,backend_kind,model,reasoning_effort,revision)
+        SELECT workspace_id,?,backend_kind,model,reasoning_effort,1 FROM conversation_ai_settings WHERE workspace_id=? AND conversation_id=?`)
+        .run(conversationId,workspaceId,previousId);
+      this.insertEvent(workspaceId,conversationId,"conversation.created",{});
+      const moved=this.db.prepare(`UPDATE bots SET home_conversation_id=?,home_seed_json=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP
+        WHERE workspace_id=? AND id=? AND home_conversation_id=?`)
+        .run(conversationId,JSON.stringify(input.seed),workspaceId,botId,previousId);
+      if(moved.changes!==1)throw new Error("bot_revision_conflict");
+      for(const table of ["cron_jobs","heartbeat_settings"]){
+        this.db.prepare(`UPDATE ${table} SET conversation_id=? WHERE workspace_id=? AND conversation_id=?`)
+          .run(conversationId,workspaceId,previousId);
+      }
+      // Idle observations describe the old Thread's activity and are not carried over.
+      this.db.prepare("DELETE FROM automation_idle_candidates WHERE workspace_id=? AND conversation_id=?").run(workspaceId,previousId);
+      if(previous&&!previous.archivedAt){
+        this.patchAttributesWithinTransaction({workspaceId,conversationId:previousId,expectedRevision:previous.attrRevision,
+          archived:true,...(previous.pinned?{pinned:false}:{})});
+        if(previous.pinned)this.db.prepare("UPDATE conversations SET pinned=1 WHERE workspace_id=? AND conversation_id=?")
+          .run(workspaceId,conversationId);
+      }
+      return this.get(workspaceId,conversationId)!;
+    });
   }
 
   getUnassignedCwd(workspaceId:string,conversationId:string):string|null {
@@ -436,6 +488,8 @@ export class ConversationRepository {
       forkIntent: row.forkIntent != null ? (String(row.forkIntent) as ForkIntent["kind"]) : null,
       forkMode: row.forkMode != null ? (String(row.forkMode) as ForkMode) : null,
       handoffMeta,
+      botId: row.botId != null ? String(row.botId) : null,
+      botRole: row.botRole != null ? (String(row.botRole) as BotRole) : null,
       createdAt: String(row.createdAt),
       updatedAt: String(row.updatedAt)
     };
@@ -455,6 +509,7 @@ export class ConversationRepository {
     "fork_boundary_revision AS forkBoundaryRevision,",
     "fork_intent AS forkIntent, fork_mode AS forkMode,",
     "handoff_meta_json AS handoffMetaJson,",
+    "bot_id AS botId, bot_role AS botRole,",
     "created_at AS createdAt, updated_at AS updatedAt"
   );
 
@@ -501,6 +556,12 @@ export class ConversationRepository {
       LIMIT 1
     `).get(params);
     if (schedule) throw new Error("conversation_has_linked_schedule");
+
+    // A Bot's current Home is replaced by Home reset, not archived. An
+    // abandoned (execution-closed) Home may be archived so it can be reset.
+    if (this.isCurrentBotHome(workspaceId,conversationId) && !this.get(workspaceId,conversationId)?.executionClosedAt) {
+      throw new Error("bot_home_managed");
+    }
   }
 
   isDeleted(workspaceId: string, conversationId: string): boolean {
@@ -521,6 +582,7 @@ export class ConversationRepository {
     if (!current) throw new Error("conversation_not_found");
     if (conversationId.startsWith("system:")) throw new Error("conversation_system_managed");
     if (current.attrRevision !== expectedRevision) throw new Error("conversation_attr_revision_conflict");
+    if (this.isCurrentBotHome(workspaceId, conversationId)) throw new Error("bot_home_managed");
     this.assertArchivable(workspaceId, conversationId);
   }
 
@@ -1373,8 +1435,12 @@ export class ConversationRepository {
       )).run(input.status, input.workspaceId, input.backendKind, input.backendSessionId, input.turnId);
       const seq=this.insertEvent(input.workspaceId, existing.conversationId, "turn." + input.status,
         {turnId: input.turnId, backend: input.backendKind});
-      if(input.status==="completed"||input.status==="failed"||input.status==="interrupted")
+      if(input.status==="completed"||input.status==="failed"||input.status==="interrupted"){
         this.emitTurnEvent(input.workspaceId,existing,"turn."+input.status as AutomationEventType,seq);
+        recordBotTurnWake(this.db,{...input,conversationId:existing.conversationId,status:input.status});
+        // A failed observer must not roll back the terminal status.
+        try{this.onTurnTerminal?.(input.workspaceId,existing.conversationId);}catch{/* Settled again on the next read. */}
+      }
       if(input.status==="completed"&&input.backendKind!=="antigravity"&&!conversation.executionClosedAt&&!conversation.archivedAt&&
           conversation.executionHeadGeneration===conversation.generation&&
           conversation.executionHeadBackend===input.backendKind&&conversation.executionHeadSessionId===input.backendSessionId){
@@ -1932,6 +1998,7 @@ export class ConversationRepository {
       "(SELECT m.direction FROM conversation_messages m WHERE m.workspace_id = c.workspace_id",
       "AND m.conversation_id = c.conversation_id ORDER BY m.id DESC LIMIT 1) AS lastDirection",
       "FROM conversations c WHERE c.workspace_id = ? AND c.archived_at IS NULL",
+      "AND (c.bot_id IS NULL OR", botThreadAttentionSql("c"), ")",
       "ORDER BY c.pinned DESC, c.updated_at DESC, c.conversation_id DESC"
     )).all(workspaceId) as Array<Record<string, unknown>>;
     const result: ActivityConversations = {
@@ -1940,7 +2007,7 @@ export class ConversationRepository {
     };
     const max = Math.max(1, limit);
     for (const row of rows) {
-      const bucket = classifyActivity({
+      const bucket = row.botId != null ? "needs_attention" : classifyActivity({
         pendingApprovalCount: Number(row.pendingApprovalCount ?? 0),
         pendingQuestionCount: Number(row.pendingQuestionCount ?? 0),
         lastTurnStatus: row.lastTurnStatus != null ? String(row.lastTurnStatus) : null,
@@ -2083,6 +2150,8 @@ export class ConversationRepository {
 
       const source = this.get(input.workspaceId, input.sourceConversationId);
       if (!source) throw new Error("conversation_not_found");
+      // A Home is owned by its Bot; a branch of it would have no Home cwd.
+      if (source.botRole === "home") throw new Error("bot_home_fork_unsupported");
       const { prefixMessages, retryText } = this.resolveForkPrefix({
         workspaceId: input.workspaceId,
         conversationId: input.sourceConversationId,
@@ -2123,6 +2192,7 @@ export class ConversationRepository {
           input.handoffMeta ? JSON.stringify(input.handoffMeta) : null
         );
 
+      if(source.botId&&source.botRole)this.assignBot(input.workspaceId,childId,{id:source.botId,role:source.botRole});
       if(input.agentSource)this.db.prepare("UPDATE conversations SET creation_agent_source_json=? WHERE workspace_id=? AND conversation_id=?")
         .run(JSON.stringify(input.agentSource),input.workspaceId,childId);
       if(input.workTarget?.projectId===null){

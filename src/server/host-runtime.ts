@@ -1,3 +1,4 @@
+import type { BotWakeRuntime } from "../bots/wake-runtime.js";
 import type { InputQueue } from "../conversations/input-queue.js";
 import type { BrowserMaintenance } from "../runtime/browser-maintenance.js";
 import type { CloudHostLink } from "../runtime/cloud-host-link.js";
@@ -16,6 +17,7 @@ interface HostServices {
   cloud?: Pick<CloudHostLink, "start" | "stop">;
   heartbeat?: Pick<HeartbeatRuntime, "start" | "shutdown">;
   cron?: Pick<CronRuntime, "start" | "shutdown">;
+  bots?: Pick<BotWakeRuntime, "start" | "stop">;
 }
 
 /** One listener lifetime. Construction and Fastify plugin registration are inert.
@@ -60,6 +62,7 @@ export class HostRuntime {
       const wasConfirming=this.confirmingUpdate;
       this.confirmingUpdate=false;
       if(wasConfirming)this.pollOnce();
+      this.services.bots?.start();
     }
   }
 
@@ -82,7 +85,7 @@ export class HostRuntime {
     const result = await Promise.allSettled([
       this.starting.catch(() => { /* Startup errors belong to the caller of start. */ }),
       cron?.shutdown(), heartbeat?.shutdown(), this.poll,
-      browser.stop(), queue.stop(), power?.stop(), cloud?.stop()
+      browser.stop(), queue.stop(), power?.stop(), cloud?.stop(), this.services.bots?.stop()
     ]);
     const failures = result.flatMap(item => item.status === "rejected" ? [item.reason] : []);
     if (failures.length) throw new AggregateError(failures, "host_runtime_drain_failed");

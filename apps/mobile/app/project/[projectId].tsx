@@ -44,7 +44,7 @@ function ProjectDetail({projectId,serverId,initialName}:{projectId:string;server
   const pager=useRef<PagerView>(null);
   const [visited,setVisited]=useState<Set<Tab>>(new Set(["Threads"]));
   const [newThread,setNewThread]=useState(false);
-  const [threadFilter,setThreadFilter]=useState<"Active"|"Archived"|"All">("Active");
+  const [threadFilter,setThreadFilter]=useState<"Active"|"Bots"|"Archived"|"All">("Active");
   const [gitMode,setGitMode]=useState(false);
   const [gitVisited,setGitVisited]=useState(false);
   const [pullRefreshing,setPullRefreshing]=useState<Partial<Record<Tab,boolean>>>({});
@@ -99,8 +99,11 @@ function ProjectDetail({projectId,serverId,initialName}:{projectId:string;server
   const workMissing=workReceipt.error instanceof NexusApiError&&workReceipt.error.code==="worktree_operation_not_found";
   const projects=useQuery({queryKey:["projects",serverId,activeProfile?.deviceId],enabled:Boolean(apiClient&&screenActive),queryFn:({signal})=>apiClient!.listProjects(signal),staleTime:60_000});
   const project=projects.data?.projects.find(p=>p.id===projectId);
-  const threads=useInfiniteQuery({queryKey:["conversations",...key,"project-detail"],enabled:Boolean(apiClient&&screenActive&&tab==="Threads"&&threadFilter!=="Archived"),initialPageParam:undefined as string|undefined,queryFn:({pageParam,signal})=>apiClient!.listNavigation({projectId,limit:30,cursor:pageParam,signal}),getNextPageParam:p=>p.nextCursor??undefined,staleTime:20_000,refetchInterval:screenActive&&tab==="Threads"&&threadFilter!=="Archived"?30_000:false});
-  const archivedThreads=useInfiniteQuery({queryKey:["conversations",...key,"project-detail-archived"],enabled:Boolean(apiClient&&screenActive&&tab==="Threads"&&threadFilter!=="Active"),initialPageParam:undefined as string|undefined,queryFn:({pageParam,signal})=>apiClient!.listNavigation({projectId,archived:true,limit:30,cursor:pageParam,signal}),getNextPageParam:p=>p.nextCursor??undefined,staleTime:20_000,refetchInterval:screenActive&&tab==="Threads"&&threadFilter!=="Active"?30_000:false});
+  // Navigation lists ordinary Threads only; the Bot filters read the conversation list.
+  const botFilter=threadFilter==="Bots"?"bots" as const:threadFilter==="All"?"all" as const:null;
+  const botThreads=useInfiniteQuery({queryKey:["conversations",...key,"project-detail-bots",botFilter],enabled:Boolean(apiClient&&screenActive&&tab==="Threads"&&botFilter),initialPageParam:undefined as string|undefined,queryFn:({pageParam})=>apiClient!.listConversations({projectId,botFilter:botFilter!,includeArchived:botFilter==="all",limit:30,cursor:pageParam}),getNextPageParam:p=>p.nextCursor??undefined,staleTime:20_000,refetchInterval:screenActive&&tab==="Threads"&&botFilter?30_000:false});
+  const threads=useInfiniteQuery({queryKey:["conversations",...key,"project-detail"],enabled:Boolean(apiClient&&screenActive&&tab==="Threads"&&threadFilter==="Active"),initialPageParam:undefined as string|undefined,queryFn:({pageParam,signal})=>apiClient!.listNavigation({projectId,limit:30,cursor:pageParam,signal}),getNextPageParam:p=>p.nextCursor??undefined,staleTime:20_000,refetchInterval:screenActive&&tab==="Threads"&&threadFilter==="Active"?30_000:false});
+  const archivedThreads=useInfiniteQuery({queryKey:["conversations",...key,"project-detail-archived"],enabled:Boolean(apiClient&&screenActive&&tab==="Threads"&&threadFilter==="Archived"),initialPageParam:undefined as string|undefined,queryFn:({pageParam,signal})=>apiClient!.listNavigation({projectId,archived:true,limit:30,cursor:pageParam,signal}),getNextPageParam:p=>p.nextCursor??undefined,staleTime:20_000,refetchInterval:screenActive&&tab==="Threads"&&threadFilter==="Archived"?30_000:false});
   const issues=useInfiniteQuery({queryKey:["project-github",...key,"issues",state.issues],enabled:Boolean(apiClient&&screenActive&&tab==="Issues"&&!selectedItems.issues),initialPageParam:1,queryFn:({pageParam,signal})=>apiClient!.listGitHubItems(projectId,"issues",state.issues,pageParam,signal),getNextPageParam:p=>p.nextPage??undefined,staleTime:60_000});
   const pulls=useInfiniteQuery({queryKey:["project-github",...key,"pulls",state.pulls],enabled:Boolean(apiClient&&screenActive&&tab==="PRs"&&!selectedItems.pulls),initialPageParam:1,queryFn:({pageParam,signal})=>apiClient!.listGitHubItems(projectId,"pulls",state.pulls,pageParam,signal),getNextPageParam:p=>p.nextPage??undefined,staleTime:60_000});
   const [issueDetail,pullDetail]=useQueries({queries:(["issues","pulls"] as const).map(kind=>({
@@ -128,8 +131,8 @@ function ProjectDetail({projectId,serverId,initialName}:{projectId:string;server
     router.back();
   };
   useAndroidBack(working||detailOpen?back:null);
-  const row=(label:string,sub:string,Icon:typeof MessageSquare,onPress:()=>void,draft=false,archived=false)=>(
-    <Pressable accessibilityHint={draft?"Draft":undefined} onPress={onPress} style={[styles.row,{borderColor:colors.border.subtle}]} accessibilityRole="button"><Icon size={17} color={colors.fg.secondary}/><View style={{flex:1,minWidth:0,gap:4}}><Text numberOfLines={2} style={{color:colors.fg.primary,fontSize:15,fontWeight:"600"}}>{label}</Text>{sub?<Text numberOfLines={2} style={{fontSize:12,color:colors.fg.secondary}}>{sub}</Text>:null}</View>{archived?<StatusBadge kind="neutral" label="Archived" compact/>:null}{draft?<Pencil size={14} color={colors.fg.muted}/>:null}<ChevronRight size={16} color={colors.fg.muted}/></Pressable>
+  const row=(label:string,sub:string,Icon:typeof MessageSquare,onPress:()=>void,draft=false,archived=false,bot=false)=>(
+    <Pressable accessibilityHint={draft?"Draft":undefined} onPress={onPress} style={[styles.row,{borderColor:colors.border.subtle}]} accessibilityRole="button"><Icon size={17} color={colors.fg.secondary}/><View style={{flex:1,minWidth:0,gap:4}}><Text numberOfLines={2} style={{color:colors.fg.primary,fontSize:15,fontWeight:"600"}}>{label}</Text>{sub?<Text numberOfLines={2} style={{fontSize:12,color:colors.fg.secondary}}>{sub}</Text>:null}</View>{bot?<StatusBadge kind="neutral" label="Bot" compact/>:null}{archived?<StatusBadge kind="neutral" label="Archived" compact/>:null}{draft?<Pencil size={14} color={colors.fg.muted}/>:null}<ChevronRight size={16} color={colors.fg.muted}/></Pressable>
   );
   const action=(label:string,onPress:()=>void,disabled=false)=><Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={{paddingHorizontal:14,paddingVertical:12,opacity:disabled?.45:1}}><Text style={{color:colors.accent.text,fontWeight:"600"}}>{label}</Text></Pressable>;
   const iconAction=(label:string,Icon:typeof MessageSquare,onPress:()=>void,disabled=false,busy=false)=>(
@@ -199,19 +202,20 @@ function ProjectDetail({projectId,serverId,initialName}:{projectId:string;server
     finally{workingRef.current=false;setWorking(false);}
   }
   const threadList=()=>{
-    const streams=threadFilter==="Active"?[threads]:threadFilter==="Archived"?[archivedThreads]:[threads,archivedThreads];
-    // Wait for every selected stream before merging so rows do not jump into place.
-    const loading=streams.some(q=>q.isLoading);
-    const failed=streams.filter(q=>q.isError&&!q.data);
-    const more=streams.filter(q=>q.hasNextPage);
-    const fetching=more.some(q=>q.isFetchingNextPage);
-    const retry=()=>void Promise.all(failed.map(q=>q.refetch()));
-    const items=loading?[]:mergeProjectThreads(streams.map(q=>({pages:q.data?.pages??[],hasNextPage:Boolean(q.hasNextPage)})));
-    return <><View style={[styles.controls,{borderBottomColor:colors.border.subtle}]}>{(["Active","Archived","All"] as const).map(v=><Pressable key={v} accessibilityRole="button" accessibilityState={{selected:threadFilter===v}} onPress={()=>setThreadFilter(v)} style={{padding:9,borderRadius:6,backgroundColor:threadFilter===v?colors.accent.soft:"transparent"}}><Text style={{fontWeight:threadFilter===v?"600":"400",color:threadFilter===v?colors.accent.text:colors.fg.secondary}}>{v}</Text></Pressable>)}</View>
-      <FlatList data={items} refreshing={Boolean(pullRefreshing.Threads)} onRefresh={()=>void refreshList("Threads",()=>Promise.all(streams.map(q=>q.refetch())))} keyExtractor={i=>i.conversationId} renderItem={({item}: {item:NavigationConversation})=>{
+    const stream=botFilter?botThreads:threadFilter==="Archived"?archivedThreads:threads;
+    const loading=stream.isLoading;
+    const failed=stream.isError&&!stream.data;
+    const fetching=stream.isFetchingNextPage;
+    const retry=()=>void stream.refetch();
+    // The conversation list keeps its own order; navigation streams keep theirs.
+    const items:Array<NavigationConversation&{botId?:string|null}>=botFilter
+      ?(botThreads.data?.pages.flatMap(p=>p.conversations).filter(row=>!row.conversationId.startsWith("system:")&&(botFilter!=="bots"||Boolean(row.botId)))??[])
+      :mergeProjectThreads([{pages:(threadFilter==="Archived"?archivedThreads:threads).data?.pages??[],hasNextPage:Boolean(stream.hasNextPage)}]);
+    return <><View style={[styles.controls,{borderBottomColor:colors.border.subtle}]}>{(["Active","Bots","Archived","All"] as const).map(v=><Pressable key={v} accessibilityRole="button" accessibilityState={{selected:threadFilter===v}} onPress={()=>setThreadFilter(v)} style={{padding:9,borderRadius:6,backgroundColor:threadFilter===v?colors.accent.soft:"transparent"}}><Text style={{fontWeight:threadFilter===v?"600":"400",color:threadFilter===v?colors.accent.text:colors.fg.secondary}}>{v}</Text></Pressable>)}</View>
+      <FlatList data={items} refreshing={Boolean(pullRefreshing.Threads)} onRefresh={()=>void refreshList("Threads",()=>stream.refetch())} keyExtractor={i=>i.conversationId} renderItem={({item}: {item:NavigationConversation&{botId?:string|null}})=>{
         const archived=Boolean(item.archivedAt),status=archived?"":threadStatus(item);
-        return row(conversationDisplayName(item,"Untitled"),status,item.scheduledTaskCount?Clock:MessageSquare,()=>openThread(item.conversationId),drafts.hasDraft(serverId,item.conversationId)&&status!=="New reply",archived);
-      }} ListEmptyComponent={empty(loading,failed.length>0,retry,"No threads")} ListFooterComponent={items.length&&failed.length?action("Could not load · Retry",retry):!loading&&more.length?action(fetching?"Loading…":"Load more",()=>void Promise.all(more.map(q=>q.fetchNextPage())),fetching):undefined}/>
+        return row(conversationDisplayName(item,"Untitled"),status,item.scheduledTaskCount?Clock:MessageSquare,()=>openThread(item.conversationId),drafts.hasDraft(serverId,item.conversationId)&&status!=="New reply",archived,Boolean(item.botId));
+      }} ListEmptyComponent={empty(loading,failed,retry,"No threads")} ListFooterComponent={items.length&&stream.isError?action("Could not load · Retry",retry):!loading&&stream.hasNextPage?action(fetching?"Loading…":"Load more",()=>void stream.fetchNextPage(),fetching):undefined}/>
     </>;
   };
   const githubList=(kind:GitHubItemKind)=>{

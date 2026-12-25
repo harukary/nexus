@@ -7,7 +7,8 @@ import { MAX_INSPECTOR_WIDTH } from "./PaneResize";
 import {useEffect,useRef,useState,type PointerEvent as ReactPointerEvent} from "react";
 import {useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
 import type {ConversationInput,ConversationSnapshot,ForkResponse,ProjectSummary} from "@nexus/client/types";
-import {Activity,Archive,Bell,CalendarClock,CircleAlert,ListFilter,MessageSquare,PanelRight,Plus,Search,Settings,X} from "lucide-react";
+import {BotsView,useBotNeedsYou} from "./BotsView";
+import {Activity,Archive,Bell,Bot,CalendarClock,CircleAlert,ListFilter,MessageSquare,PanelRight,Plus,Search,Settings,X} from "lucide-react";
 import {unwrap,type HostStatus,type ThreadLocation} from "../shared/bridge";
 import {ThreadView} from "./ThreadView";
 import {Inspector} from "./Inspector";
@@ -149,6 +150,8 @@ export function App(){
      refetchInterval:15000,
    })),
  });
+
+ const botNeedsYou=useBotNeedsYou(hostList).totalCount;
 
  const focusedPane=getActivePane(layout);
  const focusedTab=activeTabOf(focusedPane);
@@ -305,6 +308,18 @@ export function App(){
    openTarget({kind:"thread",...threadLocation(host,id)},beside?"split":"new-tab",{visit});
  };
 
+ const openBots=()=>openTarget({kind:"bots",serverId:"",deviceId:""});
+ const openFromBots=(host:HostStatus,id:string)=>{
+   const beside=computeShellWidths(viewport,sidebar,wantsInspector,true,preferredWidths).splitActive;
+   openTarget({kind:"thread",...threadLocation(host,id)},beside?"split":"new-tab");
+ };
+ // The request joins any unsent input; the operator reviews and sends it.
+ const requestBot=(host:HostStatus,id:string,prompt:string)=>{
+   const key=readKey(host,id);
+   setDrafts(old=>{const current=old[key]??emptyInput();return {...old,[key]:{...current,text:[current.text,prompt].filter(Boolean).join("\n\n")}};});
+   openFromBots(host,id);
+ };
+
  /** Files open beside what is being read when both panes and the open side bars still fit. */
  const openFileTab=(host:HostStatus,scope:FileTabScope,path:string,line:number)=>{
    const split=computeShellWidths(viewport,sidebar,wantsInspector,true,preferredWidths);
@@ -330,7 +345,7 @@ export function App(){
  const stepTab=(delta:number)=>{if(focusedTab)selectTabAt((focusedTabs.indexOf(focusedTab)+delta+focusedTabs.length)%focusedTabs.length);};
  const travel=(delta:number)=>{
    const past=history.current,target=past.items[past.at+delta];
-   if(!target||target.kind!=="activity"&&!hostList.some(h=>sameHost(target,h)))return;
+   if(!target||target.kind!=="activity"&&target.kind!=="bots"&&!hostList.some(h=>sameHost(target,h)))return;
    past.at+=delta;openTarget(target);
  };
  const available=(id:CommandId):boolean=>{
@@ -426,6 +441,7 @@ export function App(){
      <div className="pane-body">
        {hosts.isLoading?<div className="welcome"><p>Loading workspace…</p></div>:
        welcome?<div className="welcome"><div className="welcome-icon"><MessageSquare size={30}/></div><h1>Your AI workspace</h1><p>Connect a Nexus host to work with your projects and threads.</p><button className="primary" onClick={()=>openSettings()}>Connect a host</button></div>:
+      currentTab?.target.kind==="bots"?<BotsView hosts={hostList} openThread={openFromBots} requestBot={requestBot}/>:
       currentTab?.target.kind==="activity"?<ActivityView hosts={hostList} reads={reads} restore={activityVisit.current} hostsConfirmed={hosts.isSuccess&&hosts.fetchStatus!=="paused"} markRepliesRead={markReads} openThread={openFromActivity}/>:
        !currentTab?<div className="pane-empty">
          <MessageSquare size={26}/>
@@ -503,6 +519,7 @@ export function App(){
          <button className="new-thread-button" disabled={!connected.length} onClick={shortcutNewThread}><Plus size={17}/> New thread <kbd>⌘N</kbd></button>
          <div className="sidebar-search"><Search size={14}/><input id="search-threads" className="search" aria-label="Search threads" placeholder="Search" title={"Search threads ("+shortcutLabel("search-threads")+")"} value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==="Escape"&&query){e.preventDefault();setQuery("");}}}/>{query&&<button className="icon-button" aria-label="Clear search" onClick={()=>{setQuery("");document.getElementById("search-threads")?.focus();}}><X size={13}/></button>}</div>
          <button className={"nav-button "+(focusedTab?.target.kind==="activity"?"selected":"")} aria-current={focusedTab?.target.kind==="activity"?"page":undefined} onClick={openActivity}><Activity size={16}/> Activity</button>
+         <button className={"nav-button "+(focusedTab?.target.kind==="bots"?"selected":"")} aria-current={focusedTab?.target.kind==="bots"?"page":undefined} aria-description={botNeedsYou?botNeedsYou+" waiting for your action":undefined} onClick={openBots}><Bot size={16}/> Bots{botNeedsYou>0&&<span className="ui-badge is-attention bots-nav-badge" aria-hidden="true">{botNeedsYou}</span>}</button>
          <button className={"nav-button "+(modal?.kind==="automation"?"selected":"")} aria-haspopup="dialog" onClick={openAutomation}><CalendarClock size={16}/> Automation</button>
        </div>
        <div className="sidebar-title"><strong>{archived?"Archived":"Projects"}</strong><div className="inline-actions">{archived?<button className="icon-button" aria-label="Show active threads" title="Show active threads" onClick={()=>setArchived(false)}><X size={15}/></button>:<button className="icon-button project-filter" aria-label="Show only projects with threads" title="Show only projects with threads" aria-pressed={withThreads} onClick={()=>setWithThreads(v=>{writePref("with-threads",!v);return !v;})}><ListFilter size={15}/></button>}</div></div>

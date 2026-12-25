@@ -8,7 +8,7 @@ import { z } from "zod";
 
 /** Only these values belong to the daemon, not to its child processes. */
 export const RUNTIME_SECRET_KEYS = Object.freeze([
-  "GATEWAY_AUTH_TOKEN", "OPENROUTER_API_KEY",
+  "GATEWAY_AUTH_TOKEN", "OPENROUTER_API_KEY", "NEXUS_BOT_DECISION_API_KEY",
   "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_SIGNING_SECRET"
 ]);
 export const BITWARDEN_BOOTSTRAP_KEYS = Object.freeze(["BWS_ACCESS_TOKEN", "BITWARDEN_ACCESS_TOKEN"]);

@@ -15,6 +15,20 @@ export function recoveryRequiredSql(workspace:string,conversation:string):string
       WHERE t.workspace_id=c.workspace_id AND t.conversation_id=c.conversation_id AND t.generation=c.generation AND a.status='uncertain' AND t.status NOT IN ('completed','failed','interrupted'))))`;
 }
 
+/** A Bot Thread stays in Activity only while it needs the operator: an open or
+ * unconfirmed interaction, or an unsettled recovery state. `thread` is the outer
+ * conversations alias and must not be r, t, q or a. */
+export function botThreadAttentionSql(thread:string):string {
+  const owns=(row:string)=>`${row}.workspace_id=${thread}.workspace_id AND ${row}.conversation_id=${thread}.conversation_id AND ${row}.generation=${thread}.generation`;
+  return `(${thread}.execution_closed_at IS NULL AND (${thread}.native_session_unavailable=1
+    OR EXISTS(SELECT 1 FROM conversation_send_requests r WHERE ${owns("r")} AND r.status='uncertain')
+    OR EXISTS(SELECT 1 FROM conversation_turns t WHERE ${owns("t")} AND t.status='unknown')
+    OR EXISTS(SELECT 1 FROM conversation_question_progress q WHERE ${owns("q")} AND q.status IN ('open','uncertain'))
+    OR EXISTS(SELECT 1 FROM pending_approvals a JOIN conversation_turns t ON t.workspace_id=a.workspace_id
+      AND t.backend_kind=a.backend_kind AND t.backend_session_id=a.thread_id AND t.turn_id=a.turn_id
+      WHERE ${owns("t")} AND a.status IN ('pending','uncertain'))))`;
+}
+
 /** An accepted receipt may be settled without native admission, even during recovery. */
 export function runtimeInputReadySql(workspace:string,conversation:string,actor:string,request:string):string {
   return `(NOT ${recoveryRequiredSql(workspace,conversation)}

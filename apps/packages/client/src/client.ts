@@ -435,6 +435,7 @@ export class NexusApiClient {
     projectId?: string;
     includeArchived?: boolean;
     order?: "recent" | "created";
+    botFilter?: import("./bots").BotFilter;
   } = {}): Promise<{ conversations: ConversationSummary[]; nextCursor: string | null }> {
     const qs = new URLSearchParams();
     if (params.limit) qs.set("limit", String(params.limit));
@@ -443,8 +444,46 @@ export class NexusApiClient {
     if (params.projectId) qs.set("projectId", params.projectId);
     if (params.includeArchived) qs.set("includeArchived", "true");
     if (params.order) qs.set("order", params.order);
+    if (params.botFilter) qs.set("botFilter", params.botFilter);
     const suffix = qs.toString() ? `?${qs.toString()}` : "";
     return this.request("GET", `/api/conversations${suffix}`);
+  }
+
+  private botEndpoint(id: string, suffix = ""): string {
+    return "/api/bots/" + encodeURIComponent(id) + suffix;
+  }
+  listBots(signal?: AbortSignal): Promise<{ bots: import("./bots").BotSummary[] }> {
+    return this.request("GET", "/api/bots", { signal });
+  }
+  getBot(id: string, signal?: AbortSignal): Promise<import("./bots").BotDetail> {
+    return this.request("GET", this.botEndpoint(id), { signal });
+  }
+  updateBot(id: string, patch: import("./bots").BotPatch): Promise<{ bot: import("./bots").Bot }> {
+    return this.request("PATCH", this.botEndpoint(id), { body: patch });
+  }
+  pauseBot(id: string): Promise<{ bot: import("./bots").Bot }> {
+    return this.request("POST", this.botEndpoint(id, "/pause"), { body: {} });
+  }
+  resumeBot(id: string): Promise<{ bot: import("./bots").Bot }> {
+    return this.request("POST", this.botEndpoint(id, "/resume"), { body: {} });
+  }
+  stopAllBot(id: string): Promise<import("./bots").BotStopResult> {
+    return this.request("POST", this.botEndpoint(id, "/stop-all"), { body: {}, timeoutMs: 60_000 });
+  }
+  deleteBot(id: string): Promise<import("./bots").BotDeleteResult> {
+    return this.request("DELETE", this.botEndpoint(id), { timeoutMs: 60_000 });
+  }
+  resetBotHome(id: string): Promise<{ homeConversationId: string }> {
+    return this.request("POST", this.botEndpoint(id, "/reset-home"), { body: {}, timeoutMs: 60_000 });
+  }
+  undoBotMemory(id: string): Promise<{ undone: true }> {
+    return this.request("POST", this.botEndpoint(id, "/memory/undo"), { body: {} });
+  }
+  answerBotAsk(botId: string, askId: string, answer: string): Promise<import("./bots").BotAskAnswer> {
+    return this.request("POST", this.botEndpoint(botId, "/asks/" + encodeURIComponent(askId) + "/answer"), { body: { answer } });
+  }
+  listBotNeedsYou(botId?: string, signal?: AbortSignal): Promise<import("./bots").BotNeedsYou> {
+    return this.request("GET", "/api/bots/needs-you" + (botId === undefined ? "" : "?botId=" + encodeURIComponent(botId)), { signal });
   }
 
   getSystemActivity(signal?:AbortSignal): Promise<SystemActivityResponse> {

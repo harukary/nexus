@@ -342,6 +342,7 @@ print_agent_help() {
   browser     Operate a browser session
   computer    Observe and operate desktop windows
   thread      Work with Nexus conversations
+  bot         Act as a Bot from its Home Thread
   history     Search or render conversation history
   recall      Query or update the recall index
   secrets     Check keys or inject them into a command
@@ -365,6 +366,9 @@ Use nexusctl help for installation, client pairing and host administration.'
       ;;
     thread)
       node "${repo_dir}/scripts/cli/ops/thread-tool.mjs" --help
+      ;;
+    bot)
+      node "${repo_dir}/scripts/cli/ops/bot-tool.mjs" --help
       ;;
     history)
       printf '%s\n' 'Usage:
@@ -501,6 +505,9 @@ case "$cmd" in
     ;;
   thread)
     NEXUS_CALLER_CWD="$(pwd -P)" run_cli_node_tool "ops/thread-tool.mjs" "$@"
+    ;;
+  bot)
+    run_cli_node_tool "ops/bot-tool.mjs" "$@"
     ;;
   history)
     run_cli_node_tool "ops/history-tool.mjs" "$@"

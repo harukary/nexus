@@ -80,6 +80,19 @@ const MOBILE_OPERATOR_ROUTES: ReadonlyArray<{ method: string; pattern: RegExp }>
 
   route("GET", "/api/artifacts/:p/content"),
 
+  // `nexus bot` endpoints (/api/bots/agent/*) stay Host-only.
+  route("GET", "/api/bots"),
+  route("GET", "/api/bots/needs-you"),
+  route("POST", "/api/bots/:p/memory/undo"),
+  route("GET", "/api/bots/:p"),
+  route("PATCH", "/api/bots/:p"),
+  route("DELETE", "/api/bots/:p"),
+  route("POST", "/api/bots/:p/reset-home"),
+  route("POST", "/api/bots/:p/pause"),
+  route("POST", "/api/bots/:p/resume"),
+  route("POST", "/api/bots/:p/stop-all"),
+  route("POST", "/api/bots/:p/asks/:p/answer"),
+
   route("GET", "/api/project-folders"),
   route("POST", "/api/project-repositories/lookup"),
   route("POST", "/api/project-creation/operations"),

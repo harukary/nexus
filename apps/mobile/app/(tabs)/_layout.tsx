@@ -2,7 +2,9 @@ import React, { useState } from "react";
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Tabs, usePathname, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Folder, Home, Layers, Settings } from "lucide-react-native";
+import { Bot, Folder, Home, Layers, Settings } from "lucide-react-native";
+import { BotsScreen } from "../../src/features/tabs/BotsScreen";
+import { useBotNeedsYou } from "../../src/features/tabs/botQueries";
 import { HostScope } from "../../src/state/authStore";
 import { ScreenActivityContext } from "../../src/state/screenActivity";
 import { useTheme } from "../../src/theme";
@@ -23,7 +25,8 @@ export const unstable_settings = { initialRouteName: "index" };
 function TabletAdaptiveLayout(){
   const router=useRouter(),pathname=usePathname(),insets=useSafeAreaInsets();const {theme}=useTheme();const {t}=useI18n();const {colors}=theme;
   const showingNotifications=pathname==="/notifications";
-  type TabletTab="activity"|"projects"|"providers"|"settings";
+  type TabletTab="activity"|"projects"|"bots"|"providers"|"settings";
+  const needsYou=useBotNeedsYou().totalCount;
   const [tab,setTab]=useState<TabletTab>("projects");
   const [visited,setVisited]=useState<Set<TabletTab>>(()=>new Set(["projects"]));
   const selectTab=(next:TabletTab)=>{
@@ -32,16 +35,16 @@ function TabletAdaptiveLayout(){
     if(showingNotifications)router.back();
   };
   const [selected,setSelected]=useState<ConversationTarget|null>(null);
-  const items=[{id:"activity" as const,label:t("tabActivity"),Icon:Home},{id:"projects" as const,label:t("tabProjects"),Icon:Folder},{id:"providers" as const,label:t("tabProviders"),Icon:Layers},{id:"settings" as const,label:t("tabSettings"),Icon:Settings}];
+  const items=[{id:"activity" as const,label:t("tabActivity"),Icon:Home},{id:"projects" as const,label:t("tabProjects"),Icon:Folder},{id:"bots" as const,label:"Bots",Icon:Bot},{id:"providers" as const,label:t("tabProviders"),Icon:Layers},{id:"settings" as const,label:t("tabSettings"),Icon:Settings}];
   return <View style={{flex:1,flexDirection:"row",paddingTop:insets.top,backgroundColor:colors.bg.chrome}}>
-    <View style={[styles.rail,{borderRightColor:colors.border.subtle,paddingBottom:insets.bottom}]}>{items.map(({id,label,Icon})=>{const active=!showingNotifications&&tab===id;return <Pressable key={id} onPress={()=>selectTab(id)} accessibilityRole="tab" accessibilityLabel={label} accessibilityState={{selected:active}} style={[styles.railItem,active&&{backgroundColor:colors.accent.soft,borderRadius:theme.radius.sm}]}><Icon size={20} color={active?colors.accent.text:colors.fg.secondary}/><Text numberOfLines={1} maxFontSizeMultiplier={1.35} style={{fontSize:11,color:active?colors.accent.text:colors.fg.secondary}}>{label}</Text></Pressable>;})}</View>
+    <View style={[styles.rail,{borderRightColor:colors.border.subtle,paddingBottom:insets.bottom}]}>{items.map(({id,label,Icon})=>{const active=!showingNotifications&&tab===id;return <Pressable key={id} onPress={()=>selectTab(id)} accessibilityRole="tab" accessibilityLabel={id==="bots"&&needsYou?label+", Needs you "+needsYou:label} accessibilityState={{selected:active}} style={[styles.railItem,active&&{backgroundColor:colors.accent.soft,borderRadius:theme.radius.sm}]}><Icon size={20} color={active?colors.accent.text:colors.fg.secondary}/>{id==="bots"&&needsYou?<View style={[styles.railBadge,{backgroundColor:colors.status.attention}]}><Text maxFontSizeMultiplier={1} style={{fontSize:10,fontWeight:"700",color:colors.fg.onAccent}}>{needsYou>99?"99+":needsYou}</Text></View>:null}<Text numberOfLines={1} maxFontSizeMultiplier={1.35} style={{fontSize:11,color:active?colors.accent.text:colors.fg.secondary}}>{label}</Text></Pressable>;})}</View>
     {showingNotifications?<View style={{flex:1,backgroundColor:colors.bg.canvas,borderTopLeftRadius:theme.radius.sheet,borderTopRightRadius:theme.radius.sheet,overflow:"hidden"}}><NotificationsScreen embedded/></View>:<>
     <View style={{width:340,borderRightWidth:StyleSheet.hairlineWidth,borderRightColor:colors.border.subtle,paddingBottom:insets.bottom,backgroundColor:colors.bg.chrome}}>
       <TabHeader title={items.find(item=>item.id===tab)?.label??"Projects"}/>
       <View style={{flex:1,position:"relative",backgroundColor:colors.bg.canvas}}>
       {items.map(({id})=>visited.has(id)?<ScreenActivityContext.Provider key={id} value={tab===id}>
         <RetainedPane active={tab===id}>
-          {id==="activity"?<ActivityScreen onSelectConversation={setSelected}/>:id==="projects"?<ProjectsScreen onOpenProject={({serverId,projectId,name})=>router.push({pathname:"/project/[projectId]",params:{projectId,serverId,name}})} selectedConversation={selected} onSelectConversation={setSelected} onOpenProjectFiles={({serverId,projectId})=>router.push({pathname:"/project-files/[projectId]",params:{projectId,serverId}})}/>:id==="providers"?<UsageScreen/>:<SettingsScreen/>}
+          {id==="activity"?<ActivityScreen onSelectConversation={setSelected}/>:id==="projects"?<ProjectsScreen onOpenProject={({serverId,projectId,name})=>router.push({pathname:"/project/[projectId]",params:{projectId,serverId,name}})} selectedConversation={selected} onSelectConversation={setSelected} onOpenProjectFiles={({serverId,projectId})=>router.push({pathname:"/project-files/[projectId]",params:{projectId,serverId}})}/>:id==="bots"?<BotsScreen onSelectConversation={setSelected}/>:id==="providers"?<UsageScreen/>:<SettingsScreen/>}
         </RetainedPane>
       </ScreenActivityContext.Provider>:null)}
       </View>
@@ -52,14 +55,16 @@ function TabletAdaptiveLayout(){
 }
 export default function TabsLayout(){
   const {width}=useWindowDimensions();const {theme}=useTheme();const {t}=useI18n();const insets=useSafeAreaInsets();const {colors}=theme;
+  const needsYou=useBotNeedsYou().totalCount;
   if(width>=768)return <TabletAdaptiveLayout/>;
   return <Tabs backBehavior="history" screenOptions={{headerShown:false,tabBarActiveTintColor:colors.accent.text,tabBarInactiveTintColor:colors.fg.secondary,tabBarStyle:{backgroundColor:colors.bg.chrome,borderTopColor:colors.border.subtle,height:50+insets.bottom,paddingBottom:Math.max(4,insets.bottom),paddingTop:4},tabBarLabelStyle:{fontSize:11,fontWeight:"500"},tabBarLabel:({color,children})=><Text numberOfLines={1} maxFontSizeMultiplier={1.35} style={{color,fontSize:11,fontWeight:"500"}}>{children}</Text>}}>
     <Tabs.Screen name="activity" options={{title:t("tabActivity"),tabBarIcon:({color})=><Home size={20} color={color}/>}}/>
     <Tabs.Screen name="index" options={{title:t("tabProjects"),tabBarIcon:({color})=><Folder size={20} color={color}/>}}/>
     <Tabs.Screen name="projects" options={{href:null}}/>
+    <Tabs.Screen name="bots" options={{title:"Bots",tabBarIcon:({color})=><Bot size={20} color={color}/>,tabBarBadge:needsYou>0?needsYou:undefined}}/>
     <Tabs.Screen name="usage" options={{title:t("tabProviders"),tabBarIcon:({color})=><Layers size={20} color={color}/>}}/>
     <Tabs.Screen name="settings" options={{title:t("tabSettings"),tabBarIcon:({color})=><Settings size={20} color={color}/>}}/>
     <Tabs.Screen name="notifications" options={{tabBarButton:()=>null,tabBarItemStyle:{display:"none"}}}/>
   </Tabs>;
 }
-const styles=StyleSheet.create({rail:{width:72,borderRightWidth:StyleSheet.hairlineWidth,alignItems:"center",paddingTop:8,gap:4},railItem:{width:60,height:52,alignItems:"center",justifyContent:"center",gap:3}});
+const styles=StyleSheet.create({rail:{width:72,borderRightWidth:StyleSheet.hairlineWidth,alignItems:"center",paddingTop:8,gap:4},railItem:{width:60,height:52,alignItems:"center",justifyContent:"center",gap:3},railBadge:{position:"absolute",top:2,right:6,minWidth:16,height:16,borderRadius:8,paddingHorizontal:3,alignItems:"center",justifyContent:"center"}});

@@ -147,7 +147,7 @@ export function registerSystemActivityRoutes(secured: FastifyInstance, deps: {
     const query=z.object({mode:z.enum(["full","live","history"]).default("full"),beforeId:z.coerce.number().int().positive().optional()}).strict().safeParse(request.query??{});
     if(!query.success)return reply.code(400).send({error:"invalid_activity_query"});
     const {mode,beforeId}=query.data;
-    const jobs = (deps.cronRuntime?.listJobs({includeDisabled:true, limit:1000}) ?? []).filter(job=>job.workspaceId===ws&&!job.eventTrigger&&job.actionOptions?.kind!=="command");
+    const jobs = (deps.cronRuntime?.listJobs({includeDisabled:true, limit:1000}) ?? []).filter(job=>job.workspaceId===ws&&!job.eventTrigger&&job.actionOptions?.kind!=="command"&&job.actionOptions?.kind!=="bot");
     const jobNames = new Map(jobs.map(job=>[job.id,job.name]));
     const historyLimit=mode==="full"?150:30;
     const records=mode==="live"?[]:deps.store.listEventLogsByTypes({eventTypes:activityTypes,workspaceId:ws,limit:historyLimit+1,...(beforeId?{beforeId}:{})});
