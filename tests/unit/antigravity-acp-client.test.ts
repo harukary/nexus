@@ -270,11 +270,11 @@ describe("Antigravity ACP client with fake native agent", () => {
     expect(records().filter(({ method }) => method === "session/prompt")).toHaveLength(["turn-auth", "usage-before-error"].includes(scenario) ? 1 : 0);
   });
 
-  it.each([true, false])("uses the live ACP launch, not auto-approval, for sandbox=%s", async sandbox => {
+  it.each([true, false])("takes delegation from the live ACP launch for sandbox=%s", async sandbox => {
     const { client } = setup("cancel", "never", sandbox);
     const turn = await client.sendUserMessage(direct());
     const owner = { ...turn, workspaceId: "default", backend: "antigravity" as const };
-    expect(client.getTaskDelegationMode(owner)).toBe(sandbox ? "native_controlled" : "unverified");
+    expect(client.getTaskDelegationMode(owner)).toBe(sandbox ? "native_controlled" : "direct");
     expect(client.getTaskDelegationMode({ ...owner, workspaceId: "foreign" })).toBe("unverified");
     expect(client.getTaskDelegationMode({ ...owner, turnId: "obsolete" })).toBe("unverified");
     await client.interruptTurn(turn);
@@ -286,7 +286,7 @@ describe("Antigravity ACP client with fake native agent", () => {
       const { client, records, onApprovalRequest, onEvent } = setup("permission", policy);
       const turn = await client.sendUserMessage(direct());
       const owner = { ...turn, workspaceId: "default", backend: "antigravity" as const };
-      expect(client.getTaskDelegationMode(owner)).not.toBe("direct");
+      if (policy !== "never") expect(client.getTaskDelegationMode(owner)).not.toBe("direct");
       await vi.waitFor(() => expect(onApprovalRequest).toHaveBeenCalledOnce());
       const [approval] = onApprovalRequest.mock.calls[0]!;
       expect(client.getTaskDelegationMode(owner)).toBe("native_controlled");

@@ -12,6 +12,7 @@ import {resolveOpencodeConfigPath} from "../config/paths.js";
 import {assertSyncPathWithinRoot} from "../context/sync-tree.js";
 import {loadNexusConfig,writeNexusConfig,validateFeatureDependencies,antigravityPermissionsSchema,codexApprovalSchema,codexSandboxSchema,type LoadedNexusConfig} from "../config/product-config.js";
 import {ProviderManagementError} from "./provider-management.js";
+import {broadPermissionIndex} from "../backends/opencode/permission-rules.js";
 import {supportedProviderVersion,type ProviderInstallation} from "./provider-cli.js";
 
 const object=z.record(z.unknown());
@@ -65,25 +66,6 @@ function writeNative(snapshot:NativeFile,text:string,strict=false){
   }finally{fs.rmSync(temporary,{force:true});}
 }
 function rules(data:Record<string,unknown>):Rule[]{return z.array(ruleSchema).parse(data.permissions??[]);}
-function matches(pattern:string,value:string):boolean{
-  let p=0,v=0,star=-1,checkpoint=0;
-  while(v<value.length){
-    if(pattern[p]==="*" ){star=p++;checkpoint=v;}
-    else if(pattern[p]==="?"||pattern[p]===value[v]){p++;v++;}
-    else if(star>=0){p=star+1;v=++checkpoint;}
-    else return false;
-  }
-  while(pattern[p]==="*")p++;
-  return p===pattern.length;
-}
-function broadIndex(items:Rule[],action:string){
-  for(let i=items.length-1;i>=0;i--){
-    const rule=items[i]!;
-    if(rule.resource==="*"&&matches(rule.action,action))return i;
-  }
-  return -1;
-}
-
 /** Native provider settings, not a translation into a common sandbox level.
  * Only known fields are exposed, and effective per-project/managed rules remain
  * the provider's responsibility. Native files retain all other fields and rules.
@@ -180,7 +162,7 @@ export class ProviderPermissions{
       const source=resolveOpencodeConfigPath(path.join(env.NEXUS_CONTEXT_HOME,".config","opencode"));
       const projected=path.resolve(source)!==path.resolve(file.file)&&fs.existsSync(source);
       const fields=actions.map(action=>{
-        const index=broadIndex(items,action);
+        const index=broadPermissionIndex(items,action);
         return field(action,action==="external_directory"?"External directory":action[0]!.toUpperCase()+action.slice(1),
           items[index]?.effect,null,effects,supported&&!projected);
       });
@@ -277,7 +259,7 @@ export class ProviderPermissions{
       }else{
         const items=rules(file.data);
         for(const [action,value] of Object.entries(changes)){
-          const index=broadIndex(items,action),effect=z.enum(effects).parse(value);
+          const index=broadPermissionIndex(items,action),effect=z.enum(effects).parse(value);
           if(index>=0&&items[index]?.action===action){
             text=editJson(text,["permissions",index,"effect"],effect);
             items[index]={...items[index]!,effect};

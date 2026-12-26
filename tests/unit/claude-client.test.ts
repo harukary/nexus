@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
@@ -17,13 +19,19 @@ const SUPPORTED_MODELS: ClaudeSupportedModel[] = [
 describe("ClaudeCliClient", () => {
   it.each([
     { events: [{ permissionMode: "plan" }], expected: "native_controlled" },
-    { events: [{ permissionMode: "bypassPermissions" }], expected: "unverified" },
+    { events: [{ permissionMode: "bypassPermissions" }], expected: "direct" },
+    { events: [{ permissionMode: "bypassPermissions", parent_tool_use_id: "child" }], expected: "unverified" },
+    { events: [{ permissionMode: "bypassPermissions" }], sandbox: { enabled: true }, expected: "native_controlled" },
+    { events: [{ permissionMode: "bypassPermissions" }], sandbox: "unreadable", expected: "unverified" },
     { events: [{ permissionMode: "custom" }, { permissionMode: "plan", parent_tool_use_id: "child" },
       { permissionMode: "plan", session_id: "foreign" }], expected: "unverified" },
     { events: [{ permissionMode: "bypassPermissions" }, { subtype: "status", permissionMode: "dontAsk" },
       { subtype: "status", permissionMode: "bypassPermissions" }], expected: "native_controlled" }
-  ])("uses only same-session native permission evidence: $events", async ({ events, expected }) => {
-    const client = new ClaudeCliClient({ command: process.execPath, cwd: process.cwd(), skipPermissions: true });
+  ])("uses only same-session native permission evidence: $events, sandbox $sandbox", async ({ events, sandbox, expected }) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "nexus-claude-home-"));
+    fs.writeFileSync(path.join(home, "settings.json"), sandbox === "unreadable" ? "{" : JSON.stringify({ sandbox }));
+    const client = new ClaudeCliClient({ command: process.execPath, cwd: process.cwd(), skipPermissions: true,
+      env: { ...process.env, CLAUDE_HOME: home } });
     const buildArgs = (client as any).buildArgs.bind(client);
     (client as any).buildArgs = (input: unknown) => [path.resolve("tests/fixtures/mock-claude-cli.mjs"), ...buildArgs(input)];
     const adapter = createClaudeBackendAdapter(client);
@@ -36,7 +44,7 @@ describe("ClaudeCliClient", () => {
       expect(adapter.getTaskDelegationMode?.({ ...owner, workspaceId: "another" })).toBe("unverified");
       await client.close();
       expect(adapter.getTaskDelegationMode?.(owner)).toBe("unverified");
-    } finally { await client.close(); }
+    } finally { await client.close(); fs.rmSync(home, { recursive: true, force: true }); }
   });
 
   it("revalidates sender state before spawning a native turn", async () => {

@@ -89,7 +89,7 @@ describe("Task native authorization distinct from Goal admission",()=>{
   ] as const)("does not reserve a new Task for %s",async(_label,observed,stage,mode,providerCalls)=>{
     const f=fixture(observed,stage);
     try{
-      expect(await f.submit()).toEqual({status:403,payload:{error:"task_delegation_unavailable",mode}});
+      expect(await f.submit()).toEqual({status:403,payload:{error:"task_delegation_unavailable",mode,message:expect.stringContaining("No Task was created")}});
       expect(f.provider).toHaveBeenCalledTimes(providerCalls);
       expect(f.resolveThreadCwd).not.toHaveBeenCalled();
       expect(f.launch).not.toHaveBeenCalled();

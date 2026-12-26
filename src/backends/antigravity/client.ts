@@ -767,9 +767,9 @@ export class AntigravityClient implements AgentBackendPort {
         input.backend !== BACKEND || input.workspaceId !== turn.workspaceId || input.turnId !== turn.turnId) {
       return "unverified";
     }
-    // Only the live ACP process and its own prompts count. Skipping prompts
-    // does not attest an unrestricted environment or authorize detached work.
-    return turn.nativePermissionObserved || this.launchArgs?.includes("--sandbox") ? "native_controlled" : "unverified";
+    // Only the live ACP process and its own prompts count, never the saved policy.
+    if (turn.nativePermissionObserved || this.launchArgs?.includes("--sandbox")) return "native_controlled";
+    return this.launchArgs?.includes("--dangerously-skip-permissions") ? "direct" : "unverified";
   }
 
   async observeTurn(input: BackendSessionReference & {turnId:string}): Promise<BackendTurnObservation> {

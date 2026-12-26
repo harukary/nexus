@@ -32,6 +32,17 @@ const taskLogsQuerySchema = z.object({
 });
 
 
+/** A refused caller learns why and what the operator would have to change; it never gains another route. */
+function delegationUnavailable(reason:"nested"|Exclude<TaskDelegationMode,"direct">):string{
+  if(reason==="nested")return "A managed Task cannot start another detached Task. No Task was created.";
+  return (reason==="native_controlled"
+    ?"This turn is under the provider's approval or sandbox control."
+    :"The provider did not confirm that this turn runs without approvals and sandboxing.")+
+    " No Task was created. Use this turn's own tools, or ask the operator to review the provider permissions in Settings."+
+    " Detached Tasks need Codex danger-full-access with approvals never; Claude bypassPermissions without its shell sandbox;"+
+    " Antigravity approvals never without the terminal sandbox; or OpenCode shell, edit and external_directory allowed.";
+}
+
 export function registerTaskRoutes(
   secured: FastifyInstance,
   deps: {
@@ -71,7 +82,8 @@ export function registerTaskRoutes(
       // A managed child is not the parent native turn and its permissions
       // cannot be inferred from that parent. No detached nested delegation
       // until its own authority can be observed.
-      if(mode!=="direct"||body.parentTaskId)return reply.code(403).send({error:"task_delegation_unavailable",mode:body.parentTaskId?"unverified":mode});
+      if(mode!=="direct"||body.parentTaskId)return reply.code(403).send({error:"task_delegation_unavailable",mode:body.parentTaskId?"unverified":mode,
+        message:delegationUnavailable(mode==="direct"?"nested":mode)});
     }
     let selectedCwd:string|undefined;
     try{selectedCwd=body.cwd??deps.resolveThreadCwd(body.conversationId);}

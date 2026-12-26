@@ -21,6 +21,7 @@ import type {
   ThreadRunState,
   BackendTurnObservation
 } from "../contract.js";
+import { allowsUnrestrictedExecution } from "./permission-rules.js";
 import type {
   BackendProviderAuthMethod,
   BackendProviderCatalog,
@@ -33,6 +34,8 @@ type SessionState = {
   workspaceId: string | null;
   conversationId: string | null;
   nativePermissionTurnId?: string;
+  /** The turn whose agent OpenCode itself resolved as unrestricted. */
+  unrestrictedTurnId?: string;
   activeTurnId: string | null;
   directory: string | null;
 };
@@ -60,6 +63,12 @@ const sessionInfoSchema = z.object({
   id: z.string(),
   location: z.object({ directory: z.string() }).passthrough()
 });
+
+const permissionRulesSchema = z.array(z.object({ action: z.string(), resource: z.string(), effect: z.string() }));
+const sessionPermissionsSchema = z.object({ agent: z.string().nullish(), permissions: permissionRulesSchema.nullish() });
+const agentPermissionsSchema = z.array(z.object({ id: z.string(), permissions: permissionRulesSchema }));
+const AGENT_LIST_ATTEMPTS = 5;
+const AGENT_LIST_RETRY_MS = 1_000;
 
 function parseSessionInfo(raw: unknown): SessionInfo {
   const parsed = sessionInfoSchema.parse(raw);
@@ -627,6 +636,7 @@ export class OpencodeClient implements AgentConversationClient {
       threadId: sessionId,
       turnId
     });
+    void this.observeUnrestrictedTurn(sessionId, turnId, promptDirectory);
     this.scheduleTurnNoEventWatchdog({
       workspaceId: input.workspaceId,
       conversationId: input.conversationId,
@@ -667,6 +677,9 @@ export class OpencodeClient implements AgentConversationClient {
       ...(existing?.nativePermissionTurnId && existing.workspaceId === input.workspaceId &&
           existing.conversationId === input.conversationId && existing.directory === resolvedDirectory
         ? { nativePermissionTurnId: existing.nativePermissionTurnId } : {}),
+      ...(existing?.unrestrictedTurnId && existing.workspaceId === input.workspaceId &&
+          existing.conversationId === input.conversationId && existing.directory === resolvedDirectory
+        ? { unrestrictedTurnId: existing.unrestrictedTurnId } : {}),
       activeTurnId: existing?.activeTurnId ?? null,
       directory: resolvedDirectory
     });
@@ -719,7 +732,34 @@ export class OpencodeClient implements AgentConversationClient {
         input.turnId !== state.activeTurnId || this.resolveDispatchThreadId(input.threadId) !== input.threadId) {
       return "unverified";
     }
-    return state.nativePermissionTurnId === input.turnId ? "native_controlled" : "unverified";
+    if (state.nativePermissionTurnId === input.turnId) return "native_controlled";
+    return state.unrestrictedTurnId === input.turnId ? "direct" : "unverified";
+  }
+
+  /**
+   * Ask OpenCode which permissions this turn's agent resolved to, including project configuration.
+   * An unreadable or restrictive answer leaves the turn unverified and never fails it.
+   */
+  private async observeUnrestrictedTurn(sessionId: string, turnId: string, directory: string): Promise<void> {
+    const isCurrent = () => !this.closed && this.sessionState.get(sessionId)?.activeTurnId === turnId;
+    try {
+      const session = sessionPermissionsSchema.parse(
+        await this.request(`/session/${encodeURIComponent(sessionId)}`, { method: "GET" }));
+      // A location that is still loading lists no agents yet.
+      for (let attempt = 0; attempt < AGENT_LIST_ATTEMPTS && isCurrent(); attempt += 1) {
+        if (attempt) await new Promise((resolve) => setTimeout(resolve, AGENT_LIST_RETRY_MS));
+        const agents = agentPermissionsSchema.parse(await this.request("/agent", { method: "GET", directory }));
+        if (!agents.length) continue;
+        const agent = agents.find((item) => item.id === (session.agent ?? this.defaultAgent));
+        const state = this.sessionState.get(sessionId);
+        if (agent && state && isCurrent() && allowsUnrestrictedExecution([...agent.permissions, ...session.permissions ?? []])) {
+          state.unrestrictedTurnId = turnId;
+        }
+        return;
+      }
+    } catch (error) {
+      this.emitLifecycleEvent("backend.opencode.permissions_unverified", { threadId: sessionId, turnId, message: errorMessage(error) });
+    }
   }
 
   async observeTurn(input: {threadId:string;turnId:string;workspaceId?:string}): Promise<BackendTurnObservation> {

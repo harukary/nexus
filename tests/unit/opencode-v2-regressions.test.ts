@@ -150,6 +150,32 @@ it("scopes permission.asked to the active OpenCode owner even after a one-time a
   expect(adapter.getTaskDelegationMode?.(owner)).toBe("unverified");
 });
 
+const allow=(action:string,resource="*",effect="allow")=>({action,resource,effect});
+it.each([
+  ["the native build defaults",[allow("*"),allow("external_directory","*","ask"),allow("external_directory"),allow("read","*.env","ask")],[],"direct"],
+  ["an external directory prompt",[allow("*"),allow("external_directory","*","ask")],[],"unverified"],
+  ["a later shell exception",[allow("*"),allow("shell","git push *","ask")],[],"unverified"],
+  ["a read-only agent",[allow("*"),allow("edit","*","deny"),allow("edit",".opencode/plan/*")],[],"unverified"],
+  ["a session restriction",[allow("*")],[allow("shell","*","deny")],"unverified"],
+  ["no matching agent",null,[],"unverified"]
+] as const)("takes delegation from the permissions OpenCode resolved for %s",async(_label,agent,session,expected)=>{
+  const f=fixture();
+  const request=f.internal.request.getMockImplementation();
+  const native=vi.fn(async(pathname:string,input:unknown)=>{
+    if(pathname==="/session/session"&&(input as {method:string}).method==="GET")return {id:"session",agent:"build",permissions:session};
+    if(pathname==="/agent")return agent?[{id:"build",permissions:agent}]:[{id:"other",permissions:[allow("*")]}];
+    return request?.(pathname,input)??{};
+  });
+  f.internal.request=native as never;
+  const adapter=createOpencodeBackendAdapter(f.client);
+  const owner={...await f.send(),workspaceId:"default",backend:"opencode" as const};
+  await vi.waitFor(()=>expect(native).toHaveBeenCalledWith("/agent",expect.objectContaining({method:"GET",directory:expect.any(String)})));
+  await new Promise(resolve=>setImmediate(resolve));
+  expect(adapter.getTaskDelegationMode?.(owner)).toBe(expected);
+  f.event("permission.asked",{id:"prompt",sessionID:"session",action:"shell"});
+  expect(adapter.getTaskDelegationMode?.(owner)).toBe("native_controlled");
+});
+
 it.each(["accept","decline"] as const)("accepts an exact late permission receipt for %s, not a conflicting decision",async(decision)=>{
   const f=fixture();
   const first=await f.send();

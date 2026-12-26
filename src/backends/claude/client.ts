@@ -12,6 +12,7 @@ import path from "node:path";
 import type { BackendSessionReference, TaskDelegationMode, AgentConversationClient, ListModelsResponse, SessionTurnOverrides, ThreadRunState, BackendTurnObservation } from "../contract.js";
 import type { ApprovalRequestEvent } from "../appserver/client.js";
 import type { ApprovalSubmission } from "../../approval/capabilities.js";
+import { claudeShellSandbox } from "./shell-sandbox.js";
 import { claudeApproval, claudeControlRequestSchema, claudePermissionResult } from "./permissions.js";
 
 // Row returned by the Agent SDK `supportedModels()` (subset used here).
@@ -64,6 +65,8 @@ type ActiveTurn = {
   done: Promise<void>;
   ready: Promise<void>;
   nativePermissionObserved?: boolean;
+  /** Claude reported bypassPermissions for this turn's own session, with no shell sandbox configured. */
+  bypassObserved?: boolean;
   interrupted: boolean;
   overrides?: SessionTurnOverrides;
 };
@@ -449,7 +452,8 @@ export class ClaudeCliClient implements AgentConversationClient {
         input.backend !== "claude" || input.workspaceId !== active.workspaceId || input.turnId !== active.turnId) {
       return "unverified";
     }
-    return active.nativePermissionObserved ? "native_controlled" : "unverified";
+    if (active.nativePermissionObserved) return "native_controlled";
+    return active.bypassObserved ? "direct" : "unverified";
   }
 
   async observeTurn(input: { threadId: string; turnId: string; workspaceId?: string }): Promise<BackendTurnObservation> {
@@ -637,10 +641,12 @@ export class ClaudeCliClient implements AgentConversationClient {
     threadId: string;
     turnId: string;
   }): ActiveTurn {
+    const childEnv = this.childEnv();
+    const shellSandbox = claudeShellSandbox(childEnv.CLAUDE_CONFIG_DIR!, input.cwd);
     const child = spawn(this.options.command, input.args, {
       cwd: input.cwd,
       env: {
-        ...this.childEnv(),
+        ...childEnv,
         NEXUS_CONVERSATION_ID: input.conversationId,
         NEXUS_WORKSPACE_ID: input.workspaceId,
         NEXUS_BACKEND_KIND: "claude",
@@ -778,13 +784,15 @@ export class ClaudeCliClient implements AgentConversationClient {
               // The prompt channel stays open for answers until the turn reports its result.
               if (prompts && parsed.type === "result") child.stdin.end();
               const sessionId = asString(parsed.session_id);
-              // Launch options are requests, not effective grants. Even bypassPermissions
-              // can retain explicit ask/deny rules. Never transfer a child agent's mode.
+              // Launch options are requests, not effective grants, so only the mode Claude reports
+              // counts. Never transfer a child agent's mode.
               if (sessionId === input.threadId && parsed.type === "system" && !parsed.parent_tool_use_id &&
                   (parsed.subtype === "init" || parsed.subtype === "status") &&
-                  typeof parsed.permissionMode === "string" &&
-                  ["default", "acceptEdits", "plan", "dontAsk", "auto"].includes(parsed.permissionMode)) {
-                active.nativePermissionObserved = true;
+                  typeof parsed.permissionMode === "string") {
+                if (parsed.permissionMode === "bypassPermissions") active.bypassObserved = shellSandbox === "off";
+                else if (["default", "acceptEdits", "plan", "dontAsk", "auto"].includes(parsed.permissionMode)) {
+                  active.nativePermissionObserved = true;
+                }
               }
               if (sessionId) markReady();
               if (sessionId && sessionId !== input.threadId) {
@@ -953,6 +961,7 @@ export class ClaudeCliClient implements AgentConversationClient {
       child,
       done,
       ready,
+      ...(shellSandbox === "on" ? { nativePermissionObserved: true } : {}),
       interrupted: false
     };
     return active;
