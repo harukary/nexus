@@ -206,6 +206,16 @@ describe("Bot notifications", () => {
     expect(drain(h)).toEqual([["turn.completed", "worker"]]);
   });
 
+  it("pushes a question raised during a wake turn", async () => {
+    const h = setup();
+    enroll(h);
+    h.enqueue("a");
+    await h.runtime.sweep();
+    h.agent.ask(h.store.bots.getBot(ws, h.bot.id)!, { text: "Restart?", options: ["Yes", "No"], scope: "once" });
+    h.complete(h.home);
+    expect(drain(h)).toEqual([["question.requested", "worker"]]);
+  });
+
   it("still pushes failures and turns the operator started or joined", async () => {
     const h = setup();
     enroll(h);

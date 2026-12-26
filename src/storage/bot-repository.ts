@@ -265,14 +265,16 @@ export class BotRepository {
   }
 
   /** Cloud Push accepts a fixed set of event types, so an explicit Bot notice is
-   * delivered as a completion of its Home Thread. False when Push is not enrolled. */
-  enqueueNotification(identity: string, homeConversationId: string): boolean {
+   * delivered as a completion of its Home Thread and an ask as a question on it.
+   * False when Push is not enrolled. */
+  enqueueNotification(identity: string, homeConversationId: string,
+    eventType: "turn.completed" | "question.requested" = "turn.completed"): boolean {
     if (!this.db.prepare("SELECT 1 FROM cloud_notification_state").get()) return false;
     this.db.prepare(`INSERT OR IGNORE INTO cloud_notification_outbox(event_identity,event_type,target_id,occurred_at,thread_name)
-      SELECT ?,'turn.completed',c.conversation_id,CAST(unixepoch('subsec')*1000 AS INTEGER),
+      SELECT ?,?,c.conversation_id,CAST(unixepoch('subsec')*1000 AS INTEGER),
         CASE WHEN s.include_context=1 THEN substr(c.title,1,512) END
       FROM conversations c JOIN cloud_notification_state s ON s.singleton=1 WHERE c.conversation_id=?`)
-      .run(identity, homeConversationId);
+      .run(identity, eventType, homeConversationId);
     return true;
   }
 
@@ -444,6 +446,9 @@ export class BotRepository {
   }): BotAskRecord {
     this.db.prepare("INSERT INTO bot_asks(id,bot_id,thread_id,text,options_json,scope,expires_at) VALUES(?,?,?,?,?,?,?)")
       .run(input.id, input.botId, input.threadId ?? null, input.text, input.optionsJson ?? null, input.scope, input.expiresAt ?? null);
+    // A wake turn is not pushed, so the question itself has to reach the operator.
+    const home = this.db.prepare("SELECT home_conversation_id AS id FROM bots WHERE id=?").get(input.botId) as { id: string | null } | undefined;
+    if (home?.id) this.enqueueNotification(JSON.stringify(["bot-ask", input.id]), home.id, "question.requested");
     return this.getAsk(input.botId, input.id)!;
   }
 
