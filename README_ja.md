@@ -30,7 +30,7 @@ Nexus 自体は LLM を提供しません。モデルの利用資格、課金、
 
 ## 必要環境
 
-- Git、Node.js 22.13 以降、pnpm 10 以降
+- Git、Node.js 22.13 以降、pnpm 10 以降。リリースパッケージはビルドに使われた Node.js メジャーバージョン（現在は 26）でのみ動作し、Git は不要
 - 対応バックエンド CLI のうち少なくとも1つ
 - リリースパッケージ（Apple Silicon）および常駐サービス（launchd）は macOS。ソースからの前景起動は macOS または Linux
 - リリースインストーラーの検証に GitHub CLI（`gh`）
@@ -40,6 +40,10 @@ Nexus 自体は LLM を提供しません。モデルの利用資格、課金、
 ## インストール
 
 ### リリースパッケージ（macOS / Apple Silicon）
+
+いちばん簡単なのは Nexus Desktop からの導入です。[アプリ](https://github.com/harukary/nexus/releases/latest)を入れて Settings → Connections の **Set up this Mac** を使うと、必要な環境を確認して Host を導入し、そのまま接続します。
+
+Terminal から導入する場合:
 
 最新の[リリース](https://github.com/harukary/nexus/releases/latest)からインストーラー（`runtime-package.mjs`）を取得し、対応する Node.js メジャーバージョンと pnpm で実行します。インストーラーは Host を取得し、依存パッケージをそれぞれのライセンスのもとで npm レジストリから導入します。
 

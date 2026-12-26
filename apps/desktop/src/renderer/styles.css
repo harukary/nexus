@@ -843,3 +843,11 @@ mark{background:color-mix(in srgb,#ffd54a 55%,transparent);color:inherit;border-
 .bots-file-header{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .bots-file textarea{font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
 .bots-body input[type=number]{width:110px}
+.setup-list{list-style:none;padding:0;margin:8px 0 12px;display:grid;gap:10px}
+.setup-list li{display:flex;gap:10px;align-items:flex-start}
+.setup-list li>svg{flex:none;margin-top:3px}
+.setup-list li>div{display:grid;gap:4px;min-width:0}
+.setup-fix{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.setup-actions{display:flex;gap:8px}
+.setup-error{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:10px 0 0}
+.settings-content.home-body{grid-auto-rows:max-content;align-content:start}

@@ -2,14 +2,15 @@ import {useState} from "react";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {AlertTriangle} from "lucide-react";
 import {unwrap,type HostStatus} from "../shared/bridge";
+import {LocalSetup} from "./LocalSetup";
 export function Connections({hosts}:{hosts:HostStatus[]}) {
   const qc=useQueryClient();
   const [payload,setPayload]=useState("");
   const [name,setName]=useState("");
-  const [copied,setCopied]=useState(false);
   const local=useQuery({queryKey:["local-setup"],queryFn:()=>window.nexus.localSetupInfo().then(unwrap),refetchOnMount:"always",staleTime:0,retry:false});
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
+  const showSetup=local.data?.installerAvailable===true&&!local.data.detected;
   const run=async(fn:()=>Promise<unknown>)=>{setBusy(true);setError("");try{await fn();await qc.invalidateQueries({queryKey:["hosts"]});setPayload("");}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
   return <div className="settings-content home-body"><h2 className="sr-only">Connections</h2>
     <section className="ui-card">
@@ -18,16 +19,16 @@ export function Connections({hosts}:{hosts:HostStatus[]}) {
           <h2>Local host</h2>
           {local.data?.detected&&<span className="ui-badge is-success"><span className="ui-badge-dot" aria-hidden="true"/>Detected</span>}
         </div>
-        <button className="secondary" disabled={busy||local.isFetching} onClick={()=>{setCopied(false);void local.refetch();}}>Check installation</button>
+        <button className="secondary" disabled={busy||local.isFetching} onClick={()=>{void local.refetch();}}>Check installation</button>
       </div>
       <div className="ui-card-body">
-        <p className="meta">{local.data?.detected?"Existing Nexus CLI detected. Pair with this installation without changing its settings.":"Connect an existing Nexus installation on this Mac."}</p>
+        {!showSetup&&<p className="meta">{local.data?.detected?"Existing Nexus CLI detected. Pair with this installation without changing its settings.":"Connect an existing Nexus installation on this Mac."}</p>}
         {local.isError&&<div className="ui-banner is-error"><AlertTriangle size={15}/><span>Unable to check local installation.</span></div>}
-        {local.data?.installerAvailable&&!local.data.detected&&<><h3>Set up a new local host</h3><p className="meta">Install Git, Node.js 22.13+, pnpm 10+, and at least one supported backend CLI. The bundled setup uses the official Nexus installer and starts a per-user macOS service. It refuses existing installations and does not modify shell startup files.</p><div><button className="secondary" disabled={busy} onClick={()=>void run(async()=>{unwrap(await window.nexus.copyLocalInstall());setCopied(true);})}>Copy Terminal setup command</button></div>{copied&&<p role="status" className="meta">Paste the command into Terminal, review the installation confirmation, then check installation and connect here.</p>}</>}
+        {showSetup&&<LocalSetup onInstalled={async()=>{await local.refetch();unwrap(await window.nexus.pairLocal(true));await qc.invalidateQueries({queryKey:["hosts"]});}}/>}
       </div>
       <div className="ui-card-footer">
         <div className="ui-card-footer-actions">
-          <button className="primary" disabled={busy} onClick={()=>void run(async()=>unwrap(await window.nexus.pairLocal(local.data?.detected===true)))}>Connect local Nexus</button>
+          <button className={showSetup?"secondary":"primary"} disabled={busy} onClick={()=>void run(async()=>unwrap(await window.nexus.pairLocal(local.data?.detected===true)))}>Connect local Nexus</button>
           {local.data?.detected&&<button className="secondary" disabled={busy} onClick={()=>void run(async()=>unwrap(await window.nexus.pairLocal(false)))}>Choose another CLI</button>}
         </div>
       </div>
@@ -43,7 +44,7 @@ export function Connections({hosts}:{hosts:HostStatus[]}) {
       </div>
       <div className="ui-card-footer">
         <span/>
-        <button className={local.data?.detected?"secondary":"primary"} disabled={busy}>Connect host</button>
+        <button className={local.data?.detected||showSetup?"secondary":"primary"} disabled={busy}>Connect host</button>
       </div>
     </form>
     {error&&<div role="alert" className="ui-banner is-error"><AlertTriangle size={15}/><span>{error}</span></div>}

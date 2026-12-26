@@ -21,6 +21,7 @@ case "${1:-}" in
     }
     args+=( "--osx-sign.identity=$NEXUS_MAC_SIGN_IDENTITY" "--osx-notarize.keychainProfile=$NEXUS_MAC_NOTARY_PROFILE" "--extra-resource=scripts/nexus-desktop-stable-release" )
     suffix="$version"
+    export VITE_NEXUS_RELEASE=1
     ;;
   *) echo "Usage: package-mac.sh [--release]" >&2; exit 2 ;;
 esac
@@ -75,8 +76,13 @@ if [[ "$suffix" != development ]]; then
   spctl --assess --type open --context context:primary-signature "$dmg"
   hdiutil verify "$dmg"
   (cd "$stage" && shasum -a 256 "$dmg_name" > "$dmg_name.sha256")
+  # The download page links to releases/latest/download/<fixed name>, so the same
+  # image is also published without the version in its name.
+  latest_dmg="Nexus-Desktop-mac-arm64.dmg"
+  cp "$dmg" "$stage/$latest_dmg"
+  (cd "$stage" && shasum -a 256 "$latest_dmg" > "$latest_dmg.sha256")
   node scripts/write-release-manifest.mjs "$version" "$archive"
-  files+=("$dmg_name" "$dmg_name.sha256" "Nexus-Desktop-darwin-arm64-releases.json")
+  files+=("$dmg_name" "$dmg_name.sha256" "$latest_dmg" "$latest_dmg.sha256" "Nexus-Desktop-darwin-arm64-releases.json")
 fi
 for file in "${files[@]}"; do
   mv -f "$stage/$file" "out/$file"

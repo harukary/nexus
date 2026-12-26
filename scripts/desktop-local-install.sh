@@ -4,7 +4,7 @@ set -euo pipefail
 
 fail() { printf 'Nexus local setup: %s\n' "$*" >&2; exit 1; }
 [[ "$(uname -s)" == Darwin ]] || fail "macOS is required."
-[[ "${1:-}" == "--check" || $# == 0 ]] || fail "Usage: bash desktop-local-install.sh [--check]"
+[[ "${1:-}" == "--check" || "${1:-}" == "--yes" || $# == 0 ]] || fail "Usage: bash desktop-local-install.sh [--check|--yes]"
 [[ $# -le 1 ]] || fail "Unexpected arguments."
 [[ -n "${HOME:-}" ]] || fail "HOME is required."
 
@@ -29,7 +29,9 @@ fi
 for dependency in node pnpm; do
   command -v "$dependency" >/dev/null 2>&1 || fail "Install $dependency first."
 done
-node -e 'const [major,minor]=process.versions.node.split(".").map(Number);process.exit(major>22||major===22&&minor>=13?0:1)' || fail "Node >=22.13.0 is required."
+# The published Host package runs only on the Node.js major version it was built with.
+required="$(node "$script_dir/runtime-package.mjs" required-node)" || fail "Could not read the required Node.js version from the latest release."
+[[ "$(node -p 'process.versions.node.split(".")[0]')" == "$required" ]] || fail "Node.js $required is required."
 [[ "$(pnpm --version)" =~ ^([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 10 )) || fail "pnpm >=10 is required."
 found=false
 for backend in codex claude agy opencode; do
@@ -40,9 +42,12 @@ if [[ "${1:-}" == "--check" ]]; then
   printf 'Ready for fresh installation.\n'
   exit 0
 fi
-printf 'Install the latest published Nexus Host into %s, then start its per-user launchd service? [y/N] ' "$home"
-IFS= read -r answer
-[[ "$answer" == y || "$answer" == Y ]] || exit 0
+# --yes is used by Nexus Desktop after its own confirmation dialog.
+if [[ "${1:-}" != "--yes" ]]; then
+  printf 'Install the latest published Nexus Host into %s, then start its per-user launchd service? [y/N] ' "$home"
+  IFS= read -r answer
+  [[ "$answer" == y || "$answer" == Y ]] || exit 0
+fi
 # The official installer remains the only implementation of setup and startup.
 # Do not inherit an unrelated auth token, remote, ref or custom service label.
 exec env -u GATEWAY_AUTH_TOKEN -u NEXUS_REPO_URL -u NEXUS_REF -u LAUNCHD_LABEL \

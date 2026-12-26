@@ -872,8 +872,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "4a4fc075f8395993b813cb47d8c36d168080b062",
-      "fingerprint": "716f8677ec855e6cc3c1b3e660f1f62d7ccdd160426321f4123cc30b3aa729a2"
+      "reviewedCommit": "155afd064b0db673f7e2e3b520f8e1e98075936a",
+      "fingerprint": "ed318b0e568a1274251164997c50dff087599b7abe11cdc2717d43b1441de2e6"
     },
     {
       "id": "client-sync",

@@ -214,6 +214,7 @@ async function chooseUpload(title:string,message:string,limit:number,allowEmpty=
   }finally{await file.close();}
 }
 import {externalHttpUrl} from "./external-link";
+import {checkRequirements,requiredNodeMajor,runInstall,setupPath,versionProbe} from "./local-setup";
 import {attachmentInput} from "./attachment-input";
 function registerIpc() {
   handle("hosts:list", () => registry.list());
@@ -238,13 +239,23 @@ function registerIpc() {
   handle("hosts:pair", (payload, name) => registry.pair(payload, name));
   handle("hosts:pair-local", localPair);
   handle("hosts:local-setup",localSetupInfo);
-  handle("hosts:copy-local-install",async()=>{
+  handle("hosts:local-requirements",async()=>{
+    const PATH=await setupPath();
+    return checkRequirements(await requiredNodeMajor(),versionProbe(PATH));
+  });
+  let installing=false;
+  handle("hosts:install-local",async()=>{
     if(process.platform!=="darwin"||await detectedLocalCli())throw new Error("An existing installation must be connected instead.");
     const script=localSetupScript();
     if(!(await stat(script)).isFile())throw new Error("Local installer unavailable.");
-    // Only copy a fixed, bundled script path. Execution remains an explicit
-    // Terminal action and the script itself refuses existing installations.
-    clipboard.writeText("/bin/bash '"+script.replaceAll("'","'\\''")+"'");
+    if(!window||installing)return false;
+    installing=true;
+    try{
+      const answer=await dialog.showMessageBox(window,{type:"question",title:"Set up this Mac",message:"Install the latest Nexus Host and start it for your user account?",detail:"Installs into "+join(homedir(),".nexus")+" and starts a background service that runs your agents.",buttons:["Install","Cancel"],defaultId:0,cancelId:1});
+      if(answer.response!==0)return false;
+      await runInstall(script,await setupPath());
+      return true;
+    }finally{installing=false;}
   });
   handle("hosts:check", (serverId) => registry.check(id(serverId)));
   handle("provider:open-login",async(serverId,operationId)=>{

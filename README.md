@@ -30,7 +30,7 @@ Self-hosted use needs no Nexus account and is free. **Nexus Connect**, an option
 
 ## Requirements
 
-- Git, Node.js 22.13 or later, pnpm 10 or later
+- Git, Node.js 22.13 or later, pnpm 10 or later. A release package runs only on the Node.js major version it was built with (currently 26) and does not need Git
 - At least one supported backend CLI
 - macOS for release packages (Apple Silicon) and the resident (launchd) service; macOS or Linux for running from source in the foreground
 - GitHub CLI (`gh`) to verify a release installer
@@ -40,6 +40,10 @@ On first setup, installed CLIs are detected in the order Codex, Claude Code, Ope
 ## Install
 
 ### Release package (macOS, Apple Silicon)
+
+The easiest way is Nexus Desktop: download [the app](https://github.com/harukary/nexus/releases/latest), open Settings → Connections, and use **Set up this Mac**. It checks the requirements, installs the Host and connects to it.
+
+To install from Terminal instead:
 
 Download the installer (`runtime-package.mjs`) from the latest [release](https://github.com/harukary/nexus/releases/latest), then run it with a matching Node.js major version and pnpm. It downloads the Host and installs its dependencies from the npm registry, under their own licenses:
 

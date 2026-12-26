@@ -52,6 +52,8 @@ gh release create vX.Y.Z --target "$sha" --draft --title vX.Y.Z --notes-file <no
   tmp/host-package/nexus-host-darwin-arm64.json \
   "$desktop/Nexus-Desktop-mac-arm64-X.Y.Z.dmg" \
   "$desktop/Nexus-Desktop-mac-arm64-X.Y.Z.dmg.sha256" \
+  "$desktop/Nexus-Desktop-mac-arm64.dmg" \
+  "$desktop/Nexus-Desktop-mac-arm64.dmg.sha256" \
   "$desktop/Nexus-Desktop-mac-arm64-X.Y.Z.zip" \
   "$desktop/Nexus-Desktop-mac-arm64-X.Y.Z.zip.sha256" \
   "$desktop/Nexus-Desktop-darwin-arm64-releases.json"

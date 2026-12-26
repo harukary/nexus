@@ -174,6 +174,14 @@ async function smallAsset(a){
     fail("host_release_manifest_digest");
   return JSON.parse(bytes.toString("utf8"));
 }
+// Read before installing: a mismatching Node.js cannot even resolve the release.
+export async function requiredNodeMajor(){
+  const url="https://github.com/"+REPO+"/releases/latest/download/"+ASSET+".json";
+  const response=await downloadResponse(url);
+  const value=await response.json();
+  if(!Number.isSafeInteger(value.nodeMajor))fail("invalid_host_package_identity");
+  return value.nodeMajor;
+}
 export async function resolveOfficialRelease(tag=null){
   if(tag!==null&&!/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(tag))fail("invalid_host_release_tag");
   const response=await fetch(API+(tag?"/tags/"+tag:"/latest"),{
@@ -276,6 +284,7 @@ export async function installOfficial(home,release,install){
 async function main(){
   const [cmd,...args]=process.argv.slice(2);
   if(cmd==="pack"&&args.length<=1)console.log(JSON.stringify(await pack(args[0]??path.join(ROOT,"tmp/host-package"))));
+  else if(cmd==="required-node"&&!args.length)console.log(await requiredNodeMajor());
   else if(cmd==="verify"&&args.length===2)console.log(JSON.stringify(verifyPackagedRoot(args[0],args[1])));
   else if(cmd==="stage"&&args.length===3)console.log(await stagePackage(args[0],args[1],json(args[2])));
   else if(cmd==="check"&&args.length===1){
@@ -289,7 +298,7 @@ async function main(){
       const candidate=await prepareOfficial(home,release);
       run(candidate,"bash",[path.join(candidate,"scripts/install.sh"),...args.slice(1),"--home",home,"--release-root",candidate]);
     });
-  }else fail("Usage: runtime-package.mjs pack [OUT] | verify ROOT REV | stage HOME ARCHIVE DESCRIPTOR | check VERSION | prepare-official HOME APPROVAL OPERATION | install HOME [INSTALL OPTIONS]");
+  }else fail("Usage: runtime-package.mjs pack [OUT] | verify ROOT REV | stage HOME ARCHIVE DESCRIPTOR | check VERSION | prepare-official HOME APPROVAL OPERATION | install HOME [INSTALL OPTIONS] | required-node");
 }
 if(process.argv[1]&&fs.existsSync(process.argv[1])&&fs.realpathSync(process.argv[1])===fileURLToPath(import.meta.url)){
   // Allow module evaluation to finish before pack imports runtime-release.

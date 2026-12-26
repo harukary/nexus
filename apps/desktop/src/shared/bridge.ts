@@ -2,6 +2,7 @@ import type { NexusApiClient } from "@nexus/client/client";
 import type { BackendKind, ClientInfo, ConversationEvent, ConversationInput, ForkBoundary, ForkIntent, ForkResponse, RegenerateCandidate, QueueEnqueueRequest, QueueMutation, TimelineCursor } from "@nexus/client/types";
 import type { SseConnectionState } from "@nexus/client/sse";
 
+export type SetupRequirement={id:"node"|"pnpm"|"agent";label:string;ok:boolean;detail:string;fix?:string;command?:string};
 export interface HostProfile {
   serverId: string;
   origin: string;
@@ -209,7 +210,8 @@ export interface DesktopBridge {
   pairHost(payload: string, name: string): Promise<BridgeResult<HostStatus>>;
   pairLocal(useDetected?:boolean): Promise<BridgeResult<HostStatus | null>>;
   localSetupInfo():Promise<BridgeResult<{detected:boolean;installerAvailable:boolean}>>;
-  copyLocalInstall():Promise<BridgeResult<void>>;
+  localRequirements():Promise<BridgeResult<SetupRequirement[]>>;
+  installLocalHost():Promise<BridgeResult<boolean>>;
   checkHost(serverId: string): Promise<BridgeResult<HostStatus>>;
   pendingSend(serverId: string, threadId: string): Promise<BridgeResult<PendingOperation | null>>;
   forgetPending(serverId:string, threadId:string, requestId:string):Promise<BridgeResult<boolean>>;
