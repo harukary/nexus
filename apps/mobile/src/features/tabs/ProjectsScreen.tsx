@@ -4,7 +4,7 @@ import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleShe
 import { useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, Bot, ListFilter, ChevronDown, ChevronRight, CircleAlert, Clock, Folder, FolderPlus, ListOrdered, MoreHorizontal, Pencil, Pin, PinOff, Plus, Search, Trash2 } from "lucide-react-native";
+import { Archive, Bot, ListFilter, ChevronDown, ChevronRight, CircleAlert, Clock, Folder, FolderPlus, ListOrdered, MoreHorizontal, Pencil, Pin, Plus, Search, Trash2 } from "lucide-react-native";
 import { BACKEND_LABELS, type NavigationConversation, type NavigationPage, type ProjectSummary } from "@nexus/client/types";
 import { activityCount, activityQuery, threadSections, threadSectionsForDisplay } from "../../utils/threadActivity";
 import {ScreenTabs} from "../../components/ScreenTabs";
@@ -610,10 +610,7 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
     </BottomSheetModal>:null}
     {menu?<BottomSheetModal visible title={menu.name} onClose={()=>setMenu(null)}>
       <Pressable accessibilityRole="button" style={styles.menuRow} onPress={()=>{setNewChat(menu);setMenu(null);}}><Text style={{color:colors.fg.primary}}>{t("newConversation")}</Text></Pressable>
-      {menu.project?.pinned!==undefined?<Pressable accessibilityRole="button" style={[styles.menuRow,{flexDirection:"row",alignItems:"center",gap:12}]} onPress={()=>void pinProject(menu)}>
-        {menu.pinned?<PinOff size={17} color={colors.fg.secondary}/>:<Pin size={17} color={colors.fg.secondary}/>}
-        <Text style={{color:colors.fg.primary}}>{menu.pinned?L("ピン留めを外す","Unpin"):L("ピン留め","Pin")}</Text>
-      </Pressable>:null}
+      {menu.project?.pinned!==undefined?<Pressable accessibilityRole="button" style={styles.menuRow} onPress={()=>void pinProject(menu)}><Text style={{color:colors.fg.primary}}>{menu.pinned?L("ピン留めを外す","Unpin"):L("ピン留め","Pin")}</Text></Pressable>:null}
       <Pressable accessibilityRole="button" style={styles.menuRow} onPress={()=>{const e=menu;setMenu(null);onOpenProjectFiles({serverId:e.serverId,projectId:e.projectId});}}><Text style={{color:colors.fg.primary}}>{L("ファイルを開く","Open files")}</Text></Pressable>
       <Pressable accessibilityRole="button" style={styles.menuRow} onPress={()=>{const e=menu;setMenu(null);if(e.project)setEdit({serverId:e.serverId,project:e.project,roots:e.roots});}}><Text style={{color:colors.fg.primary}}>{t("projectEdit")}</Text></Pressable>
     </BottomSheetModal>:null}
