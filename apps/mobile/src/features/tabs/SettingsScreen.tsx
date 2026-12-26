@@ -3,7 +3,8 @@ import React, { useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useQueries } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { Check, ChevronRight, Cloud, Minus, Plus, Monitor, Palette } from "lucide-react-native";
+import { Check, ChevronRight, Cloud, Download, ExternalLink, Minus, Plus, Monitor, Palette } from "lucide-react-native";
+import { openSitePage, type SitePage } from "../../utils/siteLinks";
 import {HostManagementSheet} from "./HostManagementSheet";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
 import { StatusBadge } from "../../components/StatusBadge";
@@ -89,6 +90,9 @@ export function SettingsScreen({section="overview",hostId,deviceId,onBack}:{
       <Text numberOfLines={2} style={{fontSize:12,color:colors.fg.secondary}}>{subtitle}</Text>
     </View><ChevronRight size={18} color={colors.fg.muted}/>
   </Pressable>;
+  const siteRow=(label:string,page:SitePage)=><Pressable key={page||"home"} accessibilityRole="link" onPress={()=>openSitePage(page,locale)} style={[styles.settingRow,{borderBottomColor:colors.border.subtle}]}>
+    <Text style={{flex:1,fontSize:15,color:colors.fg.primary}}>{label}</Text><ExternalLink size={17} color={colors.fg.muted}/>
+  </Pressable>;
   const [editing,setEditing]=useState<{serverId:string;name:string}|null>(null);
   const [error,setError]=useState("");
   const [saving,setSaving]=useState(false);
@@ -126,9 +130,16 @@ export function SettingsScreen({section="overview",hostId,deviceId,onBack}:{
             {cloudConfigured?settingRow("Nexus Connect",plusActive?L("利用中","Active"):L("アカウント・契約・通知","Account, subscription & notifications"),Cloud,()=>router.push("/connect")):null}
             <Text accessibilityRole="header" style={[styles.sectionTitle,{color:colors.fg.secondary,marginTop:24}]}>{L("環境設定","Preferences")}</Text>
             {settingRow(t("settingsAppearance"),[preferences.appearance==="system"?t("appearanceSystem"):preferences.appearance==="light"?t("appearanceLight"):t("appearanceDark"),locale==="ja"?THEME_PRESET_META[preferences.preset].labelJa:THEME_PRESET_META[preferences.preset].labelEn].join(" · "),Palette,()=>open("appearance"))}
+            <Text accessibilityRole="header" style={[styles.sectionTitle,{color:colors.fg.secondary,marginTop:24}]}>{L("このアプリについて","About")}</Text>
+            {settingRow(L("Mac版とホストを入手","Get Nexus for Mac"),L("デスクトップアプリとホストの導入手順","Desktop app and Host setup"),Download,()=>openSitePage("download/",locale))}
+            {siteRow(L("Webサイト","Website"),"")}
+            {siteRow(L("サポート","Support"),"support/")}
+            {siteRow(L("利用規約","Terms of use"),"terms/")}
+            {siteRow(L("プライバシーポリシー","Privacy policy"),"privacy/")}
           </>:null}
           {section==="hosts"?<>
             {!hosts.length?<Text style={{paddingVertical:16,color:colors.fg.secondary}}>{L("ホストを追加してください。","Add a Host to get started.")}</Text>:null}
+            {!hosts.length?<Pressable accessibilityRole="link" onPress={()=>openSitePage("download/",locale)} style={{minHeight:44,justifyContent:"center"}}><Text style={{color:colors.accent.text,fontWeight:"600"}}>{L("ホストの入れ方","How to install a Host")}</Text></Pressable>:null}
             {hosts.map((h,i)=>{
               const p=h.profile,q=infoQueries[i],online=Boolean(h.client&&q.isSuccess&&!q.isError);
               return <Pressable key={p.serverId+":"+p.deviceId} accessibilityRole="button" onPress={()=>open("host",p)} style={[styles.settingRow,{borderBottomColor:colors.border.subtle}]}>

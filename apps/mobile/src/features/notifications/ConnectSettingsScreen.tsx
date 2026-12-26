@@ -72,7 +72,7 @@ function SignIn(){
     try{await signIn(provider);}catch(e){if(alive.current)setError(messageFor(e,L));}
     finally{lock.current=false;if(alive.current)setBusy(false);}
   };
-  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+  return <View style={styles.fill}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
     <ConnectIntro/>
     <View style={{gap:5,paddingTop:8}}>
       <Text accessibilityRole="header" style={{fontSize:18,fontWeight:"700",color:colors.fg.primary}}>{L("年額サブスクリプション","Annual subscription")}</Text>
@@ -93,14 +93,13 @@ function SignIn(){
         style={[styles.primary,{borderWidth:1,borderColor:colors.border.default,borderRadius:radius.md,opacity:busy?0.5:1}]}>
         <Text style={{fontWeight:"600",color:colors.fg.primary}}>{L("Appleでログイン","Sign in with Apple")}</Text>
       </Pressable>)}
-    {busy?<ActivityIndicator color={colors.fg.secondary}/>:null}
     {error?<Text accessibilityRole="alert" style={{color:colors.status.danger,fontSize:13}}>{error}</Text>:null}
     <EmailSignIn/>
     <Text style={{color:colors.fg.secondary,fontSize:13,lineHeight:19,textAlign:"center"}}>{L("購入済みの方も、同じアカウントでログインして購入を復元できます。","Already subscribed? Sign in to your account to restore purchases.")}</Text>
     <View style={{flexDirection:"row",justifyContent:"center",flexWrap:"wrap",gap:16}}>
       {([{url:billingTermsUrl,label:L("利用規約","Terms of use")},{url:billingPrivacyUrl,label:L("プライバシーポリシー","Privacy policy")}]).map(({url,label})=>url?<Pressable key={label} accessibilityRole="link" style={styles.action} onPress={()=>void Linking.openURL(url).catch(()=>setError(L("ページを開けませんでした。","Could not open the page.")))}><Text style={{fontSize:12,color:colors.accent.text}}>{label}</Text></Pressable>:null)}
     </View>
-  </ScrollView>
+  </ScrollView><LoadingOverlay visible={busy}/></View>
 }
 
 function deletionMessage(L:(ja:string,en:string)=>string){
@@ -127,16 +126,15 @@ function UnresolvedAccount(){
         if(result==="web_required"&&deletionUrl)await Linking.openURL(deletionUrl);
       })}
     ]);
-  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+  return <View style={styles.fill}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
     <Text style={{color:colors.fg.primary,fontWeight:"600"}}>{L("クラウドアカウントを確認できません","Could not resolve your cloud account")}</Text>
     <Text style={{color:colors.fg.secondary,lineHeight:21}}>{L("ログインは保持されています。接続を確認して再試行してください。通常のNexus機能は引き続き利用できます。","Your sign-in is retained. Check your connection and retry. Regular Nexus features remain available.")}</Text>
     <Pressable disabled={busy} accessibilityRole="button" style={styles.action} onPress={()=>void run(retryAccount)}><Text style={{color:colors.accent.text}}>{L("接続を再試行","Retry connection")}</Text></Pressable>
     <Pressable disabled={busy} accessibilityRole="button" style={styles.action} onPress={()=>void run(async()=>{await endSession(false);})}><Text style={{color:colors.fg.primary}}>{L("ログアウト","Sign out")}</Text></Pressable>
     <Pressable disabled={busy} accessibilityRole="button" style={styles.action} onPress={remove}><Text style={{color:colors.status.danger}}>{L("アカウントを削除","Delete account")}</Text></Pressable>
     {askPassword?<PasswordConfirm busy={busy} onConfirm={password=>void run(async()=>{await endSession(true,password);})}/>:null}
-    {busy?<ActivityIndicator color={colors.fg.secondary}/>:null}
     {error?<Text accessibilityRole="alert" style={{color:colors.status.danger}}>{error}</Text>:null}
-  </ScrollView>;
+  </ScrollView><LoadingOverlay visible={busy}/></View>;
 }
 
 function Account({section,hostId}:{section:Section;hostId:string|null}){
@@ -145,6 +143,7 @@ function Account({section,hostId}:{section:Section;hostId:string|null}){
   const L=(ja:string,en:string)=>locale==="ja"?ja:en;
   const qc=useQueryClient();
   const [busy,setBusy]=useState<string|null>(null),[error,setError]=useState("");
+  const [subscriptionLoading,setSubscriptionLoading]=useState(false);
   const screenActive=useScreenActive();
   const open=(next:Exclude<Section,"overview">,id?:string)=>router.push({pathname:"/connect/[section]",params:{section:next,...(id?{hostId:id}:{})}});
   const [askPassword,setAskPassword]=useState(false);
@@ -236,10 +235,9 @@ function Account({section,hostId}:{section:Section;hostId:string|null}){
     "usage.exhausted":L("利用上限の到達","Usage limit reached"),
     "usage.recovered":L("利用上限の回復","Usage limit recovered")
   };
-  const subscription=client&&accountId?<SubscriptionSection client={client} accountId={accountId} scope={queryScope} plusActive={plusActive} busy={busy!==null} perform={perform}/>:null;
-  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
+  const subscription=client&&accountId?<SubscriptionSection client={client} accountId={accountId} scope={queryScope} plusActive={plusActive} busy={busy!==null} perform={perform} onLoadingChange={setSubscriptionLoading}/>:null;
+  return <View style={styles.fill}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
     {error?<Text accessibilityRole="alert" style={{color:colors.status.danger,fontSize:13}}>{error}</Text>:null}
-    {busy?<ActivityIndicator color={colors.fg.secondary}/>:null}
     {section==="overview"?<>
       {plusActive?<View style={{gap:16}}>
         <View style={{flexDirection:"row",alignItems:"center",gap:12,paddingVertical:12}}>
@@ -284,7 +282,6 @@ function Account({section,hostId}:{section:Section;hostId:string|null}){
     {section==="hosts"||section==="host"?<>
     {section==="host"&&plusActive&&push.isError?<Pressable accessibilityRole="button" onPress={()=>void push.refetch()} style={styles.action}><Text style={{color:colors.accent.text}}>{L("通知設定を再取得","Retry loading notification settings")}</Text></Pressable>:null}
     {cloud.isError?<Pressable accessibilityRole="button" onPress={()=>void cloud.refetch()} style={styles.action}><Text style={{color:colors.accent.text}}>{L("登録状況を再取得","Retry loading registered Hosts")}</Text></Pressable>:null}
-    {cloud.isLoading?<ActivityIndicator color={colors.fg.secondary}/>:null}
     {cloud.isSuccess?<>
       {hosts.map((h,i)=>{
         const id=h.profile.serverId,q=local[i],state=q?.data,active=registered.has(id);
@@ -386,7 +383,6 @@ function Account({section,hostId}:{section:Section;hostId:string|null}){
 
     </>:null}
     {section==="devices"?<>
-    {push.isLoading?<ActivityIndicator color={colors.fg.secondary}/>:null}
     {push.isError?<Pressable accessibilityRole="button" onPress={()=>void push.refetch()} style={styles.action}><Text style={{color:colors.accent.text}}>{L("登録端末を再取得","Retry loading devices")}</Text></Pressable>:null}
     {push.data?.devices.length?<View style={{gap:6}}>
       {push.data.devices.map(device=><View key={device.installationId} style={styles.row}>
@@ -417,7 +413,17 @@ function Account({section,hostId}:{section:Section;hostId:string|null}){
     {askPassword?<PasswordConfirm busy={busy!==null} onConfirm={password=>void finish(true,password)}/>:null}
 
     </>:null}
-  </ScrollView>;
+  </ScrollView><LoadingOverlay visible={busy!==null||subscriptionLoading||((section==="hosts"||section==="host")&&cloud.isLoading)||(section==="devices"&&push.isLoading)}/></View>;
+}
+
+// Drawn over the content so that showing it never moves anything.
+function LoadingOverlay({visible}:{visible:boolean}){
+  const {theme:{colors,radius}}=useTheme();
+  return visible?<View pointerEvents="none" style={styles.overlay}>
+    <View style={{padding:16,borderRadius:radius.md,borderWidth:StyleSheet.hairlineWidth,borderColor:colors.border.default,backgroundColor:colors.bg.canvas}}>
+      <ActivityIndicator color={colors.fg.secondary}/>
+    </View>
+  </View>:null;
 }
 
 function SettingRow({label,detail,onPress,disabled}:{label:string;detail?:string;onPress:()=>void;disabled?:boolean}){
@@ -431,7 +437,7 @@ function SettingRow({label,detail,onPress,disabled}:{label:string;detail?:string
   </Pressable>;
 }
 
-const styles=StyleSheet.create({
+const styles=StyleSheet.create({fill:{flex:1},overlay:{...StyleSheet.absoluteFill,alignItems:"center",justifyContent:"center"},
   header:{height:48,flexDirection:"row",alignItems:"center"},back:{width:48,height:44,justifyContent:"center",alignItems:"center"},
   content:{width:"100%",maxWidth:560,alignSelf:"center",padding:16,paddingBottom:32,gap:12},
   primary:{minHeight:48,justifyContent:"center",alignItems:"center"},action:{minHeight:44,justifyContent:"center"},

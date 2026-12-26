@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from "react";
-import {ActivityIndicator,Alert,Linking,Pressable,StyleSheet,Text,View} from "react-native";
+import {Alert,Linking,Pressable,StyleSheet,Text,View} from "react-native";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {CloudNotificationsError,type CloudNotificationsClient,type CloudBillingStatus} from "@nexus/client/cloudNotifications";
 import {useTheme} from "../../theme";
@@ -10,8 +10,8 @@ import {activeAccessKind,subscriptionMode} from "./subscriptionPresentation";
 import {nativeBillingConfigured,billingTermsUrl,billingPrivacyUrl,loadAnnualOffer,purchaseAnnual,restoreAnnual,BillingStoreError} from "./storeBilling";
 
 type Props={client:CloudNotificationsClient;accountId:string;scope:readonly unknown[];plusActive:boolean;busy:boolean;
-  perform:(key:string,operation:()=>Promise<void>)=>Promise<void>};
-export function SubscriptionSection({client,accountId,scope,plusActive,busy,perform}:Props){
+  perform:(key:string,operation:()=>Promise<void>)=>Promise<void>;onLoadingChange?:(loading:boolean)=>void};
+export function SubscriptionSection({client,accountId,scope,plusActive,busy,perform,onLoadingChange}:Props){
   const {theme:{colors,radius}}=useTheme(),{locale}=useI18n(),qc=useQueryClient();
   const L=(ja:string,en:string)=>locale==="ja"?ja:en;
   const [message,setMessage]=useState<string|null>(null);
@@ -24,6 +24,9 @@ export function SubscriptionSection({client,accountId,scope,plusActive,busy,perf
     queryFn:()=>loadAnnualOffer(client,accountId),retry:false,staleTime:60_000});
   useEffect(()=>{if(data&&data.active!==plusActive)void qc.invalidateQueries({queryKey:[...scope,"me"]});},
     [data?.active,plusActive,status.dataUpdatedAt,qc,scope]);
+
+  const loading=status.isLoading||offer.isLoading;
+  useEffect(()=>{onLoadingChange?.(loading);return()=>onLoadingChange?.(false);},[loading,onLoadingChange]);
 
   const verify=async(afterStore:boolean)=>{
     let result:CloudBillingStatus;
@@ -92,7 +95,6 @@ export function SubscriptionSection({client,accountId,scope,plusActive,busy,perf
     }</Text>:null}
     {data?.active&&data.expiresAt!==null&&data.expiresAt<=Date.now()?<Text style={{fontSize:13,color:colors.fg.secondary}}>{accessKind==="subscription"?L("契約の状態をストアで確認してください。現在の利用資格は確認済みです。","Check your subscription status in the store. Current access has been verified."):L("利用期限の更新状況を確認してください。","Check the updated access status.")}</Text>:null}
     {mode==="checking"?<Text accessibilityRole="alert" style={{fontSize:13,color:colors.fg.secondary}}>{L("契約情報を確認しています。購入し直さず、契約状態を確認してください。","Subscription verification is pending. Check your subscription instead of buying again.")}</Text>:null}
-    {status.isLoading||offer.isLoading?<ActivityIndicator color={colors.fg.secondary}/>:null}
     {status.isError?<Text style={{fontSize:13,color:colors.status.danger}}>{L("契約情報を取得できません。","Could not load subscription information.")}</Text>:null}
     {mode==="offer"&&offer.isError?<Pressable accessibilityRole="button" disabled={busy} style={styles.action} onPress={()=>void offer.refetch()}>
       <Text style={{color:colors.accent.text}}>{L("年額商品を再取得","Reload annual offer")}</Text>

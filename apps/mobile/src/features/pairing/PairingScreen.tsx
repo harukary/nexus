@@ -10,6 +10,7 @@ import { parsePairingQrPayload, useAuth } from "../../state/authStore";
 import { ASCII_INPUT_PROPS, KeyboardAvoidingScreen, URL_INPUT_PROPS, useKeyboardVisible } from "../../components/keyboard";
 import { useTheme } from "../../theme";
 import { useI18n } from "../../i18n/I18nProvider";
+import { openSitePage } from "../../utils/siteLinks";
 import { MONO_FONT_FAMILY } from "../../theme/typography";
 
 export function PairingScreen() {
@@ -17,7 +18,7 @@ export function PairingScreen() {
   const keyboardVisible = useKeyboardVisible();
   const { pairAndSave, status } = useAuth();
   const { theme } = useTheme();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { colors, radius } = theme;
 
   const [permission, requestPermission] = useCameraPermissions();
@@ -243,6 +244,12 @@ export function PairingScreen() {
                 <Server size={18} color={colors.fg.primary} strokeWidth={1.75} />
                 <Text style={{ color: colors.fg.primary, fontWeight: "600", fontSize: 15 }}>
                   {t("connectManually")}
+                </Text>
+              </Pressable>
+
+              <Pressable accessibilityRole="link" onPress={() => openSitePage("download/", locale)} style={{ minHeight: 44, alignItems: "center", justifyContent: "center" }}>
+                <Text style={{ color: colors.accent.text, fontSize: 13 }}>
+                  {locale === "ja" ? "ホストがまだない場合は、入れ方を見る" : "No Host yet? See how to install one"}
                 </Text>
               </Pressable>
             </View>
