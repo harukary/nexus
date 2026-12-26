@@ -7,13 +7,14 @@ import type { CronRuntime } from "../runtime/cron-runtime.js";
 import { botDispatchActor } from "../storage/bot-repository.js";
 import type { CronDefinitionInput, SqliteStore } from "../storage/sqlite.js";
 import { mechanicalRuleSchema, parseCheckRule, serializeCheckRule } from "./rules.js";
-import type { BotService } from "./service.js";
+import { utcTime, type BotService } from "./service.js";
 import type { BotAskScope, BotCheckRecord, BotRecord } from "./types.js";
 
 export const MAX_DAILY_DISPATCHES = 15;
 export const MAX_RUNNING_WORK_THREADS = 3;
 const FAILURE_STREAK = 2;
 const REPLY_CHARS = 600;
+const HISTORY_FULL_CHARS = 20_000;
 export const MAX_SCHEDULES = 10;
 export const MIN_SCHEDULE_SEC = 1800;
 
@@ -88,6 +89,31 @@ export class BotAgentService {
         }))
       } : {})
     };
+  }
+
+  /** The Bot's own chat across replaced Homes: recent exchanges, a search, or one exchange in full. */
+  history(bot: BotRecord, input: { query?: string; before?: number; messageId?: number; limit?: number }) {
+    const { conversations } = this.deps.store;
+    const { workspaceId } = this.deps;
+    const home = bot.homeConversationId!;
+    const limit = input.limit ?? 10;
+    if (input.query !== undefined) {
+      return { matches: conversations.searchMessages(workspaceId, home, input.query, limit, false).map(match => ({
+        messageId: match.messageId, at: utcTime(match.createdAt), role: match.direction === "inbound" ? "user" : "assistant", snippet: match.snippet
+      })) };
+    }
+    const page = input.messageId === undefined ? null
+      : conversations.listTimeline(workspaceId, home, { around: input.messageId, limit: 1 });
+    if (input.messageId !== undefined && !page) throw new Error("bot_message_not_found");
+    const messages = page
+      ? page.blocks.flatMap(block => block.parts.flatMap(part => part.kind === "message" ? [part.message] : []))
+      : conversations.listPersonExchanges(workspaceId, home, limit, input.before);
+    const max = page ? HISTORY_FULL_CHARS : REPLY_CHARS;
+    return { messages: messages.map(message => ({
+      messageId: message.messageId, at: utcTime(message.createdAt),
+      role: message.automated ? "automatic" : message.direction === "inbound" ? "user" : "assistant",
+      text: message.text.slice(0, max), ...(message.text.length > max ? { truncated: true } : {})
+    })) };
   }
 
   async dispatch(bot: BotRecord, input: BotDispatchInput) {

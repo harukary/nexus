@@ -1227,8 +1227,34 @@ export class ConversationRepository {
       id=>this.getTimelineMessage(workspaceId,scope,id),()=>this.latestSeq(workspaceId,conversationId));
   }
 
-  searchMessages(workspaceId:string,conversationId:string,q:string,limit:number) {
-    return searchTimelineMessages(this.db,workspaceId,this.timelineScope(workspaceId,conversationId),q,limit);
+  searchMessages(workspaceId:string,conversationId:string,q:string,limit:number,includeAutomated=true) {
+    return searchTimelineMessages(this.db,workspaceId,this.timelineScope(workspaceId,conversationId),q,limit,
+      includeAutomated?"":`AND ${AUTOMATED_INPUT} IS NULL`);
+  }
+
+  /** The newest inputs a person sent on this timeline, each with the reply that closed it, oldest first. */
+  listPersonExchanges(workspaceId:string,conversationId:string,limit:number,before?:number):ConversationMessage[] {
+    const scope=this.timelineScope(workspaceId,conversationId);
+    const where=query("m.workspace_id=? AND m.conversation_id IN (",scope.map(()=>"?").join(","),")");
+    const inputs=this.db.prepare(query("SELECT m.id FROM conversation_messages m WHERE",where,"AND m.direction='inbound' AND",
+      AUTOMATED_INPUT,"IS NULL",before!==undefined?"AND m.id<?":"","ORDER BY m.id DESC LIMIT ?"))
+      .all(workspaceId,...scope,...(before!==undefined?[before]:[]),limit) as {id:number}[];
+    const next=this.db.prepare(query("SELECT MIN(m.id) AS id FROM conversation_messages m WHERE",where,"AND m.direction='inbound' AND m.id>?"));
+    return inputs.reverse().flatMap(({id})=>{
+      const end=(next.get(workspaceId,...scope,id) as {id:number|null}).id;
+      const reply=this.listReplies(workspaceId,conversationId,1,id,end??undefined);
+      return [this.getTimelineMessage(workspaceId,scope,id)!,...reply];
+    });
+  }
+
+  /** The newest finished assistant replies on this timeline, oldest first. */
+  listReplies(workspaceId:string,conversationId:string,limit:number,after=0,before?:number):ConversationMessage[] {
+    const scope=this.timelineScope(workspaceId,conversationId);
+    const rows=this.db.prepare(query("SELECT id FROM conversation_messages WHERE workspace_id=? AND conversation_id IN (",
+      scope.map(()=>"?").join(","),") AND direction='outbound' AND kind='assistant' AND phase='final' AND id>?",
+      before!==undefined?"AND id<?":"","ORDER BY id DESC LIMIT ?"))
+      .all(workspaceId,...scope,after,...(before!==undefined?[before]:[]),limit) as {id:number}[];
+    return rows.reverse().map(row=>this.getTimelineMessage(workspaceId,scope,row.id)!);
   }
 
   listTimelineWork(workspaceId:string,conversationId:string,cursor:{first:number;last:number;after?:number;limit:number}) {

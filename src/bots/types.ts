@@ -7,7 +7,7 @@ export interface BotHomeSeed {
   previousConversationId: string;
   createdAt: string;
   overview: string;
-  excerpts: Array<{ role: "user" | "assistant"; text: string }>;
+  excerpts: Array<{ role: "user" | "assistant"; text: string; at?: string }>;
 }
 
 export interface BotRecord {

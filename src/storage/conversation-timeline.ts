@@ -44,11 +44,11 @@ type ReadMessage = (id:number)=>ConversationMessage|null;
 export interface MessageMatch {messageId:number;direction:string;snippet:string;createdAt:string}
 
 /** Newest matching messages of one timeline. Work rows are excluded: the timeline keeps them collapsed. */
-export function searchTimelineMessages(db:DatabaseSync, workspaceId:string, ids:TimelineScope, q:string, limit:number):MessageMatch[] {
+export function searchTimelineMessages(db:DatabaseSync, workspaceId:string, ids:TimelineScope, q:string, limit:number, filter=""):MessageMatch[] {
   const rows=db.prepare(`SELECT m.id,m.direction,m.created_at AS createdAt,COALESCE(b.text,m.draft_text) AS text
     FROM conversation_messages m LEFT JOIN conversation_message_bodies b ON b.id=m.body_id
     WHERE m.workspace_id=? AND ${inScope(ids,"m.conversation_id")} AND NOT (m.direction='outbound' AND m.kind IN (${WORK_KINDS}))
-      AND COALESCE(b.text,m.draft_text) LIKE ? ESCAPE '\\' ORDER BY m.id DESC LIMIT ?`)
+      AND COALESCE(b.text,m.draft_text) LIKE ? ESCAPE '\\' ${filter} ORDER BY m.id DESC LIMIT ?`)
     .all(workspaceId,...ids,likePattern(q),limit) as {id:number;direction:string;createdAt:string;text:string}[];
   return rows.map(row=>({messageId:row.id,direction:row.direction,createdAt:row.createdAt,snippet:matchSnippet(row.text,q)}));
 }

@@ -25,7 +25,7 @@ const STATUS: Record<string, number> = {
   conversation_has_pending_work: 409, conversation_has_linked_schedule: 409,
   invalid_bot_request: 400, invalid_bot_slug: 400,
   bot_caller_forbidden: 403, bot_leader_required: 403, bot_project_not_allowed: 403, bot_leader_undeletable: 409,
-  bot_thread_not_found: 404, bot_check_not_found: 404, bot_ask_not_found: 404,
+  bot_thread_not_found: 404, bot_check_not_found: 404, bot_message_not_found: 404, bot_ask_not_found: 404,
   bot_deleted: 409, bot_slug_conflict: 409, bot_limit_reached: 409, bot_paused: 409, bot_ask_closed: 409,
   bot_thread_busy: 409, bot_dispatch_limit: 429, bot_concurrency_limit: 429,
   bot_thread_repeated_failure: 409, bot_approval_declined: 409,
@@ -56,6 +56,10 @@ const eventSchema = z.object({
 const id = z.string().min(1).max(128);
 const requestId = z.string().trim().min(1).max(128);
 const caller = { conversationId: id };
+const historySchema = z.object({
+  ...caller, query: z.string().trim().min(1).max(200).optional(), before: z.number().int().positive().optional(),
+  messageId: z.number().int().positive().optional(), limit: z.number().int().min(1).max(50).optional()
+}).strict().refine(body => [body.query, body.before, body.messageId].filter(value => value !== undefined).length <= 1, "one selector");
 const createSchema = z.object({
   ...caller, requestId, name: z.string().trim().min(1).max(80), slug: z.string().trim().min(1).max(64),
   projectIds: z.array(id).max(100).nullable().default(null), agentsMd: z.string().max(65_536).optional()
@@ -129,6 +133,8 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
   agentRoute("/api/bots/agent/create", createSchema, (bot, { conversationId: _caller, ...body }) =>
     ({ bot: deps.agent.create(bot, defined(body)) }));
   agentRoute("/api/bots/agent/overview", z.object(caller).strict(), bot => deps.agent.overview(bot), false);
+  agentRoute("/api/bots/agent/history", historySchema, (bot, { conversationId: _caller, ...body }) =>
+    deps.agent.history(bot, defined(body)), false);
   agentRoute("/api/bots/agent/dispatch", dispatchSchema, (bot, { conversationId: _caller, ...body }) =>
     deps.agent.dispatch(bot, defined(body)));
   agentRoute("/api/bots/agent/organize", organizeSchema, (bot, { conversationId: _caller, ...body }) =>

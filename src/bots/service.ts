@@ -32,9 +32,13 @@ export interface BotPatch {
   memoryMd?: string;
 }
 
-const EXCERPT_MESSAGES = 6;
-const EXCERPT_CHARS = 600;
+const EXCERPT_INPUTS = 6;
+const EXCERPT_REPLIES = 2;
+const EXCERPT_CHARS = 1000;
 export const MAX_ACTIVE_BOTS = 10;
+
+/** SQLite's UTC timestamp with an explicit zone, so an agent does not read it as local time. */
+export const utcTime = (value: string) => value.includes("T") ? value : value.replace(" ", "T") + "Z";
 
 /** Host operations needed to stop Bot work. Absent in storage-only callers. */
 export interface BotWorkControl {
@@ -332,16 +336,20 @@ export class BotService {
       if (bot.homeConversationId !== previousId) throw new Error("bot_revision_conflict");
       ensureBotHomeDir(contextHome, bot.slug);
       initializeBotFiles(contextHome, bot);
-      const excerpts: BotHomeSeed["excerpts"] = store.conversations.listMessages(workspaceId, previousId, 50)
-        .filter(message => message.kind === "user" || message.kind === "assistant")
-        .slice(-EXCERPT_MESSAGES)
-        .map(message => ({ role: message.kind === "user" ? "user" : "assistant", text: message.text.slice(0, EXCERPT_CHARS) }));
+      // Automated wakes outnumber people: keep what a person said, plus the latest replies to anything.
+      const recent = [...store.conversations.listPersonExchanges(workspaceId, previousId, EXCERPT_INPUTS),
+        ...store.conversations.listReplies(workspaceId, previousId, EXCERPT_REPLIES)];
+      const excerpts: BotHomeSeed["excerpts"] = [...new Map(recent.map(message => [message.messageId, message])).values()]
+        .sort((a, b) => a.messageId - b.messageId)
+        .map(message => ({
+          role: message.direction === "inbound" ? "user" : "assistant", at: utcTime(message.createdAt),
+          text: message.text.length > EXCERPT_CHARS ? message.text.slice(0, EXCERPT_CHARS) + "…" : message.text
+        }));
       return store.conversations.replaceBotHome({
         workspaceId, botId, previousId, conversationId: "conv_" + randomUUID(), title: bot.name,
-        // A Home reset again before its first reply keeps the earlier excerpt.
         seed: {
           previousConversationId: previousId, createdAt: new Date().toISOString(), overview: this.overview(bot),
-          excerpts: excerpts.length ? excerpts : bot.homeSeed?.excerpts ?? []
+          excerpts
         }
       });
     });

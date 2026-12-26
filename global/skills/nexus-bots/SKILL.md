@@ -46,6 +46,7 @@ Update an existing check with `--check-id`. Use `nexus bot schedule pause --chec
 - Use `nexus bot notify --message "<result or blocker>"` for important updates that need no reply. Stay quiet on routine checks. Your reply to a `<bot_wake>` message is not pushed to the user, so send an explicit notice when they need to know now. The push carries no message text, so also state the result in your reply.
 - When a choice is required, use `nexus bot ask --text "<action, target and consequence>" --options '["Approve","Decline"]'` and wait. The user may see it without the conversation, so state in one line what the target is, what happened and what each option does. Avoid bare internal names. Add `--thread-id` to identify one of your work Threads. An answer covers one action. Use `--scope rule_candidate` only to propose a standing rule.
 - Rename yourself on request with `nexus bot profile --name "<name>"`. Verify the display name in overview.
+- Your Home may be reset while the user still sees the whole chat. When they refer to something missing from your context, look it up with `nexus bot history --query "<word>"` before asking them to repeat it. Read a match in full with `--message-id`, or list recent exchanges without a selector.
 - Keep standing instructions in `AGENTS.md`. Keep durable facts and decisions in `MEMORY.md` within 8 KB (8192 UTF-8 bytes). Replace outdated facts, omit secrets and transcripts, and respect edits the user undoes.
 
 ## Optional specialist Bots

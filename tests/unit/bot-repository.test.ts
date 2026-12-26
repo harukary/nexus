@@ -143,6 +143,33 @@ describe("bot storage and Home", () => {
     expect(repo.listMessages(ws, third, 10)).toHaveLength(3);
   });
 
+  it("carries over what a person said even when automated wakes came later", async () => {
+    const { store, bots } = setup();
+    const repo = store.conversations;
+    const leader = bots.ensureLeaderBot();
+    const say = (conversationId: string, actorId: string, text: string) => {
+      const base = { workspaceId: ws, conversationId, backendKind: "codex" as const, backendSessionId: "s-" + conversationId, turnId: "t-" + text };
+      repo.reserveSend({ workspaceId: ws, conversationId, actorId, requestId: text, requestHash: text });
+      repo.acceptedSend({ ...base, actorId, requestId: text, origin: actorId === "operator" ? "human" : "system", inputKey: JSON.stringify([actorId, text]), text, mode: "start" });
+      for (let i = 0; i < 20; i++) repo.upsertOutput({ ...base, generation: 0, mediaUrls: [], itemKey: `tool-${i}-${text}`, kind: "tool", phase: "final", text: "log", sourceKey: `tool-${i}-${text}` });
+      repo.upsertOutput({ ...base, generation: 0, mediaUrls: [], itemKey: "re-" + text, phase: "final", text: "re " + text, sourceKey: "re-" + text });
+      store.migrate("UPDATE conversation_turns SET status='completed'");
+    };
+    const home = leader.homeConversationId!;
+    say(home, "operator", "topic " + "x".repeat(1200));
+    for (let i = 1; i <= 8; i++) say(home, "bot-wake:" + leader.id, "wake " + i);
+
+    const excerpts = async () => (await bots.resetBotHome(leader.id), store.bots.getBot(ws, leader.id)!.homeSeed!.excerpts);
+    const first = await excerpts();
+    expect(first.map(item => [item.role, item.text.slice(0, 9)])).toEqual([
+      ["user", "topic xxx"], ["assistant", "re topic "], ["assistant", "re wake 7"], ["assistant", "re wake 8"]]);
+    expect(first[0]!.text).toHaveLength(1001);
+    expect(first[0]!.at).toMatch(/^\d{4}-\d\d-\d\dT[\d:]+Z$/);
+    // The next reset still reaches the earlier Home, even without a message in between.
+    expect(await excerpts()).toEqual(first);
+    expect(repo.searchMessages(ws, store.bots.getBot(ws, leader.id)!.homeConversationId!, "wake 8", 5, false).map(match => match.snippet)).toEqual(["re wake 8"]);
+  });
+
   it("rejects reset while the Home has unfinished work", async () => {
     const { store, bots } = setup();
     const leader = bots.ensureLeaderBot();

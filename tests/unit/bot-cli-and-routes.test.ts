@@ -1,6 +1,8 @@
 import path from "node:path";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
+// @ts-expect-error Untyped CLI module.
+import { buildBotRequest } from "../../scripts/cli/ops/bot-tool.mjs";
 import { isMobileOperatorRouteAllowed } from "../../src/server/http/device-auth.js";
 import { registerBotRoutes } from "../../src/server/http/routes/bot-routes.js";
 import { createBotHarness, ws } from "../helpers/botHarness.js";
@@ -69,6 +71,32 @@ describe("nexus bot routes", () => {
     const previous = bot.homeConversationId!;
     await h.bots.resetBotHome(bot.id);
     expect((await h.agent("overview", previous)).status).toBe(403);
+  });
+
+  it("reads the chat from before a reset through the current Home only", async () => {
+    const h = setup();
+    const old = h.leader.homeConversationId!;
+    for (const text of ["alpha plan", "beta plan"]) { await h.send(old, text); h.complete(old); }
+    const home = (await h.bots.resetBotHome(h.leader.id)).conversationId;
+    const history = async (body: object, conversationId = home) => h.agent("history", conversationId, body);
+    const recent = (await history({})).body.messages;
+    expect(recent.map((item: { role: string; text: string }) => [item.role, item.text])).toEqual([["user", "alpha plan"], ["user", "beta plan"]]);
+    expect((await history({ limit: 1 })).body.messages).toEqual([recent[1]]);
+    expect((await history({ before: recent[1].messageId })).body.messages).toEqual([recent[0]]);
+    const [match] = (await history({ query: "alpha" })).body.matches;
+    expect(match).toMatchObject({ messageId: recent[0].messageId, role: "user", snippet: "alpha plan" });
+    expect((await history({ messageId: match.messageId })).body.messages).toEqual([recent[0]]);
+    expect((await history({ messageId: 999_999 })).status).toBe(404);
+    expect((await history({ query: "a", before: 1 })).status).toBe(400);
+    expect((await history({}, old)).status).toBe(403);
+  });
+
+  it("builds history requests", () => {
+    expect(buildBotRequest(["history"])).toEqual({ endpoint: "/api/bots/agent/history", body: {}, pretty: false });
+    expect(buildBotRequest(["history", "--query", "x", "--limit", "5"]).body).toEqual({ query: "x", limit: 5 });
+    expect(buildBotRequest(["history", "--message-id", "12"]).body).toEqual({ messageId: 12 });
+    expect(() => buildBotRequest(["history", "--query", "x", "--before", "3"])).toThrow("Choose one");
+    expect(() => buildBotRequest(["history", "--before", "0"])).toThrow("positive integer");
   });
 
   it("keeps the model selected by the Bot on the work Thread only", async () => {

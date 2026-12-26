@@ -6,6 +6,7 @@ import {localGatewayReader,resolveThreadScope,ThreadScopeError} from "../lib/thr
 
 export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot overview
+  nexus bot history [--query <text> | --before <message-id> | --message-id <id>] [--limit <1-50>]
   nexus bot models --backend <name>
   nexus bot create --name <name> --slug <slug> [--projects <id,...>] [--agents-md <text>] [--request-id <id>]   (Leader Bot only)
   nexus bot dispatch --thread-id <id> --prompt <text> [--request-id <id>]
@@ -19,10 +20,11 @@ export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot profile --name <name> [--icon <icon>]
 All accept --pretty. A check runs on a schedule when --every (1800 or more, up to 10 schedules) is set.
 Rules: {"kind":"changed"|"always"}, {"kind":"exit_code","expected":0}, {"kind":"contains","text":""}, {"kind":"regex","pattern":""}.
+history covers this Bot's chat before Home resets. Without a selector it lists recent exchanges with the user.
 Reuse --request-id only to retry the same input after an uncertain response.`;
 
 const allowed = {
-  overview: [], models: ["backend"], create: ["name","slug","projects","agents-md","request-id"],
+  overview: [], history: ["query","before","message-id","limit"], models: ["backend"], create: ["name","slug","projects","agents-md","request-id"],
   dispatch: ["thread-id","project-id","title","prompt","backend","model","request-id"],
   organize: ["thread-id","rename","archive","resume"],
   schedule: ["check-id","name","every","rule","decision-rules"],
@@ -53,7 +55,12 @@ export function buildBotRequest(argv) {
     need("backend");
     return {endpoint:"/api/conversations/models?backend="+encodeURIComponent(flags.backend),body,pretty:flags.pretty==="true"};
   }
-  if (command === "create") {
+  if (command === "history") {
+    if (["query","before","message-id"].filter(key => flags[key] !== undefined).length > 1) invalid("Choose one of --query, --before or --message-id");
+    for (const key of ["before","message-id","limit"]) if (flags[key] !== undefined && !/^[1-9]\d*$/.test(flags[key])) invalid("--" + key + " requires a positive integer");
+    body = {...optional("query"), ...(flags.before ? {before: Number(flags.before)} : {}),
+      ...(flags["message-id"] ? {messageId: Number(flags["message-id"])} : {}), ...(flags.limit ? {limit: Number(flags.limit)} : {})};
+  } else if (command === "create") {
     need("name","slug");
     body = {requestId: requestId(), name: flags.name, slug: flags.slug, ...optional("agents-md","agentsMd"),
       ...(flags.projects === undefined ? {} : {projectIds: flags.projects.split(",").map(id => id.trim()).filter(Boolean)})};
