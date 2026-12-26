@@ -195,7 +195,8 @@ describe("install script contract", () => {
       const loaded = loadNexusConfig({ nexusHome: home });
       expect(loaded.config?.features).not.toHaveProperty("discord");
       expect(loaded.config?.features.browser).toBe(true);
-      expect(loaded.config?.backends.codex.enabled).toBe(true);
+      const backends = loaded.config!.backends;
+      expect(backends[backends.default].enabled).toBe(true);
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
