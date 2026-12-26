@@ -394,38 +394,37 @@ type Sheet = "switcher" | "detail" | "needs";
 function BotBar({ bot, total, open }: { bot: BotSummary | null; total: number; open: (sheet: Sheet) => void }) {
   const { theme: { colors } } = useTheme();
   const L = useL();
-  const center = bot ? (
-    <View style={styles.barCenter}>
-      <Pressable accessibilityRole="button" accessibilityLabel={bot.name + ", " + statusLabel(bot, L)}
-        accessibilityHint={L("Botの詳細を開く", "Open Bot details")} onPress={() => open("detail")} style={styles.target}>
-        <View style={[styles.pill, { backgroundColor: colors.bg.canvas }]}>
-          <StatusDot bot={bot} />
-          <Text numberOfLines={1} style={{ flexShrink: 1, fontWeight: "600", color: colors.fg.primary, fontSize: 14 }}>{bot.name}</Text>
-          <ChevronDown size={14} color={colors.fg.secondary} />
+  return (
+    <View style={{ backgroundColor: colors.bg.chrome }}>
+      <TabHeader />
+      <View style={[styles.bar, { backgroundColor: colors.bg.chrome }]}>
+        <View style={{ width: 68, alignItems: "flex-start" }}>
+          <Pressable accessibilityRole="button" accessibilityLabel={L("Botとホストを切り替え", "Switch Bot and host")}
+            onPress={() => open("switcher")} style={styles.target}>
+            <View style={[styles.circle, { backgroundColor: colors.bg.canvas }]}>
+              <Menu size={18} color={colors.fg.primary} />
+              {total > 0 ? <View style={[styles.badgeDot, { backgroundColor: colors.accent.solid, borderColor: colors.bg.chrome }]} /> : null}
+            </View>
+          </Pressable>
         </View>
-      </Pressable>
-      <Pressable accessibilityRole="button" accessibilityLabel={L("Botとホストを切り替え", "Switch Bot and host")}
-        onPress={() => open("switcher")} style={styles.target}>
-        <View style={[styles.circle, { backgroundColor: colors.bg.canvas }]}>
-          <Menu size={16} color={colors.fg.primary} />
-          {total > 0 ? <View style={[styles.badgeDot, { backgroundColor: colors.accent.solid, borderColor: colors.bg.chrome }]} /> : null}
+        <View style={{ flex: 1, alignItems: "center" }}>
+          {bot ? <Pressable accessibilityRole="button" accessibilityLabel={bot.name + ", " + statusLabel(bot, L)}
+            accessibilityHint={L("Botの詳細を開く", "Open Bot details")} onPress={() => open("detail")} style={styles.target}>
+            <View style={[styles.pill, { backgroundColor: colors.bg.canvas }]}>
+              <StatusDot bot={bot} />
+              <Text numberOfLines={1} style={{ flexShrink: 1, fontWeight: "600", color: colors.fg.primary, fontSize: 15 }}>{bot.name}</Text>
+              <ChevronDown size={15} color={colors.fg.secondary} />
+            </View>
+          </Pressable> : null}
         </View>
-      </Pressable>
-    </View>
-  ) : (
-    <Pressable accessibilityRole="button" accessibilityLabel={L("Botとホストを切り替え", "Switch Bot and host")}
-      onPress={() => open("switcher")} style={styles.target}>
-      <View style={[styles.circle, { backgroundColor: colors.bg.canvas }]}>
-        <Menu size={16} color={colors.fg.primary} />
+        <View style={{ width: 68, alignItems: "flex-end" }}>
+          {total > 0 ? <Pressable accessibilityRole="button" accessibilityLabel={"Needs you " + total} style={styles.target} onPress={() => open("needs")}>
+            <CountBadge count={total} />
+          </Pressable> : null}
+        </View>
       </View>
-    </Pressable>
+    </View>
   );
-  const rightExtra = total > 0 ? (
-    <Pressable accessibilityRole="button" accessibilityLabel={"Needs you " + total} style={styles.target} onPress={() => open("needs")}>
-      <CountBadge count={total} />
-    </Pressable>
-  ) : null;
-  return <TabHeader center={center} rightExtra={rightExtra} />;
 }
 
 export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: {
@@ -567,11 +566,10 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
 }
 
 const styles = StyleSheet.create({
-  bar: { minHeight: 54, flexDirection: "row", alignItems: "center", paddingHorizontal: 10 },
-  barCenter: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, maxWidth: "100%" },
+  bar: { minHeight: 48, flexDirection: "row", alignItems: "center", paddingHorizontal: 10 },
   target: { minWidth: 44, minHeight: 44, maxWidth: "100%", alignItems: "center", justifyContent: "center" },
-  circle: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center" },
-  pill: { flexDirection: "row", gap: 6, borderRadius: 20, minHeight: 32, paddingHorizontal: 11, alignItems: "center", justifyContent: "center" },
+  circle: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
+  pill: { flexDirection: "row", gap: 6, borderRadius: 20, minHeight: 34, paddingHorizontal: 13, alignItems: "center", justifyContent: "center" },
   dot: { width: 8, height: 8, borderRadius: 4 },
   badgeDot: { position: "absolute", right: 0, top: 0, width: 11, height: 11, borderWidth: 2, borderRadius: 6 },
   segments: { flexDirection: "row", marginHorizontal: 16, marginVertical: 8, padding: 3, borderRadius: 16 },
