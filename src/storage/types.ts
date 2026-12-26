@@ -342,6 +342,8 @@ export interface CronFinishInput {
   nextRunAtMs?:number;
   disable?:boolean;
   remove?:boolean;
+  /** The backend explicitly refused a scheduled send before submission. */
+  deferBusy?:boolean;
   /** Timing from the claimed definition, not a later edit. Recovery omits this to pause. */
   reschedule?:Pick<CronJobEntry,"schedule"|"deleteAfterRun">;
 }

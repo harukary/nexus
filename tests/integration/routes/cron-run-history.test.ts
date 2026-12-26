@@ -1,3 +1,4 @@
+import {BackendTurnConflictError} from "../../../src/backends/send-error.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,6 +13,70 @@ import type {RuntimeConversationSender} from "../../../src/conversations/service
 import {projectCronRun} from "../../../src/runtime/cron-run-view.js";
 
 describe("retained scheduled execution history",()=>{
+  it("drains overdue sends in Thread order and keeps other Threads moving", async()=>{
+    const ws="default";
+    let serial=0;
+    const send=vi.fn(async({conversationId}:{conversationId:string})=>({threadId:"native-"+conversationId,turnId:"turn-"+(++serial)}));
+    let sender!:RuntimeConversationSender;
+    const ctx=createTestApp({registerConversationSender:value=>{sender=value;},backend:{sendUserMessage:send,
+      resumeConversation:async({conversationId})=>({threadId:"native-"+conversationId}),getThreadRunState:async()=>({running:false})}});
+    const runtime=new CronRuntime({enabled:false,workspaceId:ws,store:ctx.store,eventBus:ctx.eventBus,
+      appServerClient:ctx.appServerClient,sendConversationMessage:sender});
+    const tick=()=>runtime["tick"]();
+    const runs=()=>ctx.store.listCronRuns({workspaceId:ws,limit:20}).reverse();
+    const add=(id:string,conversationId:string,atMs:number)=>ctx.store.addCronJob({
+      id,name:id,workspaceId:ws,enabled:true,schedule:{kind:"at",atMs},nextRunAtMs:atMs,
+      target:{kind:"conversation",conversationId},message:id,deleteAfterRun:true});
+    try{
+      for(const id of ["ads","independent"])ctx.store.conversations.ensure(ws,id);
+      add("daily","ads",300);
+      add("launch","ads",200);
+      add("preflight","ads",100);
+      add("parallel","independent",400);
+      await tick();
+      expect(runs().map(r=>r.jobId)).toEqual(["preflight","parallel"]);
+      expect(send).toHaveBeenCalledTimes(2);
+      for(const [prior,next] of [["preflight","launch"],["launch","daily"]] as const){
+        const run=runs().find(r=>r.jobId===prior)!;
+        expect(run.state).toBe("accepted");
+        expect(ctx.store.getCronJob(prior)).toBeNull();
+        await tick();
+        expect(runs().some(r=>r.jobId===next)).toBe(false);
+        const turn={workspaceId:ws,backendKind:run.backendKind!,backendSessionId:run.backendSessionId!,turnId:run.turnId!};
+        ctx.store.conversations.markTurn({...turn,status:"unknown"});
+        await tick();
+        expect(runs().some(r=>r.jobId===next)).toBe(false);
+        ctx.store.conversations.markTurn({...turn,status:"completed"});
+        await tick();
+        expect(runs().at(-1)).toMatchObject({jobId:next,state:"accepted",scheduledForMs:next==="launch"?200:300});
+      }
+      await tick();
+      expect(send).toHaveBeenCalledTimes(4);
+      expect(runs().map(r=>r.jobId)).toEqual(["preflight","parallel","launch","daily"]);
+    }finally{runtime.stop();await ctx.close();}
+  });
+
+  it("retains only a proven unsent busy occurrence when a turn races the claim",async()=>{
+    const ws="default";
+    const send=vi.fn().mockRejectedValueOnce(new BackendTurnConflictError("busy"))
+      .mockResolvedValueOnce({threadId:"native-ads",turnId:"retry"});
+    let sender!:RuntimeConversationSender;
+    const ctx=createTestApp({registerConversationSender:value=>{sender=value;},backend:{sendUserMessage:send}});
+    const runtime=new CronRuntime({enabled:false,workspaceId:ws,store:ctx.store,eventBus:ctx.eventBus,
+      appServerClient:ctx.appServerClient,sendConversationMessage:sender});
+    try{
+      ctx.store.conversations.ensure(ws,"ads");
+      const job=runtime.createJob({name:"race",enabled:true,schedule:{kind:"at",atMs:100},
+        target:{kind:"conversation",conversationId:"ads"},message:"check",deleteAfterRun:false});
+      await runtime["tick"]();
+      expect(ctx.store.listCronRuns({workspaceId:ws,limit:5})[0]).toMatchObject({state:"skipped",reasonCode:"cron_target_busy"});
+      expect(ctx.store.getCronJob(job.id)).toMatchObject({running:false,enabled:true,nextRunAtMs:100});
+      await runtime["tick"]();
+      expect(ctx.store.getCronJob(job.id)).toMatchObject({enabled:false,lastStatus:"ok"});
+      expect(send).toHaveBeenCalledTimes(2);
+    }finally{runtime.stop();await ctx.close();}
+  });
+
   it("uses the real ConversationService receipt and exact message anchor, keeps skipped runs threadless and retains deleted definitions",async()=>{
     let sender!:RuntimeConversationSender;
     let serial=0;

@@ -22,6 +22,24 @@ const ACTIVE_ACTION_SQL=`SELECT 1 FROM cron_runs r WHERE r.job_id=cron_jobs.id A
     WHERE t.workspace_id=r.workspace_id AND t.backend_kind=r.backend_kind AND t.backend_session_id=r.backend_session_id AND t.turn_id=r.turn_id
     AND t.conversation_id=r.conversation_id AND t.generation=r.generation AND t.status IN ('running','unknown'))
 )`;
+// Select the oldest due send for each fixed Thread before applying the batch limit.
+// A claim can still be preparing a probe, or its accepted turn can outlive the job.
+const readyScheduledTargetSql = `(
+  cron_jobs.conversation_id IS NULL OR COALESCE(json_extract(cron_jobs.action_options_json,'$.kind'),'agent') <> 'agent'
+  OR (
+    NOT EXISTS (SELECT 1 FROM cron_jobs other
+      WHERE other.workspace_id=cron_jobs.workspace_id AND other.conversation_id=cron_jobs.conversation_id
+        AND other.id<>cron_jobs.id AND COALESCE(json_extract(other.action_options_json,'$.kind'),'agent')='agent'
+        AND (other.running=1 OR (other.enabled=1 AND (other.next_run_at_ms,other.id)<(cron_jobs.next_run_at_ms,cron_jobs.id))))
+    AND NOT EXISTS (SELECT 1 FROM conversations c
+      WHERE c.workspace_id=cron_jobs.workspace_id AND c.conversation_id=cron_jobs.conversation_id AND (
+        EXISTS (SELECT 1 FROM conversation_turns t WHERE t.workspace_id=c.workspace_id
+          AND t.conversation_id=c.conversation_id AND t.generation=c.generation AND t.status IN ('running','unknown'))
+        OR EXISTS (SELECT 1 FROM conversation_send_requests s WHERE s.workspace_id=c.workspace_id
+          AND s.conversation_id=c.conversation_id AND s.generation=c.generation AND s.status IN ('reserved','uncertain'))
+      ))
+  )
+)`;
 const receiptActor="legacy:cron";
 // The column only separates detached Commands; Bot runs are identified by their definition snapshot.
 const storedActionKind=(job:CronJobEntry)=>job.actionOptions?.kind==="command"?"command":"agent";
@@ -293,7 +311,7 @@ export class CronRepository {
     return this.transaction(()=>{
       const rows=this.db.prepare(`${this.selectCronJobsSql(
         "WHERE enabled=1 AND running=0 AND next_run_at_ms IS NOT NULL AND next_run_at_ms<=?"+
-        " AND NOT EXISTS("+ACTIVE_ACTION_SQL+")"+
+        " AND NOT EXISTS("+ACTIVE_ACTION_SQL+") AND "+readyScheduledTargetSql+
         (workspaceId?" AND workspace_id=?":""))} ORDER BY next_run_at_ms,id LIMIT ?`)
         .all(nowMs,...(workspaceId?[workspaceId]:[]),limit) as Record<string,unknown>[];
       return rows.flatMap(row=>{const claim=this.claim(this.rowToCronJob(row),"scheduled",nowMs);return claim?[claim]:[];});
@@ -426,17 +444,25 @@ export class CronRepository {
     if(input.outcome==="accepted"&&run.state!=="dispatching")throw new Error("cron_dispatch_not_started");
     if(input.outcome==="skipped"&&run.state!=="preparing")throw new Error("cron_skip_after_dispatch");
     // An accepted canonical receipt is stronger evidence than a callback error.
+    const deferred=input.deferBusy===true && input.outcome==="failed" && run.mode==="scheduled" &&
+      run.state==="dispatching" && run.actionKind==="agent" && run.scheduledForMs!==null && !receipt;
     const outcome=this.taskReceipt(run)||receipt?.status==="accepted"?"accepted":
-      receipt?.status==="uncertain"||receipt?.status==="reserved"?"uncertain":input.outcome;
+      receipt?.status==="uncertain"||receipt?.status==="reserved"?"uncertain":deferred?"skipped":input.outcome;
     const accepted=outcome==="accepted"&&receipt?.status==="accepted"?receipt:null;
     const lastStatus=outcome==="accepted"?"ok":outcome==="skipped"?"skipped":"error";
-    const proposedReason=outcome===input.outcome?input.reasonCode:undefined;
+    const proposedReason=deferred?"cron_target_busy":outcome===input.outcome?input.reasonCode:undefined;
     const reason=outcome==="accepted"?null:proposedReason??(outcome==="skipped"?"condition_not_matched":outcome==="failed"?"cron_run_failed":outcome==="uncertain"?"cron_dispatch_unconfirmed":"cron_run_interrupted");
     const changed=this.db.prepare(`UPDATE cron_runs SET state=?,reason_code=?,finished_at_ms=?,generation=?,
       backend_kind=?,backend_session_id=?,turn_id=?,project_id=? WHERE id=? AND state IN ('preparing','dispatching')`)
       .run(outcome,reason,input.finishedAtMs,receipt?.generation??null,accepted?.backendKind??null,
         accepted?.backendSessionId??null,accepted?.turnId??null,accepted?.projectId??run.projectId??null,run.id);
     if(changed.changes!==1)throw new Error("cron_run_claim_lost");
+    if(deferred && outcome==="skipped"){
+      // Retain the original due time, order and last actual result. Never replay an ambiguous send.
+      const released=this.db.prepare("UPDATE cron_jobs SET running=0,updated_at=CURRENT_TIMESTAMP WHERE id=? AND running=1").run(run.jobId);
+      if(released.changes!==1)throw new Error("cron_run_claim_lost");
+      return {removed:false,updated:true,outcome};
+    }
     const once=input.reschedule?.schedule?.kind==="at";
     const disable=Boolean(input.disable||outcome==="uncertain"||outcome==="interrupted"||
       (once&&(outcome==="skipped"||(outcome==="accepted"&&!input.reschedule?.deleteAfterRun))));

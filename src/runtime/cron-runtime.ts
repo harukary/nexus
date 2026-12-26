@@ -1,4 +1,5 @@
-import type { ResolveAutomationBackend } from "../backends/antigravity/policy.js";
+import { BackendTurnConflictError } from "../backends/send-error.js";
+import { AntigravityPolicyError, type ResolveAutomationBackend } from "../backends/antigravity/policy.js";
 import { spawn } from "node:child_process";
 import { safeChildEnvironment } from "../config/child-env.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -801,6 +802,8 @@ export class CronRuntime {
         code==="automation_source_changed"?"skipped":"failed";
       const settled=this.deps.store.finishCronJob({
         id:job.id,runId,outcome:fallback,finishedAtMs:Date.now(),reschedule:job,
+        deferBusy:mode==="scheduled" && !!job.conversationId && dispatchConversationId===job.conversationId &&
+          (error instanceof BackendTurnConflictError || error instanceof AntigravityPolicyError) && error.reason==="busy",
         reasonCode:code==="automation_native_fork_unconfirmed"?code:fallback==="uncertain"?"cron_dispatch_unconfirmed":
           code.startsWith("automation_source_")?code:dispatchConversationId?"cron_dispatch_failed":"cron_preparation_failed",
         error:code

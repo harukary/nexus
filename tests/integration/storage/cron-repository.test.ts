@@ -202,7 +202,7 @@ describe("CronRepository (via SqliteStore facade)", () => {
     it("claimDueCronJobs picks rows with next_run_at_ms <= now and flips running=true", () => {
       const store = setup();
       addJob(store, { id: "j-due-1", nextRunAtMs: 100 });
-      addJob(store, { id: "j-due-2", nextRunAtMs: 200 });
+      addJob(store, { id: "j-due-2", conversationId:"conv_2", nextRunAtMs: 200 });
       addJob(store, { id: "j-future", nextRunAtMs: 10_000 });
       addJob(store, { id: "j-no-next" });
 
@@ -218,12 +218,54 @@ describe("CronRepository (via SqliteStore facade)", () => {
 
     it("claimDueCronJobs respects the limit and orders ASC by next_run_at_ms", () => {
       const store = setup();
-      addJob(store, { id: "j-c", nextRunAtMs: 30 });
+      addJob(store, { id: "j-c", conversationId:"conv_3", nextRunAtMs: 30 });
       addJob(store, { id: "j-a", nextRunAtMs: 10 });
-      addJob(store, { id: "j-b", nextRunAtMs: 20 });
+      addJob(store, { id: "j-b", conversationId:"conv_2", nextRunAtMs: 20 });
 
       const claimed = store.claimDueCronJobs(100, 2);
       expect(claimed.map((row) => row.id)).toEqual(["j-a", "j-b"]);
+    });
+
+    it("serializes fixed targets before LIMIT, including ties and claims still preparing", () => {
+      const store=setup();
+      addJob(store,{id:"b",nextRunAtMs:10});
+      addJob(store,{id:"a",nextRunAtMs:10});
+      addJob(store,{id:"paused",enabled:false,nextRunAtMs:5});
+      addJob(store,{id:"other",conversationId:"conv_2",nextRunAtMs:20});
+      expect(store.claimDueCronJobs(50,2).map(job=>job.id)).toEqual(["a","other"]);
+      expect(store.claimDueCronJobs(60,2)).toEqual([]);
+      expect(store.getCronJob("b")).toMatchObject({running:false,nextRunAtMs:10});
+    });
+
+    it("leaves scheduled work due while a human send is reserved or uncertain",()=>{
+      const store=setup();
+      const identity={workspaceId:"default",conversationId:"conv_1",actorId:"fixture",requestId:"human"};
+      store.conversations.ensure("default","conv_1");
+      addJob(store,{nextRunAtMs:5});
+      store.conversations.reserveSend({...identity,requestHash:"request"});
+      expect(store.claimDueCronJobs(10,1)).toEqual([]);
+      store.conversations.markSendUncertain(identity);
+      expect(store.claimDueCronJobs(20,1)).toEqual([]);
+      expect(store.getCronJob("job-1")).toMatchObject({nextRunAtMs:5,running:false});
+      expect(store.listCronRuns({workspaceId:"default",limit:10})).toEqual([]);
+    });
+
+    it.each(["accepted","uncertain"] as const)("does not retry a busy callback with a %s receipt",status=>{
+      const store=setup();
+      const ws="default",conversationId="conv_1";
+      store.conversations.ensure(ws,conversationId);
+      addJob(store,{nextRunAtMs:5,schedule:{kind:"at",atMs:5}});
+      const job=store.claimDueCronJobs(10,1)[0]!;
+      store.beginCronDispatch(ws,job.runId,conversationId);
+      const identity={workspaceId:ws,conversationId,actorId:"legacy:cron",requestId:job.requestKey};
+      store.conversations.reserveSend({...identity,requestHash:"scheduled"});
+      if(status==="accepted")store.conversations.acceptedSend({...identity,origin:"cron",inputKey:job.requestKey,
+        text:"scheduled",backendKind:"codex",backendSessionId:"native",turnId:"turn",mode:"start"});
+      else store.conversations.markSendUncertain(identity);
+      expect(store.finishCronJob({id:job.id,runId:job.runId,outcome:"failed",deferBusy:true,
+        finishedAtMs:11,reschedule:job})).toMatchObject({updated:true,outcome:status});
+      expect(store.getCronJob(job.id)?.enabled).toBe(false);
+      expect(store.claimDueCronJobs(20,1)).toEqual([]);
     });
 
     it("claimCronJobForManualRun flips running=true and returns the job; second claim returns null", () => {

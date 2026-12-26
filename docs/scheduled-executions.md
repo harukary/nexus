@@ -4,6 +4,10 @@ A scheduled definition specifies when, where and what to run. Each claim creates
 
 ## State and execution
 
+Automatic agent schedules sharing a fixed Thread wait in order of due time, breaking ties by job ID. Each scheduler tick can claim one per available Thread. Waiting jobs retain their due time and do not consume the batch limit. A running or unresolved turn or send in the current generation blocks that Thread even after a one-shot definition has been removed.
+
+If the backend explicitly rejects a send as busy before submission and no send receipt exists, the attempt is recorded as skipped (`cron_target_busy`). The original occurrence remains due for a later tick. Accepted and uncertain sends are never retried on this basis. Manual runs, event triggers and detached commands keep their existing admission rules.
+
 Fresh installations enable automatic dispatch. Existing configurations keep their saved `features.cron` value. Use `nexusctl features enable cron` or `nexusctl features disable cron` to change the running Host without restarting it. Review enabled schedules before turning automatic execution on. When the Host is stopped, the CLI saves the setting for the next start.
 
 `features.cron` controls automatic dispatch. Disabling it stops the scheduler without removing definitions or changing their individual enabled states. Administrators and paired devices can still inspect and manage saved jobs through their authorized operations; explicit Run Now and probe tests remain available. The live Activity projection exposes the effective runtime setting as `cronEnabled`. Mobile Tasks identifies hosts with automatic scheduling off instead of presenting an enabled definition as a forthcoming automatic run.
