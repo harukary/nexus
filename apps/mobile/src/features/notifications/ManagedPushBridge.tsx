@@ -9,7 +9,7 @@ import {useI18n} from "../../i18n/I18nProvider";
 import {nativePushConfigured,reconcileManagedPush,reportPairedHosts} from "./managedPush";
 import {isCloudAccessDenied,parseManagedPush} from "@nexus/client/cloudNotifications";
 import {conversationRouteParams} from "../../utils/conversationNavigation";
-import {resolvePushRouteDecision} from "./pushNavigation";
+import {resolveNotificationRoute} from "./pushNavigation";
 import {dismissReadNotifications} from "./dismissRead";
 
 /** Push is a wake-up signal. Only an authenticated inbox read resolves the
@@ -64,15 +64,11 @@ export function ManagedPushBridge(){
           dismissStale(id);
         }
         if(!live)return;
-        const hostAvailable=hostsRef.current.some(h=>h.profile.serverId===item.serverId&&Boolean(h.client));
-        const decision=resolvePushRouteDecision({
-          notification:item,
-          hostAvailable,
-          currentPath:routeRef.current.pathname,
-          currentConversationId:routeRef.current.id,
-          currentServerId:routeRef.current.serverId
-        });
-        if(decision.kind==="thread"){
+        const decision=await resolveNotificationRoute(qc,hostsRef.current,item,routeRef.current);
+        if(!live)return;
+        if(decision.kind==="bot"){
+          router.navigate({pathname:"/(tabs)/bots",params:{serverId:decision.serverId,botId:decision.botId}});
+        }else if(decision.kind==="thread"){
           router.push({pathname:"/conversation/[id]",params:conversationRouteParams({serverId:decision.serverId,conversationId:decision.conversationId})});
         }else if(decision.kind==="notifications"){
           router.push({pathname:"/notifications",params:{notificationId:String(decision.notificationId)}});

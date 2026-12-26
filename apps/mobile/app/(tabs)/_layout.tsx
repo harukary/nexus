@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
-import { Tabs, usePathname, useRouter } from "expo-router";
+import { Tabs, useGlobalSearchParams, usePathname, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Bot, Folder, Home, Layers, Settings } from "lucide-react-native";
 import { BotsScreen } from "../../src/features/tabs/BotsScreen";
@@ -29,6 +29,13 @@ function TabletAdaptiveLayout(){
   const needsYou=useBotNeedsYou().totalCount;
   const [tab,setTab]=useState<TabletTab>("projects");
   const [visited,setVisited]=useState<Set<TabletTab>>(()=>new Set(["projects"]));
+  const {serverId,botId}=useGlobalSearchParams<{serverId?:string;botId?:string}>();
+  const openingBot=pathname==="/bots" && !!serverId && !!botId;
+  useEffect(()=>{
+    if(!openingBot)return;
+    setTab("bots");
+    setVisited(previous=>previous.has("bots")?previous:new Set([...previous,"bots"]));
+  },[openingBot,serverId,botId]);
   const selectTab=(next:TabletTab)=>{
     setTab(next);
     setVisited(previous=>previous.has(next)?previous:new Set([...previous,next]));
@@ -44,7 +51,7 @@ function TabletAdaptiveLayout(){
       <View style={{flex:1,position:"relative",backgroundColor:colors.bg.canvas}}>
       {items.map(({id})=>visited.has(id)?<ScreenActivityContext.Provider key={id} value={tab===id}>
         <RetainedPane active={tab===id}>
-          {id==="activity"?<ActivityScreen onSelectConversation={setSelected}/>:id==="projects"?<ProjectsScreen onOpenProject={({serverId,projectId,name})=>router.push({pathname:"/project/[projectId]",params:{projectId,serverId,name}})} selectedConversation={selected} onSelectConversation={setSelected} onOpenProjectFiles={({serverId,projectId})=>router.push({pathname:"/project-files/[projectId]",params:{projectId,serverId}})}/>:id==="bots"?<BotsScreen onSelectConversation={target=>router.push({pathname:"/conversation/[id]",params:conversationRouteParams(target)})}/>:id==="providers"?<UsageScreen/>:<SettingsScreen/>}
+          {id==="activity"?<ActivityScreen onSelectConversation={setSelected}/>:id==="projects"?<ProjectsScreen onOpenProject={({serverId,projectId,name})=>router.push({pathname:"/project/[projectId]",params:{projectId,serverId,name}})} selectedConversation={selected} onSelectConversation={setSelected} onOpenProjectFiles={({serverId,projectId})=>router.push({pathname:"/project-files/[projectId]",params:{projectId,serverId}})}/>:id==="bots"?<BotsScreen routeServerId={openingBot?serverId:undefined} routeBotId={openingBot?botId:undefined} onSelectConversation={target=>router.push({pathname:"/conversation/[id]",params:conversationRouteParams(target)})}/>:id==="providers"?<UsageScreen/>:<SettingsScreen/>}
         </RetainedPane>
       </ScreenActivityContext.Provider>:null)}
       </View>

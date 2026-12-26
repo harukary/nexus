@@ -130,13 +130,20 @@ function Setup({host,detail,deleted}:{host:HostStatus;detail:BotDetail;deleted:(
   const bot=detail.bot;
   const action=useBotAction(host);
   const projects=useQuery({queryKey:[...hostKey(host),"projects"],enabled:host.state==="connected",queryFn:()=>window.nexus.call(host.serverId,"listProjects").then(unwrap)});
+  const [name,setName]=useState<string|null>(null);
   const [limit,setLimit]=useState<string|null>(null);
   const [confirm,setConfirm]=useState<{title:string;message:string;run:()=>Promise<unknown>}|null>(null);
   const [notice,setNotice]=useState("");
   const partial=(failed:number)=>setNotice(failed?failed+" items could not be stopped or archived. Run it again.":"");
-  const update=(patch:{projectIds?:string[]|null;dailyWakeLimit?:number})=>action.run(async()=>unwrap(await window.nexus.call(host.serverId,"updateBot",bot.id,{expectedRevision:bot.revision,...patch})));
+  const update=(patch:{name?:string;projectIds?:string[]|null;dailyWakeLimit?:number})=>action.run(async()=>unwrap(await window.nexus.call(host.serverId,"updateBot",bot.id,{expectedRevision:bot.revision,...patch})));
   const limitValue=limit!==null&&/^\d{1,4}$/.test(limit)&&Number(limit)<=1000?Number(limit):null;
   return <>
+    <h2>Bot name</h2>
+    <div className="inline-actions">
+      <input aria-label="Bot name" maxLength={80} disabled={action.busy} value={name??bot.name} onChange={e=>setName(e.target.value)}/>
+      <button className="secondary" disabled={action.busy||!name?.trim()||name.trim()===bot.name}
+        onClick={()=>void update({name:name!.trim()}).then(saved=>{if(saved)setName(null);})}>Save</button>
+    </div>
     <FileEditor host={host} detail={detail} field="agentsMd" title="AGENTS.md"/>
     <FileEditor host={host} detail={detail} field="memoryMd" title="MEMORY.md"/>
     <MemoryUndo host={host} detail={detail}/>
@@ -220,7 +227,7 @@ export function BotsView({hosts,openThread,requestBot}:{hosts:HostStatus[];openT
       list.isError?<p className="error">Bots unavailable. <button onClick={()=>void list.refetch()}>Retry</button></p>:<p className="meta">No Bots</p>}</div>}
     {creating!==null&&leader?.homeConversationId&&<Modal title="New Bot" close={()=>setCreating(null)}>
       <label className="field">What should the Bot take care of?<textarea aria-label="Bot role" rows={5} autoFocus value={creating} onChange={e=>setCreating(e.target.value)}/></label>
-      <div className="inline-actions"><button className="primary" disabled={!creating.trim()} onClick={()=>{setCreating(null);requestBot(host,leader.homeConversationId!,botCreationPrompt(creating));}}>Review with Leader Bot</button></div>
+      <div className="inline-actions"><button className="primary" disabled={!creating.trim()} onClick={()=>{setCreating(null);requestBot(host,leader.homeConversationId!,botCreationPrompt(creating));}}>Review with {leader.name || "Nex"}</button></div>
     </Modal>}
   </div>;
 }

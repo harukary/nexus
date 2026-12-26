@@ -1,4 +1,5 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { useRouter } from "expo-router";
 import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,7 +17,8 @@ import { useI18n } from "../../i18n/I18nProvider";
 import { ScreenTabs } from "../../components/ScreenTabs";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
 import type { ConversationTarget } from "../../utils/conversationNavigation";
-import { botKey, useBotNeedsYou } from "./botQueries";
+import { useBotNeedsYou } from "./botQueries";
+import { botKey } from "./botQueryKeys";
 import { ConversationShell } from "../conversation/ConversationShell";
 import { assignedWorkRows, botAttention, checkStatus, creationDraft, workTime } from "./botPresentation";
 
@@ -261,6 +263,8 @@ function LimitSheet({ host, detail, onClose }: { host: HostConnection; detail: B
 function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detail: BotDetail; onDeleted: () => void }) {
   const L = useL();
   const { busy, run } = useBotAction(host.profile.serverId);
+  const { theme: { colors, radius } } = useTheme();
+  const [name, setName] = useState<string | null>(null);
   const [sheet, setSheet] = useState<FileField | "projects" | "limit" | null>(null);
   const bot = detail.bot, client = host.client, disabled = busy || !client;
   const confirm = (title: string, message: string, label: string, action: () => void) => Alert.alert(title, message, [
@@ -269,7 +273,16 @@ function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detai
   const partial = (failed: number) => {
     if (failed) Alert.alert(L("一部を完了できませんでした", "Partly completed"), L(`${failed}件を停止・整理できませんでした。もう一度実行してください。`, `${failed} items could not be stopped or archived. Run it again.`));
   };
-  return <ScrollView>
+  return <ScrollView keyboardShouldPersistTaps="handled">
+    <Section title={L("Botの名前", "Bot name")} />
+    <View style={[styles.row, styles.body]}>
+      <TextInput accessibilityLabel={L("Botの名前", "Bot name")} maxLength={80} editable={!disabled}
+        value={name ?? bot.name} onChangeText={setName}
+        style={[styles.input, { flex: 1, color: colors.fg.primary, borderColor: colors.border.default, borderRadius: radius.sm }]} />
+      <Button solid label={L("保存", "Save")} disabled={disabled || !name?.trim() || name.trim() === bot.name}
+        onPress={() => void run(() => client!.updateBot(bot.id, { expectedRevision: bot.revision, name: name!.trim() }))
+          .then(saved => { if (saved) setName(null); })} />
+    </View>
     <Section title={L("指示と記憶", "Instructions and memory")} />
     <Line title="AGENTS.md" sub={detail.agentsMd?.trim().split("\n")[0] || L("未設定", "Empty")} onPress={() => setSheet("agentsMd")} />
     <Line title="MEMORY.md" sub={detail.memoryMd?.trim().split("\n")[0] || L("未設定", "Empty")} onPress={() => setSheet("memoryMd")} />
@@ -408,19 +421,23 @@ function BotBar({ bot, total, open }: { bot: BotSummary | null; total: number; o
   </View>;
 }
 
-export function BotsScreen({ onSelectConversation }: { onSelectConversation: Open }) {
+export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: {
+  onSelectConversation: Open; routeServerId?: string; routeBotId?: string;
+}) {
   const { theme: { colors } } = useTheme();
   const { locale } = useI18n();
   const L = useL();
   const active = useScreenActive();
   const local = useLocalStore();
-  const { activeProfile } = useAuth();
+  const router = useRouter();
+  const { activeProfile, selectProfile } = useAuth();
   const needsYou = useBotNeedsYou(active);
   const hosts = needsYou.hosts.filter(host => host.client);
   const [hostId, setHostId] = useState<string | null>(null);
   const [selection, setSelection] = useState<Record<string, string>>({});
   const [sheet, setSheet] = useState<Sheet | null>(null);
-  const host = hosts.find(item => item.profile.serverId === (hostId ?? activeProfile?.serverId)) ?? hosts[0];
+  const routeHost = routeBotId && routeServerId ? hosts.find(item => item.profile.serverId === routeServerId) : undefined;
+  const host = routeHost ?? hosts.find(item => item.profile.serverId === (hostId ?? activeProfile?.serverId)) ?? hosts[0];
   const serverId = host?.profile.serverId ?? "";
   const list = useQuery({
     queryKey: host ? [...botKey(host), "list"] : ["bots", "none"],
@@ -430,7 +447,16 @@ export function BotsScreen({ onSelectConversation }: { onSelectConversation: Ope
     refetchInterval: active ? 30_000 : false
   });
   const bots = orderBots(list.data?.bots ?? []);
-  const selected = selectedBot(bots, selection[serverId] ?? null);
+  const selected = selectedBot(bots, routeHost && routeBotId ? routeBotId : selection[serverId] ?? null);
+  useEffect(() => {
+    if (!active || !routeHost || !routeBotId) return;
+    setSheet(null);
+    setHostId(serverId);
+    setSelection(old => ({ ...old, [serverId]: routeBotId }));
+    if (activeProfile?.serverId !== serverId) void selectProfile(serverId).catch(() => undefined);
+    // Consume the tap so manual switching and a later tap on the same Bot both work.
+    router.setParams({ serverId: undefined, botId: undefined });
+  }, [active, routeHost, routeBotId, serverId, activeProfile?.serverId, selectProfile, router]);
   const detail = useQuery({
     queryKey: host && selected ? [...botKey(host), "detail", selected.id] : ["bots", "none", "detail"],
     enabled: Boolean(host && selected && active),

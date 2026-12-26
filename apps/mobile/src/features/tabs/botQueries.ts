@@ -1,7 +1,6 @@
 import { useQueries } from "@tanstack/react-query";
-import { useAuth, type HostConnection } from "../../state/authStore";
-
-export const botKey = (host: HostConnection) => ["bots", host.profile.serverId, host.profile.deviceId] as const;
+import { useAuth } from "../../state/authStore";
+import { botKey } from "./botQueryKeys";
 
 /** One Needs you query per host, shared by the tab badge and the Bots screen. */
 export function useBotNeedsYou(enabled = true) {

@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { pickNotificationIdsToDismiss, resolvePushRouteDecision } from "../src/features/notifications/pushNavigation";
+import { QueryClient } from "@tanstack/react-query";
+import type { BotSummary } from "@nexus/client/bots";
+import { describe, expect, it, vi } from "vitest";
+import { pickNotificationIdsToDismiss, resolveNotificationRoute, resolvePushRouteDecision } from "../src/features/notifications/pushNavigation";
 
 describe("resolvePushRouteDecision", () => {
   const threadNotification = {
@@ -75,6 +77,76 @@ describe("resolvePushRouteDecision", () => {
         currentPath: "/"
       })
     ).toEqual({ kind: "notifications", notificationId: 42 });
+  });
+});
+
+describe("Bot notification routes for push and inbox", () => {
+  const notification = { id: 42, eventType: "turn.completed" as const, serverId: "s", targetId: "home" };
+  const bot = { id: "bot_2", homeConversationId: "home" } as BotSummary;
+  const expected = { kind: "bot", serverId: "s", botId: "bot_2" };
+  function setup() {
+    const cache = new QueryClient();
+    const listBots = vi.fn(async () => ({ bots: [bot] }));
+    const hosts = [{ profile: { serverId: "s", deviceId: "d" }, client: { listBots } }];
+    return { cache, listBots, hosts };
+  }
+
+  it("loads the correct Home on cold start and reuses it for a direct Bot target", async () => {
+    const { cache, hosts, listBots } = setup();
+    await expect(resolveNotificationRoute(cache, hosts, notification)).resolves.toEqual(expected);
+    await expect(resolveNotificationRoute(cache, hosts, { ...notification, targetId: bot.id })).resolves.toEqual(expected);
+    expect(listBots).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses only the originating Host and device, even when already viewing Home as a regular Thread", async () => {
+    const { cache, hosts, listBots } = setup();
+    const wrong = { bots: [{ ...bot, id: "wrong" }] };
+    cache.setQueryData(["bots", "other", "d", "list"], wrong);
+    cache.setQueryData(["bots", "s", "previous", "list"], wrong);
+    cache.setQueryData(["bots", "s", "d", "list"], { bots: [bot] });
+    const current = { pathname: "/conversation/home", id: "home", serverId: "s" };
+    await expect(resolveNotificationRoute(cache, hosts, notification, current)).resolves.toEqual(expected);
+    expect(listBots).not.toHaveBeenCalled();
+  });
+
+  it("refreshes a cached list after a Home reset", async () => {
+    const { cache, hosts, listBots } = setup();
+    cache.setQueryData(["bots", "s", "d", "list"], { bots: [{ ...bot, homeConversationId: "old" }] });
+    await expect(resolveNotificationRoute(cache, hosts, notification)).resolves.toEqual(expected);
+    expect(listBots).toHaveBeenCalledOnce();
+  });
+
+  it.each(["ordinary", "work"])("keeps %s Threads on the conversation route", async targetId => {
+    const { cache, hosts } = setup();
+    await expect(resolveNotificationRoute(cache, hosts, { ...notification, targetId })).resolves.toEqual({
+      kind: "thread", serverId: "s", conversationId: targetId
+    });
+  });
+
+  it("does not block a normal Thread on a stalled Bot lookup", async () => {
+    vi.useFakeTimers();
+    const { cache, hosts, listBots } = setup();
+    try {
+      listBots.mockImplementationOnce(() => new Promise(() => {}));
+      const pending = resolveNotificationRoute(cache, hosts, { ...notification, targetId: "ordinary" });
+      await vi.advanceTimersByTimeAsync(2000);
+      await expect(pending).resolves.toEqual({ kind: "thread", serverId: "s", conversationId: "ordinary" });
+    } finally {
+      cache.clear();
+      vi.useRealTimers();
+    }
+  });
+
+  it("preserves Thread navigation on a Host without Bots and skips lookup for other targets", async () => {
+    const { cache, hosts, listBots } = setup();
+    listBots.mockRejectedValueOnce(new Error("unsupported"));
+    await expect(resolveNotificationRoute(cache, hosts, notification)).resolves.toEqual({
+      kind: "thread", serverId: "s", conversationId: "home"
+    });
+    const inbox = { kind: "notifications", notificationId: 42 };
+    await expect(resolveNotificationRoute(cache, hosts, { ...notification, eventType: "task.completed" })).resolves.toEqual(inbox);
+    await expect(resolveNotificationRoute(cache, [], notification)).resolves.toEqual(inbox);
+    expect(listBots).toHaveBeenCalledOnce();
   });
 });
 

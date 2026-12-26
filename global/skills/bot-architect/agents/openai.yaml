@@ -1,4 +1,0 @@
-interface:
-  display_name: "Bot Architect"
-  short_description: "Create and refine Nexus Bots with clear roles, cheap checks, and safe boundaries."
-  default_prompt: "Use the bot-architect Skill to design or refine a Bot: inspect its Projects and tools, set autonomous and always-ask boundaries, and verify checks and work Threads."

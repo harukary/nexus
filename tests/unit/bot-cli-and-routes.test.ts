@@ -15,7 +15,7 @@ function setup() {
     notifyChanged: () => undefined, kickWakes: () => undefined });
   cleanups.push(async () => { await app.close(); harness.close(); });
   const leader = harness.bots.ensureLeaderBot();
-  const call = async (url: string, payload?: object, method: "POST" | "DELETE" = "POST") => {
+  const call = async (url: string, payload?: object, method: "POST" | "PATCH" | "DELETE" = "POST") => {
     const response = await app.inject({ method, url, ...(payload ? { payload } : {}) });
     return { status: response.statusCode, body: response.json() };
   };
@@ -33,6 +33,24 @@ function setup() {
 }
 
 describe("nexus bot routes", () => {
+  it("starts with Nex and preserves the Home and role when any Bot is renamed", async () => {
+    const h = setup();
+    expect(h.leader).toMatchObject({ name: "Nex", slug: "leader", isLeader: true });
+    const instructions = h.bots.detail(h.leader.id).agentsMd;
+    expect(instructions).toContain("resident assistant");
+    expect(instructions).toContain("nexus-bots");
+    expect(instructions).toContain("MEMORY.md (8 KB");
+    for (const bot of [h.leader, await h.newBot("specialist")]) {
+      const name = bot.isLeader ? "Nova" : "Editor";
+      const result = await h.call("/api/bots/" + bot.id, { name, expectedRevision: bot.revision }, "PATCH");
+      expect(result).toMatchObject({ status: 200, body: { bot: {
+        id: bot.id, name, slug: bot.slug, isLeader: bot.isLeader, homeConversationId: bot.homeConversationId
+      } } });
+    }
+    expect(h.bots.ensureLeaderBot()).toMatchObject({ id: h.leader.id, name: "Nova" });
+    expect(h.bots.detail(h.leader.id).agentsMd).toBe(instructions);
+  });
+
   it("lets only the Leader create Bots, idempotently and up to ten", async () => {
     const h = setup();
     const first = await h.create("one");

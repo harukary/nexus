@@ -33,7 +33,7 @@ RETIRED_PRIVATE_MARKERS = (
 LEGACY_PUBLIC_MAPPING = 'manifest/' + 'workspace-' + ''.join(map(chr, (115, 101, 99, 114, 101, 116, 115))) + '.json'
 MUTATION_SKILLS = {
     'browser', 'computer', 'mobile', 'nexus-ops',
-    'context-management', 'nexus-goal', 'subagents', 'bot-architect',
+    'context-management', 'nexus-goal', 'subagents', 'nexus-bots',
 }
 
 

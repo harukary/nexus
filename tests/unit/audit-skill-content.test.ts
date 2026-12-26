@@ -104,6 +104,15 @@ describe("audit-skill-content", () => {
     );
   });
 
+  it("requires scope, safety and completion sections for nexus-bots", () => {
+    const commonRoot = makeRoot("skill-content-common-");
+    const userRoot = makeRoot("skill-content-user-");
+    writeSkill(commonRoot, "nexus-bots");
+    const result = runAudit(commonRoot, userRoot);
+    expect(result.status).toBe(1);
+    expect(JSON.parse(result.stdout).warnings).toHaveLength(3);
+  });
+
   it("rejects truncated picker metadata", () => {
     const commonRoot = makeRoot("skill-content-common-");
     const userRoot = makeRoot("skill-content-user-");

@@ -9,6 +9,20 @@ import { invokeOperation, operations } from "../src/main/operations";
 import { NexusApiClient } from "@nexus/client/client";
 
 describe("desktop trust and receipt boundaries", () => {
+  it("allows Bot renames through the bridge and rejects invalid names", async () => {
+    const fetchImpl = vi.fn(async () => Response.json({ bot: { name: "Nova" } }));
+    const client = new NexusApiClient({ origin: "https://example.com", fetchImpl });
+    const api = operations(client, "host", "device", new SendReceipts(tmpdir()));
+    const patch = { expectedRevision: 2, name: "Nova" };
+    await expect(api.updateBot("bot", patch)).resolves.toMatchObject({ bot: { name: "Nova" } });
+    expect(fetchImpl).toHaveBeenCalledWith("https://example.com/api/bots/bot",
+      expect.objectContaining({ method: "PATCH", body: JSON.stringify(patch) }));
+    for (const name of ["   ", "a".repeat(81)]) {
+      expect(() => api.updateBot("bot", { ...patch, name })).toThrow("Invalid request argument");
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
   it("permits HTTPS and loopback HTTP origins but rejects paths and credentials", () => {
     expect(canonicalOrigin("http://127.0.0.1:18889")).toBe("http://127.0.0.1:18889");
     expect(canonicalOrigin("https://example.com")).toBe("https://example.com");

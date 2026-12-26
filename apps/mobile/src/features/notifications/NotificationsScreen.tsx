@@ -6,6 +6,7 @@ import {useRouter,useLocalSearchParams} from "expo-router";
 import {useInfiniteQuery,useQueryClient} from "@tanstack/react-query";
 import {ArrowLeft,Bell,CheckCircle2,CircleHelp,Settings,XCircle} from "lucide-react-native";
 import {ConnectSettingsScreen} from "./ConnectSettingsScreen";
+import {resolveNotificationRoute} from "./pushNavigation";
 import {dismissReadNotifications} from "./dismissRead";
 import {isCloudAccessDenied,notificationTargetKind,notificationContextLabel,type CloudNotification,type CloudNotificationsClient,type InboxFilter} from "@nexus/client/cloudNotifications";
 import {type ScheduledRun,type TaskExecution,type BackendKind} from "@nexus/client/types";
@@ -120,7 +121,14 @@ function Inbox({client,accountId,scope,selectedId}:{client:CloudNotificationsCli
       return;
     }
     if(target==="thread"){
-      openConversation(item.serverId,item.targetId);return;
+      const decision=await resolveNotificationRoute(queryClient,hosts,item);
+      if(!alive.current)return;
+      if(decision.kind==="bot"){
+        router.navigate({pathname:"/(tabs)/bots",params:{serverId:decision.serverId,botId:decision.botId}});
+      }else if(decision.kind==="thread"){
+        openConversation(decision.serverId,decision.conversationId);
+      }
+      return;
     }
     const controller=new AbortController();
     request.current=controller;

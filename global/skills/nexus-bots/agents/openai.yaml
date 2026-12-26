@@ -1,0 +1,4 @@
+interface:
+  display_name: "Nexus Bots"
+  short_description: "Manage ongoing work, checks, memory and specialist Bots."
+  default_prompt: "Use the nexus-bots Skill to review my ongoing work, organize Threads and checks, and confirm what needs my approval."

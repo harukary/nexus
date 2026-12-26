@@ -40,6 +40,14 @@ describe("Bot client", () => {
     ]);
   });
 
+  it("renames Nex by ID without changing its role or Home", async () => {
+    const bot = { id: "b", name: "Nex", isLeader: true, homeConversationId: "home", revision: 2 };
+    const { api, calls } = client({ bot: { ...bot, name: "Nova" } });
+    const result = await api.updateBot(bot.id, { name: "Nova", expectedRevision: bot.revision });
+    expect(calls()).toEqual([["PATCH", "/api/bots/b", { name: "Nova", expectedRevision: 2 }]]);
+    expect(result.bot).toMatchObject({ name: "Nova", isLeader: true, homeConversationId: "home" });
+  });
+
   it("asks the Host to narrow Needs you to one Bot", async () => {
     const { api, calls } = client({ totalCount: 0, items: [] });
     await api.listBotNeedsYou();

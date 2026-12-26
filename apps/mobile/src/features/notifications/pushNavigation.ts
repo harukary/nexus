@@ -1,9 +1,53 @@
 import { notificationTargetKind, type CloudNotification, type CloudNotificationState } from "@nexus/client/cloudNotifications";
+import type { QueryClient } from "@tanstack/react-query";
+import type { NexusApiClient } from "@nexus/client/client";
+import { botKey } from "../tabs/botQueryKeys";
 
 export type PushRouteDecision =
+  | { kind: "bot"; serverId: string; botId: string }
   | { kind: "noop" }
   | { kind: "thread"; serverId: string; conversationId: string }
   | { kind: "notifications"; notificationId: number };
+
+type NotificationTarget = Pick<CloudNotification, "id" | "eventType" | "serverId" | "targetId">;
+
+/** Resolve only authenticated inbox targets. Work Threads have their own conversation route. */
+export async function resolveNotificationRoute(
+  cache: QueryClient,
+  hosts: readonly { profile: { serverId: string; deviceId: string }; client: Pick<NexusApiClient, "listBots"> | null }[],
+  notification: NotificationTarget,
+  current?: { pathname: string; id?: string; serverId?: string }
+): Promise<PushRouteDecision> {
+  const host = hosts.find(item => item.profile.serverId === notification.serverId);
+  const client = host?.client;
+  if (host && client && notificationTargetKind(notification.eventType) === "thread") {
+    const queryKey = [...botKey(host), "list"];
+    type BotList = Awaited<ReturnType<NexusApiClient["listBots"]>>;
+    const match = (list?: BotList) => list?.bots.find(bot =>
+      bot.homeConversationId === notification.targetId || bot.id === notification.targetId);
+    let bot = match(cache.getQueryData<BotList>(queryKey));
+    if (!bot) {
+      // A new Bot or a reset Home may be missing even from a recent list.
+      // Bound the wait without cancelling a shared query on the Bots screen.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        bot = match(await Promise.race([
+          cache.fetchQuery({ queryKey, queryFn: ({ signal }) => client.listBots(signal), retry: false, staleTime: 0 }),
+          new Promise<undefined>(resolve => { timer = setTimeout(resolve, 2000); })
+        ]));
+      } catch {
+        // Older or unreachable Hosts still support normal Thread navigation.
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    if (bot) return { kind: "bot", serverId: notification.serverId, botId: bot.id };
+  }
+  return resolvePushRouteDecision({
+    notification, hostAvailable: Boolean(client), currentPath: current?.pathname ?? "",
+    currentConversationId: current?.id, currentServerId: current?.serverId
+  });
+}
 
 /**
  * Decides where a tapped push notification should navigate.
@@ -11,7 +55,7 @@ export type PushRouteDecision =
  * Task/Automation notifications and unavailable Hosts fall back to /notifications.
  */
 export function resolvePushRouteDecision(input: {
-  notification: Pick<CloudNotification, "id" | "eventType" | "serverId" | "targetId">;
+  notification: NotificationTarget;
   hostAvailable: boolean;
   currentPath: string;
   currentConversationId?: string;

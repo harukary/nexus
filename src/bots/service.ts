@@ -68,7 +68,7 @@ export class BotService {
   ensureLeaderBot(): BotRecord {
     const { store, workspaceId } = this.deps;
     const bot = store.bots.getLeader(workspaceId)
-      ?? store.bots.createBot({ id: "bot_" + randomUUID(), workspaceId, slug: "leader", name: "Leader", isLeader: true });
+      ?? store.bots.createBot({ id: "bot_" + randomUUID(), workspaceId, slug: "leader", name: "Nex", isLeader: true });
     return this.provision(bot);
   }
 

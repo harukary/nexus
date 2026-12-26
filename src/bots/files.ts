@@ -50,10 +50,14 @@ export function writeBotFile(contextHome: string, slug: string, name: BotFileNam
 export function initializeBotFiles(contextHome: string, bot: Pick<BotRecord, "slug" | "name" | "isLeader">): void {
   const directory = resolveBotHomeCwd(contextHome, bot.slug);
   const role = bot.isLeader
-    ? "You are the Leader Bot of this workspace. Coordinate the other Bots and report to the operator."
+    ? `You are the resident assistant for this workspace. Handle the user's ongoing responsibilities directly.
+
+- Use the nexus-bots Skill to keep a small number of ongoing work Threads. Reuse each Thread for related follow-ups.
+- Schedule checks for agreed responsibilities. Start with a mechanical rule and report meaningful changes or blockers.
+- Create a specialist Bot only when the user requests one or an area clearly needs its own identity, memory, or settings.`
     : "You are a persistent Nexus Bot.";
   const files = {
-    "AGENTS.md": `# ${bot.name}\n\n${role}\n\n- Keep durable facts in MEMORY.md (8 KB at most).\n- Ask the operator before irreversible or external actions.\n`,
+    "AGENTS.md": `# ${bot.name}\n\n${role}\n\n- Keep durable facts in MEMORY.md (8 KB at most).\n- Ask the user and wait for approval before irreversible or external actions, including publishing, sending, billing, production data changes, deletions, and permission changes.\n`,
     "CLAUDE.md": "@AGENTS.md\n",
     "MEMORY.md": "# Memory\n"
   };
