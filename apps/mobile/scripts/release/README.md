@@ -9,8 +9,11 @@ The target is the only release input that selects an environment. Both platforms
 | local | Separate .qa ID | None | None | Development/QA only |
 | cloud-qa | Separate .qa ID | Staging | None | Google login and Push QA |
 | production | Store ID | Production | Native store product | Sole store candidate |
+| internal | Store ID | Production | Native store product | TestFlight and Internal testing only |
 
-Ordinary Expo development defaults to local (QA app ID). Use `NEXUS_BUILD_TARGET=cloud-qa` for Staging Google login and Push QA. Android QA APK: `bash scripts/qa/android-build.sh local` (or `cloud-qa`). Neither QA target can enter signed store release commands. Only the production target uses the store application IDs, Apple sign-in and native store subscriptions. TestFlight and Internal testing receive the same production candidate that can be promoted to public release, without changing its environment or rebuilding.
+Ordinary Expo development defaults to local (QA app ID). Use `NEXUS_BUILD_TARGET=cloud-qa` for Staging Google login and Push QA. Android QA APK: `bash scripts/qa/android-build.sh local` (or `cloud-qa`). Neither QA target can enter signed store release commands. Only the production target uses the store application IDs, Apple sign-in and native store subscriptions. A candidate is verified on TestFlight and Internal testing and promoted to public release without changing its environment or rebuilding.
+
+The `internal` target differs from `production` only in that it shows features held back from the store release (currently Bots). Never submit or promote an `internal` build. Give it higher build numbers than the store candidate, and distribute the store candidate to testers first so that it is verified as built.
 
 ## Configuration ownership
 

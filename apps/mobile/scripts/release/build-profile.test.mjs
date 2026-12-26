@@ -91,6 +91,12 @@ describe("single mobile build profile",()=>{
     write(root,".release-config/staging/qa/GoogleService-Info.plist",plist.build({PROJECT_ID:registry.staging.firebaseProjectId,BUNDLE_ID:app.ios.bundleIdentifier}));
     expect(()=>loadProfile("cloud-qa",root)).toThrow("target app IDs");
   });
+  it("builds internal testing candidates against production under their own artifact path",()=>{
+    const {root}=fixture(),production=loadProfile("production",root),internal=loadProfile("internal",root);
+    expect(internal.connect).toEqual(production.connect);
+    expect(internal.firebase).toEqual(production.firebase);
+    expect(artifactPath("internal","android",root)).toBe(join(root,"dist/release/internal/android/Nexus.aab"));
+  });
   it("ignores ambient settings and only permits production store artifacts",()=>{
     const {root}=fixture(),env=buildEnvironment("production",{NEXUS_BUILD_TARGET:"cloud-qa",NEXUS_FIREBASE_PROJECT_ID:"wrong",EXPO_PUBLIC_NEXUS_CLOUD_ORIGIN:"wrong",PATH:"/bin"});
     expect(env).toMatchObject({NEXUS_BUILD_TARGET:"production",EXPO_NO_DOTENV:"1",PATH:"/bin"});

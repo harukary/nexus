@@ -3,6 +3,9 @@ import type { BotSummary } from "@nexus/client/bots";
 import { describe, expect, it, vi } from "vitest";
 import { pickNotificationIdsToDismiss, resolveNotificationRoute, resolvePushRouteDecision } from "../src/features/notifications/pushNavigation";
 
+// Importing expo-constants pulls React Native into the test runtime.
+vi.mock("expo-constants", () => ({ default: { expoConfig: null } }));
+
 describe("resolvePushRouteDecision", () => {
   const threadNotification = {
     id: 42,

@@ -198,7 +198,7 @@ function argsFrom(argv) {
 async function main() {
   const {command,flags}=argsFrom(process.argv.slice(2));
   if(!command||command==="--help"||command==="help"){
-    console.log("Usage: node scripts/release/google-play.mjs status | subscription-status | rename-subscription | publish-internal --target production --notes \"English release notes\"\nCredentials: GOOGLE_PLAY_SERVICE_ACCOUNT_JSON or GOOGLE_PLAY_SERVICE_ACCOUNT_KEY. The package and versionCode are read from app.json; no production track operation is provided.");
+    console.log("Usage: node scripts/release/google-play.mjs status | subscription-status | rename-subscription | publish-internal --target production|internal --notes \"English release notes\"\nCredentials: GOOGLE_PLAY_SERVICE_ACCOUNT_JSON or GOOGLE_PLAY_SERVICE_ACCOUNT_KEY. The package and versionCode are read from app.json; no production track operation is provided.");
     return;
   }
   if(!["status","subscription-status","rename-subscription","publish-internal"].includes(command))throw new Error("Unknown Google Play command.");

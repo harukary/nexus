@@ -5,11 +5,13 @@ const path=require("node:path");
 const {isDeepStrictEqual}=require("node:util");
 const mobileRoot=path.resolve(__dirname,"../..");
 const app=require("../../app.json").expo;
-const releaseTargets=["production"];
+const releaseTargets=["production","internal"];
 const targets={
   local:{qa:true},
   "cloud-qa":{qa:true,environment:"staging"},
-  production:{environment:"production",store:true}
+  production:{environment:"production",store:true},
+  // Same identity and services as production; also shows features held back from the store.
+  internal:{environment:"production",store:true}
 };
 const environmentFields=["firebaseProjectId","cloudOrigin","webOrigin"];
 function invariant(ok,message){if(!ok)throw new Error(message);}
@@ -85,12 +87,12 @@ function loadProfile(target=process.env.NEXUS_BUILD_TARGET??"local",root=mobileR
   return profile;
 }
 function buildEnvironment(target,env=process.env){
-  invariant(releaseTargets.includes(target),"Select production explicitly for store release.");
+  invariant(releaseTargets.includes(target),"Select production or internal explicitly for a signed release.");
   return {...Object.fromEntries(Object.entries(env).filter(([key])=>!key.startsWith("NEXUS_")&&!key.startsWith("EXPO_PUBLIC_"))),
     NEXUS_BUILD_TARGET:target,EXPO_NO_DOTENV:"1",CI:"1",LANG:"en_US.UTF-8"};
 }
 function artifactPath(target,platform,root=mobileRoot){
-  invariant(releaseTargets.includes(target),"Select production explicitly for store release.");
+  invariant(releaseTargets.includes(target),"Select production or internal explicitly for a signed release.");
   invariant(platform==="ios"||platform==="android","Select ios or android.");
   return path.join(root,"dist/release",target,platform,platform==="ios"?"Nexus.ipa":"Nexus.aab");
 }

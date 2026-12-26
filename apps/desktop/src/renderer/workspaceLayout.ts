@@ -1,3 +1,4 @@
+import { botsEnabled } from "./botsEnabled";
 import type { NavigationConversation } from "@nexus/client/types";
 import type { ThreadLocation, WorkspaceScope } from "../shared/bridge";
 import type { ActivityVisit } from "./ActivityView";
@@ -92,7 +93,8 @@ export function isValidTarget(raw: unknown): raw is TabTarget {
   if (!raw || typeof raw !== "object") return false;
   const r = raw as Record<string, unknown>;
   if (typeof r.serverId !== "string" || typeof r.deviceId !== "string") return false;
-  if (r.kind === "activity" || r.kind === "bots") return true;
+  if (r.kind === "activity") return true;
+  if (r.kind === "bots") return botsEnabled;
   if (r.kind === "file") {
     const scope = r.scope as Record<string, unknown> | undefined;
     return typeof r.path === "string" && !!r.path && !!scope && typeof scope.rootId === "string" &&

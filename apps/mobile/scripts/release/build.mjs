@@ -14,7 +14,7 @@ const [target,platform,mode,...rest]=process.argv.slice(2);
 function fail(message){throw new Error(message);}
 function main(){
   if(rest.length||!target||!platform||![undefined,"--check","--verify"].includes(mode))
-    fail("Usage: release:build production ios|android [--check|--verify]");
+    fail("Usage: release:build production|internal ios|android [--check|--verify]");
   const file=artifactPath(target,platform);
   if(mode==="--verify"){console.log(JSON.stringify(verifyRelease(target,platform)));return;}
   const profile=loadProfile(target),env=buildEnvironment(target);

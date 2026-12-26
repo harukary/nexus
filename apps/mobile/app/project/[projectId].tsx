@@ -7,6 +7,7 @@ import PagerView from "react-native-pager-view";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
 import {ArrowLeft,ChevronDown,ChevronRight,CircleDot,GitBranch,GitPullRequest,Plus,MessageSquare,MessageSquarePlus,Clock,ExternalLink,Pencil,RefreshCw} from "lucide-react-native";
 import {HostScope,useAuth} from "../../src/state/authStore";
+import { botsEnabled } from "../../src/features/tabs/botsEnabled";
 import {useDraftMarkerStore,useReadMarkerStore} from "../../src/state/localStore";
 import {classifyThreadActivity,threadAttentionReason} from "@nexus/client/threadActivity";
 import {conversationDisplayName} from "../../src/utils/conversationName";
@@ -211,7 +212,7 @@ function ProjectDetail({projectId,serverId,initialName}:{projectId:string;server
     const items:Array<NavigationConversation&{botId?:string|null}>=botFilter
       ?(botThreads.data?.pages.flatMap(p=>p.conversations).filter(row=>!row.conversationId.startsWith("system:")&&(botFilter!=="bots"||Boolean(row.botId)))??[])
       :mergeProjectThreads([{pages:(threadFilter==="Archived"?archivedThreads:threads).data?.pages??[],hasNextPage:Boolean(stream.hasNextPage)}]);
-    return <><View style={[styles.controls,{borderBottomColor:colors.border.subtle}]}>{(["Active","Bots","Archived","All"] as const).map(v=><Pressable key={v} accessibilityRole="button" accessibilityState={{selected:threadFilter===v}} onPress={()=>setThreadFilter(v)} style={{padding:9,borderRadius:6,backgroundColor:threadFilter===v?colors.accent.soft:"transparent"}}><Text style={{fontWeight:threadFilter===v?"600":"400",color:threadFilter===v?colors.accent.text:colors.fg.secondary}}>{v}</Text></Pressable>)}</View>
+    return <><View style={[styles.controls,{borderBottomColor:colors.border.subtle}]}>{(["Active","Bots","Archived","All"] as const).filter(v=>botsEnabled||v!=="Bots").map(v=><Pressable key={v} accessibilityRole="button" accessibilityState={{selected:threadFilter===v}} onPress={()=>setThreadFilter(v)} style={{padding:9,borderRadius:6,backgroundColor:threadFilter===v?colors.accent.soft:"transparent"}}><Text style={{fontWeight:threadFilter===v?"600":"400",color:threadFilter===v?colors.accent.text:colors.fg.secondary}}>{v}</Text></Pressable>)}</View>
       <FlatList data={items} refreshing={Boolean(pullRefreshing.Threads)} onRefresh={()=>void refreshList("Threads",()=>stream.refetch())} keyExtractor={i=>i.conversationId} renderItem={({item}: {item:NavigationConversation&{botId?:string|null}})=>{
         const archived=Boolean(item.archivedAt),status=archived?"":threadStatus(item);
         return row(conversationDisplayName(item,"Untitled"),status,item.scheduledTaskCount?Clock:MessageSquare,()=>openThread(item.conversationId),drafts.hasDraft(serverId,item.conversationId)&&status!=="New reply",archived,Boolean(item.botId));

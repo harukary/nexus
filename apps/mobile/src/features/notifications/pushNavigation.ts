@@ -2,6 +2,7 @@ import { notificationTargetKind, type CloudNotification, type CloudNotificationS
 import type { QueryClient } from "@tanstack/react-query";
 import type { NexusApiClient } from "@nexus/client/client";
 import { botKey } from "../tabs/botQueryKeys";
+import { botsEnabled } from "../tabs/botsEnabled";
 
 export type PushRouteDecision =
   | { kind: "bot"; serverId: string; botId: string }
@@ -20,7 +21,7 @@ export async function resolveNotificationRoute(
 ): Promise<PushRouteDecision> {
   const host = hosts.find(item => item.profile.serverId === notification.serverId);
   const client = host?.client;
-  if (host && client && notificationTargetKind(notification.eventType) === "thread") {
+  if (botsEnabled && host && client && notificationTargetKind(notification.eventType) === "thread") {
     const queryKey = [...botKey(host), "list"];
     type BotList = Awaited<ReturnType<NexusApiClient["listBots"]>>;
     const match = (list?: BotList) => list?.bots.find(bot =>

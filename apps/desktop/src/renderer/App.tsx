@@ -8,6 +8,7 @@ import {useEffect,useRef,useState,type PointerEvent as ReactPointerEvent} from "
 import {useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
 import type {ConversationInput,ConversationSnapshot,ForkResponse,ProjectSummary} from "@nexus/client/types";
 import {BotsView,useBotNeedsYou} from "./BotsView";
+import {botsEnabled} from "./botsEnabled";
 import {Activity,Archive,Bell,Bot,CalendarClock,CircleAlert,ListFilter,MessageSquare,PanelRight,Plus,Search,Settings,X} from "lucide-react";
 import {unwrap,type HostStatus,type ThreadLocation} from "../shared/bridge";
 import {ThreadView} from "./ThreadView";
@@ -151,7 +152,7 @@ export function App(){
    })),
  });
 
- const botNeedsYou=useBotNeedsYou(hostList).totalCount;
+ const botNeedsYou=useBotNeedsYou(botsEnabled?hostList:[]).totalCount;
 
  const focusedPane=getActivePane(layout);
  const focusedTab=activeTabOf(focusedPane);
@@ -519,7 +520,7 @@ export function App(){
          <button className="new-thread-button" disabled={!connected.length} onClick={shortcutNewThread}><Plus size={17}/> New thread <kbd>⌘N</kbd></button>
          <div className="sidebar-search"><Search size={14}/><input id="search-threads" className="search" aria-label="Search threads" placeholder="Search" title={"Search threads ("+shortcutLabel("search-threads")+")"} value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==="Escape"&&query){e.preventDefault();setQuery("");}}}/>{query&&<button className="icon-button" aria-label="Clear search" onClick={()=>{setQuery("");document.getElementById("search-threads")?.focus();}}><X size={13}/></button>}</div>
          <button className={"nav-button "+(focusedTab?.target.kind==="activity"?"selected":"")} aria-current={focusedTab?.target.kind==="activity"?"page":undefined} onClick={openActivity}><Activity size={16}/> Activity</button>
-         <button className={"nav-button "+(focusedTab?.target.kind==="bots"?"selected":"")} aria-current={focusedTab?.target.kind==="bots"?"page":undefined} aria-description={botNeedsYou?botNeedsYou+" waiting for your action":undefined} onClick={openBots}><Bot size={16}/> Bots{botNeedsYou>0&&<span className="ui-badge is-attention bots-nav-badge" aria-hidden="true">{botNeedsYou}</span>}</button>
+         {botsEnabled&&<button className={"nav-button "+(focusedTab?.target.kind==="bots"?"selected":"")} aria-current={focusedTab?.target.kind==="bots"?"page":undefined} aria-description={botNeedsYou?botNeedsYou+" waiting for your action":undefined} onClick={openBots}><Bot size={16}/> Bots{botNeedsYou>0&&<span className="ui-badge is-attention bots-nav-badge" aria-hidden="true">{botNeedsYou}</span>}</button>}
          <button className={"nav-button "+(modal?.kind==="automation"?"selected":"")} aria-haspopup="dialog" onClick={openAutomation}><CalendarClock size={16}/> Automation</button>
        </div>
        <div className="sidebar-title"><strong>{archived?"Archived":"Projects"}</strong><div className="inline-actions">{archived?<button className="icon-button" aria-label="Show active threads" title="Show active threads" onClick={()=>setArchived(false)}><X size={15}/></button>:<button className="icon-button project-filter" aria-label="Show only projects with threads" title="Show only projects with threads" aria-pressed={withThreads} onClick={()=>setWithThreads(v=>{writePref("with-threads",!v);return !v;})}><ListFilter size={15}/></button>}</div></div>
