@@ -791,7 +791,12 @@ case "$cmd" in
     compact_runtime_db
     ;;
   config)
-    run_repo_cmd pnpm exec tsx scripts/config-cli.ts "$@"
+    if [[ "${1:-}" == set && "${2:-}" == features.cron && "${3:-}" =~ ^(true|false)$ ]] && gateway_runtime_live; then
+      (run_cli_node_tool "ops/settings-tool.mjs" set automation --cron-enabled "$3") >/dev/null
+      node -e 'console.log(JSON.stringify({status:"updated",path:process.argv[1],key:"features.cron",value:process.argv[2]==="true",restartRequired:false}))' "$NEXUS_HOME/config.jsonc" "$3"
+    else
+      run_repo_cmd pnpm exec tsx scripts/config-cli.ts "$@"
+    fi
     ;;
   features)
     feature_cmd="${1:-list}"
@@ -810,6 +815,13 @@ case "$cmd" in
         feature_id="${1:-}"
         [[ -n "$feature_id" ]] || { echo "Usage: nexusctl features ${feature_cmd} <feature-id> [--cwd <path>]" >&2; exit 2; }
         shift
+        if [[ "$feature_id" == cron ]] && gateway_runtime_live; then
+          cron_enabled=false
+          [[ "$feature_cmd" == enable ]] && cron_enabled=true
+          (run_cli_node_tool "ops/settings-tool.mjs" set automation --cron-enabled "$cron_enabled") >/dev/null
+          printf 'feature=cron\tstatus=%sd\treloaded=false\n' "$feature_cmd"
+          exit 0
+        fi
         run_repo_cmd pnpm exec tsx scripts/config-cli.ts "feature-${feature_cmd}" "$feature_id" >/dev/null
         reload_status=0
         run_repo_cmd pnpm exec tsx scripts/config-cli.ts feature-requires-skill-reload "$feature_id" || reload_status=$?

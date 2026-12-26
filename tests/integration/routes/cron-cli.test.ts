@@ -36,6 +36,18 @@ describe("Schedule administration through the canonical Automation CLI",()=>{
       const write=(value:object)=>fs.writeFileSync(file,JSON.stringify(value),{mode:0o600});
       const live=await ctx.app.inject({method:"GET",url:"/api/system/activity?mode=live",headers:admin});
       expect(live.json().cronEnabled).toBe(false);
+      for (const [args,enabled] of [
+        [["features","enable","cron"],true],
+        [["config","set","features.cron","false"],false],
+      ] as const) {
+        const {stdout}=await exec(path.resolve("bin/nexusctl"),[...args],{env,timeout:15_000});
+        if(enabled)expect(stdout).toContain("feature=cron\tstatus=enabled");
+        else expect(JSON.parse(stdout)).toMatchObject({key:"features.cron",value:false,restartRequired:false});
+        const activity=await ctx.app.inject({method:"GET",url:"/api/system/activity?mode=live",headers:admin});
+        expect(activity.json().cronEnabled).toBe(enabled);
+        expect(ctx.store.getAutomationSettings().cronEnabled).toBe(enabled);
+        expect(JSON.parse(fs.readFileSync(path.join(repoRoot,"config.jsonc"),"utf8")).features.cron).toBe(enabled);
+      }
       const conversation=await ctx.app.inject({method:"POST",url:"/api/conversations",headers:admin,payload:{title:"Fixture"}});
       expect(conversation.statusCode).toBe(201);
       const id=conversation.json().conversationId;

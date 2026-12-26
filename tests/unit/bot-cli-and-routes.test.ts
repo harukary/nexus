@@ -28,7 +28,7 @@ function setup() {
     return harness.store.bots.getBot(ws, id)!;
   };
   const dispatch = (home: string, requestId: string) =>
-    agent("dispatch", home, { requestId, projectId: "p", title: requestId, prompt: "work" });
+    agent("dispatch", home, { requestId, projectId: "p", title: requestId, prompt: "work", backend: "codex", model: "test-model" });
   return { ...harness, leader, call, agent, create, newBot, dispatch };
 }
 
@@ -69,6 +69,22 @@ describe("nexus bot routes", () => {
     const previous = bot.homeConversationId!;
     await h.bots.resetBotHome(bot.id);
     expect((await h.agent("overview", previous)).status).toBe(403);
+  });
+
+  it("keeps the model selected by the Bot on the work Thread only", async () => {
+    const h = setup();
+    const home = h.leader.homeConversationId!;
+    const before = h.store.conversations.getAiOverride(ws,home);
+    expect((await h.agent("dispatch",home,{requestId:"no-model",projectId:"p",title:"Ops",prompt:"check"})).status).toBe(400);
+    expect(h.bots.detail(h.leader.id).workThreads).toHaveLength(0);
+    const first = await h.agent("dispatch",home,{requestId:"choose",projectId:"p",title:"Ops",prompt:"check",
+      backend:"claude",model:"claude-sonnet-5-6"});
+    const id = first.body.threadId;
+    expect(h.store.conversations.getAiOverride(ws,id)).toMatchObject({backendKind:"claude",model:"claude-sonnet-5-6"});
+    h.complete(id);
+    expect((await h.agent("dispatch",home,{requestId:"reuse",threadId:id,prompt:"continue"})).body.threadId).toBe(id);
+    expect(h.store.conversations.getAiOverride(ws,id)).toMatchObject({backendKind:"claude",model:"claude-sonnet-5-6"});
+    expect(h.store.conversations.getAiOverride(ws,home)).toEqual(before);
   });
 
   it("dispatches once per request id and limits running work threads", async () => {
@@ -140,6 +156,11 @@ describe("nexus bot routes", () => {
 
   it("builds CLI requests without a caller identity", async () => {
     const tool = await import(path.resolve("scripts/cli/ops/bot-tool.mjs"));
+    expect(tool.buildBotRequest(["models", "--backend", "claude"]).endpoint).toBe("/api/conversations/models?backend=claude");
+    const create = ["dispatch", "--project-id", "p", "--title", "Ops", "--prompt", "go", "--request-id", "r"];
+    expect(() => tool.buildBotRequest(create)).toThrow();
+    expect(tool.buildBotRequest([...create, "--backend", "claude", "--model", "claude-sonnet-5-6"]).body)
+      .toMatchObject({ backend: "claude", model: "claude-sonnet-5-6" });
     expect(tool.buildBotRequest(["dispatch", "--thread-id", "t", "--prompt", "go", "--request-id", "r"]))
       .toMatchObject({ endpoint: "/api/bots/agent/dispatch", body: { threadId: "t", prompt: "go", requestId: "r" } });
     expect(tool.buildBotRequest(["ask", "--text", "q", "--options", '["a"]']).body).toEqual({ text: "q", options: ["a"] });

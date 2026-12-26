@@ -171,6 +171,7 @@ function setPathValue(config: NexusConfig, dottedPath: string, value: unknown): 
 
 
 function restartRequiredForPath(dottedPath: string): boolean {
+  if (dottedPath === "backends.claude.model") return false;
   if (dottedPath === "backends" || dottedPath.startsWith("backends.")) return true;
   if (dottedPath === "server" || dottedPath.startsWith("server.")) return true;
   if (dottedPath === "secrets" || dottedPath.startsWith("secrets.")) return true;

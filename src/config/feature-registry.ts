@@ -23,7 +23,7 @@ export const FEATURE_REGISTRY: Record<FeatureId, FeatureDefinition> = {
   cron: {
     id: "cron",
     defaultEnabled: true,
-    restartRequired: true,
+    restartRequired: false,
     skills: [],
     dependencies: [],
     description: "Automatic scheduled execution (saved definitions and explicit manual runs remain available)",

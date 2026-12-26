@@ -12,7 +12,7 @@ import {useI18n} from "../../i18n/I18nProvider";
 import {ProjectRootsEditor} from "./ProjectRootsEditor";
 import type {HostPowerIntent,SystemActivityResponse} from "@nexus/client/types";
 
-type HostSection="update"|"information"|"power"|"folders"|"devices"|"advanced";
+type HostSection="models"|"update"|"information"|"power"|"folders"|"devices"|"advanced";
 export function HostManagementSheet({host,onClose,embedded=false,connectionDetails,advancedActions}:{host:HostConnection;onClose:()=>void;embedded?:boolean;connectionDetails?:React.ReactNode;advancedActions?:React.ReactNode}){
   const {theme}=useTheme(),{colors}=theme,{locale}=useI18n(),{disconnectProfile}=useAuth();
   const L=(ja:string,en:string)=>locale==="ja"?ja:en;
@@ -22,6 +22,10 @@ export function HostManagementSheet({host,onClose,embedded=false,connectionDetai
   const [openSection,setOpenSection]=useState<HostSection|null>(null);
   const [powerDetailsOpen,setPowerDetailsOpen]=useState(false);
   const [refreshing,setRefreshing]=useState(false);
+  const info=useQuery({
+    queryKey:["client-info",serverId,deviceId],enabled:!!client&&openSection==="models",
+    queryFn:({signal})=>client!.getClientInfo(signal),retry:false
+  });
   const deviceKey=["host-devices",serverId,deviceId,host.epoch];
   const status=useQuery({queryKey:key,queryFn:({signal})=>client!.getHostManagement(signal),enabled:!!client,refetchInterval:5000,retry:false});
   const devices=useQuery({queryKey:deviceKey,queryFn:({signal})=>client!.getHostDevices(signal),enabled:!!client,refetchInterval:15000,retry:false});
@@ -148,6 +152,14 @@ export function HostManagementSheet({host,onClose,embedded=false,connectionDetai
 
       {!power?detail(L("電源状態を確認できません。","Power status unavailable.")):null}
     </>)}
+    {group("models",L("既定のモデル","Default models"),<>
+      {detail(L("このホストでモデルを指定しない場合に使います。スレッドごとの指定が優先されます。","Applies to this host when a thread has no model selected."))}
+      {info.isError?button(L("再読み込み","Reload"),()=>void info.refetch()):!info.data?<ActivityIndicator/>:
+        info.data.backends.configured.some(b=>b==="claude"||b==="codex")?
+          info.data.backends.configured.map(b=>b==="claude"||b==="codex"?
+            <HostModel key={b} host={host} backend={b} disabled={busy||!online} isDefault={info.data.backends.default===b}/>:null)
+          :detail(L("対応するプロバイダーがありません。","No supported providers on this host."))}
+    </>)}
     {group("folders",L("プロジェクトのフォルダ","Project folders"),<ProjectRootsEditor host={host}/>)}
     {group("devices",L("接続端末","Paired devices"),<>
       {devices.isLoading?detail(L("確認中","Checking…")):null}
@@ -177,3 +189,57 @@ const styles=StyleSheet.create({
   groupRow:{minHeight:48,flexDirection:"row",alignItems:"center",gap:12,paddingVertical:8},
   subToggle:{minHeight:40,flexDirection:"row",alignItems:"center",justifyContent:"space-between",gap:8}
 });
+
+function HostModel({host,backend,disabled,isDefault}:{
+  host:HostConnection;backend:"claude"|"codex";disabled:boolean;isDefault:boolean;
+}){
+  const {locale}=useI18n(),{theme:{colors}}=useTheme();
+  const L=(ja:string,en:string)=>locale==="ja"?ja:en;
+  const {serverId,deviceId,displayName}=host.profile;
+  const cache=useQueryClient();
+  const [expanded,setExpanded]=useState(false);
+  const [saving,setSaving]=useState(false);
+  const key=["host-default-model",serverId,deviceId,host.epoch,backend];
+  const query=useQuery({queryKey:key,retry:false,enabled:!!host.client,
+    queryFn:({signal})=>host.client!.getProviderPermissions(backend,signal)});
+  const field=query.data?.fields.find(f=>f.id==="defaultModel");
+  const name=backend==="claude"?"Claude":"Codex";
+  const label=(v:string)=>v==="default"?L("プロバイダーに任せる","Provider default"):v;
+  async function save(value:string){
+    if(!host.client||!query.data||saving||disabled)return;
+    setSaving(true);
+    try{
+      const view=await host.client.updateProviderPermissions(backend,query.data.revision,{defaultModel:value});
+      cache.setQueryData(key,view);
+      setExpanded(false);
+    }catch(error){
+      Alert.alert(L("変更を確認できません","Change not confirmed"),error instanceof Error?error.message:String(error));
+      await query.refetch();
+    }finally{
+      await cache.invalidateQueries({queryKey:["models",serverId,backend,deviceId]});
+      setSaving(false);
+    }
+  }
+  return <View>
+    <Pressable accessibilityRole="button" accessibilityState={{expanded}} style={styles.groupRow}
+      disabled={saving||disabled||(!query.isError&&!field?.writable)}
+      onPress={()=>query.isError?void query.refetch():setExpanded(v=>!v)}>
+      <View style={{flex:1,gap:3}}>
+        <Text style={{color:colors.fg.primary,fontWeight:"600"}}>{name}{isDefault?L("（既定）"," (default)"):""}</Text>
+        <Text style={{color:colors.fg.secondary,fontSize:13}}>{query.isError?L("再読み込み","Reload"):field?
+          label(field.effective??field.configured??"default"):query.isLoading?"…":L("未対応","Unavailable")}</Text>
+      </View>
+      {saving?<ActivityIndicator/>:field?.writable?<ChevronDown size={16} color={colors.fg.secondary}/>:null}
+    </Pressable>
+    {expanded&&field?.choices.map(value=>{
+      const checked=value===field.configured;
+      return <Pressable key={value} accessibilityRole="radio" accessibilityState={{checked}}
+        style={{minHeight:44,justifyContent:"center"}} disabled={checked||saving||disabled||!field.writable}
+        onPress={()=>Alert.alert(L("既定のモデルを変更","Change default model"),displayName+" · "+name+"\n"+label(value),[
+          {text:L("キャンセル","Cancel"),style:"cancel"},{text:L("変更","Apply"),onPress:()=>void save(value)}
+        ])}>
+        <Text style={{color:checked?colors.accent.text:colors.fg.primary}}>{checked?"✓ ":""}{label(value)}</Text>
+      </Pressable>;
+    })}
+  </View>;
+}

@@ -39,6 +39,7 @@ export class BotAgentService {
     workspaceId: string;
     bots: BotService;
     conversations: ConversationService;
+    workDefaults?: () => { backend: BackendKind; model: string | null; configuredBackends: BackendKind[] };
     resolveBackend?: (conversationId: string) => BackendKind;
     resolveOverrides?: (conversationId: string) => SessionTurnOverrides | undefined;
     automations?: Pick<CronRuntime, "createJob" | "updateJob" | "removeJob" | "schedulingEnabled">;
@@ -65,6 +66,7 @@ export class BotAgentService {
     const projectIds = bot.projectIds ?? [...new Set(threads.flatMap(thread => thread.projectId ? [thread.projectId] : []))];
     return {
       bot: { id: bot.id, slug: bot.slug, name: bot.name, isLeader: bot.isLeader, paused: Boolean(bot.pausedAt), projectIds: bot.projectIds },
+      workDefaults: this.deps.workDefaults?.(),
       workThreads: threads.slice(0, 20).map(thread => ({
         conversationId: thread.conversationId, title: thread.title, projectId: thread.projectId,
         lastTurnStatus: thread.lastTurnStatus, updatedAt: thread.updatedAt,

@@ -52,7 +52,7 @@ Options (as environment variables or flags):
 
 Prerequisites:
   git, node (>=22.13.0), pnpm (>=10)
-  one backend CLI: codex, claude, opencode, or agy (required when --start true;
+  one backend CLI: claude, codex, opencode, or agy (required when --start true;
   a fresh config.jsonc enables only the first one detected in that order)
 EOF
 }
@@ -362,7 +362,7 @@ fi
 # Detect the backend CLI before creating initial configuration so a fresh config.jsonc enables
 # only the backend that is actually installed (not a hard-coded Codex default).
 detected_backend_cli=""
-for candidate_bin in codex claude opencode agy; do
+for candidate_bin in claude codex opencode agy; do
   if command -v "$candidate_bin" >/dev/null 2>&1; then
     detected_backend_cli="$candidate_bin"
     break

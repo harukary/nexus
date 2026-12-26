@@ -17,15 +17,15 @@
   },
 
   "backends": {
-    "default": "codex",
-    "codex": { "enabled": true, "model": "", "sandboxMode": "workspace-write", "approvalPolicy": "on-request" },
-    "claude": { "enabled": false },
+    "default": "claude",
+    "codex": { "enabled": false, "model": "", "sandboxMode": "workspace-write", "approvalPolicy": "on-request" },
+    "claude": { "enabled": true, "model": "claude-sonnet-5-6" },
     "antigravity": { "enabled": false, "command": "agy", "permissions": null },
     "opencode": { "enabled": false }
   },
 
   "features": {
-    "cron": false,
+    "cron": true,
     "heartbeat": false,
     "browser": true,
     "computer": true,

@@ -530,6 +530,13 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
       agent: new BotAgentService({
         store:deps.store,workspaceId:WORKSPACE_ID,bots:botService,conversations:conversationService,
         resolveBackend:id=>resolveBackendForConversation({conversationId:id}),resolveOverrides:resolveSessionSendOverrides,
+        workDefaults: () => {
+          const backend = deps.env.AGENT_BACKEND;
+          const model = backend === "claude"
+            ? loadNexusConfig({ nexusHome: deps.env.NEXUS_HOME }).config?.backends.claude.model || deps.env.CLAUDE_MODEL_PRIMARY
+            : backend === "codex" ? deps.store.getSettings().model : null;
+          return { backend, model: model || null, configuredBackends: deps.appServerClient.listConfiguredBackends?.() ?? [backend] };
+        },
         ...(deps.cronRuntime?{automations:deps.cronRuntime}:{})
       }),
       checks:botChecks,

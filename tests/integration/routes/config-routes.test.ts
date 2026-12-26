@@ -132,6 +132,18 @@ describe("unified config routes", () => {
     expect(response.json().restartRequired).toContain("server");
   });
 
+  it("applies a Host model change without requesting a provider restart", async () => {
+    const repoRoot = repoFixture();
+    const config = nexusConfigSchema.parse({});
+    writeNexusConfig(path.join(repoRoot, "config.jsonc"), config);
+    const ctx = createTestApp({repoRoot});
+    contexts.push(ctx);
+    config.backends.claude.model = "claude-sonnet-5-6";
+    const response = await ctx.app.inject({method:"PUT",url:"/api/config",headers:authHeaders(),payload:config});
+    expect(response.json().restartRequired).toEqual([]);
+    expect(loadNexusConfig({nexusHome:repoRoot}).config?.backends.claude.model).toBe("claude-sonnet-5-6");
+  });
+
   it("updates runtime and automation settings without overwriting a pending provider policy", async () => {
     const repoRoot = repoFixture();
     writeNexusConfig(path.join(repoRoot, "config.jsonc"), nexusConfigSchema.parse({

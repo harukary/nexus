@@ -868,8 +868,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
-      "fingerprint": "2a13462bfb93e008c18be008179b39e34221b6b05beb5254772587efd1425882"
+      "reviewedCommit": "ee0704f10cb99f840eb11ed1076a6a4f30ae5067",
+      "fingerprint": "7e22ac415a1b63b8db4e691fbc41b49e40713f0f2f7a48cdadfbb5be1d110760"
     },
     {
       "id": "client-sync",
@@ -1352,8 +1352,8 @@
           }
         }
       ],
-      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
-      "fingerprint": "a1ee89d8f519aa799acacaf1b538ba56aa28e81cd19f940c7b1f91963d5ecd9a"
+      "reviewedCommit": "ee0704f10cb99f840eb11ed1076a6a4f30ae5067",
+      "fingerprint": "dfa891214d05680703ad21dadc0b024769ffd4986386c8e24ee53324ed09d412"
     },
     {
       "id": "legacy-context-migration",
@@ -1716,8 +1716,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
-      "fingerprint": "402d9d07c6e98957392e31c282fbe01a4df5588b65bcbc36d57b574c069b3ba2"
+      "reviewedCommit": "ee0704f10cb99f840eb11ed1076a6a4f30ae5067",
+      "fingerprint": "46966da013bfe46fd3684b8169ee496f140a8f861c8438704c2ec6bea15c0d38"
     },
     {
       "id": "automation-settlement",
@@ -1798,8 +1798,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
-      "fingerprint": "f6488eddd94af23a1e7b966614fe307661bf86966607c6350834b829f5d72f12"
+      "reviewedCommit": "ee0704f10cb99f840eb11ed1076a6a4f30ae5067",
+      "fingerprint": "359b32ca8fead2f6a3cccdda5d2aa424856185d615d44390f755d833eb1efcc6"
     },
     {
       "id": "release-handoff",
@@ -1870,8 +1870,8 @@
           "property": "NoRollbackAfterLaunch"
         }
       ],
-      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
-      "fingerprint": "b079d6ef5bbc87ff8fad707dbf88ba34f53f4e1099a1eb443235f669ef878868"
+      "reviewedCommit": "ee0704f10cb99f840eb11ed1076a6a4f30ae5067",
+      "fingerprint": "7fbcee86bb1513cbb111051fb0e95e3aa792022a636234c1a8be942ddcaccc29"
     },
     {
       "id": "release-recovery-retention",
@@ -1941,8 +1941,8 @@
           "property": "SafeReclamation"
         }
       ],
-      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
-      "fingerprint": "c74be8b8c8651f7134604af90f3fd6baf9384c63ea034b5543f02635c526c771"
+      "reviewedCommit": "ee0704f10cb99f840eb11ed1076a6a4f30ae5067",
+      "fingerprint": "6c9365649bf371d3b0964a26f4800b7da20d297fe19de212bea8472b60e0b68f"
     },
     {
       "id": "timeline-navigation",
@@ -2022,8 +2022,8 @@
           "property": "CurrentScrollOwner"
         }
       ],
-      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
-      "fingerprint": "707f5c98d0802c848beb185391e38f122a7c60c61643d3aa1c180fd9c3c9c7e9"
+      "reviewedCommit": "ee0704f10cb99f840eb11ed1076a6a4f30ae5067",
+      "fingerprint": "395b8334aa0a82d2cccb47cbb8d259c6f51d139667d98c0ebc70dcfca358c003"
     },
     {
       "id": "task-runner",

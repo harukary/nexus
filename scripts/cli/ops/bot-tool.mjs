@@ -6,9 +6,10 @@ import {localGatewayReader,resolveThreadScope,ThreadScopeError} from "../lib/thr
 
 export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot overview
+  nexus bot models --backend <name>
   nexus bot create --name <name> --slug <slug> [--projects <id,...>] [--agents-md <text>] [--request-id <id>]   (Leader Bot only)
   nexus bot dispatch --thread-id <id> --prompt <text> [--request-id <id>]
-  nexus bot dispatch --project-id <id> --title <title> --prompt <text> [--backend <name>] [--model <model>] [--request-id <id>]
+  nexus bot dispatch --project-id <id> --title <title> --prompt <text> --backend <name> --model <model> [--request-id <id>]
   nexus bot organize --thread-id <id> --rename <title> | --archive | --resume
   nexus bot schedule list
   nexus bot schedule upsert --name <name> [--check-id <id>] [--every <seconds>] [--rule <json>] [--decision-rules <text>]
@@ -21,7 +22,7 @@ Rules: {"kind":"changed"|"always"}, {"kind":"exit_code","expected":0}, {"kind":"
 Reuse --request-id only to retry the same input after an uncertain response.`;
 
 const allowed = {
-  overview: [], create: ["name","slug","projects","agents-md","request-id"],
+  overview: [], models: ["backend"], create: ["name","slug","projects","agents-md","request-id"],
   dispatch: ["thread-id","project-id","title","prompt","backend","model","request-id"],
   organize: ["thread-id","rename","archive","resume"],
   schedule: ["check-id","name","every","rule","decision-rules"],
@@ -48,6 +49,10 @@ export function buildBotRequest(argv) {
   const optional = (flag, key = flag) => flags[flag] === undefined ? {} : {[key]: flags[flag]};
   const requestId = () => flags["request-id"] ?? randomUUID();
   let body = {};
+  if (command === "models") {
+    need("backend");
+    return {endpoint:"/api/conversations/models?backend="+encodeURIComponent(flags.backend),body,pretty:flags.pretty==="true"};
+  }
   if (command === "create") {
     need("name","slug");
     body = {requestId: requestId(), name: flags.name, slug: flags.slug, ...optional("agents-md","agentsMd"),
@@ -57,7 +62,7 @@ export function buildBotRequest(argv) {
     if (flags["thread-id"]) {
       if (["project-id","title","backend","model"].some(key => flags[key] !== undefined))
         invalid("--thread-id cannot be combined with --project-id, --title, --backend or --model");
-    } else need("project-id","title");
+    } else need("project-id","title","backend","model");
     body = {requestId: requestId(), prompt: flags.prompt, ...optional("thread-id","threadId"), ...optional("project-id","projectId"),
       ...optional("title"), ...optional("backend"), ...optional("model")};
   } else if (command === "organize") {
@@ -137,6 +142,12 @@ async function main() {
   const {endpoint, body, pretty} = buildBotRequest(argv);
   const env = buildGatewayEnv(loadNexusDotenv().dotenv, {localOnly: true});
   const scope = await resolveThreadScope({lookup: localGatewayReader(undefined, () => env), compact: true});
+  if (argv[0] === "models") {
+    await requestJson({method:"POST",endpoint:"/api/bots/agent/overview",env,body:{conversationId:scope.conversationId}});
+    const catalog=await requestJson({method:"GET",endpoint,env});
+    console.log(JSON.stringify({backend:catalog.backend,models:catalog.data.map(({model,isDefault})=>({model,isDefault}))},null,pretty?2:undefined));
+    return;
+  }
   if (body.requestId) console.error(JSON.stringify({requestId: body.requestId}));
   const result = await requestJson({method: "POST", endpoint, env,
     body: {conversationId: scope.conversationId, ...body}, timeoutMs: 120_000});

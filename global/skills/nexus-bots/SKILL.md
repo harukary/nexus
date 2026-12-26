@@ -15,9 +15,11 @@ Use `subagents` for parallel work within one Thread and `nexus-ops` for Host adm
 
 Answer directly in Home when practical. Reuse an ongoing work Thread for each lasting responsibility. Before starting another, inspect related work in the Project and confirm the target, tools and instructions.
 
+Choose the backend and model yourself for every new work Thread. Check `workDefaults` in overview for this Host's default and configured backends. Prefer the configured default for routine work. Use `nexus bot models --backend "<backend>"` to verify availability before creating a Thread. If the default is unavailable, choose a suitable available model within the user’s cost limits. Do not copy Home settings or use a model requiring additional paid credits without approval. Reuse existing Threads by ID with their current settings.
+
 ```bash
 nexus bot dispatch --thread-id "<id>" --prompt "<next step and expected evidence>"
-nexus bot dispatch --project-id "<id>" --title "<responsibility>" --prompt "<goal, limits and expected result>"
+nexus bot dispatch --project-id "<id>" --backend "<backend>" --model "<model>" --title "<responsibility>" --prompt "<goal, limits and expected result>"
 nexus bot organize --thread-id "<id>" --rename "<current purpose>"
 ```
 

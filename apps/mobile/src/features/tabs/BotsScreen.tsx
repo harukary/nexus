@@ -169,6 +169,13 @@ function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: B
   const active = useScreenActive();
   const [expanded, setExpanded] = useState(true);
   const { locale } = useI18n();
+  const hasSchedule = detail.checks.some(check => !!check.automationId);
+  const activity = useQuery({
+    queryKey: ["system-activity", host.profile.serverId, host.profile.deviceId],
+    enabled: Boolean(host.client && active && hasSchedule),
+    queryFn: ({ signal }) => host.client!.getSystemActivity(signal),
+    refetchInterval: active && hasSchedule ? 15_000 : false
+  });
   const threads = useQuery({
     queryKey: ["conversations", host.profile.serverId, host.profile.deviceId, "bot-work"],
     enabled: Boolean(host.client && active),
@@ -190,6 +197,10 @@ function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: B
       </Text>
       {expanded ? <ChevronDown size={18} color={colors.fg.secondary} /> : <ChevronRight size={18} color={colors.fg.secondary} />}
     </Pressable>
+    {hasSchedule && activity.data?.cronEnabled === false ?
+      <Text style={{ color: colors.status.attention, paddingVertical: 8 }}>
+        {L("このホストでは定期実行がオフです。予定の時刻にチェックは実行されません。", "Automatic scheduling is off on this host. Scheduled checks will not run.")}
+      </Text> : null}
     {expanded ? detail.checks.map(check => {
       const liveness = checkStatus(check, !!detail.bot.pausedAt, locale === "ja");
       const tone = liveness.tone === "error" ? colors.status.danger : liveness.tone === "paused" ? colors.status.attention : colors.fg.secondary;

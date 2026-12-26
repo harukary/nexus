@@ -94,10 +94,28 @@ describe("nexusctl setup", () => {
     const output = runSetup(root, ["--backend", "claude"], selected);
     expect(output).toContain("Nexus configuration ready: " + selected);
     expect(output).toContain("Selected backend: claude");
+    const config = JSON.parse(fs.readFileSync(path.join(selected, "config.jsonc"), "utf8"));
+    expect(config.backends.claude.model).toBe("claude-sonnet-5-6");
+    expect(config.features.cron).toBe(true);
     expect(output).toContain("CLAUDE_CONFIG_DIR='" + path.join(selected, ".claude") + "' claude auth login");
     expect(output).toContain("does not indicate backend authentication or server readiness");
     expect(output).not.toContain("pnpm dev");
     expect(runSetup(root, [], selected)).toContain("Existing backend selection retained");
+  });
+
+  it("prefers Claude when both CLIs exist and honors an explicit Codex selection", () => {
+    const root = fixtureRoot();
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(bin);
+    for (const cli of ["claude","codex"]) fs.writeFileSync(path.join(bin,cli),"#!/bin/sh\nexit 0\n",{mode:0o700});
+    for (const backend of ["claude","codex"]) {
+      const home=path.join(root,backend);
+      execFileSync(process.execPath, [path.join(root,"scripts/setup.mjs"),...(backend==="codex"?["--backend","codex"]:[])],
+        {env:{...process.env,PATH:bin+path.delimiter+process.env.PATH,NEXUS_HOME:home}});
+      const config=JSON.parse(fs.readFileSync(path.join(home,"config.jsonc"),"utf8"));
+      expect(config.backends.default).toBe(backend);
+      expect(config.backends[backend].enabled).toBe(true);
+    }
   });
 
   it("writes restrictive Antigravity permissions when it is the chosen backend", () => {

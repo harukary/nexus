@@ -64,7 +64,10 @@ const dispatchSchema = z.object({
   ...caller, requestId, threadId: id.optional(), projectId: id.optional(), title: z.string().trim().min(1).max(200).optional(),
   prompt: z.string().trim().min(1).max(100_000), backend: z.enum(["codex", "claude", "opencode", "antigravity"]).optional(),
   model: z.string().trim().min(1).max(200).optional()
-}).strict().refine(body => Boolean(body.threadId) !== Boolean(body.projectId || body.title), "threadId or projectId and title");
+}).strict().refine(body => body.threadId
+  ? !body.projectId && !body.title && !body.backend && !body.model
+  : !!(body.projectId && body.title && body.backend && body.model),
+"Use threadId alone for existing work, or projectId, title, backend and model for new work");
 const organizeSchema = z.object({
   ...caller, threadId: id, rename: z.string().trim().min(1).max(200).optional(),
   archive: z.literal(true).optional(), resume: z.literal(true).optional()

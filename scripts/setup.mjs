@@ -7,8 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const BACKEND_DETECTION_ORDER = [
-  { id: "codex", bin: "codex" },
   { id: "claude", bin: "claude" },
+  { id: "codex", bin: "codex" },
   { id: "opencode", bin: "opencode" },
   { id: "antigravity", bin: "agy" }
 ];
@@ -117,7 +117,7 @@ if ((skills !== null || disabledFeatures.length > 0 || requestedBackend !== null
   throw new Error("Configuration already exists; change features with 'nexusctl config set features.<name> false' or Skills via Desktop/CLI.");
 }
 const detectedBackends = detectAvailableBackends();
-const chosenBackend = requestedBackend ?? detectedBackends[0] ?? "codex";
+const chosenBackend = requestedBackend ?? detectedBackends[0] ?? "claude";
 fs.mkdirSync(runtimeHome, { recursive: true, mode: 0o700 });
 
 if (!fs.existsSync(envPath)) {

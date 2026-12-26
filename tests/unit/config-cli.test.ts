@@ -61,11 +61,13 @@ describe("config CLI", () => {
     expect(run(home, ["validate"]).status).toBe(0);
     const summary = JSON.parse(run(home, ["show"]).stdout);
     expect(summary.config.features).toMatchObject({
-      enabled: expect.arrayContaining(["browser"]),
-      disabled: expect.arrayContaining(["cron"]),
+      enabled: expect.arrayContaining(["browser", "cron"]),
     });
     const config = JSON.parse(run(home, ["show", "--full"]).stdout).config;
-    expect(config.features.cron).toBe(false);
+    expect(config.features.cron).toBe(true);
+    expect(JSON.parse(run(home, ["explain","features.cron"]).stdout).restartRequired).toBe(false);
+    expect(config.backends.default).toBe("claude");
+    expect(config.backends.claude).toMatchObject({enabled:true,model:"claude-sonnet-5-6"});
     expect(config.features).not.toHaveProperty("controlUi");
     expect(config.backends.codex.sandboxMode).toBe("workspace-write");
     expect(config.security).not.toHaveProperty("sandboxMode");

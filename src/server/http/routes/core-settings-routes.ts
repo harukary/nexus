@@ -162,7 +162,11 @@ export function registerCoreSettingsRoutes(
     const changedFeatures = FEATURE_IDS.filter((id) => previousEffective.features[id] !== parsed.data.features[id]);
     const restartRequired = changedFeatures.filter((id) => FEATURE_REGISTRY[id].restartRequired).map((id) => `features.${id}`);
     if (JSON.stringify(previousEffective.server) !== JSON.stringify(parsed.data.server)) restartRequired.push("server");
-    if (JSON.stringify(previousEffective.backends) !== JSON.stringify(parsed.data.backends)) restartRequired.push("backends");
+    // Models are read on each turn (Claude) or projected into runtime settings below (Codex).
+    const restartBackends = (backends: typeof parsed.data.backends) => ({
+      ...backends, claude: { ...backends.claude, model: "" }, codex: { ...backends.codex, model: "" }
+    });
+    if (JSON.stringify(restartBackends(previousEffective.backends)) !== JSON.stringify(restartBackends(parsed.data.backends))) restartRequired.push("backends");
     writeNexusConfig(previous.path, parsed.data);
 
     deps.store.updateSettings({

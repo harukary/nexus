@@ -4,6 +4,8 @@ A scheduled definition specifies when, where and what to run. Each claim creates
 
 ## State and execution
 
+Fresh installations enable automatic dispatch. Existing configurations keep their saved `features.cron` value. Use `nexusctl features enable cron` or `nexusctl features disable cron` to change the running Host without restarting it. Review enabled schedules before turning automatic execution on. When the Host is stopped, the CLI saves the setting for the next start.
+
 `features.cron` controls automatic dispatch. Disabling it stops the scheduler without removing definitions or changing their individual enabled states. Administrators and paired devices can still inspect and manage saved jobs through their authorized operations; explicit Run Now and probe tests remain available. The live Activity projection exposes the effective runtime setting as `cronEnabled`. Mobile Tasks identifies hosts with automatic scheduling off instead of presenting an enabled definition as a forthcoming automatic run.
 
 - Preparing includes condition evaluation. A skipped run never creates a Thread or sends a message.
