@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
 import { describe, expect, it, vi } from "vitest";
@@ -91,4 +92,37 @@ describe("Thread CLI common gateway contract",()=>{
     await expect(run(["delete","thread","--input-json","{}"])).rejects.toMatchObject({stderr:expect.stringContaining("expectedRevision is required")});
     await expect(run(["list","--typo","true"])).rejects.toMatchObject({stderr:expect.stringContaining("Unknown flag")});
   });
+});
+
+describe("Attachments in a Bot Home",()=>{
+  it("attaches from the Bot's Projects and generated output only",async()=>{
+    const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),"nexus-bot-attach-")));
+    const workspace=path.join(root,".nexus","artifacts");
+    fs.mkdirSync(workspace,{recursive:true});
+    const ctx=createTestApp({env:{CODEX_WORKSPACE_PATH:workspace}});
+    try{
+      const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==","base64");
+      const write=(...parts:string[])=>{
+        const file=path.join(root,...parts);
+        fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,png);
+        return file;
+      };
+      const generated=write(".nexus","artifacts","generated","shots","a.png"), memory=write(".nexus","agents","leader","b.png");
+      const beside=write(".nexus","artifacts","evaluation","c.png"), owned=write("mine","d.png"), other=write("other","e.png");
+      for(const id of ["mine","other"])ctx.store.createProject({workspaceId:"default",id,name:id,primaryRoot:path.join(root,id)});
+      const base=await ctx.app.listen({host:"127.0.0.1",port:0});
+      const headers={authorization:"Bearer test-token"};
+      const bot=(await ctx.app.inject({method:"GET",url:"/api/bots",headers})).json().bots[0];
+      ctx.store.bots.updateBot({workspaceId:"default",id:bot.id,projectIds:["mine"]});
+      const attach=(file:string)=>promisify(execFile)(process.execPath,[path.resolve("scripts/cli/ops/thread-tool.mjs"),"attach",bot.homeConversationId,file],
+        {env:{...process.env,NEXUS_HOME:ctx.env.NEXUS_HOME,NEXUS_BASE_URL:base,GATEWAY_AUTH_TOKEN:"test-token"}}).then(({stdout})=>JSON.parse(stdout));
+      const results=await Promise.allSettled([generated,owned,memory,beside,other,path.join(root,".nexus","artifacts","generated","..","evaluation","c.png")].map(attach));
+      expect(results.map(result=>result.status)).toEqual(["fulfilled","fulfilled","rejected","rejected","rejected","rejected"]);
+      const messages=ctx.store.conversations.listMessages("default",bot.homeConversationId,10);
+      expect(messages.map(message=>message.artifactIds.length)).toEqual([1,1]);
+      const scope=(query:string)=>ctx.app.inject({method:"GET",url:`/api/conversations/${bot.homeConversationId}/local-file-scope${query}`,headers});
+      expect((await scope("")).statusCode).toBe(404);
+      expect((await scope("?path="+encodeURIComponent(memory))).statusCode).toBe(404);
+    }finally{await ctx.app.close();ctx.store.close();fs.rmSync(root,{recursive:true,force:true});}
+  },30000);
 });

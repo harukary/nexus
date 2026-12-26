@@ -125,6 +125,17 @@ export class BotRepository {
       ORDER BY c.updated_at DESC,c.conversation_id DESC`).all(workspaceId, botId) as unknown as BotWorkThread[];
   }
 
+  /** Latest work turns the Bot has not been told about: finished ones without a wake, and ones running for too long. */
+  listUnreportedWork(workspaceId: string, botId: string, runningHours: number): Array<{ conversationId: string; title: string | null; turnId: string; status: string }> {
+    return this.db.prepare(`SELECT c.conversation_id AS conversationId,c.title,t.turn_id AS turnId,t.status
+      FROM conversations c JOIN conversation_turns t ON t.rowid=(SELECT MAX(l.rowid) FROM conversation_turns l
+        WHERE l.workspace_id=c.workspace_id AND l.conversation_id=c.conversation_id)
+      WHERE c.workspace_id=@workspaceId AND c.bot_id=@botId AND c.bot_role='work' AND c.archived_at IS NULL
+        AND CASE WHEN t.status IN ('queued','running') THEN datetime(t.started_at)<=datetime('now',@age)
+          ELSE NOT EXISTS(SELECT 1 FROM bot_wakes w WHERE w.bot_id=@botId AND w.source_key='turn:'||c.conversation_id||':'||t.turn_id) END
+      ORDER BY c.conversation_id`).all({ workspaceId, botId, age: `-${runningHours} hours` }) as never;
+  }
+
   /** With a turn id, only what that turn replied. */
   latestReply(workspaceId: string, conversationId: string, turnId?: string): string | null {
     const row = this.db.prepare(`SELECT COALESCE(b.text,m.draft_text) AS text FROM conversation_messages m

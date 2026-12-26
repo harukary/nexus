@@ -204,6 +204,11 @@ function isWithinDir(root, candidate) {
   return rel !== "" && rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
 }
 
+/** A Bot Home has no root of its own, so the Host resolves one for the named file. */
+function fileScopeEndpoint(base, filePath) {
+  return base + "/local-file-scope?path=" + encodeURIComponent(path.resolve(process.env.NEXUS_CALLER_CWD ?? process.cwd(), String(filePath)));
+}
+
 /** Validates a local file before uploading it as an assistant artifact. Never fetches URLs or reads sensitive paths. */
 function readVerifiedAttachFile(rawPath, scope) {
   if (typeof rawPath !== "string" || !rawPath.trim() || /[\x00-\x1f]/.test(rawPath)) {
@@ -218,6 +223,8 @@ function readVerifiedAttachFile(rawPath, scope) {
   const callerCwd = process.env.NEXUS_CALLER_CWD ?? process.cwd();
   const absolute = path.resolve(callerCwd, rawPath);
   const root = scope.canonicalPath;
+  // The generated output folder sits inside the private context home; the Host names it explicitly.
+  const checkedPath = scope.generated === true ? path.relative(root, absolute) : absolute;
   if (!isWithinDir(root, absolute)) {
     throw new CliInputError("File must be inside the thread's authorized work root");
   }
@@ -232,7 +239,7 @@ function readVerifiedAttachFile(rawPath, scope) {
     policy.sensitive ||
     isProtectedProjectPath(relative) ||
     PRIVATE_STORE_RE.test(relative) ||
-    PRIVATE_STORE_RE.test(absolute) ||
+    PRIVATE_STORE_RE.test(checkedPath) ||
     PROTECTED_CONFIG_RE.test(absolute) ||
     (home && isWithinDir(path.join(home, ".ssh"), absolute))
   ) {
@@ -296,7 +303,7 @@ async function runUploadCommand(argv, env) {
     throw new CliInputError("Usage: nexus thread upload <id> <filePath> [--pretty]");
   }
   const base = "/api/conversations/" + identifier(id, "Thread id");
-  const scope = await requestJson({ method: "GET", endpoint: base + "/local-file-scope", env });
+  const scope = await requestJson({ method: "GET", endpoint: fileScopeEndpoint(base, filePath), env });
   const file = readVerifiedAttachFile(filePath, scope);
   const uploaded = await requestJson({
     method: "POST",
@@ -350,7 +357,7 @@ async function runAttachCommand(argv, env) {
     }
     artifactId = flags["artifact-id"].trim();
   } else {
-    const scope = await requestJson({ method: "GET", endpoint: base + "/local-file-scope", env });
+    const scope = await requestJson({ method: "GET", endpoint: fileScopeEndpoint(base, filePath), env });
     const file = readVerifiedAttachFile(filePath, scope);
     const uploaded = await requestJson({
       method: "POST",

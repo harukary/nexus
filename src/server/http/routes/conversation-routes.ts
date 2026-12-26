@@ -514,7 +514,8 @@ export function registerConversationRoutes(secured: FastifyInstance, deps: {
       return reply.code(403).send({error:"local_admin_required"});
     const {id}=conversationIdParams.parse(request.params);
     try{
-      const scope=deps.service.resolveLocalFileScope(id);
+      const {path:file}=z.object({path:z.string().min(1).max(4096).optional()}).parse(request.query);
+      const scope=deps.service.resolveLocalFileScope(id)??(file?deps.service.resolveBotAttachScope(id,file):null);
       return scope?reply.header("Cache-Control","private, no-store").send(scope):reply.code(404).send({error:"file_scope_unavailable"});
     }catch(error){
       if(error instanceof WorkTargetError)return reply.code(error.statusCode).send({error:error.code});

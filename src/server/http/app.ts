@@ -340,6 +340,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
     contextHome: botContextHome,
     forward: forwardMessageWithSteer,
     uploadsRoot,
+    generatedRoot:path.join(resolvePathLike(deps.env.CODEX_WORKSPACE_PATH),"generated"),
     unassignedRoots:deviceProjectRoots,
     unassignedPrivateRoots:[deps.env.NEXUS_HOME,deps.env.NEXUS_CONTEXT_HOME,resolvedCodexHome,deps.env.CLAUDE_HOME,
       deps.env.OPENCODE_HOME,antigravityHome].filter(Boolean).map(resolvePathLike),

@@ -201,14 +201,35 @@ describe("Bot schedules", () => {
     const h = setup();
     const { check } = upsert(h, { rule: { kind: "changed" } });
     expect(jobFor(h, check.id).actionOptions).toEqual({ kind: "bot", botId: h.bot.id, checkId: check.id });
-    // The first work Thread status is only the baseline.
     expect(await fire(h, check.id)).toMatchObject({ state: "skipped", reasonCode: "bot_ok_unchanged", actionKind: "bot" });
     expect(await fire(h, check.id)).toMatchObject({ state: "skipped", reasonCode: "bot_ok_unchanged", actionKind: "bot" });
     expect(h.wakes()).toHaveLength(0);
-    await h.agent.dispatch(h.store.bots.getBot(ws, h.bot.id)!, { requestId: "d", projectId: "p", title: "work", prompt: "go" });
+    const { threadId } = await h.agent.dispatch(h.store.bots.getBot(ws, h.bot.id)!, { requestId: "d", projectId: "p", title: "work", prompt: "go" });
+    // The Bot started this turn, and its completion wakes the Bot by itself.
+    expect(await fire(h, check.id)).toMatchObject({ state: "skipped", reasonCode: "bot_ok_unchanged" });
+    h.complete(threadId);
+    expect(h.wakes().map(wake => wake.reason)).toEqual(["turn_completed"]);
+    expect(await fire(h, check.id)).toMatchObject({ state: "skipped", reasonCode: "bot_ok_unchanged" });
+    // An operator turn in the work Thread wakes nobody, so the check reports it once.
+    await h.send(threadId, "operator follow-up");
+    h.complete(threadId);
     expect(await fire(h, check.id)).toMatchObject({ state: "accepted", actionKind: "bot" });
-    expect(h.wakes()).toHaveLength(1);
-    expect(h.check(check.id).lastStatus).toBe("triggered");
+    expect(await fire(h, check.id)).toMatchObject({ state: "skipped", reasonCode: "bot_ok_unchanged" });
+    expect(h.wakes().map(wake => wake.reason).sort()).toEqual(["scheduled_check", "turn_completed"]);
+    expect(h.check(check.id).lastStatus).toBe("ok_unchanged");
+  });
+
+  it("reports work that has been running for hours once", async () => {
+    const h = setup();
+    const { check } = upsert(h, { rule: { kind: "changed" } });
+    await fire(h, check.id);
+    await h.agent.dispatch(h.store.bots.getBot(ws, h.bot.id)!, { requestId: "d", projectId: "p", title: "work", prompt: "go" });
+    h.store.migrate("UPDATE conversation_turns SET started_at=datetime('now','-2 hours')");
+    expect(await fire(h, check.id)).toMatchObject({ state: "skipped" });
+    h.store.migrate("UPDATE conversation_turns SET started_at=datetime('now','-4 hours')");
+    expect(await fire(h, check.id)).toMatchObject({ state: "accepted" });
+    expect(await fire(h, check.id)).toMatchObject({ state: "skipped" });
+    expect(h.wakes()[0]!.payloadJson).toContain("running for over 3 hours");
   });
 
   it("enforces the 30 minute interval, ten schedules and strict rules", () => {

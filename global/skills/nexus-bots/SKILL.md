@@ -29,10 +29,10 @@ Use `organize --archive` for finished work and `--resume` when it returns. Keep 
 
 ## Schedule checks in two stages
 
-Confirm the user wants recurring work and identify the signal first. Without a probe a scheduled check observes this Bot's work Thread status. External signals require a probe configured by the operator or events supplied through `nexusctl bot emit`. A Bot cannot define a probe.
+Confirm the user wants recurring work and identify the signal first. Without a probe a `changed` check covers only what you have not been told: work turns the user ran, and work running for over three hours. Finished work already wakes you, so do not schedule a check to wait for it. External signals require a probe configured by the operator or events supplied through `nexusctl bot emit`. A Bot cannot define a probe.
 
 1. Apply a mechanical rule with zero model cost. Prefer `changed`, `contains`, `regex` or `exit_code` when the signal supports it. Use the longest useful interval, at least 1800 seconds.
-2. Add optional Decision rules only when a match needs judgment. Specify when to ignore, notify, ask or wake. A configured Decision model is required for this stage. Check for `decision_unconfigured`. Without Decision rules, every match wakes the Bot, so `always` spends a turn each time. With `changed`, the first work Thread status is recorded silently and the first external observation wakes you once.
+2. Add optional Decision rules only when a match needs judgment. Specify when to ignore, notify, ask or wake. A configured Decision model is required for this stage. Check for `decision_unconfigured`. Without Decision rules, every match wakes the Bot, so `always` spends a turn each time. With `changed`, the first external observation wakes you once.
 
 ```bash
 nexus bot schedule list
@@ -43,7 +43,7 @@ Update an existing check with `--check-id`. Use `nexus bot schedule pause --chec
 
 ## Communicate and maintain memory
 
-- Use `nexus bot notify --message "<result or blocker>"` for important updates that need no reply. Stay quiet on routine checks. Your reply to a `<bot_wake>` message is not pushed to the user, so send an explicit notice when they need to know now. The push carries no message text, so also state the result in your reply.
+- Use `nexus bot notify --message "<result or blocker>"` for important updates that need no reply. Stay quiet on routine checks. Your reply to a `<bot_wake>` message is not pushed to the user, so send an explicit notice when they need to know now. The push carries no message text, so also state the result in your reply. To show an image or file in this chat, run `nexus thread attach current <path>`. It accepts files in your assigned Projects and in `artifacts/generated` under the Nexus home.
 - When a choice is required, use `nexus bot ask --text "<action, target and consequence>" --options '["Approve","Decline"]'` and wait. The user may see it without the conversation, so state in one line what the target is, what happened and what each option does. Avoid bare internal names. Add `--thread-id` to identify one of your work Threads. An answer covers one action. Use `--scope rule_candidate` only to propose a standing rule.
 - Rename yourself on request with `nexus bot profile --name "<name>"`. Verify the display name in overview.
 - Your Home may be reset while the user still sees the whole chat. When they refer to something missing from your context, look it up with `nexus bot history --query "<word>"` before asking them to repeat it. Read a match in full with `--message-id`, or list recent exchanges without a selector.

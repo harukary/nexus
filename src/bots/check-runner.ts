@@ -10,6 +10,9 @@ export const DECISION_FAILURE_LIMIT = 3;
 const STORED_OBSERVATION_CHARS = 4096;
 const PROMPT_OBSERVATION_CHARS = 8192;
 const ROLE_SUMMARY_CHARS = 2000;
+const LONG_RUNNING_HOURS = 3;
+
+const NOTHING_UNREPORTED = "No unreported work.";
 
 export type BotCheckReason = "scheduled_check" | "event" | "work_thread_failure";
 
@@ -77,8 +80,11 @@ export class BotCheckRunner {
       const status = store.bots.getEventStatus(bot.id, input.sourceKey);
       if (status) return { status: status as BotCheckStatus, duplicate: true };
     }
-    const observation = input.observation ?? this.observeWork(bot);
     const { rule } = parseCheckRule(check?.mechanicalRuleJson ?? null);
+    // Finished work already wakes the Bot, so a change means only what it has not been told.
+    const unreported = rule.kind === "changed" && !input.observation ? this.observeUnreportedWork(bot) : null;
+    const observation = input.observation ?? unreported ?? this.observeWork(bot);
+    if (unreported?.text === NOTHING_UNREPORTED) return this.commit(input, observation, "ok_unchanged");
     // The Bot already knows its own work Threads, so their first state is only a
     // baseline. A first external observation may already be a failure and is reported.
     const baseline = rule.kind === "changed" && !input.observation && check !== null && check.lastObservationHash === null;
@@ -165,6 +171,13 @@ export class BotCheckRunner {
       botId: input.botId, id: check.id, hash: check.lastObservationHash, text: check.lastObservationText, status
     });
     return { status };
+  }
+
+  private observeUnreportedWork(bot: BotRecord): BotObservation {
+    const lines = this.deps.store.bots.listUnreportedWork(this.deps.workspaceId, bot.id, LONG_RUNNING_HOURS).map(turn =>
+      `${turn.conversationId} ${JSON.stringify(turn.title)}: ${["queued", "running"].includes(turn.status)
+        ? `${turn.status} for over ${LONG_RUNNING_HOURS} hours` : turn.status} (turn ${turn.turnId})`);
+    return { text: lines.join("\n") || NOTHING_UNREPORTED };
   }
 
   private observeWork(bot: BotRecord): BotObservation {

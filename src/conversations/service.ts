@@ -10,6 +10,7 @@ import { ProjectPathError, resolveProjectDirectory } from "../projects/project-d
 import { projectWorkRoots, resolveWorkTarget, WorkTargetError, type WorkTargetSelection } from "../projects/worktrees.js";
 import { completeFileReferences, verifyFileReference, type VerifiedFileRef } from "./file-references.js";
 import {unassignedFileRoot} from "../projects/unassigned-file-root.js";
+import {isWithinRoot} from "../projects/workspace-reader.js";
 import type {
   SqliteStore,
   ConversationRecord,
@@ -144,6 +145,8 @@ export class ConversationService {
     onAccepted?: (input: AcceptedSend) => void;
     /** Private upload directory; artifact storage keys are relative to it. */
     uploadsRoot?: string;
+    /** Output folder a Bot may attach from. */
+    generatedRoot?: string;
     /** Explicit unassigned working directories always use the host's configured allowlist. */
     unassignedRoots?:()=>string[];
     unassignedPrivateRoots?:readonly string[];
@@ -224,6 +227,27 @@ export class ConversationService {
     const root=this.fileReferenceRoot(target);
     return target&&root?{workingDir:target.workingDir,canonicalPath:root.canonicalPath,
       excludedPaths:root.excludedPaths??[],denySensitive:root.denySensitive===true,denyPrivatePaths:root.denyPrivatePaths===true}:null;
+  }
+
+  /** A Bot Home has no file root of its own. One named file may be attached from the Bot's
+   * Projects or the generated output folder; the rest of the context home stays closed. */
+  resolveBotAttachScope(conversationId:string,requested:string){
+    const file=path.resolve(requested);
+    const thread=this.get(conversationId);
+    if(!thread||thread.archivedAt||thread.botRole!=="home"||!path.isAbsolute(requested))return null;
+    const {store,workspaceId,generatedRoot}=this.deps;
+    const {bot}=this.botForHome(thread);
+    if(bot.homeConversationId!==conversationId)return null;
+    if(generatedRoot&&fs.existsSync(generatedRoot)){
+      const canonicalPath=fs.realpathSync.native(generatedRoot);
+      if(isWithinRoot(canonicalPath,file))return {workingDir:canonicalPath,canonicalPath,excludedPaths:[],
+        denySensitive:true,denyPrivatePaths:true,generated:true};
+    }
+    const projectIds=bot.projectIds??store.listProjects({workspaceId,limit:Number.MAX_SAFE_INTEGER}).map(project=>project.id);
+    const root=projectIds.flatMap(id=>projectWorkRoots(store,workspaceId,id)?.roots??[])
+      .filter(item=>isWithinRoot(item.canonicalPath,file)).sort((a,b)=>b.canonicalPath.length-a.canonicalPath.length)[0];
+    return root?{workingDir:root.canonicalPath,canonicalPath:root.canonicalPath,excludedPaths:root.excludedPaths??[],
+      denySensitive:true,denyPrivatePaths:true}:null;
   }
 
   /** Browser and Composer share the exact same authorization and root identity. */
