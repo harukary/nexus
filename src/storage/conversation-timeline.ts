@@ -5,7 +5,9 @@ import { likePattern, matchSnippet } from "./message-match.js";
 
 const WORK_KINDS = "'tool','tool_call','command','plan','reasoning','compaction','subagent'";
 const IS_WORK = `direction = 'outbound' AND kind IN (${WORK_KINDS})`;
-const SCOPE = "workspace_id = ? AND conversation_id = ?";
+/** One Thread, or a Bot's current Home followed by the Homes it replaced. Message ids order all of them. */
+export type TimelineScope = readonly [current:string,...previous:string[]];
+const inScope = (ids:TimelineScope,column="conversation_id") => `${column} IN (${ids.map(()=>"?").join(",")})`;
 export interface TimelineWorkGroup {
   kind: "work";
   firstId: number;
@@ -41,18 +43,18 @@ type ReadMessage = (id:number)=>ConversationMessage|null;
 
 export interface MessageMatch {messageId:number;direction:string;snippet:string;createdAt:string}
 
-/** Newest matching messages of one Thread. Work rows are excluded: the timeline keeps them collapsed. */
-export function searchTimelineMessages(db:DatabaseSync, workspaceId:string, conversationId:string, q:string, limit:number):MessageMatch[] {
+/** Newest matching messages of one timeline. Work rows are excluded: the timeline keeps them collapsed. */
+export function searchTimelineMessages(db:DatabaseSync, workspaceId:string, ids:TimelineScope, q:string, limit:number):MessageMatch[] {
   const rows=db.prepare(`SELECT m.id,m.direction,m.created_at AS createdAt,COALESCE(b.text,m.draft_text) AS text
     FROM conversation_messages m LEFT JOIN conversation_message_bodies b ON b.id=m.body_id
-    WHERE m.workspace_id=? AND m.conversation_id=? AND NOT (m.direction='outbound' AND m.kind IN (${WORK_KINDS}))
+    WHERE m.workspace_id=? AND ${inScope(ids,"m.conversation_id")} AND NOT (m.direction='outbound' AND m.kind IN (${WORK_KINDS}))
       AND COALESCE(b.text,m.draft_text) LIKE ? ESCAPE '\\' ORDER BY m.id DESC LIMIT ?`)
-    .all(workspaceId,conversationId,likePattern(q),limit) as {id:number;direction:string;createdAt:string;text:string}[];
+    .all(workspaceId,...ids,likePattern(q),limit) as {id:number;direction:string;createdAt:string;text:string}[];
   return rows.map(row=>({messageId:row.id,direction:row.direction,createdAt:row.createdAt,snippet:matchSnippet(row.text,q)}));
 }
 
 /** A read-only projection of the canonical message order. Work bodies are not read here. */
-export function readTimelinePage(db:DatabaseSync, workspaceId:string, conversationId:string,
+export function readTimelinePage(db:DatabaseSync, workspaceId:string, ids:TimelineScope,
   cursor:TimelineCursor, readMessage:ReadMessage, readSeq:()=>number):TimelinePage|null {
   db.exec("BEGIN");
   try {
@@ -62,14 +64,17 @@ export function readTimelinePage(db:DatabaseSync, workspaceId:string, conversati
   } catch(error) { db.exec("ROLLBACK"); throw error; }
 
   function project():TimelinePage|null {
-    const scope=[workspaceId,conversationId];
-    const first=db.prepare(`SELECT MIN(id) AS id FROM conversation_messages WHERE ${SCOPE}`).get(...scope)?.id as number|null;
+    const SCOPE=`workspace_id = ? AND ${inScope(ids)}`;
+    const scope=[workspaceId,...ids];
+    const firstOf=db.prepare("SELECT MIN(id) AS id FROM conversation_messages WHERE workspace_id=? AND conversation_id=?");
+    const firsts=ids.map(id=>firstOf.get(workspaceId,id)!.id as number|null).filter(id=>id!==null).sort((a,b)=>a-b);
+    const first=firsts[0];
     const latestSeq=readSeq();
     const empty={blocks:[],latestSeq,hasMoreOlder:false,hasMoreNewer:false};
-    if(first===null || first===undefined) return cursor.around!==undefined||cursor.from!==undefined||cursor.before!==undefined||cursor.after!==undefined?null:empty;
-    // The first retained row is a boundary even if it precedes the first input (inherited/system history).
-    const boundary=`SELECT id FROM conversation_messages WHERE ${SCOPE} AND (direction='inbound' OR id=?)`;
-    const args=[...scope,first];
+    if(first===undefined) return cursor.around!==undefined||cursor.from!==undefined||cursor.before!==undefined||cursor.after!==undefined?null:empty;
+    // The first retained row of a Thread is a boundary even if it precedes the first input (inherited/system history).
+    const boundary=`SELECT id FROM conversation_messages WHERE ${SCOPE} AND (direction='inbound' OR id IN (${firsts.map(()=>"?").join(",")}))`;
+    const args=[...scope,...firsts];
     const exists=(id:number)=>Boolean(db.prepare(boundary+" AND id=?").get(...args,id));
     const next=(id:number)=>db.prepare(boundary+" AND id>? ORDER BY id LIMIT 1").get(...args,id)?.id as number|undefined;
     let starts:number[];
@@ -97,7 +102,7 @@ export function readTimelinePage(db:DatabaseSync, workspaceId:string, conversati
       FROM conversation_messages m LEFT JOIN conversation_turns t ON m.source_conversation_id IS NULL
         AND t.workspace_id=m.workspace_id AND t.conversation_id=m.conversation_id AND t.generation=m.generation
         AND t.backend_kind=m.backend_kind AND t.backend_session_id=m.backend_session_id AND t.turn_id=m.turn_id
-      WHERE m.workspace_id=? AND m.conversation_id=? AND m.id>=?${end!==undefined?" AND m.id<?":""} ORDER BY m.id`)
+      WHERE m.workspace_id=? AND ${inScope(ids,"m.conversation_id")} AND m.id>=?${end!==undefined?" AND m.id<?":""} ORDER BY m.id`)
       .all(...scope,start,...(end!==undefined?[end]:[])) as Header[];
     const blocks:TimelineBlock[]=[];
     let block:TimelineBlock|undefined;
@@ -129,13 +134,14 @@ export function readTimelinePage(db:DatabaseSync, workspaceId:string, conversati
   }
 }
 
-export function readTimelineWork(db:DatabaseSync,workspaceId:string,conversationId:string,
+export function readTimelineWork(db:DatabaseSync,workspaceId:string,ids:TimelineScope,
   cursor:{first:number;last:number;after?:number;limit:number},readMessage:ReadMessage):
   {messages:ConversationMessage[];nextAfter:number|null}|null {
   const {first,last,after,limit}=cursor;
   if(last<first||after!==undefined&&(after<first||after>last))return null;
-  const scope=[workspaceId,conversationId];
-  // Accept only an actual consecutive work range belonging to this conversation.
+  const SCOPE=`workspace_id = ? AND ${inScope(ids)}`;
+  const scope=[workspaceId,...ids];
+  // Accept only an actual consecutive work range belonging to this timeline.
   const range=db.prepare(`SELECT MIN(id) AS first,MAX(id) AS last,SUM(CASE WHEN ${IS_WORK} THEN 0 ELSE 1 END) AS invalid
     FROM conversation_messages WHERE ${SCOPE} AND id BETWEEN ? AND ?`).get(...scope,first,last);
   if(range?.first!==first||range.last!==last||range.invalid!==0)return null;

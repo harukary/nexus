@@ -160,7 +160,7 @@ function Setup({host,detail,deleted}:{host:HostStatus;detail:BotDetail;deleted:(
     <div className="inline-actions">
       <button className="secondary" disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,bot.pausedAt?"resumeBot":"pauseBot",bot.id)))}>{bot.pausedAt?"Resume":"Pause"}</button>
       <button className="danger-button" disabled={action.busy} onClick={()=>setConfirm({title:"Stop All",message:"Pause the Bot and interrupt its running work.",run:async()=>partial(unwrap(await window.nexus.call(host.serverId,"stopAllBot",bot.id)).failed.length)})}>Stop All</button>
-      <button className="danger-button" disabled={action.busy} onClick={()=>setConfirm({title:"Reset Home",message:"Switch to a new chat. Files, checks and work threads remain.",run:async()=>unwrap(await window.nexus.call(host.serverId,"resetBotHome",bot.id))})}>Reset Home</button>
+      <button className="danger-button" disabled={action.busy} onClick={()=>setConfirm({title:"Reset Home",message:"Start with fresh context. Chat history, files, checks and work threads remain.",run:async()=>unwrap(await window.nexus.call(host.serverId,"resetBotHome",bot.id))})}>Reset Home</button>
       {!bot.isLeader&&<button className="danger-button" disabled={action.busy} onClick={()=>setConfirm({title:"Delete Bot",message:"Stop its work and delete this Bot. Threads are archived and history is kept. This cannot be undone.",run:async()=>{
         const result=unwrap(await window.nexus.call(host.serverId,"deleteBot",bot.id));
         partial(result.failed.length+result.archiveFailed.length);deleted();

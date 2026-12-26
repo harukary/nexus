@@ -50,6 +50,8 @@ Consecutive work items are returned only as an aggregate: range IDs, count, runn
 
 The conversation screen's `snapshot?view=timeline` and `sync?after=<seq>&view=timeline` return state and the event cursor without transferring history bodies. On update, refetch the visible range with the timeline's `from` and `through` (omit `through` to follow the latest). Work item bodies are not loaded before a detail is expanded. The timeline is a read-only projection of the existing database and has no separate persistent history.
 
+A Bot's current Home also shows the messages of the Homes it replaced, so resetting a Home does not empty the visible chat. Only `timeline`, `timeline/work`, `search`, and `input-target` read across them, and no marker shows where a reset happened. Messages from a replaced Home have `inContext: false`: the current session received only the reset summary, not those messages. A replaced Home stays an archived Thread; opened directly it shows only its own messages, and deleting it removes them from the Bot's chat.
+
 The host CLI reads the same messages and finalized bodies from SQLite.
 
 ```sh

@@ -101,6 +101,48 @@ describe("bot storage and Home", () => {
     expect(conversations.resolveConversationWorkTarget(next.conversationId)?.workingDir).toContain("leader");
   });
 
+  it("keeps showing the history of replaced Homes in the current one", async () => {
+    const { store, bots } = setup();
+    const repo = store.conversations;
+    const leader = bots.ensureLeaderBot();
+    const say = (conversationId: string, text: string) => {
+      const base = { workspaceId: ws, conversationId, backendKind: "codex" as const, backendSessionId: "s-" + conversationId, turnId: "t-" + text };
+      repo.reserveSend({ workspaceId: ws, conversationId, actorId: "operator", requestId: text, requestHash: text });
+      repo.acceptedSend({ ...base, actorId: "operator", requestId: text, origin: "human", inputKey: text, text, mode: "start" });
+      repo.upsertOutput({ ...base, generation: 0, mediaUrls: [], itemKey: "tool-" + text, kind: "tool", phase: "final", text: "log " + text, sourceKey: "tool-" + text });
+      repo.upsertOutput({ ...base, generation: 0, mediaUrls: [], itemKey: "re-" + text, phase: "final", text: "re " + text, sourceKey: "re-" + text });
+      store.migrate("UPDATE conversation_turns SET status='completed'");
+    };
+    const first = leader.homeConversationId!;
+    say(first, "one");
+    const second = (await bots.resetBotHome(leader.id)).conversationId;
+    // A Home without messages of its own still opens on the earlier history.
+    expect(repo.listTimeline(ws, second, { limit: 5 })?.blocks).toHaveLength(1);
+    say(second, "two");
+    const third = (await bots.resetBotHome(leader.id)).conversationId;
+    say(third, "three");
+
+    const latest = repo.listTimeline(ws, third, { limit: 1 })!;
+    expect(latest).toMatchObject({ hasMoreOlder: true, hasMoreNewer: false });
+    const older = repo.listTimeline(ws, third, { before: latest.blocks[0]!.id, limit: 5 })!;
+    expect(older).toMatchObject({ hasMoreOlder: false, hasMoreNewer: true });
+    const texts = [...older.blocks, ...latest.blocks].map(block => block.parts.flatMap(part => part.kind === "message" ? [part.message.text] : []));
+    expect(texts).toEqual([["one", "re one"], ["two", "re two"], ["three", "re three"]]);
+    expect(repo.listTimeline(ws, third, { after: older.blocks[0]!.id, limit: 5 })?.blocks).toHaveLength(2);
+    expect(repo.listTimeline(ws, third, { from: older.blocks[0]!.id, limit: 1 })?.blocks).toHaveLength(3);
+
+    const work = older.blocks[0]!.parts.find(part => part.kind === "work")!;
+    if (work.kind !== "work") throw new Error("missing work group");
+    expect(repo.listTimelineWork(ws, third, { first: work.firstId, last: work.lastId, limit: 5 })?.messages[0]?.text).toBe("log one");
+    const match = repo.searchMessages(ws, third, "re one", 5)[0]!;
+    expect(repo.listTimeline(ws, third, { around: match.messageId, limit: 1 })?.blocks[0]?.id).toBe(older.blocks[0]!.id);
+    expect(repo.findInputMessageId(ws, third, latest.blocks[0]!.id)).toBe(older.blocks[1]!.id);
+
+    // A replaced Home opened by itself stays one Thread.
+    expect(repo.listTimeline(ws, second, { limit: 5 })?.blocks).toHaveLength(1);
+    expect(repo.listMessages(ws, third, 10)).toHaveLength(3);
+  });
+
   it("rejects reset while the Home has unfinished work", async () => {
     const { store, bots } = setup();
     const leader = bots.ensureLeaderBot();

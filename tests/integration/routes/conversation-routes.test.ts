@@ -1265,6 +1265,25 @@ describe("common conversation routes",()=>{
     expect((await get(id,"/sync?after=0&view=timeline")).json().messages).toEqual([]);
   });
 
+  it("shows replaced Homes in a Bot's timeline as history outside its context",async()=>{
+    const ctx=fresh({backend:{sendUserMessage:async()=>({threadId:"home-thread",turnId:"home-turn"})}});
+    const ws="default";
+    const repo=ctx.store.conversations;
+    const [previous,current]=[await create(ctx),await create(ctx)];
+    for(const id of [previous,current]){
+      repo.reserveSend({workspaceId:ws,conversationId:id,actorId:"operator",requestId:id,requestHash:id});
+      repo.acceptedSend({workspaceId:ws,conversationId:id,actorId:"operator",requestId:id,origin:"human",inputKey:id,text:id,
+        backendKind:"codex",backendSessionId:"s-"+id,turnId:"t-"+id,mode:"start"});
+    }
+    const read=async()=>(await ctx.app.inject({method:"GET",url:`/api/conversations/${current}/timeline?limit=5`,headers:auth})).json()
+      .blocks.map((block:{parts:{message:{text:string;inContext:boolean}}[]})=>[block.parts[0]!.message.text,block.parts[0]!.message.inContext]);
+    expect(await read()).toEqual([[current,true]]);
+    const bot=ctx.store.bots.createBot({id:"bot",workspaceId:ws,slug:"bot",name:"Bot"});
+    for(const id of [previous,current])repo.assignBot(ws,id,{id:bot.id,role:"home"});
+    ctx.store.bots.updateBot({workspaceId:ws,id:bot.id,homeConversationId:current});
+    expect(await read()).toEqual([[previous,false],[current,true]]);
+  });
+
   it("synchronizes changed records by cursor and requires a snapshot for an invalid cursor",async()=>{
     const ctx=fresh({backend:{sendUserMessage:async()=>({threadId:"sync-thread",turnId:"sync-turn"})}});
     const id=await create(ctx);

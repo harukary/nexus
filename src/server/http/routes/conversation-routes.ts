@@ -419,6 +419,12 @@ export function registerConversationRoutes(secured: FastifyInstance, deps: {
     };
   };
 
+  // A Bot's Home also shows the Homes it replaced; the current session never read those.
+  const toTimelineMessageDto=(id:string,message:ConversationMessage)=>{
+    const dto=toMessageDto(message);
+    return message.conversationId===id?dto:{...dto,inContext:false};
+  };
+
   const toTurnDto=(turn:ConversationTurn)=>{
     const {workTarget,generation,handoff,...rest}=turn;
     const owner=load(turn.conversationId);
@@ -889,7 +895,7 @@ export function registerConversationRoutes(secured: FastifyInstance, deps: {
       ...(around!==undefined?{around}:{}),...(from!==undefined?{from}:{}),...(through!==undefined?{through}:{})});
     if(!page)return reply.code(404).send({error:"timeline_boundary_not_found"});
     return {...page,blocks:page.blocks.map(block=>({...block,parts:block.parts.map(part=>
-      part.kind==="message"?{kind:"message",message:toMessageDto(part.message)}:part)}))};
+      part.kind==="message"?{kind:"message",message:toTimelineMessageDto(id,part.message)}:part)}))};
   });
   secured.get("/api/conversations/:id/timeline/work",async(request,reply)=>{
     const {id}=conversationIdParams.parse(request.params);
@@ -899,7 +905,7 @@ export function registerConversationRoutes(secured: FastifyInstance, deps: {
     const {first,last,after,limit}=query.data;
     const page=repo.listTimelineWork(ws,id,{first,last,limit,...(after!==undefined?{after}:{})});
     if(!page)return reply.code(404).send({error:"timeline_work_not_found"});
-    return {...page,messages:page.messages.map(toMessageDto)};
+    return {...page,messages:page.messages.map(message=>toTimelineMessageDto(id,message))};
   });
   secured.get("/api/conversations/:id/search",async(request,reply)=>{
     const {id}=conversationIdParams.parse(request.params);

@@ -10,7 +10,7 @@ import { advanceTurnMetadata, type TurnMetadata, type TurnMetadataFact } from ".
 import type { TurnHandoff } from "../conversations/handoff.js";
 import { ArtifactRepository } from "./artifact-repository.js";
 import type {InvocationRef} from "../context/invocation-catalog.js";
-import {readTimelinePage,readTimelineWork,searchTimelineMessages,type TimelineCursor} from "./conversation-timeline.js";
+import {readTimelinePage,readTimelineWork,searchTimelineMessages,type TimelineCursor,type TimelineScope} from "./conversation-timeline.js";
 import {
   classifyActivity, readConversationPage, readNavigationPage, readPageSummaries,
   type ConversationPageQuery, type NavigationQuery
@@ -1205,27 +1205,46 @@ export class ConversationRepository {
     return [...before,...this.listMessagesAfter(workspaceId,conversationId,anchor,Math.max(0,limit-before.length))];
   }
 
+  /** A Bot keeps one visible history: its current Home also shows the Homes it replaced. */
+  private timelineScope(workspaceId:string,conversationId:string):TimelineScope {
+    const previous=this.db.prepare(`SELECT c.conversation_id AS id FROM bots b
+      JOIN conversations c ON c.workspace_id=b.workspace_id AND c.bot_id=b.id AND c.bot_role='home' AND c.conversation_id<>b.home_conversation_id
+      WHERE b.workspace_id=? AND b.home_conversation_id=?`).all(workspaceId,conversationId) as {id:string}[];
+    return [conversationId,...previous.map(row=>row.id)];
+  }
+
+  private getTimelineMessage(workspaceId:string,scope:TimelineScope,messageId:number):ConversationMessage|null {
+    for(const id of scope){
+      const message=this.getMessage(workspaceId,id,messageId);
+      if(message)return message;
+    }
+    return null;
+  }
+
   listTimeline(workspaceId:string,conversationId:string,cursor:TimelineCursor) {
-    return readTimelinePage(this.db,workspaceId,conversationId,cursor,
-      id=>this.getMessage(workspaceId,conversationId,id),()=>this.latestSeq(workspaceId,conversationId));
+    const scope=this.timelineScope(workspaceId,conversationId);
+    return readTimelinePage(this.db,workspaceId,scope,cursor,
+      id=>this.getTimelineMessage(workspaceId,scope,id),()=>this.latestSeq(workspaceId,conversationId));
   }
 
   searchMessages(workspaceId:string,conversationId:string,q:string,limit:number) {
-    return searchTimelineMessages(this.db,workspaceId,conversationId,q,limit);
+    return searchTimelineMessages(this.db,workspaceId,this.timelineScope(workspaceId,conversationId),q,limit);
   }
 
   listTimelineWork(workspaceId:string,conversationId:string,cursor:{first:number;last:number;after?:number;limit:number}) {
-    return readTimelineWork(this.db,workspaceId,conversationId,cursor,id=>this.getMessage(workspaceId,conversationId,id));
+    const scope=this.timelineScope(workspaceId,conversationId);
+    return readTimelineWork(this.db,workspaceId,scope,cursor,id=>this.getTimelineMessage(workspaceId,scope,id));
   }
 
   /** Nearest durable input someone sent in the same Thread, independent of output volume or cached pages. */
   findInputMessageId(workspaceId:string,conversationId:string,before?:number,after?:number):number|null {
+    const scope=this.timelineScope(workspaceId,conversationId);
     const row=this.db.prepare(query(
-      "SELECT m.id FROM conversation_messages m WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.direction = 'inbound'",
+      "SELECT m.id FROM conversation_messages m WHERE m.workspace_id = ? AND m.conversation_id IN (",scope.map(()=>"?").join(","),") AND m.direction = 'inbound'",
       "AND", AUTOMATED_INPUT, "IS NULL",
       before!==undefined?"AND m.id < ?":after!==undefined?"AND m.id > ?":"",
       after!==undefined?"ORDER BY m.id ASC LIMIT 1":"ORDER BY m.id DESC LIMIT 1"
-    )).get(workspaceId,conversationId,...(before!==undefined?[before]:after!==undefined?[after]:[])) as {id:number}|undefined;
+    )).get(workspaceId,...scope,...(before!==undefined?[before]:after!==undefined?[after]:[])) as {id:number}|undefined;
     return row?.id??null;
   }
 
