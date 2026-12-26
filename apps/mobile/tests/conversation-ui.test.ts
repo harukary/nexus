@@ -11,6 +11,7 @@ import {
   RECENT_MESSAGE_CACHE_LIMIT
 } from "@nexus/client/conversationSync";
 import {buildTimeline,containsMessage,entryKey,extendTimelineWindow,timelineRefreshCursor} from "@nexus/client/timeline";
+import {automatedInputLabel} from "@nexus/client/automatedInput";
 import type {TimelineBlock,TimelinePage,TimelinePart} from "@nexus/client/types";
 
 describe("conversationDisplayName", () => {
@@ -208,6 +209,12 @@ describe("input-block timeline",()=>{
     expect(containsMessage(log,700)).toBe(true);
     expect(entryKey(log)).toBe("work:2");
   });
+  it("keeps inputs the Host wrote apart from the user's own",()=>{
+    const wake=msg(3,"user") as Extract<TimelinePart,{kind:"message"}>;
+    const automated:TimelinePart={...wake,message:{...wake.message,automated:"bot_wake"}};
+    expect(buildTimeline([block(1,2,[msg(1,"user"),msg(2,"assistant")]),block(3,4,[automated,msg(4,"assistant")])])
+      .map(entry=>[entry.kind,entry.firstId])).toEqual([["user",1],["assistant",2],["automated",3],["assistant",4]]);
+  });
   it("does not move output across a steer input sharing the native turn",()=>{
     const first=block(1,3,[msg(1,"user"),msg(2,"assistant","intermediate"),work(3,3)]);
     const second=block(4,7,[msg(4,"user"),work(5,6),msg(7,"assistant")]);
@@ -285,5 +292,25 @@ describe("conversation live cache", () => {
       .toEqual([[1,"message 1"],[2,"new"],[3,"message 3"]]);
     expect(mergeTurns([turn("a","running")],[turn("a","completed"),turn("b","running")]).map((value)=>[value.turnId,value.status]))
       .toEqual([["a","completed"],["b","running"]]);
+  });
+});
+
+describe("automated input label",()=>{
+  const ja=(value:string)=>value,en=(_ja:string,value:string)=>value;
+  const wake=(...lines:string[])=>({automated:"bot_wake" as const,text:["<bot_wake>","Nexus is waking you with the events below.",...lines,"</bot_wake>"].join("\n")});
+  it("names what woke the Bot",()=>{
+    expect(automatedInputLabel(wake('- Work thread conv_1 "原因 \\"調査\\"": turn completed','  reply in that turn: "- event: {}"'),ja)).toBe('自動通知 · 原因 "調査" 完了');
+    expect(automatedInputLabel(wake('- event: {"checkId":"c","check":"health","observation":"DOWN"}'),en)).toBe("Update · health: DOWN");
+    expect(automatedInputLabel(wake("- The operator answered ask ask_1 about thread conv_1",'  question: "Which?"','  answer: "読み取りのみ"'),ja)).toBe("自動通知 · 回答: 読み取りのみ");
+  });
+  it("counts further events once and falls back when the wording is unknown",()=>{
+    const down='- event: {"check":"health","observation":"DOWN"}',up='- event: {"check":"health","observation":"OK"}';
+    expect(automatedInputLabel(wake(down,down,up),ja)).toBe("自動通知 · health: DOWN ほか1件");
+    expect(automatedInputLabel(wake("- event: not json","- something new"),ja)).toBe("自動通知");
+  });
+  it("labels automations, tasks and goals",()=>{
+    expect(automatedInputLabel({automated:"automation",text:"[CRON RUN CONTRACT]\ncron_job_id: 1\ncron_job_name: 朝の確認\n\n[CRON TASK]\nx"},ja)).toBe("オートメーション · 朝の確認");
+    expect(automatedInputLabel({automated:"task",text:"The background task failed.\n- id: 1\n- status: failed"},en)).toBe("Background task · failed");
+    expect(automatedInputLabel({automated:"goal",text:"Continue"},ja)).toBe("Goalの継続");
   });
 });

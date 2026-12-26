@@ -183,6 +183,22 @@ async function create(name) {
         declineEffect:"continue",message:true,remember:{scope:"local",targets:["Bash(mkdir release-notes *)"]}}});
     }
   }
+  if(process.env.NEXUS_AUTOMATED_FIXTURE==="1"){
+    const created=await ctx.app.inject({method:"POST",url:"/api/conversations",headers,payload:{title:name+" watched service",projectId}});
+    const conversationId=created.json().conversationId,repo=ctx.store.conversations;
+    const native={workspaceId:"default",conversationId,backendKind:"codex",backendSessionId:name+"-watched"};
+    const turn=(actorId,requestId,origin,text,reply)=>{
+      const turnId="turn-"+requestId;
+      repo.reserveSend({workspaceId:"default",conversationId,actorId,requestId,requestHash:requestId});
+      repo.acceptedSend({...native,actorId,requestId,origin,inputKey:requestId,text,turnId,mode:"start"});
+      repo.upsertOutput({...native,generation:0,turnId,itemKey:"answer-"+requestId,phase:"final",text:reply,mediaUrls:[],sourceKey:requestId+"-final"});
+      repo.markTurn({workspaceId:"default",backendKind:"codex",backendSessionId:native.backendSessionId,turnId,status:"completed"});
+    };
+    turn("fixture-user","watch","human","Watch the service","I will tell you when it changes.");
+    turn("bot-wake:bot_fixture","wake","system",["<bot_wake>","Nexus is waking you with the events below.",
+      '- event: {"checkId":"check_1","check":"health","observation":"DOWN"}',"</bot_wake>"].join("\n"),"The service is down.");
+    turn("fixture-user","thanks","human","Thanks","You are welcome.");
+  }
   if(acceptance){
     // Real independent repositories, including an empty project, make the
     // initial-navigation comparison more representative than a single group.

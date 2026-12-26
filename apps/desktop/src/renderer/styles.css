@@ -406,6 +406,10 @@ svg{flex:none}
 .work-log{border-left:2px solid var(--border-subtle);padding:2px 10px;margin:8px 0;color:var(--muted);font-size:12.5px}
 .work-summary,.disclosure{justify-content:flex-start;color:var(--muted);font-size:12px;padding:3px 4px;border-radius:5px;text-align:left;white-space:normal}
 .work-summary:hover,.disclosure:hover{background:var(--subtle);color:var(--fg)}
+.message.automated{margin:8px 0}
+.message.automated .work-summary{max-width:100%}
+.message.automated .work-summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.automated-text{border-left:2px solid var(--border-subtle);margin:4px 0 0 10px;padding:4px 12px;color:var(--muted);font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .work-log .markdown{font-size:13px;color:var(--fg);padding:7px 0}
 .tool-group{margin:4px 0}
 .collapsed{transform:rotate(-90deg)}

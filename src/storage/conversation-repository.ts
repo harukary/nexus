@@ -146,10 +146,14 @@ export interface ConversationMessage extends ConversationInput {
   committedSeq: number | null;
   /** Latest conversation event seq observed strictly before this inbound input was accepted. */
   inputBoundarySeq: number | null;
+  automated?: AutomatedInputKind;
   revision: number;
   createdAt: string;
   updatedAt: string;
 }
+
+/** Inputs the Host wrote itself. Clients present them apart from what the user said. */
+export type AutomatedInputKind = "bot_wake" | "automation" | "task" | "goal" | "heartbeat";
 
 export type SourceWorkTarget =
   | { projectId: string; workingDir: string; checkoutRoot?: string }
@@ -262,6 +266,18 @@ function mapTurn({metadataJson,workTargetJson,handoffJson,...turn}:TurnRow):Conv
 }
 
 const MESSAGE_FROM = "FROM conversation_messages m LEFT JOIN conversation_message_bodies b ON b.id = m.body_id LEFT JOIN conversation_turns t ON t.workspace_id=m.workspace_id AND t.backend_kind=m.backend_kind AND t.backend_session_id=m.backend_session_id AND t.turn_id=m.turn_id";
+/** The Host actor recorded in an input's key, with inherited history read from its source message. */
+const AUTOMATED_INPUT_ACTORS: ReadonlyArray<[AutomatedInputKind, string]> = [
+  ["automation", "legacy:cron"], ["task", "legacy:task"], ["goal", "legacy:goal"], ["heartbeat", "legacy:heartbeat"]
+];
+const INPUT_KEY = "COALESCE((SELECT source.item_key FROM conversation_messages source WHERE source.id = m.source_message_id), m.item_key)";
+const AUTOMATED_INPUT = query(
+  "CASE WHEN m.direction <> 'inbound' THEN NULL",
+  `WHEN ${INPUT_KEY} LIKE 'input:["bot-wake:%' THEN 'bot_wake'`,
+  ...AUTOMATED_INPUT_ACTORS.map(([kind, actor]) =>
+    `WHEN ${INPUT_KEY} LIKE 'input:["${actor}",%' OR ${INPUT_KEY} LIKE 'input:${actor}:%' THEN '${kind}'`),
+  "END"
+);
 const MESSAGE_SELECT_COLUMNS = query(
   "m.id, m.conversation_id AS conversationId, m.generation, m.turn_id AS nativeTurnId,",
   "CASE WHEN m.source_conversation_id IS NULL THEN m.turn_id END AS turnId,",
@@ -272,7 +288,8 @@ const MESSAGE_SELECT_COLUMNS = query(
   "(SELECT json_group_array(artifact_id) FROM (SELECT artifact_id FROM conversation_message_artifacts WHERE message_id = m.id ORDER BY position)) AS artifactIdsJson,",
   "m.source_conversation_id AS sourceConversationId, m.source_message_id AS sourceMessageId,",
   "m.source_work_target_json AS sourceWorkTargetJson, m.committed_seq AS committedSeq,",
-  "m.input_boundary_seq AS inputBoundarySeq, m.created_at AS createdAt, m.updated_at AS updatedAt"
+  "m.input_boundary_seq AS inputBoundarySeq, m.created_at AS createdAt, m.updated_at AS updatedAt,",
+  AUTOMATED_INPUT, "AS automated"
 );
 
 function readMediaUrls(raw: unknown): string[] {
@@ -1201,12 +1218,13 @@ export class ConversationRepository {
     return readTimelineWork(this.db,workspaceId,conversationId,cursor,id=>this.getMessage(workspaceId,conversationId,id));
   }
 
-  /** Nearest durable input in the same Thread, independent of output volume or cached pages. */
+  /** Nearest durable input someone sent in the same Thread, independent of output volume or cached pages. */
   findInputMessageId(workspaceId:string,conversationId:string,before?:number,after?:number):number|null {
     const row=this.db.prepare(query(
-      "SELECT id FROM conversation_messages WHERE workspace_id = ? AND conversation_id = ? AND direction = 'inbound'",
-      before!==undefined?"AND id < ?":after!==undefined?"AND id > ?":"",
-      after!==undefined?"ORDER BY id ASC LIMIT 1":"ORDER BY id DESC LIMIT 1"
+      "SELECT m.id FROM conversation_messages m WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.direction = 'inbound'",
+      "AND", AUTOMATED_INPUT, "IS NULL",
+      before!==undefined?"AND m.id < ?":after!==undefined?"AND m.id > ?":"",
+      after!==undefined?"ORDER BY m.id ASC LIMIT 1":"ORDER BY m.id DESC LIMIT 1"
     )).get(workspaceId,conversationId,...(before!==undefined?[before]:after!==undefined?[after]:[])) as {id:number}|undefined;
     return row?.id??null;
   }
@@ -1275,6 +1293,7 @@ export class ConversationRepository {
       sourceWorkTarget,
       committedSeq: row.committedSeq != null ? Number(row.committedSeq) : null,
       inputBoundarySeq: row.inputBoundarySeq != null ? Number(row.inputBoundarySeq) : null,
+      ...(typeof row.automated === "string" ? {automated:row.automated as AutomatedInputKind} : {}),
       revision: Number(row.revision), createdAt: String(row.createdAt), updatedAt: String(row.updatedAt)
     };
   }

@@ -23,6 +23,8 @@ nexus bot dispatch --project-id "<id>" --backend "<backend>" --model "<model>" -
 nexus bot organize --thread-id "<id>" --rename "<current purpose>"
 ```
 
+After dispatching, end the turn. Do not poll or wait for the result: a `<bot_wake>` message arrives when the work Thread finishes. Report the result once, on that wake.
+
 Use `organize --archive` for finished work and `--resume` when it returns. Keep related follow-ups together. Check the outcome before reporting completion.
 
 ## Schedule checks in two stages
@@ -42,7 +44,7 @@ Update an existing check with `--check-id`. Use `nexus bot schedule pause --chec
 ## Communicate and maintain memory
 
 - Use `nexus bot notify --message "<result or blocker>"` for important updates that need no reply. Stay quiet on routine checks. Your reply to a `<bot_wake>` message is not pushed to the user, so send an explicit notice when they need to know now. The push carries no message text, so also state the result in your reply.
-- When a choice is required, use `nexus bot ask --text "<action, target and consequence>" --options '["Approve","Decline"]'` and wait. Add `--thread-id` to identify one of your work Threads. An answer covers one action. Use `--scope rule_candidate` only to propose a standing rule.
+- When a choice is required, use `nexus bot ask --text "<action, target and consequence>" --options '["Approve","Decline"]'` and wait. The user may see it without the conversation, so state in one line what the target is, what happened and what each option does. Avoid bare internal names. Add `--thread-id` to identify one of your work Threads. An answer covers one action. Use `--scope rule_candidate` only to propose a standing rule.
 - Rename yourself on request with `nexus bot profile --name "<name>"`. Verify the display name in overview.
 - Keep standing instructions in `AGENTS.md`. Keep durable facts and decisions in `MEMORY.md` within 8 KB (8192 UTF-8 bytes). Replace outdated facts, omit secrets and transcripts, and respect edits the user undoes.
 

@@ -1,5 +1,5 @@
 import { useAppearance } from "./appearance";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {hostKey,navigationRows} from "./Navigation";
 import { ArrowUp, ArrowDown, ArrowDownToLine, ChevronDown, Square, MoreHorizontal, Gauge, Plus, Paperclip, GitBranch, Pencil, RotateCcw, CircleAlert } from "lucide-react";
@@ -11,6 +11,7 @@ import {AnchoredPanel} from "./AnchoredPanel";
 import {GoalStrip} from "./GoalStrip";
 import {formatMonthDayTime} from "@nexus/client/time";
 import { buildTimeline, containsMessage, entryKey } from "@nexus/client/timeline";
+import { automatedInputLabel } from "@nexus/client/automatedInput";
 import {useThreadHistory} from "./useThreadHistory";
 import {ApprovalFacts,InteractionHistory} from "./InteractionHistory";
 import { extractArtifactRefIds } from "@nexus/client/artifactRef";
@@ -67,6 +68,13 @@ function WorkLog({entry,host,threadId,reveal,names,openFile}:{entry:WorkEntry;ho
   })}</div>;
 }
 const en=(_ja:string,value:string)=>value;
+/** An input the Host wrote. One quiet line until the reader opens its full text. */
+function AutomatedInput({message,revealed,children}:{message:ConversationMessage;revealed:boolean;children:ReactNode}){
+  const [open,setOpen]=useState(revealed);
+  useEffect(()=>{if(revealed)setOpen(true);},[revealed]);
+  return <><button className="work-summary" aria-expanded={open} onClick={()=>setOpen(!open)}><ChevronDown size={14} className={open?"":"collapsed"}/><span>{automatedInputLabel(message,en)}</span></button>
+    {open&&<><div className="automated-text">{message.text}</div>{children}</>}</>;
+}
 /** One request, or the requests the provider declines together. */
 function ApprovalCard({items,resolve,disabled,scope}:{scope:string;items:ApprovalInteraction[];disabled:boolean;resolve:(id:string,body:ApprovalAnswer)=>Promise<void>}) {
   const [busy,setBusy]=useState(false);
@@ -511,7 +519,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
       {parent&&!page?.hasMoreOlder&&<button className="branch-link" onClick={()=>openBranch(parent.conversationId)}><GitBranch size={13}/>Parent thread{parent.title?" · "+parent.title:""}{self?.forkBoundaryMessageId!=null?" (branched here)":""}</button>}
       {!page?.hasMoreOlder&&childLinks(null)}
       {page?.blocks.length===0&&<div className="empty-thread">Start a conversation with your agent.</div>}
-      {page&&buildTimeline(page.blocks).map(entry=>{if(entry.kind==="work")return <WorkLog key={entryKey(entry)} entry={entry} host={host} threadId={threadId} reveal={match.messageId} names={artifactNames} openFile={openFile}/>;const inlinedArtifactIds=new Set(extractArtifactRefIds(entry.msg.text));return <article key={entryKey(entry)} tabIndex={-1} data-entry={entryKey(entry)} data-first-id={entry.firstId} data-last-id={entry.lastId} data-message-id={entry.msg.messageId} data-message-kind={entry.msg.kind} data-running={entry.kind==="assistant"&&entry.running} className={"message "+entry.kind}>{entry.kind==="assistant"&&<strong className="message-source">{entry.msg.kind==="error"?"Error":entry.msg.kind==="assistant"?"Agent reply":"Agent output"}</strong>}{entry.msg.text&&<Message text={entry.msg.text} allowHtmlPreview={entry.kind==="assistant"&&entry.msg.kind==="assistant"} streaming={entry.kind==="assistant"&&entry.running} artifactContext={{host,message:entry.msg,names:artifactNames}}/>}<InputReferences input={entry.msg} names={artifactNames} includeArtifacts={false} openFile={openFile}/><MessageArtifacts host={host} message={entry.msg} names={artifactNames} excludeIds={inlinedArtifactIds}/><div className="message-actions">
+      {page&&buildTimeline(page.blocks).map(entry=>{if(entry.kind==="work")return <WorkLog key={entryKey(entry)} entry={entry} host={host} threadId={threadId} reveal={match.messageId} names={artifactNames} openFile={openFile}/>;const inlinedArtifactIds=new Set(extractArtifactRefIds(entry.msg.text));const actions=<div className="message-actions">
         <time className="message-time" dateTime={entry.msg.createdAt}>{formatMonthDayTime(entry.msg.createdAt)}{entry.msg.phase==="unconfirmed"?" · Delivery unconfirmed":entry.msg.phase==="partial"?" · Partial output":""}</time>
         {entry.kind==="user"&&<div className="input-navigation"><button className="icon-button" aria-label="Previous input" title="Previous input" disabled={!page.hasMoreOlder&&page.blocks[0]?.id===entry.firstId} onClick={()=>void jumpInput(entry.firstId,"previous")}><ArrowUp size={13}/></button><button className="icon-button" aria-label="Next input" title="Next input" disabled={!page.hasMoreNewer&&page.blocks.at(-1)?.id===entry.firstId} onClick={()=>void jumpInput(entry.firstId,"next")}><ArrowDown size={13}/></button></div>}
         {entry.kind==="assistant"&&entry.msg.kind==="assistant"&&projectId&&target?.rootId&&host.info?.capabilities.gitDiff&&
@@ -520,7 +528,8 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
         <button aria-label="Fork from message" className="icon-button" disabled={!eligibleFork} onClick={()=>prepareFork("fork",entry.msg)}><GitBranch size={14}/></button>
         {entry.kind==="user"&&<><button aria-label="Edit input in new thread" className="icon-button" disabled={!eligibleFork} onClick={()=>prepareFork("edit",entry.msg)}><Pencil size={14}/></button><button aria-label="Retry input in new thread" className="icon-button" disabled={!eligibleFork} onClick={()=>prepareFork("retry",entry.msg)}><RotateCcw size={14}/></button></>}
         {entry.kind==="assistant"&&<button aria-label="Regenerate answer in new thread" className="icon-button" disabled={!eligibleFork} onClick={()=>prepareFork("regenerate",entry.msg)}><RotateCcw size={14}/></button>}
-      </>}</div>{childLinks(entry.msg.messageId)}</article>;})}
+      </>}</div>;
+        return <article key={entryKey(entry)} tabIndex={-1} data-entry={entryKey(entry)} data-first-id={entry.firstId} data-last-id={entry.lastId} data-message-id={entry.msg.messageId} data-message-kind={entry.msg.kind} data-running={entry.kind==="assistant"&&entry.running} className={"message "+entry.kind}>{entry.kind==="assistant"&&<strong className="message-source">{entry.msg.kind==="error"?"Error":entry.msg.kind==="assistant"?"Agent reply":"Agent output"}</strong>}{entry.kind==="automated"?<AutomatedInput message={entry.msg} revealed={match.messageId===entry.msg.messageId}>{actions}</AutomatedInput>:entry.msg.text&&<Message text={entry.msg.text} allowHtmlPreview={entry.kind==="assistant"&&entry.msg.kind==="assistant"} streaming={entry.kind==="assistant"&&entry.running} artifactContext={{host,message:entry.msg,names:artifactNames}}/>}<InputReferences input={entry.msg} names={artifactNames} includeArtifacts={false} openFile={openFile}/><MessageArtifacts host={host} message={entry.msg} names={artifactNames} excludeIds={inlinedArtifactIds}/>{entry.kind!=="automated"&&actions}{childLinks(entry.msg.messageId)}</article>;})}
       <div>{groupApprovals((data?.interactions??[]).filter(i=>i.kind==="approval")).map(group=><ApprovalCard key={group[0]!.capabilities?.group??interactionViewKey(group[0]!)} scope={[host.name,data?.project?.name,rootName].filter(Boolean).join(" · ")} items={group} disabled={!writeReady||busy||snapshot.isError||verifyingVisit}
         resolve={async(id,body)=>{
           if(!canResolveInteraction(readSnapshot(),id,body))throw new Error("The request changed. Review its current state.");

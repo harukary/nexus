@@ -12,6 +12,7 @@
     "./pairing": "./src/pairing.ts",
     "./conversationSync": "./src/conversationSync.ts",
     "./timeline": "./src/timeline.ts",
+    "./automatedInput": "./src/automatedInput.ts",
     "./sideQuestion": "./src/sideQuestion.ts",
     "./queueUi": "./src/queueUi.ts",
     "./threadActivity": "./src/threadActivity.ts",

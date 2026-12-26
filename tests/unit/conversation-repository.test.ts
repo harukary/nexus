@@ -44,6 +44,30 @@ describe("multi-client conversation persistence",()=>{
       .not.toBeNull();
   });
 
+  it("tells the Host's own inputs apart from what someone sent, including inherited history", () => {
+    const store = fresh(), repo = store.conversations;
+    repo.ensure(ws, "auto");
+    const send = (actorId: string, requestId: string, origin: string) => {
+      const identity = { workspaceId: ws, conversationId: "auto", actorId, requestId };
+      repo.reserveSend({ ...identity, requestHash: requestId });
+      return repo.acceptedSend({ ...identity, origin, inputKey: requestId, text: requestId,
+        backendKind: "codex", backendSessionId: "native", turnId: "turn-" + requestId, mode: "start" });
+    };
+    const first = send("device:phone", "legacy:cron", "human");
+    const automated = [["bot-wake:bot_1", "wake", "system"], ["legacy:cron", "cron", "cron"], ["legacy:task", "task", "task"],
+      ["legacy:goal", "goal", "goal"], ["legacy:heartbeat", "beat", "heartbeat"]].map(args => send(args[0]!, args[1]!, args[2]!));
+    const agent = send("bot:bot_1", "dispatch", "system");
+    expect(automated.map(message => message.automated)).toEqual(["bot_wake", "automation", "task", "goal", "heartbeat"]);
+    expect([first, agent].map(message => "automated" in message)).toEqual([false, false]);
+    expect(repo.findInputMessageId(ws, "auto", agent.messageId)).toBe(first.messageId);
+    expect(repo.findInputMessageId(ws, "auto", undefined, first.messageId)).toBe(agent.messageId);
+    // Forks rewrite the item key and keep only the source message.
+    store.migrate(`INSERT INTO conversations(workspace_id,conversation_id) VALUES('default','child');
+      INSERT INTO conversation_messages(workspace_id,conversation_id,generation,item_key,direction,kind,phase,source_conversation_id,source_message_id)
+      VALUES('default','child',0,'inherited:1:0','inbound','user','final','auto',${automated[0]!.messageId})`);
+    expect(repo.listMessages(ws, "child", 5).map(message => message.automated)).toEqual(["bot_wake"]);
+  });
+
   it("keeps directory order, cursor contracts and activity reads independent of command state", () => {
     const store = fresh();
     const repo = store.conversations;

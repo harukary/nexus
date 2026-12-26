@@ -592,6 +592,8 @@ export interface ConversationMessage extends ConversationInput {
   sourceMessageId: number | null;
   sourceWorkTarget?:ConversationWorkTarget|null;
   committedSeq: number | null;
+  /** Set when the Host wrote this input itself. Older Hosts omit it. */
+  automated?: "bot_wake" | "automation" | "task" | "goal" | "heartbeat";
   revision: number;
   createdAt: string;
   updatedAt: string;

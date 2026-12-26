@@ -1,7 +1,7 @@
 import type { BackendKind, ConversationMessage, TimelineBlock, TimelinePage, TimelinePart } from "./types";
 
 export type TimelineEntry=
-  | {kind:"user"|"assistant";msg:ConversationMessage;firstId:number;lastId:number;running:boolean}
+  | {kind:"user"|"assistant"|"automated";msg:ConversationMessage;firstId:number;lastId:number;running:boolean}
   | {kind:"work";parts:TimelinePart[];firstId:number;lastId:number;running:boolean;backend:BackendKind|null;count:number};
 
 export const entryKey=(entry:TimelineEntry)=>`${entry.kind}:${entry.firstId}`;
@@ -34,7 +34,7 @@ export function buildTimeline(blocks:TimelineBlock[]):TimelineEntry[]{
       if(main&&part.kind==="message"){
         flush();
         const msg=part.message;
-        entries.push({kind:msg.direction==="inbound"?"user":"assistant",msg,firstId:msg.messageId,lastId:msg.messageId,running:block.running});
+        entries.push({kind:msg.direction!=="inbound"?"assistant":msg.automated?"automated":"user",msg,firstId:msg.messageId,lastId:msg.messageId,running:block.running});
       }else{
         if(!progress)progress={kind:"work",parts:[],firstId:firstId(part),lastId:lastId(part),running:block.running,backend:block.backend,count:0};
         progress.parts.push(part);

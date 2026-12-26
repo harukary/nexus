@@ -95,6 +95,7 @@ import {useProjectWorkTargets,WorkTargetPicker} from "../worktrees/WorkTargetPic
 import {sameWorkTarget,validTarget} from "../worktrees/workTarget";
 import {UnassignedDirectoryPicker} from "../worktrees/UnassignedDirectoryPicker";
 import { WorkLogAccordion, ToolCallsAccordion } from "../../components/WorkLogAccordion";
+import { AutomatedInput } from "../../components/AutomatedInput";
 import { FilesViewerPane, cacheBinary, presentBinary } from "../files/FilesViewerPane";
 import { GitChangesPane } from "../changes/GitChangesPane";
 import { formatMonthDayTime } from "@nexus/client/time";
@@ -103,6 +104,7 @@ import {useThreadComposer,makeClientRequestId} from "./useThreadComposer";
 import {useThreadOperation} from "./useThreadOperation";
 import {useThreadActions} from "./useThreadActions";
 import {containsMessage,entryKey,type TimelineEntry} from "@nexus/client/timeline";
+import {automatedInputLabel} from "@nexus/client/automatedInput";
 import {useThreadTimeline} from "./useThreadTimeline";
 import {parseCloudReadBoundaryMs} from "../../utils/timelineScroll";
 import {inputActions,currentRunningTurn,threadCommand,type ComposerAction} from "@nexus/client/queueUi";
@@ -688,6 +690,30 @@ export function ConversationShell({
       </View>;
     }
     const msg = entry.msg;
+    const inputMeta = entry.kind === "assistant" ? null : (
+      <View style={styles.userMetaRow}>
+        <Text style={{ color: colors.fg.muted, fontSize: 11, fontVariant: [...TABULAR_NUMS] }}>
+          {formatMessageTime(msg.createdAt)}{msg.phase==="unconfirmed"?` · ${L("受理未確認","Delivery unconfirmed")}`:""}
+        </Text>
+        <Pressable onPress={() => copyMessage(msg.messageId, msg.text)} hitSlop={15} accessibilityRole="button" accessibilityLabel={copiedMessageId === msg.messageId ? t("copied") : t("copy")}>
+          {copiedMessageId === msg.messageId ? <Check size={13} color={colors.status.success} /> : <Copy size={13} color={colors.fg.muted} />}
+        </Pressable>
+        <Pressable onPress={() => setActionMessage(msg)} hitSlop={15} accessibilityRole="button" accessibilityLabel="Message actions">
+          <MoreHorizontal size={14} color={colors.fg.muted} />
+        </Pressable>
+      </View>
+    );
+    if (entry.kind === "automated") {
+      return (
+        <View>
+          {renderBranchLinks(msg.messageId,msg.messageId,true)}
+          <AutomatedInput label={automatedInputLabel(msg,L)} text={msg.text} revealed={revealedMessageId===msg.messageId}>
+            {inputMeta}
+          </AutomatedInput>
+          {renderBranchLinks(msg.messageId,msg.messageId,false)}
+        </View>
+      );
+    }
     if (entry.kind === "user") {
       return (
         <View>
@@ -738,17 +764,7 @@ export function ConversationShell({
               {renderAttachments(msg, true)}
             </View>
             </View>
-            <View style={styles.userMetaRow}>
-              <Text style={{ color: colors.fg.muted, fontSize: 11, fontVariant: [...TABULAR_NUMS] }}>
-                {formatMessageTime(msg.createdAt)}{msg.phase==="unconfirmed"?` · ${L("受理未確認","Delivery unconfirmed")}`:""}
-              </Text>
-              <Pressable onPress={() => copyMessage(msg.messageId, msg.text)} hitSlop={15} accessibilityRole="button" accessibilityLabel={copiedMessageId === msg.messageId ? t("copied") : t("copy")}>
-                {copiedMessageId === msg.messageId ? <Check size={13} color={colors.status.success} /> : <Copy size={13} color={colors.fg.muted} />}
-              </Pressable>
-              <Pressable onPress={() => setActionMessage(msg)} hitSlop={15} accessibilityRole="button" accessibilityLabel="Message actions">
-                <MoreHorizontal size={14} color={colors.fg.muted} />
-              </Pressable>
-            </View>
+            {inputMeta}
           </View>
           {renderBranchLinks(msg.messageId,msg.messageId,false)}
         </View>
