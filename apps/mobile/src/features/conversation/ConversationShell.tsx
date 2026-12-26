@@ -341,6 +341,10 @@ export function ConversationShell({
       conversationId,snapshot:snapshotQuery.isError?undefined:snapshot,local,updateQueue,invalidateConversation,followAfterSend,operation,
       onFreshThread:(id,sourceArchived)=>{
         void queryClient.invalidateQueries({queryKey:["conversations",serverId]});
+        if(snapshot?.conversation.botRole==="home"){
+          void queryClient.invalidateQueries({queryKey:["bots"]});
+          if(embedded)return;
+        }
         onOpenConversation(id,undefined,sourceArchived);
         if(!sourceArchived)Alert.alert(L("元のスレッドを保持しました","Previous thread kept"),L("元のスレッドはアーカイブできなかったため保持しました。","The previous thread could not be archived and was kept."));
       }

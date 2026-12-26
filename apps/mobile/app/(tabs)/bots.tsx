@@ -10,7 +10,7 @@ export default function BotsTabRoute() {
   const router=useRouter(), insets=useSafeAreaInsets();
   const {theme}=useTheme();
   const {serverId,botId}=useLocalSearchParams<{serverId?:string;botId?:string}>();
-  return <View style={{flex:1,backgroundColor:theme.colors.bg.canvas,paddingTop:insets.top}}>
+  return <View style={{flex:1,backgroundColor:theme.colors.bg.chrome,paddingTop:insets.top}}>
     <BotsScreen routeServerId={serverId} routeBotId={botId} onSelectConversation={target=>router.push({pathname:"/conversation/[id]",params:conversationRouteParams(target)})}/>
   </View>;
 }

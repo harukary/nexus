@@ -256,6 +256,15 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
     if(!apiClient||record.freshThreadRevision===undefined||!owns(record)||record.deviceId!==activeProfile?.deviceId)return;
     if(!operation.isActive())return;
     try{
+      const botHomeId=snapshot?.conversation.botRole==="home"?snapshot.conversation.botId:null;
+      if(botHomeId){
+        const reset=await apiClient.resetBotHome(botHomeId);
+        if(!owns(record))return;
+        await consumeOriginalDraft(record);
+        await write(null,record.clientRequestId);
+        if(operation.isActive()&&reset.homeConversationId)onFreshThread(reset.homeConversationId,true);
+        return;
+      }
       const result=await apiClient.createFreshThread(conversationId,record.freshThreadRevision,record.clientRequestId);
       if(!owns(record))return;
       await consumeOriginalDraft(record);
