@@ -52,7 +52,7 @@ Conversation IDs are opaque; the common service never infers permission from the
 
 A new conversation names an allowed `projectId` or uses the server's default project. `projects`, `project_roots`, and `conversation_project_bindings` are used; there is no API for a client to change a conversation's working location to an arbitrary absolute path.
 
-Projects are registered, edited, and removed with `POST /api/projects`, `PATCH /api/projects/:id`, and `DELETE /api/projects/:id`.
+Projects are registered, edited, and removed with `POST /api/projects`, `PATCH /api/projects/:id`, and `DELETE /api/projects/:id`. `PATCH` also takes `pinned`, which keeps a Project in the clients' filtered list while it has no Threads.
 
 - Paired devices can only name existing folders under `security.deviceProjectRoots` in `config.jsonc` (default `["~/workspace"]`), checked against the real path after resolving symlinks. An empty array forbids paths from devices. The limit does not apply to the local administrator. The list can also be changed from a device in host management (`PUT /api/system/host/project-roots`) without a restart. Because a device can widen its own reach, pair only devices you trust.
 - The name can be changed at any time. The path can be changed only while the project has no conversations.

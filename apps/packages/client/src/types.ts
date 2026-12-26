@@ -196,7 +196,7 @@ export interface ConversationTurn {
 export type ActivityBucket = "needs_attention" | "running" | "unread" | null;
 
 export type NavigationConversation = Pick<ConversationSummary,"conversationId"|"title"|"createdAt"|"project"|"archivedAt"> & Partial<Pick<ConversationSummary,
-  "firstUserMessagePreview"|"lastMessagePreview"|"pinned"|"pendingApprovalCount"|"pendingQuestionCount"|"hasFailedTurn"|"activityBucket"|"latestSeq"|"scheduledTaskCount"|"parentConversationId">> & {activeTurn?:Pick<ConversationTurn,"status">|null;terminalTurnSeq?:number|null;
+  "firstUserMessagePreview"|"lastMessagePreview"|"pinned"|"pendingApprovalCount"|"pendingQuestionCount"|"hasFailedTurn"|"activityBucket"|"latestSeq"|"scheduledTaskCount"|"parentConversationId"|"botId">> & {activeTurn?:Pick<ConversationTurn,"status">|null;terminalTurnSeq?:number|null;
   /** Latest message update, or creation time when empty. Absent from older hosts. */
   lastMessageAt?:string;
   /** Absent from hosts that predate backend icons. */
@@ -986,6 +986,8 @@ export interface ProjectSummary {
   conversationCount: number;
   /** Threads that are not archived. Absent on Hosts older than this field. */
   activeConversationCount?: number;
+  /** Absent on Hosts that cannot pin Projects. */
+  pinned?: boolean;
   roots: ProjectRoot[];
   updatedAt: string;
 }

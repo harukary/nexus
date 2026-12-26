@@ -282,6 +282,15 @@ describe("project management", () => {
     expect(await call("PATCH", `/api/conversations/${thread.conversationId}`, { expectedRevision: current.attrRevision, archived: true })).toMatchObject({ status: 200 });
     expect(await summary()).toMatchObject({ conversationCount: 1, activeConversationCount: 0 });
 
+    // Pinning is independent of the name, path and icon, and keeps updatedAt.
+    const { updatedAt } = await summary();
+    expect(await summary()).toMatchObject({ pinned: false });
+    expect(await call("PATCH", "/api/projects/first", { pinned: true })).toMatchObject({ status: 200, body: { project: { pinned: true, updatedAt } } });
+    expect(await summary()).toMatchObject({ pinned: true, name: "Renamed", updatedAt });
+    expect((await call("PATCH", "/api/projects/first", { name: "Renamed again" })).body.project.pinned).toBe(true);
+    expect((await call("PATCH", "/api/projects/first", { pinned: "yes" })).status).toBe(400);
+    expect(await call("PATCH", "/api/projects/first", { pinned: false })).toMatchObject({ status: 200, body: { project: { pinned: false } } });
+
     // Project icon path validation and persistence.
     fs.writeFileSync(path.join(second, "icon.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
     fs.writeFileSync(path.join(second, "notes.txt"), "not an image");

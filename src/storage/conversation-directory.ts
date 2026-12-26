@@ -182,7 +182,8 @@ export function readPageSummaries(db: DirectoryReader, workspaceId: string, ids:
 export function readNavigationPage(db: DirectoryReader, input: NavigationQuery) {
   const conditions = ["c.workspace_id = ?", input.archived ? "c.archived_at IS NOT NULL" : "c.archived_at IS NULL"];
   const args: Array<string|number> = [input.workspaceId];
-  conditions.push(input.activity ? "(c.bot_id IS NULL OR " + botThreadAttentionSql("c") + ")" : "c.bot_id IS NULL");
+  // Bot work Threads are listed with the Project they work in; a Bot's own chat stays in Bots.
+  conditions.push(input.activity ? "(c.bot_id IS NULL OR " + botThreadAttentionSql("c") + ")" : "(c.bot_id IS NULL OR c.bot_role='work')");
   if (input.projectId) {conditions.push("p.id = ?");args.push(input.projectId);}
   if (input.unassigned) conditions.push("p.id IS NULL");
   if (input.q?.trim()) {
@@ -240,9 +241,11 @@ export function readNavigationPage(db: DirectoryReader, input: NavigationQuery) 
     const pendingQuestionCount=Number(row.pendingQuestionCount);
     const lastTurnStatus=row.lastTurnStatus==null?null:String(row.lastTurnStatus);
     // Activity admits a Bot row only when it needs attention.
-    const activityBucket=input.activity&&row.botId!=null?"needs_attention" as const:
+    const bucket=input.activity&&row.botId!=null?"needs_attention" as const:
       classifyActivity({pendingApprovalCount,pendingQuestionCount,lastTurnStatus,lastDirection:row.lastDirection==null?null:String(row.lastDirection)});
-    return {conversationId,backend:row.backend==null?null:String(row.backend),createdAt:String(row.createdAt),lastMessageAt:String(row.lastMessageAt),title:row.title==null?null:String(row.title),pinned:Boolean(row.pinned),
+    // The Bot reads and reports routine replies, so they are not unread for the person.
+    const activityBucket=row.botId!=null&&bucket==="unread"?null:bucket;
+    return {conversationId,backend:row.backend==null?null:String(row.backend),createdAt:String(row.createdAt),lastMessageAt:String(row.lastMessageAt),title:row.title==null?null:String(row.title),pinned:Boolean(row.pinned),botId:row.botId==null?null:String(row.botId),
       archivedAt:row.archivedAt==null?null:String(row.archivedAt),
       parentConversationId:row.parentConversationId==null?null:String(row.parentConversationId),
       project:row.projectId==null?null:{id:String(row.projectId),name:String(row.projectName)},

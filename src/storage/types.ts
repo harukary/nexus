@@ -62,6 +62,7 @@ export interface NexusProjectEntry {
   name: string;
   primaryRoot: string;
   iconPath: string | null;
+  pinned: boolean;
   createdAt: string;
   updatedAt: string;
 }

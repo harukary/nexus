@@ -4,7 +4,7 @@ import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleShe
 import { useRouter } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ListFilter, ChevronDown, ChevronRight, CircleAlert, Clock, Folder, FolderPlus, ListOrdered, MoreHorizontal, Pencil, Pin, Plus, Search, Trash2 } from "lucide-react-native";
+import { Archive, Bot, ListFilter, ChevronDown, ChevronRight, CircleAlert, Clock, Folder, FolderPlus, ListOrdered, MoreHorizontal, Pencil, Pin, PinOff, Plus, Search, Trash2 } from "lucide-react-native";
 import { BACKEND_LABELS, type NavigationConversation, type NavigationPage, type ProjectSummary } from "@nexus/client/types";
 import { activityCount, activityQuery, threadSections, threadSectionsForDisplay } from "../../utils/threadActivity";
 import {ScreenTabs} from "../../components/ScreenTabs";
@@ -31,9 +31,9 @@ import type { ConversationTarget } from "../../utils/conversationNavigation";
 
 type Target = { serverId: string; projectId: string };
 type ConversationRow = NavigationConversation;
-type CachedProject = Pick<ProjectSummary,"id"|"name"> & {parentId?:string|null};
+type CachedProject = Pick<ProjectSummary,"id"|"name"|"pinned"> & {parentId?:string|null};
 type CachedIndex = { deviceId:string; projects:CachedProject[]; conversations:ConversationRow[] };
-type ProjectEntry = Target & { key:string; project: ProjectSummary | null; name: string; host: string; offline: boolean; roots: string[]; conversations: ConversationRow[]; scopeKey: string };
+type ProjectEntry = Target & { key:string; project: ProjectSummary | null; name: string; pinned: boolean; host: string; offline: boolean; roots: string[]; conversations: ConversationRow[]; scopeKey: string };
 type Scope = {key:string;host:HostConnection;projectId?:string;unassigned?:boolean;q?:string;groupKey:string};
 const PAGE_SIZE=20;
 const layoutKey=(host:HostConnection,projectId:string|null)=>JSON.stringify([host.profile.serverId,host.profile.deviceId,projectId]);
@@ -147,7 +147,7 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
   const filter=projectSearch(search,debouncedSearch);
   const searchMode=Boolean(filter.term);
   const errors:Array<{serverId:string;name:string;message:string}>=[];
-  const descriptors:Array<{host:HostConnection;project:Pick<ProjectSummary,"id"|"name">;full:ProjectSummary|null;roots:string[];offline:boolean;groupKey:string}>=[];
+  const descriptors:Array<{host:HostConnection;project:CachedProject;full:ProjectSummary|null;roots:string[];offline:boolean;groupKey:string}>=[];
   const hostProjects=new Map<string,CachedProject[]>();
   const parentByKey=new Map<string,string|null>();
   for(let i=0;i<hosts.length;i++){
@@ -155,7 +155,7 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
     const cached=prefs.index[serverId]?.deviceId===h.profile.deviceId?prefs.index[serverId]:undefined;
     const live=pq.data?.projects;
     const projects:CachedProject[]=!h.client?[]:live
-      ?live.map(p=>({id:p.id,name:p.name,parentId:null}))
+      ?live.map(p=>({id:p.id,name:p.name,pinned:p.pinned,parentId:null}))
       :cached?.projects??[];
     if(h.client&&live){
       const parents=deriveProjectParents(live);
@@ -273,7 +273,8 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
     const activity=activityByHost.get(serverId);
     if(!activity||row.archivedAt)return row;
     const live=activity.get(row.conversationId);
-    return live?{...row,lastMessageAt:live.lastMessageAt??row.lastMessageAt,pendingApprovalCount:live.pendingApprovalCount,pendingQuestionCount:live.pendingQuestionCount,hasFailedTurn:live.hasFailedTurn,activeTurn:live.activeTurn,activityBucket:live.activityBucket,latestSeq:Math.max(row.latestSeq??0,live.latestSeq??0)}:{...row,pendingApprovalCount:0,pendingQuestionCount:0,hasFailedTurn:false,activeTurn:null,activityBucket:null};
+    // Activity leaves out Bot Threads that only run, so their own row is the evidence.
+    return live?{...row,lastMessageAt:live.lastMessageAt??row.lastMessageAt,pendingApprovalCount:live.pendingApprovalCount,pendingQuestionCount:live.pendingQuestionCount,hasFailedTurn:live.hasFailedTurn,activeTurn:live.activeTurn,activityBucket:live.activityBucket,latestSeq:Math.max(row.latestSeq??0,live.latestSeq??0)}:row.botId?row:{...row,pendingApprovalCount:0,pendingQuestionCount:0,hasFailedTurn:false,activeTurn:null,activityBucket:null};
   };
   const entries:ProjectEntry[]=[];
   const unassignedGroups:Array<{key:string;scopeKey:string;host:HostConnection;rows:ConversationRow[];offline:boolean}>=[];
@@ -307,7 +308,7 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
     }
     for(const descriptor of descriptors.filter(d=>d.host===host)){
       const sortedRows=sortBySavedOrder((grouped.get(descriptor.project.id)??[]).sort(compareNewest),prefs.threadOrder[descriptor.groupKey],r=>r.conversationId);
-      entries.push({key:descriptor.groupKey,serverId,projectId:descriptor.project.id,project:descriptor.full,name:descriptor.project.name,host:host.profile.displayName,
+      entries.push({key:descriptor.groupKey,serverId,projectId:descriptor.project.id,project:descriptor.full,name:descriptor.project.name,pinned:Boolean(descriptor.project.pinned),host:host.profile.displayName,
         offline,roots:descriptor.roots,conversations:sortedRows,scopeKey:scopeKey(host,"project:"+descriptor.project.id)});
     }
     const uKey=unassignedKey(host);
@@ -315,8 +316,8 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
       rows:sortBySavedOrder(loose.sort(compareNewest),prefs.threadOrder[uKey],r=>r.conversationId),offline});
     // Retain only bounded navigation metadata; no response bodies, paths, or active state.
     if(!searchMode){
-      const metadata=(row:ConversationRow):ConversationRow=>({conversationId:row.conversationId,title:row.title??row.firstUserMessagePreview?.slice(0,72)??null,createdAt:row.createdAt,project:row.project,archivedAt:row.archivedAt,scheduledTaskCount:row.scheduledTaskCount,pinned:row.pinned});
-      nextIndex[serverId]={deviceId:host.profile.deviceId,projects:projects.map(p=>({id:p.id,name:p.name,parentId:p.parentId??null})),conversations:[...grouped.values()].flatMap(rows=>rows.slice(0,PAGE_SIZE).map(metadata)).concat(loose.slice(0,PAGE_SIZE).map(metadata))};
+      const metadata=(row:ConversationRow):ConversationRow=>({conversationId:row.conversationId,title:row.title??row.firstUserMessagePreview?.slice(0,72)??null,createdAt:row.createdAt,project:row.project,archivedAt:row.archivedAt,scheduledTaskCount:row.scheduledTaskCount,pinned:row.pinned,botId:row.botId});
+      nextIndex[serverId]={deviceId:host.profile.deviceId,projects:projects.map(p=>({id:p.id,name:p.name,pinned:p.pinned,parentId:p.parentId??null})),conversations:[...grouped.values()].flatMap(rows=>rows.slice(0,PAGE_SIZE).map(metadata)).concat(loose.slice(0,PAGE_SIZE).map(metadata))};
     }else if(cached)nextIndex[serverId]=cached;
   });
   const indexSignature=JSON.stringify(nextIndex);
@@ -342,7 +343,7 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
   const loading = !loaded || projectsQueries.some(x => x.isLoading);
   const refresh = async () => {setRefreshing(true);try{await Promise.all(hosts.filter(h=>h.client).flatMap(h=>[queryClient.invalidateQueries({queryKey:["projects",h.profile.serverId]}),queryClient.invalidateQueries({queryKey:["conversations",h.profile.serverId]})]));}finally{setRefreshing(false);}};
   const matches=searchMode||withThreadsOnly?new Set(entries.filter(e=>
-    withThreadsOnly?e.conversations.length>0:
+    withThreadsOnly?e.pinned||e.conversations.length>0:
     filter.matches(e.name)||filter.matches(e.host)||e.conversations.length>0
   ).map(e=>e.key)):undefined;
   const shownRows=visibleProjectTree(hierarchy,expanded,matches);
@@ -426,6 +427,17 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
       setChangingArchive(false);
     }
   };
+  const pinProject = async (entry: ProjectEntry) => {
+    setMenu(null);
+    const host = hosts.find(h => h.profile.serverId === entry.serverId);
+    if (!host?.client) return;
+    try {
+      await host.client.updateProject(entry.projectId, { pinned: !entry.pinned });
+    } catch (error) {
+      Alert.alert(L("ピン留めを変更できませんでした","Could not update pin"), error instanceof Error ? error.message : String(error));
+    }
+    await queryClient.invalidateQueries({ queryKey: ["projects", entry.serverId] });
+  };
   const deleteThread = () => {
     if (!conversationMenu || changingArchive) return;
     const {serverId, conversation} = conversationMenu;
@@ -457,9 +469,10 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
     const selected = selectedConversation?.serverId === serverId && selectedConversation.conversationId === c.conversationId;
     const draft=hasDraft(serverId,c.conversationId);
     const updated=c.lastMessageAt?formatListTime(c.lastMessageAt):"";
-    const label = [title(c), updated, c.backend?BACKEND_LABELS[c.backend]?.full:"", draft?L("書きかけ","Draft"):"", (c.scheduledTaskCount??0)>0?"Scheduled tasks":"", s.attention ? L("要対応","Needs attention") : "", s.running ? L("実行中","Running") : "", s.unread ? L("未読","Unread") : ""].filter(Boolean).join(", ");
+    const label = [title(c), c.botId?"Bot":"", updated, c.backend?BACKEND_LABELS[c.backend]?.full:"", draft?L("書きかけ","Draft"):"", (c.scheduledTaskCount??0)>0?"Scheduled tasks":"", s.attention ? L("要対応","Needs attention") : "", s.running ? L("実行中","Running") : "", s.unread ? L("未読","Unread") : ""].filter(Boolean).join(", ");
     return <Pressable key={resourceKey(serverId,c.conversationId)} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => onSelectConversation({serverId, conversationId:c.conversationId})} onLongPress={()=>{if(!offline)setConversationMenu({serverId,conversation:c});}} style={({pressed}) => [styles.conversation, { paddingLeft:34+Math.min(depth,3)*12, backgroundColor: selected ? colors.accent.soft : pressed ? colors.bg.pressed : "transparent" }]}>
       {c.backend?<BackendIcon backend={c.backend} size={14} decorative/>:null}
+      {c.botId?<Bot size={14} color={colors.fg.secondary}/>:null}
       {(c.scheduledTaskCount??0)>0?<Clock size={14} color={colors.fg.secondary}/>:null}
       {c.pinned ? <Pin size={12} color={colors.fg.secondary}/> : null}
       <Text numberOfLines={1} style={{ flex:1, fontSize:14, color:offline ? colors.fg.muted : colors.fg.primary, fontWeight:s.unread?"600":"400" }}>{title(c)}</Text>
@@ -477,7 +490,7 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
         <Search size={16} color={colors.fg.muted}/>
         <TextInput style={{flex:1,minWidth:0,color:colors.fg.primary,fontSize:14,minHeight:40,paddingVertical:0}} value={search} onChangeText={setSearch} placeholder={t("searchProjects")} placeholderTextColor={colors.fg.muted} accessibilityLabel={t("searchProjects")}/>
       </View>
-      {icon(L("スレッドありのみ表示","Show only projects with threads"),()=>setViewFilter(withThreadsOnly?"all":"with-threads"),<View><ListFilter size={18} color={withThreadsOnly?colors.accent.text:colors.fg.secondary}/>{withThreadsOnly?<View style={[styles.onDot,{backgroundColor:colors.accent.text,borderColor:colors.bg.canvas}]}/>:null}</View>,false,undefined,withThreadsOnly)}
+      {icon(L("スレッドありとピン留めのみ表示","Show only projects with threads or pinned"),()=>setViewFilter(withThreadsOnly?"all":"with-threads"),<View><ListFilter size={18} color={withThreadsOnly?colors.accent.text:colors.fg.secondary}/>{withThreadsOnly?<View style={[styles.onDot,{backgroundColor:colors.accent.text,borderColor:colors.bg.canvas}]}/>:null}</View>,false,undefined,withThreadsOnly)}
       {icon(L("並び替え","Reorder projects"),()=>{setReordering(v=>!v);setSearch("");},<ListOrdered size={18} color={reordering?colors.accent.text:colors.fg.secondary}/>)}
     </View>
     {reordering?<View style={[styles.filter,{borderBottomColor:colors.border.subtle}]}><Text style={{flex:1,color:colors.fg.secondary,fontSize:13}}>{L("ハンドルをドラッグして並び替え","Drag the handles to reorder")}</Text><Pressable onPress={()=>setReordering(false)} style={styles.filterAction}><Text style={{color:colors.accent.text,fontWeight:"600"}}>{L("完了","Done")}</Text></Pressable></View>:null}
@@ -549,7 +562,7 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
             <Pressable onPress={()=>savePrefs(prev=>({...prev,expanded:{...prev.expanded,[key]:!(prev.expanded[key]!==false)}}))} disabled={searchMode} accessibilityRole="button" accessibilityLabel={`${expanded?"Collapse":"Expand"} ${e.name}`} accessibilityState={{expanded,disabled:searchMode}} style={styles.projectToggle}>
               {expanded?<ChevronDown size={14} color={colors.fg.secondary}/>:<ChevronRight size={14} color={colors.fg.secondary}/>}
             </Pressable>
-            <Pressable onPress={()=>onOpenProject({serverId:e.serverId,projectId:e.projectId,name:e.name})} onLongPress={()=>!e.offline&&setMenu(e)} accessibilityRole="button" accessibilityLabel={`Open project ${e.name}`} style={styles.projectTitle}>
+            <Pressable onPress={()=>onOpenProject({serverId:e.serverId,projectId:e.projectId,name:e.name})} onLongPress={()=>!e.offline&&setMenu(e)} accessibilityRole="button" accessibilityLabel={`Open project ${e.name}${e.pinned?L("、ピン留め",", pinned"):""}`} style={styles.projectTitle}>
               {(()=>{
                 const host=hosts.find(h=>h.profile.serverId===e.serverId);
                 const rootId=e.project?.roots.find(r=>r.isPrimary)?.rootId??e.project?.roots[0]?.rootId;
@@ -565,6 +578,7 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
                 );
               })()}
               <Text numberOfLines={1} style={{flex:1,minWidth:0,color:e.offline?colors.fg.muted:colors.fg.primary,fontWeight:"600",fontSize:15}}>{e.name}</Text>
+              {e.pinned?<Pin size={12} color={colors.fg.secondary}/>:null}
               {count&&!expanded?<Text style={{fontSize:12,color:colors.status.attention}}>{L("要対応","Action")} {count}</Text>:null}
 
             </Pressable>
@@ -596,6 +610,10 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
     </BottomSheetModal>:null}
     {menu?<BottomSheetModal visible title={menu.name} onClose={()=>setMenu(null)}>
       <Pressable accessibilityRole="button" style={styles.menuRow} onPress={()=>{setNewChat(menu);setMenu(null);}}><Text style={{color:colors.fg.primary}}>{t("newConversation")}</Text></Pressable>
+      {menu.project?.pinned!==undefined?<Pressable accessibilityRole="button" style={[styles.menuRow,{flexDirection:"row",alignItems:"center",gap:12}]} onPress={()=>void pinProject(menu)}>
+        {menu.pinned?<PinOff size={17} color={colors.fg.secondary}/>:<Pin size={17} color={colors.fg.secondary}/>}
+        <Text style={{color:colors.fg.primary}}>{menu.pinned?L("ピン留めを外す","Unpin"):L("ピン留め","Pin")}</Text>
+      </Pressable>:null}
       <Pressable accessibilityRole="button" style={styles.menuRow} onPress={()=>{const e=menu;setMenu(null);onOpenProjectFiles({serverId:e.serverId,projectId:e.projectId});}}><Text style={{color:colors.fg.primary}}>{L("ファイルを開く","Open files")}</Text></Pressable>
       <Pressable accessibilityRole="button" style={styles.menuRow} onPress={()=>{const e=menu;setMenu(null);if(e.project)setEdit({serverId:e.serverId,project:e.project,roots:e.roots});}}><Text style={{color:colors.fg.primary}}>{t("projectEdit")}</Text></Pressable>
     </BottomSheetModal>:null}

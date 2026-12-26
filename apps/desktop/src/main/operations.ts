@@ -344,6 +344,7 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
     }),
     createProject: (path, name) => client.createProject({path: pathText(path), ...(name === undefined ? {} : {name: text(name, 200)})}),
     renameProject: (projectId,name)=>client.updateProject(text(projectId),{name:text(name,200)}),
+    setProjectPinned: (projectId,pinned)=>client.updateProject(text(projectId),{pinned:pinned===true}),
     setProjectIcon:(projectId,iconPath)=>{
       if(iconPath!==null&&!isProjectIconPath(iconPath))throw new Error("Choose a PNG, JPEG, WebP or GIF inside the project.");
       return client.updateProject(text(projectId),{iconPath:iconPath===null?null:text(iconPath,1024)});

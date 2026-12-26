@@ -57,6 +57,7 @@ export type ApiMethods = {
   acknowledgeProjectCreation: (id:string) => Promise<void>;
   createProject: (path: string, name?: string) => ReturnType<NexusApiClient["createProject"]>;
   renameProject: (projectId:string,name:string) => ClientMethod<"updateProject">;
+  setProjectPinned: (projectId:string,pinned:boolean) => ClientMethod<"updateProject">;
   setProjectIcon: (projectId:string,iconPath:string|null) => ClientMethod<"updateProject">;
   unregisterProject: (projectId:string) => ClientMethod<"deleteProject">;
   listProjectWorktrees: (projectId: string) => ReturnType<NexusApiClient["listProjectWorktrees"]>;

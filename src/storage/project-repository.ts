@@ -40,6 +40,7 @@ export class ProjectRepository {
                 name,
                 primary_root AS primaryRoot,
                 icon_path AS iconPath,
+                pinned,
                 created_at AS createdAt,
                 updated_at AS updatedAt
          FROM projects
@@ -57,6 +58,7 @@ export class ProjectRepository {
                 name,
                 primary_root AS primaryRoot,
                 icon_path AS iconPath,
+                pinned,
                 created_at AS createdAt,
                 updated_at AS updatedAt
          FROM projects
@@ -75,6 +77,7 @@ export class ProjectRepository {
                 name,
                 primary_root AS primaryRoot,
                 icon_path AS iconPath,
+                pinned,
                 created_at AS createdAt,
                 updated_at AS updatedAt
          FROM projects
@@ -107,6 +110,17 @@ export class ProjectRepository {
       }
     }, "updateProject");
     return this.getProject(input) as NexusProjectEntry;
+  }
+
+  /** Leaves updated_at alone: pinning is not a change to the Project itself. */
+  setProjectPinned(input: { workspaceId: string; projectId: string; pinned: boolean }): void {
+    this.executeWithRetry(
+      () =>
+        this.db
+          .prepare(`UPDATE projects SET pinned = ? WHERE workspace_id = ? AND id = ?`)
+          .run(input.pinned ? 1 : 0, input.workspaceId, input.projectId),
+      "setProjectPinned"
+    );
   }
 
   /** Removes the registration. Secondary roots and conversation bindings cascade; conversations remain. */
@@ -280,6 +294,7 @@ export class ProjectRepository {
       name: String(row.name),
       primaryRoot: String(row.primaryRoot),
       iconPath: typeof row.iconPath === "string" && row.iconPath.length > 0 ? row.iconPath : null,
+      pinned: Boolean(row.pinned),
       createdAt: String(row.createdAt),
       updatedAt: String(row.updatedAt)
     };

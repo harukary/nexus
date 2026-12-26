@@ -509,8 +509,8 @@
           "property": "RequestReceiptMatch"
         }
       ],
-      "reviewedCommit": "60fd90b41f7f96af8c8261000122c7ea273b0760",
-      "fingerprint": "7a69162622b278b70bfad05d0fd989efb4e489405b5a2d7be56c365e66021028"
+      "reviewedCommit": "047451648a4dcc067d09597209420f49469aa074",
+      "fingerprint": "a0675c6fbda37bc7ecd9d3f2afa9f65ba941bb956d69bafba7781c64814ce3ea"
     },
     {
       "id": "goal-idle-admission",
@@ -667,8 +667,8 @@
           "property": "NoStaleRevision"
         }
       ],
-      "reviewedCommit": "60fd90b41f7f96af8c8261000122c7ea273b0760",
-      "fingerprint": "7de725f82d76e96379bf68db363bca75e7b764a41741c61eae04ea5d49d0efd6"
+      "reviewedCommit": "047451648a4dcc067d09597209420f49469aa074",
+      "fingerprint": "3c4793903fa148ef5053545972340f94c59d710ff17f7589105c477012a4e014"
     },
     {
       "id": "automation",
@@ -935,8 +935,8 @@
           "property": "NoStaleCursorReset"
         }
       ],
-      "reviewedCommit": "60fd90b41f7f96af8c8261000122c7ea273b0760",
-      "fingerprint": "ea2a932a655125dd6b5ff628d984a904401d61ef96188d14d6ead87291fd88ac"
+      "reviewedCommit": "047451648a4dcc067d09597209420f49469aa074",
+      "fingerprint": "0d9732a38fd8700960a14b8df2759e5ba34058bb5174c4a763f6c470349c3500"
     },
     {
       "id": "worktree",
@@ -969,7 +969,7 @@
         "Revision is a bounded abstraction of the actual path/inode/birthtime/branch/head fingerprint; allowed represents the managed nonprimary unlocked writable root checks.",
         "Final reference, dirty and revision checks plus non-force Git invocation execute synchronously relative to other server requests. Independent filesystem/Git writers racing the checks are not modeled.",
         "An ambiguous operation may or may not have removed the checkout; the model represents a confirmed removal and an unconfirmed no-effect branch. Restart settles an outstanding receipt as interrupted, never re-executes it. No deletion liveness claim.",
-        "HTTP byte-range parsing and project icon paths are read or metadata operations outside the checkout removal and mutation gate."
+        "HTTP byte-range parsing, project icon paths and project pins are read or metadata operations outside the checkout removal and mutation gate."
       ],
       "cases": [
         {
@@ -993,8 +993,8 @@
           "property": "AtMostOnceGit"
         }
       ],
-      "reviewedCommit": "1d3f4e394300abe0b86a3cc2ac26342d99b028c3",
-      "fingerprint": "e0aed245d608551d3f60b6465356e4324ec1e855c542d23ed08bc3d8e21f03fd"
+      "reviewedCommit": "047451648a4dcc067d09597209420f49469aa074",
+      "fingerprint": "44dfea6bfc02ef2a748e43f74ff223541312945e393452cd306fb9830a08d417"
     },
     {
       "id": "context-publication",
@@ -1802,8 +1802,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "4a4fc075f8395993b813cb47d8c36d168080b062",
-      "fingerprint": "5ad0029dc2058d728ff74ee098ebe722db05bad9f238d2e386d43764d41bc4d2"
+      "reviewedCommit": "047451648a4dcc067d09597209420f49469aa074",
+      "fingerprint": "4d4e8972f2218f9c89ff45742655bf2cb4098313bf3b093e9ed829964455a024"
     },
     {
       "id": "release-handoff",

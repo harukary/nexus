@@ -30,15 +30,29 @@ function setup(): SqliteStore {
 
 const sorted = (rows: Array<{ conversationId: string }>) => rows.map(row => row.conversationId).sort();
 
-describe("Bot Thread exclusions", () => {
-  it("hides Bot Threads from the directory unless requested", () => {
+describe("Bot Thread visibility", () => {
+  it("hides Bot Threads from the conversation list unless requested", () => {
     const repo = setup().conversations;
     expect(sorted(repo.listFiltered({ workspaceId: ws, limit: 20 }).items)).toEqual(["plain"]);
     expect(sorted(repo.listFiltered({ workspaceId: ws, limit: 20, botFilter: "bots_only" }).items))
       .toEqual(["approval", "question", "unconfirmed", "work"]);
     expect(repo.listFiltered({ workspaceId: ws, limit: 20, botFilter: "all" }).items).toHaveLength(5);
     expect(repo.listFiltered({ workspaceId: ws, limit: 20, botId: "bot" }).items).toHaveLength(4);
-    expect(sorted(repo.listNavigation({ workspaceId: ws, limit: 20 }).conversations)).toEqual(["plain"]);
+  });
+
+  it("browses work Threads with their Bot, without the Bot's own chat or unread marks", () => {
+    const store = setup();
+    store.conversations.ensure(ws, "home");
+    store.conversations.assignBot(ws, "home", { id: "bot", role: "home" });
+    const rows = store.conversations.listNavigation({ workspaceId: ws, limit: 20 }).conversations;
+    expect(sorted(rows)).toEqual(["approval", "plain", "question", "unconfirmed", "work"]);
+    const row = (id: string) => rows.find(item => item.conversationId === id);
+    expect(row("plain")).toMatchObject({ botId: null, activityBucket: "unread" });
+    expect(row("work")).toMatchObject({ botId: "bot", activityBucket: null });
+    expect(row("approval")).toMatchObject({ botId: "bot", activityBucket: "needs_attention" });
+    store.migrate("UPDATE conversation_turns SET status='running' WHERE conversation_id='work'");
+    expect(store.conversations.listNavigation({ workspaceId: ws, limit: 20 }).conversations.find(item => item.conversationId === "work"))
+      .toMatchObject({ activityBucket: "running" });
   });
 
   it("keeps only Bot Threads that need attention in Activity", () => {

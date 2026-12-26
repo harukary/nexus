@@ -27,7 +27,7 @@ export function ScheduledTaskDialog({host,job,thread,close}:Props){
   const navigation=useInfiniteQuery({queryKey:[...prefix,"schedule-targets",query.trim()],enabled:!job&&!thread,
     queryFn:({pageParam})=>window.nexus.call(host.serverId,"listNavigation",{limit:100,cursor:pageParam,q:query.trim(),archived:false}).then(unwrap),
     initialPageParam:undefined as string|undefined,getNextPageParam:p=>p.nextCursor??undefined});
-  const candidates=navigation.data?.pages.flatMap(p=>p.conversations).filter(c=>!c.archivedAt&&!c.conversationId.startsWith("system:"))??[];
+  const candidates=navigation.data?.pages.flatMap(p=>p.conversations).filter(c=>!c.archivedAt&&!c.botId&&!c.conversationId.startsWith("system:"))??[];
   const [selectedLabel,setSelectedLabel]=useState(thread?.title??"");
   const connected=host.state==="connected";
   const draft=JSON.stringify([name,message,enabled,deleteAfterRun,form,condition,value,flags,target]);

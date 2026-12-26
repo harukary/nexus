@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ConversationSnapshot, NavigationConversation, ProjectSummary } from "@nexus/client/types";
 import { deriveProjectParents, projectTree, projectAncestors, visibleProjectTree } from "@nexus/client/projectNavigation";
-import { ChevronDown, ChevronRight, Clock, Monitor, MoreHorizontal, Pencil, Pin, Plus, RefreshCw } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Clock, Monitor, MoreHorizontal, Pencil, Pin, Plus, RefreshCw } from "lucide-react";
 import { BACKEND_LABELS } from "@nexus/client/types";
 import { formatListTime } from "@nexus/client/time";
 import { mergeProjectOrder, sortBySavedOrder } from "@nexus/client/projectOrder";
@@ -51,7 +51,7 @@ function ThreadRow({host,thread,selected,inTab=false,reads,choose,order,up,down,
   const attention=thread.activityBucket==="needs_attention",running=thread.activityBucket==="running",unread=isUnread(host,thread,reads);
   const waiting=(thread.pendingApprovalCount??0)+(thread.pendingQuestionCount??0)>0;
   const draft=useContext(DraftThreads).has(readKey(host,thread.conversationId));
-  const state=[attention?"Needs attention":running?"Running":unread?"New reply":"",draft?"Draft":""].filter(Boolean).join(", ");
+  const state=[thread.botId?"Bot":"",attention?"Needs attention":running?"Running":unread?"New reply":"",draft?"Draft":""].filter(Boolean).join(", ");
   const label=threadLabel(thread);
   const updated=thread.lastMessageAt?formatListTime(thread.lastMessageAt):"";
   const backend=thread.backend?BACKEND_LABELS[thread.backend]?.full:"";
@@ -63,7 +63,7 @@ function ThreadRow({host,thread,selected,inTab=false,reads,choose,order,up,down,
   return <div {...order} className={"thread-entry"+(inTab&&!selected?" in-tab":"")} onContextMenu={e=>{e.preventDefault();if(host.state==="connected")setMenu(true);}}>
     <button className={"thread-row "+(selected?"selected ":"")+(inTab&&!selected?"in-tab ":"")+(unread?"unread":"")} aria-current={selected?"page":undefined} aria-label={label} aria-description={[state,backend,updated,scheduled?"Scheduled tasks":""].filter(Boolean).join(", ")||undefined} title={[label,state,backend,updated,scheduled?"Scheduled tasks":"",inTab?"Open in tab":""].filter(Boolean).join(" · ")} onClick={e=>{setMenu(false);choose(thread.conversationId,undefined,e.metaKey||e.ctrlKey?"new-tab":"active",jump);}} onAuxClick={e=>{if(e.button===1){e.preventDefault();setMenu(false);choose(thread.conversationId,undefined,"new-tab",jump);}}}>
       <span className={"thread-dot "+(attention?"attention":running?"running":unread?"unread":"")} aria-hidden="true"/>
-      <span>{label}</span>{thread.pinned&&<Pin size={12}/>}{scheduled&&<Clock size={12}/>}{draft&&!unread&&!attention&&!running&&<Pencil size={12} className="thread-draft" aria-hidden="true"/>}{thread.backend&&<BackendIcon backend={thread.backend} size={12}/>}{updated&&<small className="thread-time">{updated}</small>}
+      <span>{label}</span>{thread.botId&&<Bot size={12}/>}{thread.pinned&&<Pin size={12}/>}{scheduled&&<Clock size={12}/>}{draft&&!unread&&!attention&&!running&&<Pencil size={12} className="thread-draft" aria-hidden="true"/>}{thread.backend&&<BackendIcon backend={thread.backend} size={12}/>}{updated&&<small className="thread-time">{updated}</small>}
     </button>
     {jump&&<button className="thread-match" tabIndex={-1} aria-label={"Open match in "+label} onClick={()=>choose(thread.conversationId,undefined,"active",jump)}><Highlighted text={thread.match!.snippet} query={jump.query}/></button>}
     <button className="icon-button thread-action" aria-label={"Thread actions for "+label} aria-expanded={menu} disabled={host.state!=="connected"} onClick={()=>setMenu(v=>!v)}><MoreHorizontal size={15}/></button>
@@ -124,8 +124,8 @@ export function HostSection({host,selection,projectSelection,openThreadIds,openP
   const archiveRows=archived&&!query&&archive.isSuccess&&!archive.hasNextPage?navigationRows(archive.data?.pages):undefined;
   const selectedId=sameHost(selection,host)?selection!.threadId:undefined;
   const snapshot=useQuery<ConversationSnapshot>({queryKey:[...threadKey(host,selectedId??""),"snapshot"],queryFn:()=>window.nexus.call(host.serverId,"getSnapshot",selectedId!).then(unwrap),enabled:false});
-  // Bot Threads live in the Bots view, not in the project lists.
-  const selectedRow=snapshot.data&&!snapshot.data.conversation.botId?{...snapshot.data.conversation,project:snapshot.data.project,latestSeq:snapshot.data.latestSeq}:undefined;
+  // A Bot's own chat lives in the Bots view, not in the project lists.
+  const selectedRow=snapshot.data&&snapshot.data.conversation.botRole!=="home"?{...snapshot.data.conversation,project:snapshot.data.project,latestSeq:snapshot.data.latestSeq}:undefined;
   const selectedProject=sameHost(projectSelection,host)?projectSelection!.projectId:selectedRow?.project?.id;
   const registered=projects.data?.projects??[];
   const [order,saveOrder]=useHostOrder(host);
@@ -143,7 +143,7 @@ export function HostSection({host,selection,projectSelection,openThreadIds,openP
   // A parent stays visible while any descendant has Threads.
   const filtered=query?new Set(registered.filter(p=>p.name.toLowerCase().includes(query.toLowerCase())||matches.some(t=>t.project?.id===p.id)).map(p=>p.id)):
     archiveRows?new Set(registered.filter(p=>archiveRows.some(t=>t.project?.id===p.id)).flatMap(p=>[...projectAncestors(tree,p.id)])):
-    withThreads?new Set(registered.filter(p=>(p.activeConversationCount??p.conversationCount)>0||p.id===selectedProject).flatMap(p=>[...projectAncestors(tree,p.id)])):undefined;
+    withThreads?new Set(registered.filter(p=>p.pinned||(p.activeConversationCount??p.conversationCount)>0||p.id===selectedProject).flatMap(p=>[...projectAncestors(tree,p.id)])):undefined;
   const visible=visibleProjectTree(tree,key=>expanded.has(key),filtered);
   // The filter lists projects only; search and the archive still include "No project".
   const hideLoose=withThreads&&!query&&!archived;
@@ -172,7 +172,7 @@ export function HostSection({host,selection,projectSelection,openThreadIds,openP
     return <div className="project" key={key} style={{paddingLeft:Math.min(depth,4)*12}}>
       <div {...drag} className={"project-row "+(selectedProjectId===key?"selected":inTab?"in-tab":"")} onContextMenu={e=>{if(project&&enabled){e.preventDefault();setEditing(key);}}}>
         <button className="icon-button project-chevron" aria-label={(open?"Collapse ":"Expand ")+a11yName} aria-expanded={open} disabled={!!query} onClick={()=>toggle(key)}>{open?<ChevronDown size={14}/>:<ChevronRight size={14}/>}</button>
-        <button className="project-toggle" title={project?.path??name} aria-label={name} aria-description={!open&&waiting.get(key)?waiting.get(key)+" waiting for your action":undefined} aria-current={selectedProjectId===key?"page":undefined} onClick={e=>project?openProject(projectLocation(host,project.id),e.metaKey||e.ctrlKey?"new-tab":"active"):toggle(key)} onAuxClick={e=>{if(e.button===1&&project){e.preventDefault();openProject(projectLocation(host,project.id),"new-tab");}}}><ProjectIcon host={host} project={project}/><span>{name}</span>{!open&&!!waiting.get(key)&&<small className="project-attention">Action {waiting.get(key)}</small>}</button>
+        <button className="project-toggle" title={project?.path??name} aria-label={name} aria-description={[project?.pinned?"Pinned":"",!open&&waiting.get(key)?waiting.get(key)+" waiting for your action":""].filter(Boolean).join(", ")||undefined} aria-current={selectedProjectId===key?"page":undefined} onClick={e=>project?openProject(projectLocation(host,project.id),e.metaKey||e.ctrlKey?"new-tab":"active"):toggle(key)} onAuxClick={e=>{if(e.button===1&&project){e.preventDefault();openProject(projectLocation(host,project.id),"new-tab");}}}><ProjectIcon host={host} project={project}/><span>{name}</span>{project?.pinned&&<Pin size={12} className="project-pin" aria-hidden="true"/>}{!open&&!!waiting.get(key)&&<small className="project-attention">Action {waiting.get(key)}</small>}</button>
         {!archived&&<button className="icon-button project-action" aria-label={"New thread in "+a11yName} disabled={!enabled} onClick={()=>create(host,project)}><Plus size={15}/></button>}
         {project&&<button className="icon-button project-action" aria-label={"Project settings for "+a11yName} disabled={!enabled} onClick={()=>setEditing(key)}><MoreHorizontal size={15}/></button>}
       </div>

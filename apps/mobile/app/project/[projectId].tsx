@@ -5,7 +5,7 @@ import {useInfiniteQuery,useQueries,useQuery,useQueryClient} from "@tanstack/rea
 import {Stack,useLocalSearchParams,useRouter} from "expo-router";
 import PagerView from "react-native-pager-view";
 import {useSafeAreaInsets} from "react-native-safe-area-context";
-import {ArrowLeft,ChevronDown,ChevronRight,CircleDot,GitBranch,GitPullRequest,Plus,MessageSquare,MessageSquarePlus,Clock,ExternalLink,Pencil,RefreshCw} from "lucide-react-native";
+import {ArrowLeft,Bot,ChevronDown,ChevronRight,CircleDot,GitBranch,GitPullRequest,Plus,MessageSquare,MessageSquarePlus,Clock,ExternalLink,Pencil,RefreshCw} from "lucide-react-native";
 import {HostScope,useAuth} from "../../src/state/authStore";
 import { botsEnabled } from "../../src/features/tabs/botsEnabled";
 import {useDraftMarkerStore,useReadMarkerStore} from "../../src/state/localStore";
@@ -100,7 +100,7 @@ function ProjectDetail({projectId,serverId,initialName}:{projectId:string;server
   const workMissing=workReceipt.error instanceof NexusApiError&&workReceipt.error.code==="worktree_operation_not_found";
   const projects=useQuery({queryKey:["projects",serverId,activeProfile?.deviceId],enabled:Boolean(apiClient&&screenActive),queryFn:({signal})=>apiClient!.listProjects(signal),staleTime:60_000});
   const project=projects.data?.projects.find(p=>p.id===projectId);
-  // Navigation lists ordinary Threads only; the Bot filters read the conversation list.
+  // Navigation has no Bot-only page; that filter reads the conversation list.
   const botFilter=threadFilter==="Bots"?"bots" as const:threadFilter==="All"?"all" as const:null;
   const botThreads=useInfiniteQuery({queryKey:["conversations",...key,"project-detail-bots",botFilter],enabled:Boolean(apiClient&&screenActive&&tab==="Threads"&&botFilter),initialPageParam:undefined as string|undefined,queryFn:({pageParam})=>apiClient!.listConversations({projectId,botFilter:botFilter!,includeArchived:botFilter==="all",limit:30,cursor:pageParam}),getNextPageParam:p=>p.nextCursor??undefined,staleTime:20_000,refetchInterval:screenActive&&tab==="Threads"&&botFilter?30_000:false});
   const threads=useInfiniteQuery({queryKey:["conversations",...key,"project-detail"],enabled:Boolean(apiClient&&screenActive&&tab==="Threads"&&threadFilter==="Active"),initialPageParam:undefined as string|undefined,queryFn:({pageParam,signal})=>apiClient!.listNavigation({projectId,limit:30,cursor:pageParam,signal}),getNextPageParam:p=>p.nextCursor??undefined,staleTime:20_000,refetchInterval:screenActive&&tab==="Threads"&&threadFilter==="Active"?30_000:false});
@@ -133,7 +133,7 @@ function ProjectDetail({projectId,serverId,initialName}:{projectId:string;server
   };
   useAndroidBack(working||detailOpen?back:null);
   const row=(label:string,sub:string,Icon:typeof MessageSquare,onPress:()=>void,draft=false,archived=false,bot=false)=>(
-    <Pressable accessibilityHint={draft?"Draft":undefined} onPress={onPress} style={[styles.row,{borderColor:colors.border.subtle}]} accessibilityRole="button"><Icon size={17} color={colors.fg.secondary}/><View style={{flex:1,minWidth:0,gap:4}}><Text numberOfLines={2} style={{color:colors.fg.primary,fontSize:15,fontWeight:"600"}}>{label}</Text>{sub?<Text numberOfLines={2} style={{fontSize:12,color:colors.fg.secondary}}>{sub}</Text>:null}</View>{bot?<StatusBadge kind="neutral" label="Bot" compact/>:null}{archived?<StatusBadge kind="neutral" label="Archived" compact/>:null}{draft?<Pencil size={14} color={colors.fg.muted}/>:null}<ChevronRight size={16} color={colors.fg.muted}/></Pressable>
+    <Pressable accessibilityHint={[bot?"Bot":"",draft?"Draft":""].filter(Boolean).join(", ")||undefined} onPress={onPress} style={[styles.row,{borderColor:colors.border.subtle}]} accessibilityRole="button"><Icon size={17} color={colors.fg.secondary}/><View style={{flex:1,minWidth:0,gap:4}}><Text numberOfLines={2} style={{color:colors.fg.primary,fontSize:15,fontWeight:"600"}}>{label}</Text>{sub?<Text numberOfLines={2} style={{fontSize:12,color:colors.fg.secondary}}>{sub}</Text>:null}</View>{archived?<StatusBadge kind="neutral" label="Archived" compact/>:null}{draft?<Pencil size={14} color={colors.fg.muted}/>:null}<ChevronRight size={16} color={colors.fg.muted}/></Pressable>
   );
   const action=(label:string,onPress:()=>void,disabled=false)=><Pressable accessibilityRole="button" disabled={disabled} onPress={onPress} style={{paddingHorizontal:14,paddingVertical:12,opacity:disabled?.45:1}}><Text style={{color:colors.accent.text,fontWeight:"600"}}>{label}</Text></Pressable>;
   const iconAction=(label:string,Icon:typeof MessageSquare,onPress:()=>void,disabled=false,busy=false)=>(
@@ -209,13 +209,13 @@ function ProjectDetail({projectId,serverId,initialName}:{projectId:string;server
     const fetching=stream.isFetchingNextPage;
     const retry=()=>void stream.refetch();
     // The conversation list keeps its own order; navigation streams keep theirs.
-    const items:Array<NavigationConversation&{botId?:string|null}>=botFilter
+    const items:NavigationConversation[]=botFilter
       ?(botThreads.data?.pages.flatMap(p=>p.conversations).filter(row=>!row.conversationId.startsWith("system:")&&(botFilter!=="bots"||Boolean(row.botId)))??[])
       :mergeProjectThreads([{pages:(threadFilter==="Archived"?archivedThreads:threads).data?.pages??[],hasNextPage:Boolean(stream.hasNextPage)}]);
     return <><View style={[styles.controls,{borderBottomColor:colors.border.subtle}]}>{(["Active","Bots","Archived","All"] as const).filter(v=>botsEnabled||v!=="Bots").map(v=><Pressable key={v} accessibilityRole="button" accessibilityState={{selected:threadFilter===v}} onPress={()=>setThreadFilter(v)} style={{padding:9,borderRadius:6,backgroundColor:threadFilter===v?colors.accent.soft:"transparent"}}><Text style={{fontWeight:threadFilter===v?"600":"400",color:threadFilter===v?colors.accent.text:colors.fg.secondary}}>{v}</Text></Pressable>)}</View>
-      <FlatList data={items} refreshing={Boolean(pullRefreshing.Threads)} onRefresh={()=>void refreshList("Threads",()=>stream.refetch())} keyExtractor={i=>i.conversationId} renderItem={({item}: {item:NavigationConversation&{botId?:string|null}})=>{
+      <FlatList data={items} refreshing={Boolean(pullRefreshing.Threads)} onRefresh={()=>void refreshList("Threads",()=>stream.refetch())} keyExtractor={i=>i.conversationId} renderItem={({item}: {item:NavigationConversation})=>{
         const archived=Boolean(item.archivedAt),status=archived?"":threadStatus(item);
-        return row(conversationDisplayName(item,"Untitled"),status,item.scheduledTaskCount?Clock:MessageSquare,()=>openThread(item.conversationId),drafts.hasDraft(serverId,item.conversationId)&&status!=="New reply",archived,Boolean(item.botId));
+        return row(conversationDisplayName(item,"Untitled"),status,item.botId?Bot:item.scheduledTaskCount?Clock:MessageSquare,()=>openThread(item.conversationId),drafts.hasDraft(serverId,item.conversationId)&&status!=="New reply",archived,Boolean(item.botId));
       }} ListEmptyComponent={empty(loading,failed,retry,"No threads")} ListFooterComponent={items.length&&stream.isError?action("Could not load · Retry",retry):!loading&&stream.hasNextPage?action(fetching?"Loading…":"Load more",()=>void stream.fetchNextPage(),fetching):undefined}/>
     </>;
   };

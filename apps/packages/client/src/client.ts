@@ -1163,7 +1163,7 @@ export class NexusApiClient {
     return this.request("POST", "/api/projects", { body: input });
   }
 
-  updateProject(projectId: string, input: { path?: string; name?: string; iconPath?: string | null }): Promise<unknown> {
+  updateProject(projectId: string, input: { path?: string; name?: string; iconPath?: string | null; pinned?: boolean }): Promise<unknown> {
     return this.request("PATCH", `/api/projects/${encodeURIComponent(projectId)}`, { body: input });
   }
 

@@ -1,13 +1,13 @@
 import {useEffect,useRef,useState} from "react";
 import {useQueries} from "@tanstack/react-query";
-import {Folder,MessageSquare,TerminalSquare} from "lucide-react";
+import {Bot,Folder,MessageSquare,TerminalSquare} from "lucide-react";
 import {COMMANDS,shortcutLabel,type CommandId} from "../shared/commands";
 import {unwrap,type HostStatus} from "../shared/bridge";
 import {Highlighted,hostKey,navigationRows,projectLocation,threadLabel,threadLocation,type ProjectLocation} from "./Navigation";
 import type {ThreadJump} from "./workspaceLayout";
 import type {ThreadLocation} from "../shared/bridge";
 
-type Item={key:string;group:"Actions"|"Threads"|"Projects";label:string;detail?:string;hint?:string;run:()=>void};
+type Item={key:string;group:"Actions"|"Threads"|"Projects";label:string;detail?:string;bot?:boolean;hint?:string;run:()=>void};
 const HIDDEN:ReadonlySet<CommandId>=new Set(["palette","next-tab","previous-tab"]);
 
 export function CommandPalette({hosts,available,run,openThread,openProject,close}:{
@@ -28,7 +28,7 @@ export function CommandPalette({hosts,available,run,openThread,openProject,close
     ...COMMANDS.filter(c=>!HIDDEN.has(c.id)&&!c.id.startsWith("tab-")&&available(c.id)&&c.label.toLowerCase().includes(needle))
       .map(c=>({key:c.id,group:"Actions" as const,label:c.label.replace("…",""),hint:shortcutLabel(c.id),run:()=>run(c.id)})),
     ...connected.flatMap((host,i)=>navigationRows(threads[i]?.data?[threads[i]!.data!]:undefined).map(row=>({
-      key:host.serverId+row.conversationId,group:"Threads" as const,label:threadLabel(row),
+      key:host.serverId+row.conversationId,group:"Threads" as const,label:threadLabel(row),bot:!!row.botId,
       detail:query&&row.match?row.match.snippet:where(host,row.project?.name),
       run:()=>openThread(threadLocation(host,row.conversationId),query&&row.match?{messageId:row.match.messageId,query}:undefined)}))),
     ...(needle?connected.flatMap((host,i)=>(projects[i]?.data?.projects??[]).filter(p=>p.name.toLowerCase().includes(needle)).slice(0,6).map(p=>({
@@ -47,7 +47,7 @@ export function CommandPalette({hosts,available,run,openThread,openProject,close
         else if(e.key==="Enter"&&items[active]){e.preventDefault();choose(items[active]!);}
       }}/>
     <div className="palette-list" id="palette-list" role="listbox" ref={list}>
-      {items.map((item,i)=>{const Icon=item.group==="Actions"?TerminalSquare:item.group==="Threads"?MessageSquare:Folder;return <div key={item.key} role="presentation">
+      {items.map((item,i)=>{const Icon=item.group==="Actions"?TerminalSquare:item.group==="Threads"?item.bot?Bot:MessageSquare:Folder;return <div key={item.key} role="presentation">
         {item.group!==items[i-1]?.group&&<div className="palette-group" role="presentation">{item.group}</div>}
         <button id={"palette-"+i} role="option" aria-selected={i===active} tabIndex={-1} onMouseMove={()=>setIndex(i)} onClick={()=>choose(item)}>
           <Icon size={14} aria-hidden="true"/><span><span>{item.label}</span>{item.detail&&<small><Highlighted text={item.detail} query={item.group==="Threads"?query:""}/></small>}</span>{item.hint&&<kbd>{item.hint}</kbd>}

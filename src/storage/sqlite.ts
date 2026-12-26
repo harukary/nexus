@@ -701,6 +701,10 @@ export class SqliteStore implements BackendSessionStorePort {
     return this.projects.updateProject(input);
   }
 
+  setProjectPinned(input: { workspaceId: string; projectId: string; pinned: boolean }): void {
+    this.projects.setProjectPinned(input);
+  }
+
   deleteProject(input: { workspaceId: string; projectId: string }): boolean {
     return this.projects.deleteProject(input);
   }

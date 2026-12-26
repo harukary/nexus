@@ -183,6 +183,7 @@ export function registerWorkspaceFilesRoutes(
           id: project.id,
           name: project.name,
           iconPath: project.iconPath,
+          pinned: project.pinned,
           ...(view==="full"?{gitBranch,dirtyCount}:{}),
           // Host paths outside the folders opened to devices stay hidden.
           path: isDevicePathAllowed(project.primaryRoot, deviceProjectRoots) ? project.primaryRoot : null,
@@ -246,12 +247,13 @@ export function registerWorkspaceFilesRoutes(
       .object({
         path: projectPathField.optional(),
         name: projectNameField.optional(),
-        iconPath: projectIconPathField.optional()
+        iconPath: projectIconPathField.optional(),
+        pinned: z.boolean().optional()
       })
       .strict()
       .refine(
-        (body) => body.path !== undefined || body.name !== undefined || body.iconPath !== undefined,
-        "path, name or iconPath is required"
+        (body) => body.path !== undefined || body.name !== undefined || body.iconPath !== undefined || body.pinned !== undefined,
+        "path, name, iconPath or pinned is required"
       )
       .safeParse(request.body);
     if (!parsed.success) {
@@ -304,14 +306,21 @@ export function registerWorkspaceFilesRoutes(
           return reply.code(409).send({ error: "project_path_in_use" });
         }
       }
-      const updated = deps.store.updateProject({
-        workspaceId: ws,
-        projectId: id,
-        name: parsed.data.name ?? project.name,
-        primaryRoot,
-        ...(nextIconPath !== undefined ? { iconPath: nextIconPath } : {})
-      });
-      return { project: { id: updated.id, name: updated.name, iconPath: updated.iconPath, updatedAt: updated.updatedAt } };
+      if (parsed.data.pinned !== undefined) {
+        deps.store.setProjectPinned({ workspaceId: ws, projectId: id, pinned: parsed.data.pinned });
+      }
+      const { path: nextPath, name: nextName, iconPath: nextIcon } = parsed.data;
+      if (nextPath !== undefined || nextName !== undefined || nextIcon !== undefined) {
+        deps.store.updateProject({
+          workspaceId: ws,
+          projectId: id,
+          name: nextName ?? project.name,
+          primaryRoot,
+          ...(nextIconPath !== undefined ? { iconPath: nextIconPath } : {})
+        });
+      }
+      const updated = deps.store.getProject({ workspaceId: ws, projectId: id })!;
+      return { project: { id: updated.id, name: updated.name, iconPath: updated.iconPath, pinned: updated.pinned, updatedAt: updated.updatedAt } };
     });
   });
 

@@ -209,6 +209,7 @@ async function create(name) {
       if(i>0)for(let j=0;j<4;j++){
         const created=await ctx.app.inject({method:"POST",url:"/api/conversations",headers,payload:{title:name+" extra "+i+" thread "+j,projectId:"extra-"+i}});
         if(created.statusCode!==201)throw new Error("Acceptance fixture thread creation failed");
+        if(i===3&&j===0)ctx.store.conversations.assignBot("default",created.json().conversationId,{id:"fixture-bot",role:"work"});
       }
     }
   }

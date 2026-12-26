@@ -57,14 +57,32 @@ test("sidebar projects and threads keep the order set by drag and drop or Alt+ar
     if(await page.getByRole("button",{name:"Expand Alpha project",exact:true}).count())await page.getByRole("button",{name:"Expand Alpha project",exact:true}).click();
     await expect.poll(titles).toEqual([first[1],first[0]]);
 
+    // A Bot's work Thread is listed with its project and marked.
+    await page.getByRole("button",{name:"Expand Alpha project 3",exact:true}).click();
+    await expect(page.getByRole("button",{name:"Alpha extra 3 thread 0",exact:true})).toHaveAccessibleDescription(/^Bot/);
+    await expect(page.getByRole("button",{name:"Alpha extra 3 thread 1",exact:true})).not.toHaveAccessibleDescription(/Bot/);
+    if(process.env.NEXUS_SHOTS_DIR)await page.screenshot({path:join(process.env.NEXUS_SHOTS_DIR,"sidebar-bot.png")});
+    await page.getByRole("button",{name:"Collapse Alpha project 3",exact:true}).click();
+
     // Filtered, empty projects and "No project" drop out and the button shows that it is on.
-    const filter=page.getByRole("button",{name:"Show only projects with threads",exact:true});
+    const filter=page.getByRole("button",{name:"Show only projects with threads or pinned",exact:true});
     await filter.click();
     await expect(filter).toHaveAttribute("aria-pressed","true");
     await expect(projects.filter({hasText:"Alpha empty project"})).toHaveCount(0);
     await expect(projects.filter({hasText:"No project"})).toHaveCount(0);
     await expect(projects.filter({hasText:"Alpha project 3"})).toBeVisible();
     if(process.env.NEXUS_SHOTS_DIR)await page.screenshot({path:join(process.env.NEXUS_SHOTS_DIR,"sidebar-filtered.png")});
+
+    // A pinned project stays in the filtered list without threads.
+    await filter.click();
+    await page.getByRole("button",{name:"Project settings for Alpha empty project",exact:true}).click();
+    await page.getByRole("button",{name:"Pin",exact:true}).click();
+    await expect(page.getByRole("button",{name:"Unpin",exact:true})).toBeVisible();
+    await page.getByRole("button",{name:"Cancel",exact:true}).click();
+    await filter.click();
+    await expect(projects.filter({hasText:"Alpha empty project"})).toBeVisible();
+    await expect(projects.filter({hasText:"No project"})).toHaveCount(0);
+    if(process.env.NEXUS_SHOTS_DIR)await page.screenshot({path:join(process.env.NEXUS_SHOTS_DIR,"sidebar-pinned.png")});
 
     await page.getByRole("button",{name:"Show archived threads",exact:true}).click();
     await expect(filter).toHaveCount(0);

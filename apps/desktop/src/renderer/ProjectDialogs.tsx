@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
-import {ArrowDown, Folder, ChevronRight, ArrowUp, Check } from "lucide-react";
+import {ArrowDown, Folder, ChevronRight, ArrowUp, Check, Pin, PinOff } from "lucide-react";
 import type { ProjectSummary, ConversationSummary, ProjectRepositoryLookup } from "@nexus/client/types";
 import { PROJECT_CREATION_SLOT, unwrap, type HostStatus } from "../shared/bridge";
 import { Modal } from "./Modal";
@@ -119,6 +119,14 @@ export function ProjectSettings({host,projectId,close,removed,up,down}:{host:Hos
       close();
     }catch(e){setError((e as Error).message);}finally{lock.current=false;setBusy(false);}
   };
+  const pin=async()=>{
+    if(lock.current||!project)return;
+    lock.current=true;setBusy(true);setError("");
+    try{
+      unwrap(await window.nexus.call(host.serverId,"setProjectPinned",projectId,!project.pinned));
+      await qc.invalidateQueries({queryKey:[...prefix,"projects"]});
+    }catch(e){setError((e as Error).message);}finally{lock.current=false;setBusy(false);}
+  };
   const ready=!!project&&projects.isFetchedAfterMount&&!projects.isError&&!busy;
   return <Modal title="Project settings" busy={busy} close={close}>
     <p className="meta">{host.name}</p>
@@ -127,7 +135,7 @@ export function ProjectSettings({host,projectId,close,removed,up,down}:{host:Hos
       <label className="field">Project name<input aria-label="Project name" value={name} onChange={e=>setDraft(e.target.value)} maxLength={200} disabled={!ready}/></label>
       <p className="meta path-label">{project.path??"Folder not available to this device"}</p>
       <p className="meta">{project.conversationCount} {project.conversationCount===1?"thread":"threads"} · {project.roots.length} {project.roots.length===1?"root":"roots"}</p>
-      <div className="inline-actions"><span className="meta">Order in sidebar</span><button className="secondary" disabled={!up} onClick={up}><ArrowUp size={14}/> Move up</button><button className="secondary" disabled={!down} onClick={down}><ArrowDown size={14}/> Move down</button></div>
+      <div className="inline-actions"><span className="meta">Order in sidebar</span><button className="secondary" disabled={!up} onClick={up}><ArrowUp size={14}/> Move up</button><button className="secondary" disabled={!down} onClick={down}><ArrowDown size={14}/> Move down</button>{project.pinned!==undefined&&<button className="secondary" disabled={!ready} onClick={()=>void pin()}>{project.pinned?<PinOff size={14}/>:<Pin size={14}/>} {project.pinned?"Unpin":"Pin"}</button>}</div>
       <div className="modal-actions"><button className="secondary" disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={!ready||!name.trim()||name.trim()===project.name} onClick={()=>void run(false)}>Rename</button></div>
       <p className="meta">Remove registration without deleting folders or conversation history.</p>
       <button className="danger-button" disabled={!ready} onClick={()=>void run(true)}>Remove registration</button>
