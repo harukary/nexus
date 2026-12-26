@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "com.harukary.nexus",
-      "versionCode": 68,
+      "versionCode": 74,
       "blockedPermissions": ["android.permission.RECORD_AUDIO"],
       "adaptiveIcon": {
         "backgroundColor": "#181A1D",
