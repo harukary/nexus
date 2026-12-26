@@ -201,10 +201,14 @@ describe("Bot schedules", () => {
     const h = setup();
     const { check } = upsert(h, { rule: { kind: "changed" } });
     expect(jobFor(h, check.id).actionOptions).toEqual({ kind: "bot", botId: h.bot.id, checkId: check.id });
-    expect(await fire(h, check.id)).toMatchObject({ state: "accepted", actionKind: "bot" });
+    // The first work Thread status is only the baseline.
     expect(await fire(h, check.id)).toMatchObject({ state: "skipped", reasonCode: "bot_ok_unchanged", actionKind: "bot" });
+    expect(await fire(h, check.id)).toMatchObject({ state: "skipped", reasonCode: "bot_ok_unchanged", actionKind: "bot" });
+    expect(h.wakes()).toHaveLength(0);
+    await h.agent.dispatch(h.store.bots.getBot(ws, h.bot.id)!, { requestId: "d", projectId: "p", title: "work", prompt: "go" });
+    expect(await fire(h, check.id)).toMatchObject({ state: "accepted", actionKind: "bot" });
     expect(h.wakes()).toHaveLength(1);
-    expect(h.check(check.id).lastStatus).toBe("ok_unchanged");
+    expect(h.check(check.id).lastStatus).toBe("triggered");
   });
 
   it("enforces the 30 minute interval, ten schedules and strict rules", () => {

@@ -45,6 +45,25 @@ describe("Bot wake creation", () => {
 });
 
 describe("Bot wake dispatch", () => {
+  it("reports each turn with only the reply from that turn", async () => {
+    const h = setup();
+    const { threadId } = await dispatch(h, "d1");
+    const reply = (text: string) => {
+      const [turnId] = h.store.bots.runningTurnIds(ws, threadId);
+      h.store.migrate(`INSERT INTO conversation_messages(workspace_id,conversation_id,generation,item_key,turn_id,direction,kind,phase,draft_text)
+        VALUES ('${ws}','${threadId}',0,'out-${turnId}','${turnId}','outbound','assistant','final','${text}')`);
+    };
+    h.complete(threadId, "failed");
+    await dispatch(h, "d2", threadId);
+    reply("recovered");
+    h.complete(threadId);
+    const { prompt } = h.runtime.claimPendingBatch(h.bot.id)!;
+    const events = prompt.split("\n- ").slice(1);
+    expect(events).toHaveLength(2);
+    expect(events.find(event => event.includes("turn failed"))).not.toContain("recovered");
+    expect(events.find(event => event.includes("turn completed"))).toContain("recovered");
+  });
+
   it("sends a fixed batch and keeps later wakes for the next one", async () => {
     const h = setup();
     h.enqueue("a");
@@ -155,5 +174,64 @@ describe("Bot dispatch guards", () => {
       VALUES ('a','default','native-${threadId}','${turnId}','codex','method','{}','declined',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`);
     h.complete(threadId);
     await expect(dispatch(h, "d2", threadId)).rejects.toThrow("bot_approval_declined");
+  });
+});
+
+describe("Bot notifications", () => {
+  const drain = (h: ReturnType<typeof setup>) => {
+    const events: Array<[string, string | null]> = [];
+    for (let event = h.store.cloudOutbox.next("scope", Date.now()); event; event = h.store.cloudOutbox.next("scope", Date.now())) {
+      events.push([event.eventType, event.threadName]);
+      h.store.cloudOutbox.remove("scope", event.seq);
+    }
+    return events;
+  };
+  const enroll = (h: ReturnType<typeof setup>) => {
+    h.store.cloudOutbox.configure("scope");
+    h.store.cloudOutbox.setContext("scope", true);
+  };
+
+  it("pushes a wake turn only through an explicit notice", async () => {
+    const h = setup();
+    enroll(h);
+    h.enqueue("a");
+    await h.runtime.sweep();
+    h.complete(h.home);
+    expect(drain(h)).toEqual([]);
+
+    h.enqueue("b");
+    await h.runtime.sweep();
+    h.agent.notify(h.store.bots.getBot(ws, h.bot.id)!, "down", "n1");
+    h.complete(h.home);
+    expect(drain(h)).toEqual([["turn.completed", "worker"]]);
+  });
+
+  it("still pushes failures and turns the operator started or joined", async () => {
+    const h = setup();
+    enroll(h);
+    h.enqueue("a");
+    await h.runtime.sweep();
+    h.complete(h.home, "failed");
+    expect(drain(h)).toEqual([["turn.failed", "worker"]]);
+
+    await h.send(h.home, "question");
+    h.complete(h.home);
+    expect(drain(h)).toEqual([["turn.completed", "worker"]]);
+
+    h.enqueue("b");
+    await h.runtime.sweep();
+    const [turnId] = h.store.bots.runningTurnIds(ws, h.home);
+    h.store.migrate(`INSERT INTO conversation_send_requests(workspace_id,conversation_id,actor_id,request_id,request_hash,status,backend_kind,backend_session_id,turn_id,mode)
+      VALUES ('${ws}','${h.home}','authenticated_operator','steer','h','accepted','codex','native-${h.home}','${turnId}','steer')`);
+    h.complete(h.home);
+    expect(drain(h)).toEqual([["turn.completed", "worker"]]);
+  });
+
+  it("shows the current Bot name after a rename", () => {
+    const h = setup();
+    enroll(h);
+    h.agent.profile(h.store.bots.getBot(ws, h.bot.id)!, { name: "Nex" });
+    h.agent.notify(h.store.bots.getBot(ws, h.bot.id)!, "hello", "n1");
+    expect(drain(h)).toEqual([["turn.completed", "Nex"]]);
   });
 });

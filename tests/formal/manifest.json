@@ -164,6 +164,10 @@
         {
           "path": "src/storage/migrations/045_cloud_notification_host_events.sql",
           "contract": "added host, goal, queue and interruption captures share consent-gated snapshots and the opt-out scrub"
+        },
+        {
+          "path": "src/storage/migrations/048_bot_notifications.sql",
+          "contract": "turn capture skips routine Bot turns and keeps consent-gated snapshots"
         }
       ],
       "assumptions": [
@@ -207,8 +211,8 @@
           "property": "FirstAcceptedImmutable"
         }
       ],
-      "reviewedCommit": "c4bca4f1a87866924979e6c669987a0c2b01740c",
-      "fingerprint": "841d1823f7dc55b13d9156f7285e66eb0747ddc874d2b4a5c17cbc77e57ba4d0"
+      "reviewedCommit": "446eab5081b59654bbf6585c287a4335aaa17197",
+      "fingerprint": "15b4057e1b426ec04b9cd1cb13635423476c36895ad227c719d7e4a0e90db337"
     },
     {
       "id": "thread-execution",
@@ -2202,8 +2206,8 @@
           "property": "NoCancelWithoutDelete"
         }
       ],
-      "reviewedCommit": "6c7d1a0f600ffa06b4ea77e0bcd37ed1e0dbc906",
-      "fingerprint": "f604738e1e796878c8fe1e7c8924d02d14ef2f30e1fe70d8c5cee541887d90fb"
+      "reviewedCommit": "446eab5081b59654bbf6585c287a4335aaa17197",
+      "fingerprint": "c81773c1549d8d4d0707b07ebd3b44fcd739a705a7c6a7ac14f33b69e90f2a96"
     }
   ]
 }

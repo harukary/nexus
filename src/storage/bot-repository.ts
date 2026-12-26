@@ -125,11 +125,12 @@ export class BotRepository {
       ORDER BY c.updated_at DESC,c.conversation_id DESC`).all(workspaceId, botId) as unknown as BotWorkThread[];
   }
 
-  latestReply(workspaceId: string, conversationId: string): string | null {
+  /** With a turn id, only what that turn replied. */
+  latestReply(workspaceId: string, conversationId: string, turnId?: string): string | null {
     const row = this.db.prepare(`SELECT COALESCE(b.text,m.draft_text) AS text FROM conversation_messages m
       LEFT JOIN conversation_message_bodies b ON b.id=m.body_id
-      WHERE m.workspace_id=? AND m.conversation_id=? AND m.kind='assistant' ORDER BY m.id DESC LIMIT 1`)
-      .get(workspaceId, conversationId) as { text: string } | undefined;
+      WHERE m.workspace_id=? AND m.conversation_id=? AND m.kind='assistant' ${turnId === undefined ? "" : "AND m.turn_id=?"} ORDER BY m.id DESC LIMIT 1`)
+      .get(workspaceId, conversationId, ...(turnId === undefined ? [] : [turnId])) as { text: string } | undefined;
     return row?.text ?? null;
   }
 
@@ -319,7 +320,14 @@ export class BotRepository {
     const result = this.db.prepare(`UPDATE bots SET ${sets.join(",")} WHERE workspace_id=? AND id=?${guard.length ? " AND revision=?" : ""}`)
       .run(...values, input.workspaceId, input.id, ...guard);
     if (result.changes !== 1) throw new Error(this.getBot(input.workspaceId, input.id) ? "bot_revision_conflict" : "bot_not_found");
-    return this.getBot(input.workspaceId, input.id)!;
+    const bot = this.getBot(input.workspaceId, input.id)!;
+    // Notifications and Thread lists show the Home title.
+    if (input.name !== undefined && bot.homeConversationId) {
+      this.db.prepare(`UPDATE conversations SET title=?,attr_revision=attr_revision+1
+        WHERE workspace_id=? AND conversation_id=? AND title IS NOT ?`)
+        .run(bot.name, input.workspaceId, bot.homeConversationId, bot.name);
+    }
+    return bot;
   }
 
   summaryCounts(workspaceId: string, botId: string): { workThreads: number; checks: number; pendingAsks: number; pendingWakes: number } {

@@ -79,7 +79,10 @@ export class BotCheckRunner {
     }
     const observation = input.observation ?? this.observeWork(bot);
     const { rule } = parseCheckRule(check?.mechanicalRuleJson ?? null);
-    if (!matchesRule(rule, observation, check?.lastObservationHash ?? null)) {
+    // The Bot already knows its own work Threads, so their first state is only a
+    // baseline. A first external observation may already be a failure and is reported.
+    const baseline = rule.kind === "changed" && !input.observation && check !== null && check.lastObservationHash === null;
+    if (baseline || !matchesRule(rule, observation, check?.lastObservationHash ?? null)) {
       return this.commit(input, observation, "ok_unchanged");
     }
     const decisionRules = check?.decisionRules?.trim();
