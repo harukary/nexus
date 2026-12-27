@@ -433,18 +433,31 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
     return Boolean(apiClient&&activeProfile&&isHydrated&&snapshot&&!snapshot.conversation.archivedAt&&!currentPending()&&
       getDraft(serverId,conversationId).artifactIds.length<20);
   }
+  async function uploadPickedAssets<T extends {uri:string}>(
+    assets:readonly T[],
+    resolve:(asset:T)=>{size?:number;fileName:string;mimeType?:string}
+  ){
+    const remaining=Math.max(1,20-getDraft(serverId,conversationId).artifactIds.length);
+    for(const asset of assets.slice(0,remaining)){
+      if(!isMounted()||currentPending()||getDraft(serverId,conversationId).artifactIds.length>=20)break;
+      const meta=resolve(asset),file=new File(asset.uri);
+      if((file.size||meta.size||0)>MAX_BINARY_BYTES){
+        Alert.alert(L("ファイルが大きすぎます","File too large"),L("添付できるのは 1 ファイル 25 MB までです。","Attachments are limited to 25 MB per file."));
+        continue;
+      }
+      const contentBase64=await file.base64();
+      await uploadArtifactPayload({fileName:meta.fileName,mimeType:meta.mimeType,contentBase64});
+    }
+    if(isMounted()&&assets.length>remaining){
+      Alert.alert(L("添付数の上限です","Attachment limit reached"),L("1 回の送信で添付できるのは 20 件までです。","You can attach up to 20 items per message."));
+    }
+  }
   async function attachFile(){
     if(!canAttach()||!begin("action"))return;
     try{
-      const picked=await DocumentPicker.getDocumentAsync({copyToCacheDirectory:true});
-      if(picked.canceled||!picked.assets[0]||!isMounted())return;
-      const asset=picked.assets[0],file=new File(asset.uri);
-      if((file.size||asset.size||0)>MAX_BINARY_BYTES){
-        Alert.alert(L("ファイルが大きすぎます","File too large"),L("添付できるのは 1 ファイル 25 MB までです。","Attachments are limited to 25 MB per file."));
-        return;
-      }
-      const contentBase64=await file.base64();
-      await uploadArtifactPayload({fileName:asset.name,mimeType:asset.mimeType,contentBase64});
+      const picked=await DocumentPicker.getDocumentAsync({copyToCacheDirectory:true,multiple:true});
+      if(picked.canceled||!picked.assets.length||!isMounted())return;
+      await uploadPickedAssets(picked.assets,asset=>({size:asset.size,fileName:asset.name,mimeType:asset.mimeType}));
     }catch(error){showError("Upload failed",error);}
     finally{end();}
   }
@@ -459,19 +472,14 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
         quality:1
       });
       if(picked.canceled||!picked.assets.length||!isMounted())return;
-      for(const asset of picked.assets.slice(0,remaining)){
-        if(!isMounted()||currentPending()||getDraft(serverId,conversationId).artifactIds.length>=20)break;
-        const file=new File(asset.uri);
-        if((file.size||asset.fileSize||0)>MAX_BINARY_BYTES){
-          Alert.alert(L("ファイルが大きすぎます","File too large"),L("添付できるのは 1 ファイル 25 MB までです。","Attachments are limited to 25 MB per file."));
-          continue;
-        }
-        const contentBase64=await file.base64();
+      await uploadPickedAssets(picked.assets,asset=>{
         const fallbackExt=asset.mimeType==="image/png"?"png":asset.mimeType==="image/webp"?"webp":asset.mimeType==="image/gif"?"gif":asset.mimeType==="image/heic"?"heic":"jpg";
-        const fileName=asset.fileName||`image-${Date.now()}.${fallbackExt}`;
-        const mimeType=asset.mimeType??`image/${fallbackExt==="jpg"?"jpeg":fallbackExt}`;
-        await uploadArtifactPayload({fileName,mimeType,contentBase64});
-      }
+        return {
+          size:asset.fileSize,
+          fileName:asset.fileName||`image-${Date.now()}.${fallbackExt}`,
+          mimeType:asset.mimeType??`image/${fallbackExt==="jpg"?"jpeg":fallbackExt}`
+        };
+      });
     }catch(error){showError("Upload failed",error);}
     finally{end();}
   }

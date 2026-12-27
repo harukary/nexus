@@ -635,7 +635,7 @@ export function ConversationShell({
               style={chipStyle}
             >
               <ImageIcon size={12} color={fg} />
-              <Text numberOfLines={1} style={{ color: fg, fontSize: 11, fontWeight: "600", maxWidth: 160 }}>
+              <Text numberOfLines={1} ellipsizeMode="middle" style={{ color: fg, fontSize: 11, fontWeight: "600", maxWidth: 160 }}>
                 {name}
               </Text>
             </Pressable>

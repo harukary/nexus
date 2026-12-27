@@ -80,7 +80,8 @@ export function FloatingComposer({
     });
     return()=>sub.remove();
   },[disabled,focused]);
-  const hasInput = text.trim().length > 0 || fileRefs.length > 0 || invocations.length>0 || artifactNames.length > 0;
+  const attachmentCount = fileRefs.length + invocations.length + artifactNames.length;
+  const hasInput = text.trim().length > 0 || attachmentCount > 0;
   const backend = settings?.backend ?? null;
   const backendDiffersFromRunning = Boolean(isRunning && runningBackend && backend && runningBackend !== backend);
   const modelLabel = settings ? settings.model ?? defaultModelName ?? t("aiDefault") : "—";
@@ -150,12 +151,25 @@ export function FloatingComposer({
           }
         ]}
       >
-        {fileRefs.length > 0 || invocations.length>0 || artifactNames.length > 0 ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.chipRow}
-          >
+        {attachmentCount > 0 ? (
+          <View style={styles.attachmentBar}>
+            {attachmentCount > 1 ? (
+              <View
+                accessible
+                accessibilityLabel={L(`${attachmentCount}件添付中`, `${attachmentCount} attachments`)}
+                style={[styles.countPill, { backgroundColor: colors.accent.soft, borderRadius: radius.pill }]}
+              >
+                <Text style={{ color: colors.accent.text, fontSize: 11, fontWeight: "700", fontVariant: ["tabular-nums"] }}>
+                  {L(`${attachmentCount}件`, String(attachmentCount))}
+                </Text>
+              </View>
+            ) : null}
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ flex: 1 }}
+              contentContainerStyle={styles.chipRow}
+            >
             {fileRefs.map((ref, idx) => {
               const name = ref.path.split("/").pop() ?? ref.path;
               const range =
@@ -172,7 +186,7 @@ export function FloatingComposer({
                     { backgroundColor: colors.bg.subtle, borderColor: colors.border.subtle, borderRadius: radius.xs }
                   ]}
                 >
-                  <Text style={{ color: colors.accent.text, fontSize: 12, fontWeight: "500" }}>
+                  <Text numberOfLines={1} ellipsizeMode="middle" style={{ color: colors.accent.text, fontSize: 12, fontWeight: "500", maxWidth: 168 }}>
                     {`@${name}${ref.kind==="directory"?"/":range}`}
                   </Text>
                   <Pressable onPress={() => onRemoveFileRef(idx)} hitSlop={14} accessibilityRole="button" accessibilityLabel="Remove file reference">
@@ -228,14 +242,17 @@ export function FloatingComposer({
                   ]}
                 >
                   <Paperclip size={12} color={colors.fg.secondary} />
-                  <Text style={{ color: colors.fg.primary, fontSize: 12 }}>{art.name}</Text>
+                  <Text numberOfLines={1} ellipsizeMode="middle" style={{ color: colors.fg.primary, fontSize: 12, maxWidth: 148 }}>
+                    {art.name}
+                  </Text>
                   <Pressable onPress={() => onRemoveArtifact(art.id)} hitSlop={14} accessibilityRole="button" accessibilityLabel="Remove attachment">
                     <X size={13} color={colors.fg.muted} />
                   </Pressable>
                 </View>
               )
             )}
-          </ScrollView>
+            </ScrollView>
+          </View>
         ) : null}
 
         <View style={styles.inputRow}>
@@ -381,12 +398,23 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     elevation: 2
   },
+  attachmentBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingLeft: 6,
+    paddingBottom: 6,
+    gap: 6
+  },
+  countPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    flexShrink: 0
+  },
   chipRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    paddingHorizontal: 6,
-    paddingBottom: 6
+    paddingRight: 6
   },
   thumbWrap: {
     position: "relative",
