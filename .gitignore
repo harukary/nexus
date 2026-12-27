@@ -17,6 +17,7 @@
 /.agents/skills/*
 !/.agents/skills/nexus-development/
 !/.agents/skills/verify-formal/
+!/.agents/skills/nexus-release/
 /browser-tool/
 /gdrive
 /scripts/archive/

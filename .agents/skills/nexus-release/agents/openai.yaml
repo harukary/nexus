@@ -1,0 +1,3 @@
+interface:
+  display_name: "Nexus Release"
+  short_description: "Cut and verify public Host, Desktop, Homebrew, and mobile releases"
