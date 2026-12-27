@@ -107,6 +107,10 @@ describe("published host packages",()=>{
         await assert.rejects(p.stagePackage(home,archive,{...descriptor,sha256:"b".repeat(64)}),/host_package_digest_mismatch/);
         await assert.rejects(p.stagePackage(home,archive,{...descriptor,revision:"b".repeat(40)}),/host_package_identity_mismatch/);
         await assert.rejects(p.stagePackage(home,archive,{...descriptor,nodeMajor:identity.nodeMajor+1}),/host_package_platform_mismatch/);
+        assert.equal(p.compareVersions("22.13.0","22.13.0"),0);
+        assert.equal(p.compareVersions("24.0.0","22.13.0"),1);
+        assert.equal(p.compareVersions("22.12.9","22.13.0"),-1);
+        assert.deepEqual(p.packageIdentity({...identity,minNodeVersion:"22.13.0"}),{...identity,minNodeVersion:"22.13.0"});
         const candidate=await p.stagePackage(home,archive,descriptor);
         assert.deepEqual(p.verifyPackagedRoot(candidate,identity.revision),identity);
         assert.equal(fs.existsSync(path.join(home,"runtime/current")),false);

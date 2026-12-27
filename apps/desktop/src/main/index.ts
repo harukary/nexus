@@ -214,7 +214,7 @@ async function chooseUpload(title:string,message:string,limit:number,allowEmpty=
   }finally{await file.close();}
 }
 import {externalHttpUrl} from "./external-link";
-import {checkRequirements,requiredNodeMajor,runInstall,setupPath,versionProbe} from "./local-setup";
+import {checkRequirements,requiredNodeRequirement,runInstall,setupPath,versionProbe} from "./local-setup";
 import {attachmentInput} from "./attachment-input";
 function registerIpc() {
   handle("hosts:list", () => registry.list());
@@ -241,7 +241,7 @@ function registerIpc() {
   handle("hosts:local-setup",localSetupInfo);
   handle("hosts:local-requirements",async()=>{
     const PATH=await setupPath();
-    return checkRequirements(await requiredNodeMajor(),versionProbe(PATH));
+    return checkRequirements(await requiredNodeRequirement(),versionProbe(PATH));
   });
   let installing=false;
   handle("hosts:install-local",async()=>{

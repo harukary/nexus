@@ -34,16 +34,35 @@ const json=file=>JSON.parse(fs.readFileSync(file,"utf8"));
 const run=(cwd,cmd,args)=>execFileSync(cmd,args,{cwd,stdio:["ignore",2,2]});
 const git=(cwd,...args)=>execFileSync("git",["-C",cwd,...args],{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 const nodeMajor=()=>Number(process.versions.node.split(".")[0]);
+const MIN_NODE_VERSION="22.13.0";
+const PINNED_PNPM="pnpm@10.6.1";
+export function compareVersions(a,b){
+  const parse=v=>{
+    const m=String(v).trim().replace(/^v/,"").match(/^(\d+)\.(\d+)\.(\d+)/);
+    return m?[Number(m[1]),Number(m[2]),Number(m[3])]:null;
+  };
+  const pa=parse(a),pb=parse(b);
+  if(!pa||!pb)return null;
+  for(let i=0;i<3;i++){if(pa[i]!==pb[i])return pa[i]>pb[i]?1:-1;}
+  return 0;
+}
 function assertPlatform(identity){
-  if(identity.platform!==process.platform||identity.arch!==process.arch||identity.nodeMajor!==nodeMajor())
-    fail("host_package_platform_mismatch");
+  if(identity.platform!==process.platform||identity.arch!==process.arch)fail("host_package_platform_mismatch");
+  if(identity.minNodeVersion){
+    const cmp=compareVersions(process.versions.node,identity.minNodeVersion);
+    if(cmp===null||cmp<0)fail("host_package_platform_mismatch");
+    return;
+  }
+  if(identity.nodeMajor!==nodeMajor())fail("host_package_platform_mismatch");
 }
 export function packageIdentity(value){
   if(!value||value.format!==1||!VERSION.test(value.version??"")||!REV.test(value.revision??"")||
      value.platform!=="darwin"||value.arch!=="arm64"||!Number.isSafeInteger(value.nodeMajor)||value.nodeMajor<22)
     fail("invalid_host_package_identity");
-  const {format,version,revision,platform,arch,nodeMajor}=value;
-  return {format,version,revision,platform,arch,nodeMajor};
+  if(value.minNodeVersion!==undefined&&compareVersions(value.minNodeVersion,"22.0.0")===null)
+    fail("invalid_host_package_identity");
+  const {format,version,revision,platform,arch,nodeMajor,minNodeVersion}=value;
+  return minNodeVersion!==undefined?{format,version,revision,platform,arch,nodeMajor,minNodeVersion}:{format,version,revision,platform,arch,nodeMajor};
 }
 export function packageDescriptor(value){
   const identity=packageIdentity(value);
@@ -105,10 +124,20 @@ function validateArchivePaths(archive){
     if(path.posix.isAbsolute(raw)||raw.split("/").includes("..")||raw.includes("\\"))fail("host_package_unsafe_archive_path");
   }
 }
+function hasUsablePnpm(){
+  try{
+    const out=execFileSync("pnpm",["--version"],{encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();
+    const m=out.match(/^(\d+)\./);
+    return Boolean(m&&Number(m[1])>=10);
+  }catch{return false;}
+}
 function installDependencies(dir){
   if(fs.lstatSync(path.join(dir,"node_modules"),{throwIfNoEntry:false}))fail("host_package_contains_dependencies");
-  try{run(dir,"pnpm",["install","--prod","--frozen-lockfile","--ignore-workspace","--package-import-method=copy"]);}
-  catch{fail("host_package_dependency_install_failed");}
+  const installArgs=["install","--prod","--frozen-lockfile","--ignore-workspace","--package-import-method=copy"];
+  try{
+    if(hasUsablePnpm())run(dir,"pnpm",installArgs);
+    else run(dir,"npm",["exec","--yes",PINNED_PNPM,"--",...installArgs]);
+  }catch{fail("host_package_dependency_install_failed");}
 }
 export async function stagePackage(home,archive,input,operationId=null){
   if(operationId!==null&&!OPERATION.test(operationId))fail("invalid_release_operation");
@@ -175,6 +204,15 @@ async function smallAsset(a){
   return JSON.parse(bytes.toString("utf8"));
 }
 // Read before installing: a mismatching Node.js cannot even resolve the release.
+export async function requiredNodeRequirement(){
+  const url="https://github.com/"+REPO+"/releases/latest/download/"+ASSET+".json";
+  const response=await downloadResponse(url);
+  const value=await response.json();
+  if(typeof value.minNodeVersion==="string"&&compareVersions(value.minNodeVersion,"22.0.0")!==null)
+    return "min:"+value.minNodeVersion;
+  if(!Number.isSafeInteger(value.nodeMajor))fail("invalid_host_package_identity");
+  return "exact:"+value.nodeMajor;
+}
 export async function requiredNodeMajor(){
   const url="https://github.com/"+REPO+"/releases/latest/download/"+ASSET+".json";
   const response=await downloadResponse(url);
@@ -249,7 +287,7 @@ export async function pack(output,root=ROOT){
     copyPackagedRuntimeScripts(built,payload);
     fs.copyFileSync(path.join(built,"dist/runtime-build.json"),path.join(payload,"dist/runtime-build.json"));
     const identity=packageIdentity({format:1,version:json(path.join(payload,"package.json")).version,revision,
-      platform:process.platform,arch:process.arch,nodeMajor:nodeMajor()});
+      platform:process.platform,arch:process.arch,nodeMajor:nodeMajor(),minNodeVersion:MIN_NODE_VERSION});
     fs.writeFileSync(path.join(payload,FILE),JSON.stringify(identity)+"\n");
     run(payload,"pnpm",["install","--prod","--frozen-lockfile","--package-import-method=copy"]);
     verifyTree(payload);verifyPackagedRoot(payload,revision);
@@ -285,6 +323,7 @@ async function main(){
   const [cmd,...args]=process.argv.slice(2);
   if(cmd==="pack"&&args.length<=1)console.log(JSON.stringify(await pack(args[0]??path.join(ROOT,"tmp/host-package"))));
   else if(cmd==="required-node"&&!args.length)console.log(await requiredNodeMajor());
+  else if(cmd==="required-node-requirement"&&!args.length)console.log(await requiredNodeRequirement());
   else if(cmd==="verify"&&args.length===2)console.log(JSON.stringify(verifyPackagedRoot(args[0],args[1])));
   else if(cmd==="stage"&&args.length===3)console.log(await stagePackage(args[0],args[1],json(args[2])));
   else if(cmd==="check"&&args.length===1){

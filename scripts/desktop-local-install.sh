@@ -26,13 +26,19 @@ fi
 if lsof -nP -iTCP:18889 -sTCP:LISTEN >/dev/null 2>&1; then
   fail "The default Nexus port is already in use."
 fi
-for dependency in node pnpm; do
-  command -v "$dependency" >/dev/null 2>&1 || fail "Install $dependency first."
-done
-# The published Host package runs only on the Node.js major version it was built with.
-required="$(node "$script_dir/runtime-package.mjs" required-node)" || fail "Could not read the required Node.js version from the latest release."
-[[ "$(node -p 'process.versions.node.split(".")[0]')" == "$required" ]] || fail "Node.js $required is required."
-[[ "$(pnpm --version)" =~ ^([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 10 )) || fail "pnpm >=10 is required."
+command -v node >/dev/null 2>&1 || fail "Install Node.js first."
+if ! (command -v pnpm >/dev/null 2>&1 && [[ "$(pnpm --version)" =~ ^([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 10 ))); then
+  command -v npm >/dev/null 2>&1 || fail "Install pnpm >=10 or npm first."
+fi
+# Accept the manifest's minimum Node.js version when published, otherwise match its exact major version.
+requirement="$(node "$script_dir/runtime-package.mjs" required-node-requirement)" || fail "Could not read the required Node.js version from the latest release."
+if [[ "$requirement" == min:* ]]; then
+  min_node="${requirement#min:}"
+  node -e 'const parse=v=>v.replace(/^v/,"").split(".").slice(0,3).map(Number);const a=parse(process.argv[1]),b=parse(process.argv[2]);for(let i=0;i<3;i++){if(a[i]!==b[i])process.exit(a[i]>b[i]?0:1);}process.exit(0);' "$(node -v)" "$min_node" || fail "Node.js $min_node or later is required."
+else
+  required="${requirement#exact:}"
+  [[ "$(node -p 'process.versions.node.split(".")[0]')" == "$required" ]] || fail "Node.js $required is required."
+fi
 found=false
 for backend in codex claude agy opencode; do
   if command -v "$backend" >/dev/null 2>&1; then found=true; break; fi

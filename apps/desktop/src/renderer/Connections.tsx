@@ -3,13 +3,14 @@ import {useQuery,useQueryClient} from "@tanstack/react-query";
 import {AlertTriangle} from "lucide-react";
 import {unwrap,type HostStatus} from "../shared/bridge";
 import {LocalSetup} from "./LocalSetup";
-export function Connections({hosts}:{hosts:HostStatus[]}) {
+export function Connections({hosts,onOpenProviders}:{hosts:HostStatus[];onOpenProviders?:()=>void}) {
   const qc=useQueryClient();
   const [payload,setPayload]=useState("");
   const [name,setName]=useState("");
   const local=useQuery({queryKey:["local-setup"],queryFn:()=>window.nexus.localSetupInfo().then(unwrap),refetchOnMount:"always",staleTime:0,retry:false});
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
+  const [installedNow,setInstalledNow]=useState(false);
   const showSetup=local.data?.installerAvailable===true&&!local.data.detected;
   const run=async(fn:()=>Promise<unknown>)=>{setBusy(true);setError("");try{await fn();await qc.invalidateQueries({queryKey:["hosts"]});setPayload("");}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
   return <div className="settings-content home-body"><h2 className="sr-only">Connections</h2>
@@ -24,7 +25,8 @@ export function Connections({hosts}:{hosts:HostStatus[]}) {
       <div className="ui-card-body">
         {!showSetup&&<p className="meta">{local.data?.detected?"Existing Nexus CLI detected. Pair with this installation without changing its settings.":"Connect an existing Nexus installation on this Mac."}</p>}
         {local.isError&&<div className="ui-banner is-error"><AlertTriangle size={15}/><span>Unable to check local installation.</span></div>}
-        {showSetup&&<LocalSetup onInstalled={async()=>{await local.refetch();unwrap(await window.nexus.pairLocal(true));await qc.invalidateQueries({queryKey:["hosts"]});}}/>}
+        {showSetup&&<LocalSetup onInstalled={async()=>{await local.refetch();unwrap(await window.nexus.pairLocal(true));await qc.invalidateQueries({queryKey:["hosts"]});setInstalledNow(true);}}/>}
+        {installedNow&&<div role="status" className="ui-banner" style={{marginTop:12,justifyContent:"space-between"}}><span>Host installed and connected. Next, sign in to an agent CLI in Providers.</span>{onOpenProviders&&<button className="primary" onClick={onOpenProviders}>Open Providers</button>}</div>}
       </div>
       <div className="ui-card-footer">
         <div className="ui-card-footer-actions">

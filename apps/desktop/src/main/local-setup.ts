@@ -24,29 +24,67 @@ export async function setupPath(env: NodeJS.ProcessEnv = process.env): Promise<s
   return [...new Set(entries.filter(Boolean))].join(":");
 }
 
-export async function requiredNodeMajor(fetcher: typeof fetch = fetch): Promise<number | null> {
+export type NodeRequirement = { kind: "min"; version: string } | { kind: "exact"; major: number };
+
+function compareVersions(a: string, b: string): number | null {
+  const parse = (v: string) => {
+    const m = v.trim().replace(/^v/, "").match(/^(\d+)\.(\d+)\.(\d+)/);
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+  };
+  const pa = parse(a), pb = parse(b);
+  if (!pa || !pb) return null;
+  for (let i = 0; i < 3; i++) {
+    if (pa[i]! !== pb[i]!) return pa[i]! > pb[i]! ? 1 : -1;
+  }
+  return 0;
+}
+
+export async function requiredNodeRequirement(fetcher: typeof fetch = fetch): Promise<NodeRequirement | null> {
   try {
     const response = await fetcher(HOST_MANIFEST_URL, { signal: AbortSignal.timeout(15_000) });
     if (!response.ok) return null;
-    const value = (await response.json() as { nodeMajor?: unknown }).nodeMajor;
-    return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
+    const value = (await response.json() as { nodeMajor?: unknown; minNodeVersion?: unknown });
+    if (typeof value.minNodeVersion === "string" && compareVersions(value.minNodeVersion, "22.0.0") !== null) {
+      return { kind: "min", version: value.minNodeVersion };
+    }
+    return typeof value.nodeMajor === "number" && Number.isSafeInteger(value.nodeMajor)
+      ? { kind: "exact", major: value.nodeMajor }
+      : null;
   } catch {
     return null;
   }
 }
 
+export async function requiredNodeMajor(fetcher: typeof fetch = fetch): Promise<number | null> {
+  const req = await requiredNodeRequirement(fetcher);
+  if (!req) return null;
+  return req.kind === "exact" ? req.major : Number(req.version.split(".")[0]);
+}
+
 type Version = (command: string) => Promise<string | null>;
 
-export async function checkRequirements(nodeMajor: number | null, version: Version): Promise<SetupRequirement[]> {
+export async function checkRequirements(nodeReq: number | NodeRequirement | null, version: Version): Promise<SetupRequirement[]> {
+  const req: NodeRequirement | null = typeof nodeReq === "number" ? { kind: "exact", major: nodeReq } : nodeReq;
   const major = (text: string | null) => Number(text?.match(/(\d+)\./)?.[1] ?? NaN);
-  const [node, pnpm, ...agents] = await Promise.all([version("node"), version("pnpm"), ...AGENT_CLIS.map(version)]);
+  const [node, pnpm, npm, ...agents] = await Promise.all([version("node"), version("pnpm"), version("npm"), ...AGENT_CLIS.map(version)]);
   const found = AGENT_CLIS.filter((_, index) => agents[index] !== null);
+  const nodeItem: SetupRequirement = req === null
+    ? { id: "node", label: "Node.js", ok: false, detail: "Could not read the required version from GitHub. Check your connection." }
+    : req.kind === "min"
+      ? { id: "node", label: "Node.js " + req.version + " or later",
+          ok: node !== null && (compareVersions(node, req.version) ?? -1) >= 0,
+          detail: node ? "Found " + node : "Not found", fix: "https://nodejs.org/en/download" }
+      : { id: "node", label: "Node.js " + req.major, ok: major(node) === req.major,
+          detail: node ? "Found " + node : "Not found", fix: "https://nodejs.org/en/download" };
+  const hasPnpm10 = major(pnpm) >= 10;
+  const installerItem: SetupRequirement = hasPnpm10
+    ? { id: "pnpm", label: "Package installer", ok: true, detail: "Found pnpm " + pnpm }
+    : npm !== null
+      ? { id: "pnpm", label: "Package installer", ok: true, detail: "Found npm " + npm + " (uses pinned pnpm)" }
+      : { id: "pnpm", label: "Package installer", ok: false, detail: pnpm ? "Found pnpm " + pnpm + " (need 10+ or npm)" : "Not found", command: "npm install -g pnpm" };
   return [
-    nodeMajor === null
-      ? { id: "node", label: "Node.js", ok: false, detail: "Could not read the required version from GitHub. Check your connection." }
-      : { id: "node", label: "Node.js " + nodeMajor, ok: major(node) === nodeMajor,
-          detail: node ? "Found " + node : "Not found", fix: "https://nodejs.org/en/download" },
-    { id: "pnpm", label: "pnpm 10 or later", ok: major(pnpm) >= 10, detail: pnpm ? "Found " + pnpm : "Not found", command: "npm install -g pnpm" },
+    nodeItem,
+    installerItem,
     { id: "agent", label: "An agent CLI", ok: found.length > 0,
       detail: found.length ? "Found " + found.join(", ") : "Claude Code, Codex, Antigravity or OpenCode",
       command: "npm install -g @anthropic-ai/claude-code" }
