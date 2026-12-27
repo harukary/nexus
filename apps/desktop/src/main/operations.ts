@@ -1,7 +1,7 @@
 import { NexusApiError, isDefiniteSubmissionRejection, sendReceiptDisposition, type NexusApiClient } from "@nexus/client/client";
 import type { BackendKind, ContextLocation, ConversationInput, FileMutation, FileSource, PromptScope, TimelineCursor } from "@nexus/client/types";
 import {confirmForkReceipt} from "@nexus/client/threadActions";
-import {isProjectIconPath} from "@nexus/client/projectIcon";
+import {isProjectIconPath, PROJECT_ICON_MAX_BYTES} from "@nexus/client/projectIcon";
 import { randomUUID } from "node:crypto";
 import { PROJECT_CREATION_SLOT, SCHEDULE_CREATION_SLOT, type ApiMethods, type ContextScope, type ForkRequest, type PendingOperation, type WorkspaceScope } from "../shared/bridge";
 import type { ScheduledTaskSchedule, ScheduledTaskCondition, ScheduledTaskSettings } from "@nexus/client/types";
@@ -373,6 +373,15 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
     readWorkspaceBinary:async(scope,path)=>{
       const source=await workspaceSource(client,scope);
       const binary=await client.fetchAuthenticatedBinary(client.getFileDownloadUrl(source,filePath(path)),{maxBytes:25*1024*1024});
+      return {bytes:binary.bytes,mimeType:binary.mimeType,sizeBytes:binary.sizeBytes};
+    },
+    readProjectIcon:async(projectId,rootId,iconPath,useThumbnail)=>{
+      const id=text(projectId),root=text(rootId),rel=filePath(iconPath);
+      if(!isProjectIconPath(rel))throw new Error("Invalid project icon path.");
+      const url=useThumbnail
+        ?client.getProjectIconUrl(id,rel)
+        :client.getFileDownloadUrl({kind:"project",projectId:id,rootId:root},rel);
+      const binary=await client.fetchAuthenticatedBinary(url,{maxBytes:useThumbnail?PROJECT_ICON_MAX_BYTES:25*1024*1024});
       return {bytes:binary.bytes,mimeType:binary.mimeType,sizeBytes:binary.sizeBytes};
     },
     searchWorkspaceFiles:async(scope,query,mode)=>{

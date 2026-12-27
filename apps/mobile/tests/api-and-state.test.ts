@@ -386,6 +386,56 @@ describe("Authenticated binary and usage helpers", () => {
     });
   });
 
+  it("cancels oversized binary responses immediately when content-length exceeds maxBytes", async () => {
+    const cancel = vi.fn(async () => undefined);
+    const stream = new ReadableStream({
+      start() {
+        // Keep open until cancelled.
+      },
+      cancel
+    });
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(stream, {
+          status: 200,
+          headers: { "content-type": "image/png", "content-length": String(5 * 1024 * 1024) }
+        })
+    );
+    const client = new NexusApiClient({
+      origin: "https://host.tail.ts.net:8445",
+      token: "nx_dev_valid",
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+    await expect(
+      client.fetchAuthenticatedBinary("/api/projects/p1/files/download?path=icon.png", { maxBytes: 2 * 1024 * 1024 })
+    ).rejects.toMatchObject({
+      kind: "limit",
+      code: "too_large"
+    });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    const signal = fetchMock.mock.calls[0]?.[1]?.signal as AbortSignal | undefined;
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it("defaults listProjects to view=summary and exposes getProjectIconUrl", async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(JSON.stringify({ projects: [], deviceProjectRoots: [] }), { status: 200 })
+    );
+    const client = new NexusApiClient({
+      origin: "https://host.tail.ts.net:8445",
+      token: "nx_dev_valid",
+      fetchImpl: fetchMock as unknown as typeof fetch
+    });
+    await client.listProjects();
+    await client.listProjects(undefined, { view: "full", q: "demo" });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://host.tail.ts.net:8445/api/projects?view=summary");
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("https://host.tail.ts.net:8445/api/projects?view=full&q=demo");
+    expect(client.getProjectIconUrl("my/proj", "assets/icon.png")).toBe(
+      "https://host.tail.ts.net:8445/api/projects/my%2Fproj/icon?v=assets%2Ficon.png"
+    );
+  });
+
   it("normalizes unified usage into the fixed backend order with explicit unavailable entries", () => {
     const result = normalizeUnifiedUsage(
       {

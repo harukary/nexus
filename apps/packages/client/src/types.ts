@@ -149,6 +149,8 @@ export interface ClientInfo {
     worktreeCreate: boolean;
     /** Absent from hosts that predate in-Thread search. */
     messageSearch?: boolean;
+    /** Absent from hosts that predate resized project icon thumbnails. */
+    projectIcon?: boolean;
   };
   features: Record<string, boolean>;
 }
@@ -979,8 +981,10 @@ export interface ProjectSummary {
   id: string;
   name: string;
   iconPath?: string | null;
-  gitBranch: string | null;
-  dirtyCount: number;
+  /** Absent when requested with `view=summary`. */
+  gitBranch?: string | null;
+  /** Absent when requested with `view=summary`. */
+  dirtyCount?: number;
   /** Host path; null when the folder is outside the parent folders opened to devices. */
   path: string | null;
   conversationCount: number;

@@ -102,6 +102,7 @@ const MOBILE_OPERATOR_ROUTES: ReadonlyArray<{ method: string; pattern: RegExp }>
   route("POST", "/api/projects"),
   route("PATCH", "/api/projects/:p"),
   route("DELETE", "/api/projects/:p"),
+  route("GET", "/api/projects/:p/icon"),
   route("GET", "/api/projects/:p/roots"),
   route("GET", "/api/projects/:p/worktrees"),
   route("GET", "/api/projects/:p/worktree-operations/:p"),

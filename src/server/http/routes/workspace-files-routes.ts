@@ -21,13 +21,13 @@ import { getGitDiff, getGitStatus, listRecentCommits } from "../../../projects/g
 import { accessibleProjectRoots } from "../../../projects/project-folders.js";
 import { MANAGED_WORKTREE_DIRECTORY, projectWorkRoots,WorkTargetError } from "../../../projects/worktrees.js";
 import { registerProjectDirectory } from "../../../projects/project-registration.js";
+import { PROJECT_ICON_EXTS, readProjectIcon } from "../../../projects/project-icon.js";
 import { MAX_WORKSPACE_UPLOAD_BYTES, mutateWorkspace, readWorkspaceEditableText, workspaceWriteCapabilities } from "../../../projects/workspace-writer.js";
 
 const projectIdParams = z.object({ id: z.string().min(1) });
 const projectPathField = z.string().trim().min(1).max(2048);
 const projectNameField = z.string().trim().min(1).max(128);
 const projectIconPathField = z.string().trim().max(512).nullable();
-const PROJECT_ICON_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
 
 function mapWorkspaceError(error: unknown): { code: number; error: string; message: string } {
   if (error instanceof WorkspaceReadError) {
@@ -101,6 +101,17 @@ export function parseSingleByteRange(rangeHeader: string | undefined, total: num
   return { kind: "invalid" };
 }
 
+function ifNoneMatchMatches(header: string | undefined, etag: string): boolean {
+  if (!header) return false;
+  const trimmed = header.trim();
+  if (trimmed === "*") return true;
+  const normalized = etag.replace(/^W\//, "");
+  return trimmed
+    .split(",")
+    .map((part) => part.trim().replace(/^W\//, ""))
+    .some((part) => part === normalized);
+}
+
 export function sendBufferWithRange(
   request: FastifyRequest,
   reply: FastifyReply,
@@ -109,6 +120,8 @@ export function sendBufferWithRange(
     mimeType: string;
     fileName: string;
     attachment?: boolean;
+    etag?: string;
+    cacheControl?: string;
   }
 ): FastifyReply {
   const total = input.buffer.length;
@@ -117,8 +130,13 @@ export function sendBufferWithRange(
   reply.header("Content-Type", input.mimeType);
   reply.header("X-Content-Type-Options", "nosniff");
   reply.header("Accept-Ranges", "bytes");
-  reply.header("Cache-Control", "private, no-store");
+  reply.header("Cache-Control", input.cacheControl ?? "private, no-store");
+  if (input.etag) reply.header("ETag", input.etag);
   reply.header("Content-Disposition", `${disposition}; filename="${safeName}"`);
+
+  if (input.etag && !request.headers.range && ifNoneMatchMatches(request.headers["if-none-match"], input.etag)) {
+    return reply.code(304).send();
+  }
 
   const range = parseSingleByteRange(request.headers.range, total);
   if (range.kind === "range") {
@@ -331,6 +349,32 @@ export function registerWorkspaceFilesRoutes(
       return reply.code(404).send({ error: "project_not_found" });
     }
     return { deleted: true };
+  });
+
+  secured.get("/api/projects/:id/icon", async (request, reply) => {
+    const { id } = projectIdParams.parse(request.params);
+    const project = deps.store.getProject({ workspaceId: ws, projectId: id });
+    if (!project || !project.iconPath) {
+      return reply.code(404).send({ error: "project_icon_not_found" });
+    }
+    try {
+      const result = await readProjectIcon({
+        primaryRoot: project.primaryRoot,
+        iconPath: project.iconPath
+      });
+      reply.header("Content-Type", result.mimeType);
+      reply.header("X-Content-Type-Options", "nosniff");
+      reply.header("ETag", result.etag);
+      reply.header("Cache-Control", "private, no-cache");
+      if (ifNoneMatchMatches(request.headers["if-none-match"], result.etag)) {
+        return reply.code(304).send();
+      }
+      reply.header("Content-Length", String(result.buffer.length));
+      return reply.send(result.buffer);
+    } catch (error) {
+      const mapped = mapWorkspaceError(error);
+      return reply.code(mapped.code).send({ error: mapped.error, message: mapped.message });
+    }
   });
 
   secured.get("/api/projects/:id/roots", async (request, reply) => {
@@ -601,7 +645,8 @@ export function registerFileReadRoutes(
         buffer: result.buffer,
         mimeType: result.sensitive ? "application/octet-stream" : result.mimeType,
         attachment: result.sensitive,
-        fileName: result.fileName
+        fileName: result.fileName,
+        ...(result.sensitive ? {} : { etag: `"${result.revision}"`, cacheControl: "private, no-cache" })
       });
     } catch (error) {
       const mapped = mapWorkspaceError(error);

@@ -67,6 +67,7 @@ export type ApiMethods = {
   getUnifiedUsage: () => ReturnType<NexusApiClient["getUnifiedUsage"]>;
   listWorkspaceFiles: (scope:WorkspaceScope,path:string,includeHidden?:boolean) => ClientMethod<"listFiles">;
   readWorkspaceBinary: (scope:WorkspaceScope,path:string) => Promise<{bytes:Uint8Array;mimeType:string;sizeBytes:number}>;
+  readProjectIcon: (projectId:string,rootId:string,iconPath:string,useThumbnail?:boolean) => Promise<{bytes:Uint8Array;mimeType:string;sizeBytes:number}>;
   searchWorkspaceFiles: (scope:WorkspaceScope,query:string,mode:"name"|"content") => ClientMethod<"searchFiles">;
   readWorkspaceFile: (scope:WorkspaceScope,path:string,startLine:number,revision?:string,revealSensitive?:boolean) => ClientMethod<"readFileContent">;
   readEditableFile: (scope:WorkspaceScope,path:string,rootToken:string) => ClientMethod<"readEditableFile">;

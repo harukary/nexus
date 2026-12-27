@@ -34,3 +34,15 @@ export function useWorkspaceImage(host: HostStatus, scope: WorkspaceScope | null
   });
   return { ...query, url: useBlobUrl(query.data) };
 }
+
+/** Project icons change rarely and are keyed by iconPath, so keep them cached in memory. */
+export function useProjectIcon(host: HostStatus, projectId: string | undefined, rootId: string | undefined, iconPath: string | null | undefined) {
+  const useThumbnail = host.info?.capabilities.projectIcon === true;
+  const query = useQuery({
+    queryKey: ["host", host.serverId, host.deviceId, "project-icon", projectId, rootId, iconPath, useThumbnail],
+    enabled: host.state === "connected" && !!projectId && !!rootId && !!iconPath,
+    queryFn: () => window.nexus.call(host.serverId, "readProjectIcon", projectId!, rootId!, iconPath!, useThumbnail).then(unwrap),
+    staleTime: Infinity, gcTime: 30 * 60000, retry: false
+  });
+  return { ...query, url: useBlobUrl(query.data) };
+}

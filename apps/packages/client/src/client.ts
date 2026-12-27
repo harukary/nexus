@@ -1137,8 +1137,13 @@ export class NexusApiClient {
     return this.request("GET",`/api/projects/${encodeURIComponent(projectId)}/context/${encodeURIComponent(checkoutRootId)}/skills`,{signal});
   }
 
-  listProjects(signal?:AbortSignal): Promise<{ projects: ProjectSummary[]; deviceProjectRoots: string[]; projectCreation?: { roots: string[] } }> {
-    return this.request("GET", "/api/projects",{signal});
+  listProjects(
+    signal?: AbortSignal,
+    options?: { view?: "summary" | "full"; q?: string }
+  ): Promise<{ projects: ProjectSummary[]; deviceProjectRoots: string[]; projectCreation?: { roots: string[] } }> {
+    const qs = new URLSearchParams({ view: options?.view ?? "summary" });
+    if (options?.q) qs.set("q", options.q);
+    return this.request("GET", `/api/projects?${qs.toString()}`, { signal });
   }
 
   listProjectFolders(params: { path?: string; prefix?: string; cursor?: string; folderName?: string } = {}, signal?: AbortSignal) {
@@ -1240,6 +1245,11 @@ export class NexusApiClient {
     const endpoint = fileEndpoint(source);
     const qs = new URLSearchParams({ rootId: endpoint.rootId, path: relPath });
     return `${this.origin}${endpoint.base}/download?${qs.toString()}`;
+  }
+
+  getProjectIconUrl(projectId: string, version?: string | null): string {
+    const qs = version ? `?v=${encodeURIComponent(version)}` : "";
+    return `${this.origin}/api/projects/${encodeURIComponent(projectId)}/icon${qs}`;
   }
 
   async readEditableFile(source: WritableFileSource, path: string, rootToken: string, signal?: AbortSignal): Promise<FileEditContent> {
@@ -1371,10 +1381,13 @@ export class NexusApiClient {
       }
       const declared = Number(response.headers.get("content-length") ?? "");
       if (Number.isFinite(declared) && declared > maxBytes) {
+        controller.abort();
+        void response.body?.cancel?.().catch(() => {});
         throw new NexusApiError("limit", "File is too large to preview", 413, "too_large");
       }
       const buffer = await response.arrayBuffer();
       if (buffer.byteLength > maxBytes) {
+        controller.abort();
         throw new NexusApiError("limit", "File is too large to preview", 413, "too_large");
       }
       const headerMime = (response.headers.get("content-type") ?? "").split(";")[0]?.trim() ?? "";

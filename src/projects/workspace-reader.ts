@@ -343,7 +343,7 @@ export function buildSkillReadRoot(sourceRoot: string, packagePath: string, labe
   return { rootId: "primary", label, canonicalPath: fullPath, access: "read_only", isPrimary: true, denySensitive: true };
 }
 
-function resolveWorkspaceFile(
+export function resolveWorkspaceFile(
   canonicalRoot: string,
   requestedPath: string,
   sensitiveAccess: "deny" | "prompt" | "reveal"
@@ -448,7 +448,7 @@ export function bufferLooksBinary(buf: Buffer): boolean {
  * Opens a file without following a final symlink, then verifies that the opened descriptor is a
  * regular file whose canonical path is inside `rootReal` and is the same inode that was opened.
  */
-function readFileNoFollow(rootReal: string, fullPath: string, maxBytes: number): { buffer: Buffer; sizeBytes: number } {
+export function readFileNoFollow(rootReal: string, fullPath: string, maxBytes: number): { buffer: Buffer; sizeBytes: number } {
   let realPath: string;
   try {
     realPath = fs.realpathSync.native(fullPath);

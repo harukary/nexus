@@ -38,6 +38,7 @@ const CAPABILITY_ORDER: readonly CapabilityKey[] = [
   "reviewComments",
   "worktreeCreate",
   "messageSearch",
+  "projectIcon",
   "push"
 ];
 
@@ -53,6 +54,7 @@ const CAPABILITY_LABELS: Record<CapabilityKey, { ja: string; en: string }> = {
   reviewComments: { ja: "レビューコメント", en: "Review comments" },
   worktreeCreate: { ja: "Worktree 作成", en: "Worktree creation" },
   messageSearch: { ja: "会話内検索", en: "Search within a thread" },
+  projectIcon: { ja: "プロジェクトアイコン縮小配信", en: "Project icon thumbnails" },
   push: { ja: "プッシュ通知", en: "Push notifications" }
 };
 

@@ -302,10 +302,45 @@ describe("project management", () => {
       body: { project: { id: "first", iconPath: "icon.png" } }
     });
     expect((await call("GET", "/api/projects")).body.projects.find((p: any) => p.id === "first").iconPath).toBe("icon.png");
+
+    // GET /api/projects/:id/icon serves the image with ETag and honors If-None-Match.
+    const iconRes = await ctx.app.inject({ method: "GET", url: "/api/projects/first/icon", headers: device });
+    expect(iconRes.statusCode).toBe(200);
+    expect(iconRes.headers["content-type"]).toBe("image/png");
+    expect(iconRes.headers["cache-control"]).toBe("private, no-cache");
+    const iconEtag = String(iconRes.headers.etag ?? "");
+    expect(iconEtag).toMatch(/^"[0-9a-f]{16}"$/);
+    const icon304 = await ctx.app.inject({
+      method: "GET",
+      url: "/api/projects/first/icon",
+      headers: { ...device, "if-none-match": iconEtag }
+    });
+    expect(icon304.statusCode).toBe(304);
+    expect(icon304.rawPayload.length).toBe(0);
+
+    // Non-sensitive file downloads also return ETag and honor If-None-Match.
+    const dlRes = await ctx.app.inject({
+      method: "GET",
+      url: "/api/projects/first/files/download?rootId=primary&path=icon.png",
+      headers: device
+    });
+    expect(dlRes.statusCode).toBe(200);
+    expect(dlRes.headers["cache-control"]).toBe("private, no-cache");
+    const dlEtag = String(dlRes.headers.etag ?? "");
+    expect(dlEtag).toMatch(/^"[0-9a-f]{16}"$/);
+    const dl304 = await ctx.app.inject({
+      method: "GET",
+      url: "/api/projects/first/files/download?rootId=primary&path=icon.png",
+      headers: { ...device, "if-none-match": dlEtag }
+    });
+    expect(dl304.statusCode).toBe(304);
+
+    // Clearing iconPath makes the icon route return 404.
     expect(await call("PATCH", "/api/projects/first", { iconPath: null })).toMatchObject({
       status: 200,
       body: { project: { id: "first", iconPath: null } }
     });
+    expect((await call("GET", "/api/projects/first/icon")).status).toBe(404);
   });
 
   it("deletes only the registration and leaves the conversation and folder", async () => {

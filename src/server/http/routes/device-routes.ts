@@ -211,7 +211,8 @@ export function registerSecuredDeviceRoutes(
         queue: true,
         reviewComments: false,
         worktreeCreate: true,
-        messageSearch: true
+        messageSearch: true,
+        projectIcon: true
       },
       features: deps.enabledFeatures()
     };
