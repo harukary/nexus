@@ -4,9 +4,21 @@
 
 **A meta-harness for Codex, Claude Code, Antigravity, and OpenCode.**
 
-[English](README.md) · [ドキュメント](docs/README.md) · [リリース](https://github.com/harukary/nexus/releases) · HARUKARY Nexus（以下、Nexus）
+[![CI](https://github.com/harukary/nexus/actions/workflows/ci.yml/badge.svg)](https://github.com/harukary/nexus/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/harukary/nexus?label=release)](https://github.com/harukary/nexus/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+[English](README.md) · [Webサイト](https://nexus.harukary.com) · [ドキュメント](docs/README.md) · [リリース](https://github.com/harukary/nexus/releases) · [Discussions](https://github.com/harukary/nexus/discussions) · HARUKARY Nexus（以下、Nexus）
 
 Nexus は既存のコーディングエージェントを置き換えず、その外側に共通の運用レイヤーを追加します。各バックエンド固有の実行方式を保ったまま、会話・共通指示と Skills・ツール・タスク・承認・イベント・ログをまとめて管理します。
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/assets/screenshots/approval.png" alt="スマホからコマンドの実行を承認・拒否" width="240" /></td>
+    <td align="center"><img src="docs/assets/screenshots/projects.png" alt="Claude Code・Codex などの Project と Thread を一覧管理" width="240" /></td>
+    <td align="center"><img src="docs/assets/screenshots/providers.png" alt="各プロバイダーの残り利用枠とリセット時刻を確認" width="240" /></td>
+  </tr>
+</table>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg" />
@@ -17,6 +29,16 @@ Nexus は既存のコーディングエージェントを置き換えず、そ�
 Nexus 自体は LLM を提供しません。モデルの利用資格、課金、認証、権限は各バックエンドの規約と設定に従います。
 
 セルフホスト利用は Nexus アカウント不要で無料です。通知向けの任意の有料クラウドサービス **Nexus Connect** は計画中であり、現時点では購入できません。詳細は <https://nexus.harukary.com> を参照してください。
+
+## なぜ Nexus か
+
+多くのマルチエージェント UI がチャット画面の並列表示を中心にする中、Nexus は **エージェントの外側にある共通の運用レイヤー** にフォーカスしています。
+
+- **Context と Skills を一度だけ管理**: 共通指示とオン/オフ可能な Skills を一元管理し、Codex・Claude Code・Antigravity・OpenCode へ同期配信します。
+- **状態は CLI の外側に永続化**: Thread・承認・タスク・スケジュール・イベント・ログを Nexus 独自の SQLite に保持するため、特定のバックエンドセッションに縛られません。
+- **Goal とバックグラウンド継続**: 目的を永続化し、バックグラウンド処理の完了を受けて自動的に継続できます（対応範囲は[バックエンド運用契約](docs/backend-harness-contract.md)を参照）。
+- **制御された拡張ツール（任意）**: Thread ごとのブラウザ操作、macOS デスクトップ操作、QA 端末操作を個別にオン/オフして使えます。
+- **独立した認証ディレクトリ**: `~/.nexus/` 配下に専用の設定ディレクトリを持つため、普段使っている各 CLI の個人環境を壊しません。
 
 ## 主な機能
 
@@ -201,7 +223,7 @@ pnpm build
 | `src/storage/` | SQLite 永続化 |
 | `global/` | 共通指示と Skills |
 
-設計・仕様は [docs/README.md](docs/README.md)、変更履歴は[リリース](https://github.com/harukary/nexus/releases)、コントリビュートとセキュリティ報告は [CONTRIBUTING.md](CONTRIBUTING.md) と [SECURITY.md](SECURITY.md) を参照してください。
+設計・仕様は [docs/README.md](docs/README.md)、変更履歴は[リリース](https://github.com/harukary/nexus/releases)、コントリビュートは [CONTRIBUTING.md](CONTRIBUTING.md) と [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)、セキュリティ報告は [SECURITY.md](SECURITY.md) を参照してください。
 
 ## ライセンス
 

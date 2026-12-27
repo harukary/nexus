@@ -4,9 +4,21 @@
 
 **A meta-harness for Codex, Claude Code, Antigravity, and OpenCode.**
 
-[日本語](README_ja.md) · [Docs](docs/README.md) · [Releases](https://github.com/harukary/nexus/releases) · HARUKARY Nexus ("Nexus" below)
+[![CI](https://github.com/harukary/nexus/actions/workflows/ci.yml/badge.svg)](https://github.com/harukary/nexus/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/harukary/nexus?label=release)](https://github.com/harukary/nexus/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+[日本語](README_ja.md) · [Website](https://nexus.harukary.com) · [Docs](docs/README.md) · [Releases](https://github.com/harukary/nexus/releases) · [Discussions](https://github.com/harukary/nexus/discussions) · HARUKARY Nexus ("Nexus" below)
 
 Nexus does not replace your coding agents. It adds one operating layer outside them: conversations, shared instructions and Skills, tools, tasks, approvals, events, and logs, while each backend keeps its own way of running.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/assets/screenshots/approval.png" alt="Approve or deny commands from your phone" width="240" /></td>
+    <td align="center"><img src="docs/assets/screenshots/projects.png" alt="Projects and Threads across Claude Code and Codex in one place" width="240" /></td>
+    <td align="center"><img src="docs/assets/screenshots/providers.png" alt="Remaining usage limits and reset times per provider" width="240" /></td>
+  </tr>
+</table>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg" />
@@ -17,6 +29,16 @@ Nexus does not replace your coding agents. It adds one operating layer outside t
 Nexus does not provide any LLM. Model access, billing, authentication, and permissions follow the terms and settings of each backend.
 
 Self-hosted use needs no Nexus account and is free. **Nexus Connect**, an optional paid cloud service for notifications, is planned and not yet available for purchase; see <https://nexus.harukary.com>.
+
+## Why Nexus?
+
+Most multi-agent clients focus on putting chat tabs side by side. Nexus focuses on the **operating layer outside the agents**:
+
+- **Write Context and Skills once**: maintain common instructions and toggleable Skills in one place and publish them to Codex, Claude Code, Antigravity, and OpenCode.
+- **State lives outside every CLI**: Threads, approvals, tasks, schedules, events, and logs are persisted in Nexus's SQLite database, independent of any single backend session.
+- **Goals and background continuation**: persist an objective and keep moving automatically when background tasks finish (see the [backend harness contract](docs/backend-harness-contract.md)).
+- **Optional guarded device tools**: give agents per-Thread browser sessions, macOS desktop control, and QA phone control — each individually toggleable.
+- **Isolated authentication**: dedicated config directories under `~/.nexus/` keep your existing personal CLI setup untouched.
 
 ## Features
 
@@ -201,7 +223,7 @@ Tests live in `tests/unit/`, `tests/integration/`, `tests/contracts/`, and `test
 | `src/storage/` | SQLite persistence |
 | `global/` | shared instructions and Skills |
 
-See [docs/README.md](docs/README.md) for architecture and specifications, [Releases](https://github.com/harukary/nexus/releases) for release notes, and [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) for contributing and security reporting.
+See [docs/README.md](docs/README.md) for architecture and specifications, [Releases](https://github.com/harukary/nexus/releases) for release notes, [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for contributing, and [SECURITY.md](SECURITY.md) for security reporting.
 
 ## License
 
