@@ -14,6 +14,7 @@ import { useTheme } from "../theme";
 const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const TRANSIENT_FAILURE_TTL_MS = 60_000;
 const iconCache = new Map<string, { uri: string; generation: number }>();
+const diskMissCache = new Map<string, number>();
 const failureCache = new Map<string, { generation: number; expiresAt: number }>();
 const legacyHosts = new Set<string>();
 const inFlight = new Map<string, Promise<string | null>>();
@@ -31,11 +32,16 @@ function readCached(key: string, scope: PreviewScope, projectId: string, rootId:
     }
     iconCache.delete(key);
   }
+  if (isFailedRecently(key, scope.serverId) || diskMissCache.get(key) === generation) {
+    return null;
+  }
   const persisted = readProjectIconPreview(scope, projectId, rootId, iconPath);
   if (persisted) {
+    diskMissCache.delete(key);
     iconCache.set(key, { uri: persisted, generation });
     return persisted;
   }
+  diskMissCache.set(key, generation);
   return null;
 }
 
@@ -108,6 +114,7 @@ function fetchIconUri(
         return null;
       }
       const file = writeProjectIconPreview(binary, scope, projectId, rootId, iconPath, generation);
+      diskMissCache.delete(key);
       failureCache.delete(key);
       iconCache.set(key, { uri: file.uri, generation });
       return file.uri;
@@ -125,6 +132,7 @@ function fetchIconUri(
 
 export function clearProjectIconMemoryCache(): void {
   iconCache.clear();
+  diskMissCache.clear();
   failureCache.clear();
   legacyHosts.clear();
   inFlight.clear();

@@ -4,6 +4,7 @@ import type { ResolveAutomationBackend } from "../../backends/antigravity/policy
 import { resolveAntigravityHome, resolveAntigravityPluginPath } from "../../context/antigravity-context.js";
 import { localHostCliEnvironment } from "../../config/child-env.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import { registerResponseCompression } from "./compression.js";
 import { timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -175,6 +176,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
   // A restart must not wait indefinitely for long-lived SSE sockets. The
   // restart controller drains native work before requesting normal shutdown.
   const app = Fastify({ logger: false, bodyLimit: 36 * 1024 * 1024, forceCloseConnections: true });
+  registerResponseCompression(app);
   const hostPower=new HostPowerController(deps.store.host);
   const deviceStreamRegistry = new DeviceStreamRegistry();
   const uploadsRoot = path.join(deps.env.NEXUS_HOME, "data", "uploads");
