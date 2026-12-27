@@ -10,18 +10,20 @@ function parts(formatter:Intl.DateTimeFormat, value:number):Parts {
 function utc(p:Parts):number {return Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,p.second);}
 export function normalizeClaudeReset(value:string|null, fetchedAtMs:number, window:"session"|"week"):string|null {
   if(!value||!Number.isFinite(fetchedAtMs))return null;
-  const match=/^(?:([A-Za-z]{3})\s+(\d{1,2})\s+at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s+\(([A-Za-z0-9_+\-/]+)\)$/i.exec(value.trim());
+  const match=/^(?:([A-Za-z]{3})\s+(\d{1,2})(?:,\s*(\d{4}))?\s+at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s+\(([A-Za-z0-9_+\-/]+)\)$/i.exec(value.trim());
   if(!match)return null;
-  const hour=Number(match[3]),minute=Number(match[4]??0);
+  const hour=Number(match[4]),minute=Number(match[5]??0);
   if(hour<1||hour>12||minute>59||(!match[1]&&window==="week"))return null;
   try {
-    const formatter=new Intl.DateTimeFormat("en-US",{timeZone:match[6],year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"numeric",second:"numeric",hourCycle:"h23"});
+    const formatter=new Intl.DateTimeFormat("en-US",{timeZone:match[7],year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"numeric",second:"numeric",hourCycle:"h23"});
     const today=parts(formatter,fetchedAtMs);
     const month=match[1]?MONTHS.indexOf(match[1].toLowerCase())+1:today.month;
     const day=match[2]?Number(match[2]):today.day;
+    const explicitYear=match[3]?Number(match[3]):null;
     if(!month||day<1||day>31)return null;
-    const time={hour:hour%12+(match[5]!.toLowerCase()==="pm"?12:0),minute,second:0};
-    const dates:Parts[]=match[1]?[today.year,today.year+1].map(year=>({year,month,day,...time})):
+    const time={hour:hour%12+(match[6]!.toLowerCase()==="pm"?12:0),minute,second:0};
+    const dates:Parts[]=explicitYear!==null?[{year:explicitYear,month,day,...time}]:
+      match[1]?[today.year,today.year+1].map(year=>({year,month,day,...time})):
       [0,1].map(offset=>{const d=new Date(Date.UTC(today.year,today.month-1,today.day+offset));return {year:d.getUTCFullYear(),month:d.getUTCMonth()+1,day:d.getUTCDate(),...time};});
     const valid=new Set<number>();
     const limit=fetchedAtMs+(window==="session"?5*3600_000:7*DAY)+60_000;
