@@ -60,7 +60,8 @@ export function ProjectIcon({
   projectId,
   rootId,
   iconPath,
-  size = 20
+  size = 20,
+  fallback = null
 }: {
   client: NexusApiClient | null;
   scope: PreviewScope | null;
@@ -68,6 +69,7 @@ export function ProjectIcon({
   rootId: string | null | undefined;
   iconPath: string | null | undefined;
   size?: number;
+  fallback?: React.ReactNode;
 }) {
   const { theme } = useTheme();
   const valid = Boolean(client && scope && rootId && isProjectIconPath(iconPath));
@@ -87,7 +89,7 @@ export function ProjectIcon({
     };
   }, [cachedUri, client, iconPath, key, projectId, rootId, scope, valid]);
 
-  if (!valid || !currentUri) return null;
+  if (!valid || !currentUri) return fallback ? <>{fallback}</> : null;
   const borderRadius = Math.max(4, Math.round(size * 0.25));
   return (
     <Image
