@@ -206,6 +206,22 @@ export class BotService {
     });
   }
 
+  /** Operator closes an ask without answering. The next Home input tells the Bot; no turn starts for it. */
+  dismissAsk(botId: string, askId: string): BotAskRecord {
+    this.require(botId);
+    return this.closeAsk(botId, askId, "dismissed");
+  }
+
+  /** Repeating the same close is a no-op; an ask closed any other way is a conflict. */
+  closeAsk(botId: string, askId: string, state: "withdrawn" | "dismissed"): BotAskRecord {
+    const { bots } = this.deps.store;
+    const closed = bots.closeAsk(botId, askId, state);
+    const ask = bots.getAsk(botId, askId);
+    if (!ask) throw new Error("bot_ask_not_found");
+    if (!closed && ask.state !== state) throw new Error("bot_ask_closed");
+    return ask;
+  }
+
   list() {
     this.ensureLeaderBot();
     const { store, workspaceId } = this.deps;

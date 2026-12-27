@@ -88,9 +88,11 @@ const scheduleSchema = z.discriminatedUnion("action", [
 ]);
 const notifySchema = z.object({ ...caller, requestId, message: z.string().trim().min(1).max(2000) }).strict();
 const askSchema = z.object({
-  ...caller, text: z.string().trim().min(1).max(4000), options: z.array(z.string().trim().min(1).max(200)).min(1).max(10),
+  // Short enough for the card above the composer. Details belong in the chat.
+  ...caller, text: z.string().trim().min(1).max(200), options: z.array(z.string().trim().min(1).max(60)).min(1).max(10),
   threadId: id.optional(), scope: z.enum(["once", "rule_candidate"]).default("once")
 }).strict();
+const withdrawSchema = z.object({ ...caller, askId: id }).strict();
 const profileSchema = z.object({ ...caller, name: z.string().trim().min(1).max(80), icon: z.string().trim().min(1).max(64).optional() }).strict();
 const askParams = z.object({ id, askId: id });
 const answerSchema = z.object({ answer: z.string().trim().min(1).max(4000) }).strict();
@@ -143,6 +145,7 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
     deps.agent.schedule(bot, defined(body) as BotScheduleInput));
   agentRoute("/api/bots/agent/notify", notifySchema, (bot, body) => deps.agent.notify(bot, body.message, body.requestId), false);
   agentRoute("/api/bots/agent/ask", askSchema, (bot, { conversationId: _caller, ...body }) => deps.agent.ask(bot, defined(body)));
+  agentRoute("/api/bots/agent/ask-withdraw", withdrawSchema, (bot, body) => deps.agent.withdrawAsk(bot, body.askId));
   agentRoute("/api/bots/agent/profile", profileSchema, (bot, { conversationId: _caller, ...body }) =>
     deps.agent.profile(bot, defined(body)));
 
@@ -194,6 +197,14 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
       const ask = deps.service.answerAsk(id, askId, parsed.data.answer);
       deps.kickWakes();
       return { ask: { id: ask.id, state: ask.state, answeredAt: ask.answeredAt, deliveredToHomeAt: ask.deliveredToHomeAt } };
+    });
+  });
+
+  secured.post("/api/bots/:id/asks/:askId/dismiss", async (request, reply) => {
+    const { id, askId } = askParams.parse(request.params);
+    return respond(reply, () => {
+      const ask = deps.service.dismissAsk(id, askId);
+      return { ask: { id: ask.id, state: ask.state } };
     });
   });
 

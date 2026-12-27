@@ -1,5 +1,7 @@
 import { botAgo, botCheckLiveness, botCreationPrompt, botWorkRows, type BotNeedsYouItem, type BotWorkThread } from "@nexus/client/bots";
+import type { TimelineEntry } from "@nexus/client/timeline";
 import type { ConversationSummary } from "@nexus/client/types";
+import { parseServerTimestamp } from "@nexus/client/time";
 
 /** The shared summary caps recent completions at ten. The Work sheet lists every assignment. */
 export function assignedWorkRows(threads: BotWorkThread[], summaries: ConversationSummary[]) {
@@ -15,8 +17,23 @@ export function assignedWorkRows(threads: BotWorkThread[], summaries: Conversati
 export function botAttention(items: readonly BotNeedsYouItem[], botId: string) {
   const counts = new Map<string, number>();
   for (const item of items) counts.set(item.botId, (counts.get(item.botId) ?? 0) + 1);
-  const ask = items.find(item => item.kind === "bot_ask" && item.botId === botId);
-  return { counts, ask: ask?.kind === "bot_ask" ? ask : undefined };
+  const asks = items.filter((item): item is BotAskItem => item.kind === "bot_ask" && item.botId === botId);
+  return { counts, asks };
+}
+
+export type BotAskItem = Extract<BotNeedsYouItem, { kind: "bot_ask" }>;
+
+/** When the person last wrote in this chat. Inputs the Host wrote itself do not count. */
+export function lastPersonInputAt(timeline: readonly TimelineEntry[]): number {
+  return timeline.reduce((latest, entry) => entry.kind === "user"
+    ? Math.max(latest, parseServerTimestamp(entry.msg.createdAt).getTime() || 0) : latest, 0);
+}
+
+export const isSetAside = (createdAt: string, personInputAt: number) => personInputAt > parseServerTimestamp(createdAt).getTime();
+
+/** A question the person has not talked past yet comes before the ones they set aside. */
+export function nextAsk(asks: readonly BotAskItem[], personInputAt: number): BotAskItem | undefined {
+  return asks.find(ask => !isSetAside(ask.createdAt, personInputAt)) ?? asks[0];
 }
 
 export function creationDraft(existing: string, japanese: boolean) {

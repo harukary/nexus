@@ -477,8 +477,21 @@ export class BotRepository {
       WHERE bot_id=? AND id=? AND state='pending'`).run(input.answerJson, input.botId, input.id).changes === 1;
   }
 
+  /** Closes an unanswered ask: the Bot withdraws it, the operator dismisses it. */
+  closeAsk(botId: string, id: string, state: "withdrawn" | "dismissed"): boolean {
+    return this.db.prepare("UPDATE bot_asks SET state=?,updated_at=CURRENT_TIMESTAMP WHERE bot_id=? AND id=? AND state='pending'")
+      .run(state, botId, id).changes === 1;
+  }
+
+  /** Dismissals start no turn, so they wait here for the next Home input. */
+  listUndeliveredDismissals(botId: string): BotAskRecord[] {
+    return this.db.prepare(`SELECT ${ASK_COLUMNS} FROM bot_asks
+      WHERE bot_id=? AND state='dismissed' AND delivered_to_home_at IS NULL ORDER BY created_at,id`)
+      .all(botId) as unknown as BotAskRecord[];
+  }
+
   markAskDelivered(botId: string, id: string): boolean {
     return this.db.prepare(`UPDATE bot_asks SET delivered_to_home_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP
-      WHERE bot_id=? AND id=? AND state='answered' AND delivered_to_home_at IS NULL`).run(botId, id).changes === 1;
+      WHERE bot_id=? AND id=? AND state IN('answered','dismissed') AND delivered_to_home_at IS NULL`).run(botId, id).changes === 1;
   }
 }

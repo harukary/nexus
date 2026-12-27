@@ -301,6 +301,7 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
     resetBotHome: id => client.resetBotHome(text(id,128)),
     undoBotMemory: id => client.undoBotMemory(text(id,128)),
     answerBotAsk: (botId, askId, answer) => client.answerBotAsk(text(botId,128), text(askId,128), text(answer,4000)),
+    dismissBotAsk: (botId, askId) => client.dismissBotAsk(text(botId,128), text(askId,128)),
     listBotNeedsYou: () => client.listBotNeedsYou(),
     listBotThreads: () => client.listConversations({botFilter:"bots",limit:100}),
     listProjects: () => client.listProjects(),

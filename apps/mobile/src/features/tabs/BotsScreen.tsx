@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "expo-router";
-import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, Check, ChevronDown, ChevronRight, CircleAlert, Menu, Pause, Play, Plus, X } from "lucide-react-native";
+import { Bot, Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert, Menu, Pause, Play, Plus, X } from "lucide-react-native";
 import {
   BOT_NEEDS_YOU_LABELS, botNeedsYouText, orderBots, selectedBot,
   type BotDetail, type BotNeedsYouItem, type BotSummary, type BotWorkRow
@@ -13,15 +13,19 @@ import { HostScope, useAuth, type HostConnection } from "../../state/authStore";
 import { useLocalStore } from "../../state/localStore";
 import { useScreenActive } from "../../state/screenActivity";
 import { useTheme } from "../../theme";
+import { useKeyboardVisible } from "../../components/keyboard";
 import { useI18n } from "../../i18n/I18nProvider";
 import { ScreenTabs } from "../../components/ScreenTabs";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
+import type { TimelineEntry } from "@nexus/client/timeline";
 import type { ConversationTarget } from "../../utils/conversationNavigation";
 import { useBotNeedsYou } from "./botQueries";
 import { TabHeader } from "./TabHeader";
 import { botKey } from "./botQueryKeys";
 import { ConversationShell } from "../conversation/ConversationShell";
-import { assignedWorkRows, botAttention, checkStatus, creationDraft, workTime } from "./botPresentation";
+import {
+  assignedWorkRows, botAttention, checkStatus, creationDraft, isSetAside, lastPersonInputAt, nextAsk, workTime, type BotAskItem
+} from "./botPresentation";
 
 type Segment = "work" | "setup";
 type Localize = (ja: string, en: string) => string;
@@ -99,24 +103,56 @@ function Line({ title, sub, onPress }: { title: string; sub?: string; onPress?: 
   </Pressable>;
 }
 
-type Ask = Extract<BotNeedsYouItem, { kind: "bot_ask" }>;
+const ASK_LINE_HEIGHT = 22;
 
-function AskCard({ host, ask, homeId, showName = false }: { host: HostConnection; ask: Ask; homeId?: string | null; showName?: boolean }) {
+/** Three lines until opened, so the options below stay on screen. */
+function AskText({ text }: { text: string }) {
+  const { theme: { colors } } = useTheme();
+  const L = useL();
+  const { fontScale, height } = useWindowDimensions();
+  const [expanded, setExpanded] = useState(false);
+  const [natural, setNatural] = useState(0);
+  const clamped = ASK_LINE_HEIGHT * fontScale * 3;
+  return <View>
+    <ScrollView style={{ flexGrow: 0, maxHeight: expanded ? height * 0.3 : clamped }} scrollEnabled={expanded} nestedScrollEnabled
+      keyboardShouldPersistTaps="handled" onContentSizeChange={(_width, size) => setNatural(size)}>
+      <Text style={[styles.askText, { color: colors.fg.primary }]}>{text}</Text>
+    </ScrollView>
+    {natural > clamped + 1 ? <Pressable accessibilityRole="button" accessibilityState={{ expanded }} hitSlop={{ top: 6, bottom: 6 }}
+      onPress={() => setExpanded(value => !value)} style={styles.more}>
+      <Text style={{ color: colors.accent.text, fontSize: 13, fontWeight: "600" }}>{expanded ? L("閉じる", "Show less") : L("続きを読む", "Read more")}</Text>
+    </Pressable> : null}
+  </View>;
+}
+
+/** `onCollapse` makes the compact card used above the composer. */
+function AskCard({ host, ask, homeId, title, onCollapse }: {
+  host: HostConnection; ask: BotAskItem; homeId?: string | null; title: string; onCollapse?: () => void;
+}) {
   const { theme: { colors } } = useTheme();
   const L = useL();
   const { busy, run } = useBotAction(host.profile.serverId, homeId);
   const [answer, setAnswer] = useState("");
   const submit = (value: string) => void run(() => host.client!.answerBotAsk(ask.botId, ask.id, value));
-  return <View style={[styles.card, { backgroundColor: colors.bg.raised, borderColor: colors.border.default }]}>
-    {showName ? <Text style={[styles.caption, { color: colors.status.attention }]}>Bot asks · {ask.botName}</Text> : null}
-    <Text style={{ color: colors.fg.primary, fontSize: 15, lineHeight: 22, fontWeight: "500" }}>{ask.text}</Text>
+  const heading = <Text numberOfLines={1} style={[styles.caption, { flexShrink: 1, color: colors.status.attention }]}>{title}</Text>;
+  return <View style={[styles.card, styles.ask, { backgroundColor: colors.bg.raised, borderColor: colors.border.default }]}>
+    <View style={styles.askHeader}>
+      {onCollapse ? <Pressable accessibilityRole="button" accessibilityLabel={L("質問をたたむ", "Collapse question")} onPress={onCollapse} style={styles.askToggle}>
+        {heading}<ChevronDown size={16} color={colors.fg.secondary} />
+      </Pressable> : <View style={styles.askToggle}>{heading}</View>}
+      <Pressable accessibilityRole="button" accessibilityLabel={L("回答しない", "Close without answering")} disabled={busy || !host.client}
+        onPress={() => void run(() => host.client!.dismissBotAsk(ask.botId, ask.id))} style={styles.target}>
+        <X size={18} color={colors.fg.secondary} />
+      </Pressable>
+    </View>
+    {onCollapse ? <AskText text={ask.text} /> : <Text style={[styles.askText, { color: colors.fg.primary }]}>{ask.text}</Text>}
     {ask.scope === "rule_candidate" ? <Text style={{ color: colors.fg.secondary, fontSize: 12 }}>{L("今後のルール候補です", "May become a standing rule")}</Text> : null}
-    {ask.options.length ? <View style={styles.wrap}>
+    {ask.options.length ? <View style={[styles.wrap, { paddingRight: 14 }]}>
       {ask.options.map((option, index) => <Pressable key={index} accessibilityRole="button" disabled={busy || !host.client}
         onPress={() => submit(option)} style={({ pressed }) => [styles.choice, { backgroundColor: colors.accent.soft, opacity: busy || pressed ? 0.55 : 1 }]}>
         <Text style={{ color: colors.accent.text, fontWeight: "600" }}>{option}</Text>
       </Pressable>)}
-    </View> : <View style={styles.row}>
+    </View> : <View style={[styles.row, { paddingRight: 14 }]}>
       <TextInput accessibilityLabel={L("回答", "Answer")} placeholder={L("回答を入力", "Type an answer")} placeholderTextColor={colors.fg.muted}
         value={answer} onChangeText={setAnswer} style={[styles.input, { flex: 1, borderRadius: 12, color: colors.fg.primary, borderColor: colors.border.default }]} />
       <Button label={L("回答", "Answer")} disabled={busy || !host.client || !answer.trim()} onPress={() => submit(answer.trim())} />
@@ -137,7 +173,7 @@ function NeedsGroup({ host, items, onOpen }: { host: HostConnection; items: BotN
     {items.map(item => {
       const key = item.kind + ":" + item.botId + ":" + item.id;
       const homeId = list.data?.bots.find(bot => bot.id === item.botId)?.homeConversationId;
-      if (item.kind === "bot_ask") return <AskCard key={key} host={host} ask={item} homeId={homeId} showName />;
+      if (item.kind === "bot_ask") return <AskCard key={key} host={host} ask={item} homeId={homeId} title={"Bot asks · " + item.botName} />;
       const threadId = item.threadId ?? homeId;
       return <View key={key} style={[styles.card, { borderColor: colors.border.default, backgroundColor: colors.bg.canvas }]}>
         <Text style={[styles.caption, { color: colors.status.attention }]}>{BOT_NEEDS_YOU_LABELS[item.kind]} · {item.botName}</Text>
@@ -150,7 +186,7 @@ function NeedsGroup({ host, items, onOpen }: { host: HostConnection; items: BotN
   </>;
 }
 
-function MemoryUndo({ host, detail }: { host: HostConnection; detail: BotDetail }) {
+function MemoryUndo({ host, detail, onClose }: { host: HostConnection; detail: BotDetail; onClose?: () => void }) {
   const { theme: { colors } } = useTheme();
   const L = useL();
   const { busy, run } = useBotAction(host.profile.serverId, detail.bot.homeConversationId);
@@ -160,6 +196,46 @@ function MemoryUndo({ host, detail }: { host: HostConnection; detail: BotDetail 
     <Pressable accessibilityRole="button" disabled={busy || !host.client} onPress={() => void run(() => host.client!.undoBotMemory(detail.bot.id))} style={styles.undoAction}>
       <Text style={{ color: colors.accent.text, fontWeight: "600" }}>{L("戻す", "Undo")}</Text>
     </Pressable>
+    {onClose ? <Pressable accessibilityRole="button" accessibilityLabel={L("閉じる", "Close")} onPress={onClose} style={styles.target}>
+      <X size={16} color={colors.fg.secondary} />
+    </Pressable> : null}
+  </View>;
+}
+
+/** Above the composer: the next question, then the latest memory edit. Writing a message sets both aside. */
+function ComposerNotices({ host, asks, detail, homeId, timeline }: {
+  host: HostConnection; asks: BotAskItem[]; detail?: BotDetail; homeId: string; timeline: readonly TimelineEntry[];
+}) {
+  const { theme: { colors } } = useTheme();
+  const L = useL();
+  const keyboardVisible = useKeyboardVisible();
+  const [toggled, setToggled] = useState<{ askId: string; open: boolean; at: number } | null>(null);
+  const [closedMemory, setClosedMemory] = useState("");
+  // The loaded window can move to older history, so the latest input seen is kept.
+  const [personInputAt, setPersonInputAt] = useState(0);
+  const latest = lastPersonInputAt(timeline);
+  if (latest > personInputAt) setPersonInputAt(latest);
+  const ask = nextAsk(asks, personInputAt);
+  const undo = detail?.memoryUndo;
+  const showMemory = Boolean(undo?.canUndo && !isSetAside(undo.changedAt, personInputAt) && closedMemory !== undo.changedAt);
+  if (!ask && !showMemory) return null;
+  const chosen = ask && toggled?.askId === ask.id && toggled.at === personInputAt ? toggled.open : undefined;
+  // While typing, options would leave no room for the chat. An ask without options needs the keyboard itself.
+  const open = ask && (chosen ?? !isSetAside(ask.createdAt, personInputAt)) && !(keyboardVisible && ask.options.length);
+  const toggle = (value: boolean) => {
+    if (value) Keyboard.dismiss();
+    setToggled({ askId: ask!.id, open: value, at: personInputAt });
+  };
+  const title = L(`質問 ${asks.length}件`, asks.length === 1 ? "1 question" : `${asks.length} questions`);
+  return <View style={styles.inline}>
+    {ask ? open ? <AskCard key={ask.id} host={host} ask={ask} homeId={homeId} title={title} onCollapse={() => toggle(false)} />
+      : <Pressable accessibilityRole="button" accessibilityState={{ expanded: false }} accessibilityLabel={title + ": " + ask.text} onPress={() => toggle(true)}
+          style={[styles.askLine, { backgroundColor: colors.bg.raised, borderColor: colors.border.default }]}>
+          <Text style={[styles.caption, { color: colors.status.attention }]}>{title}</Text>
+          <Text numberOfLines={1} style={{ flex: 1, color: colors.fg.primary, fontSize: 13 }}>{ask.text.trim().split("\n")[0]}</Text>
+          <ChevronUp size={16} color={colors.fg.secondary} />
+        </Pressable> : null}
+    {showMemory ? <MemoryUndo host={host} detail={detail!} onClose={() => setClosedMemory(undo!.changedAt)} /> : null}
   </View>;
 }
 
@@ -487,7 +563,7 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
   const leader = bot?.isLeader ? bot : bots.find(item => item.isLeader);
   const homeId = bot?.homeConversationId;
   const needsFor = (item: HostConnection) => needsYou.queries[needsYou.hosts.indexOf(item)]?.data;
-  const { counts, ask } = botAttention(needsFor(host)?.items ?? [], bot?.id ?? "");
+  const { counts, asks } = botAttention(needsFor(host)?.items ?? [], bot?.id ?? "");
   const close = () => setSheet(null);
   const openThread = (target: ConversationTarget) => {
     close();
@@ -514,14 +590,6 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
     }
   };
   const header = <BotBar bot={bot} total={needsYou.totalCount} open={next => { Keyboard.dismiss(); setSheet(next); }} />;
-  const aboveComposer = ask || detail.data?.memoryUndo?.canUndo ? (
-    <View style={styles.inline}>
-      {ask ? <ScrollView key={ask.id} style={{ flexGrow: 0 }} keyboardShouldPersistTaps="handled">
-        <AskCard host={host} ask={ask} homeId={homeId} />
-      </ScrollView> : null}
-      {detail.data ? <MemoryUndo host={host} detail={detail.data} /> : null}
-    </View>
-  ) : null;
   const unsupported = list.error instanceof NexusApiError && list.error.kind === "not_found";
   const unavailable = <View style={styles.body}>
     {list.isLoading ? <ActivityIndicator color={colors.accent.text} /> : <>
@@ -534,7 +602,8 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
 
   return <>
     {homeId ? <HostScope serverId={serverId}>
-      <ConversationShell key={homeId} conversationId={homeId} embedded={{ header, aboveComposer }}
+      <ConversationShell key={homeId} conversationId={homeId} embedded={{ header, aboveComposer: timeline =>
+        <ComposerNotices key={homeId} host={host} asks={asks} detail={detail.data} homeId={homeId} timeline={timeline} /> }}
         onOpenConversation={(conversationId, anchorMessageId) => openThread({ serverId, conversationId, anchorMessageId })} />
     </HostScope> : <>{header}{unavailable}</>}
 
@@ -589,7 +658,13 @@ const styles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: 8 },
   botRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: 14, minHeight: 60, gap: 12, borderRadius: 16 },
   create: { flexDirection: "row", gap: 6, minHeight: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
-  inline: { maxHeight: "34%", flexShrink: 1, paddingHorizontal: 12, paddingTop: 6, gap: 4 },
+  inline: { paddingHorizontal: 12, paddingTop: 6, gap: 4 },
+  ask: { paddingTop: 0, paddingRight: 0, gap: 8 },
+  askHeader: { flexDirection: "row", alignItems: "center" },
+  askToggle: { flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 4 },
+  askText: { fontSize: 15, lineHeight: ASK_LINE_HEIGHT, fontWeight: "500", paddingRight: 14 },
+  askLine: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, borderWidth: StyleSheet.hairlineWidth, borderRadius: 14 },
+  more: { alignSelf: "flex-start", minHeight: 32, justifyContent: "center" },
   card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 14, gap: 10 },
   caption: { fontWeight: "600", fontSize: 13 },
   choice: { maxWidth: "100%", borderRadius: 18, minHeight: 44, paddingHorizontal: 14, justifyContent: "center", paddingVertical: 8 },

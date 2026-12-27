@@ -93,6 +93,52 @@ describe("Bot MEMORY.md undo", () => {
   });
 });
 
+describe("Bot asks in the Home chat", () => {
+  it("lists open asks with each Home input until the Bot withdraws them", async () => {
+    const h = setup();
+    await h.turn("t1");
+    expect(h.lastMessage()).not.toContain("<bot_asks>");
+    const { askId } = h.agent.ask(h.bot, { text: "Ship?", options: ["yes"], scope: "once" });
+    await h.turn("t2");
+    expect(h.lastMessage()).toContain(`- ${askId}: "Ship?"`);
+    expect(h.lastMessage()).toContain("nexus bot ask --withdraw");
+    expect(h.forward.mock.calls.at(-1)![0].displayText).toBe("t2");
+
+    expect(h.agent.withdrawAsk(h.bot, askId)).toEqual({ askId, state: "withdrawn" });
+    expect(h.agent.withdrawAsk(h.bot, askId).state).toBe("withdrawn");
+    expect((await h.call("GET", "/api/bots/needs-you")).body.totalCount).toBe(0);
+    expect((await h.call("POST", `/api/bots/${h.bot.id}/asks/${askId}/dismiss`)).body.error).toBe("bot_ask_closed");
+    await h.turn("t3");
+    expect(h.lastMessage()).not.toContain("<bot_asks>");
+  });
+
+  it("tells the Bot once that a dismissed ask was not approved, without starting a turn", async () => {
+    const h = setup();
+    const { askId } = h.agent.ask(h.bot, { text: "Publish?", options: ["yes"], scope: "once" });
+    const dismiss = () => h.call("POST", `/api/bots/${h.bot.id}/asks/${askId}/dismiss`);
+    expect(await dismiss()).toEqual({ status: 200, body: { ask: { id: askId, state: "dismissed" } } });
+    expect((await dismiss()).status).toBe(200);
+    expect(() => h.agent.withdrawAsk(h.bot, askId)).toThrow("bot_ask_closed");
+    expect((await h.call("GET", "/api/bots/needs-you")).body.totalCount).toBe(0);
+    await h.runtime.sweep();
+    expect(h.forward).not.toHaveBeenCalled();
+
+    h.forward.mockImplementationOnce(async () => { throw new BackendMessageNotSentError("offline"); });
+    await expect(h.send(h.home, "t1")).rejects.toThrow("offline");
+    await h.turn("t2");
+    expect(h.lastMessage()).toContain("not approval");
+    expect(h.lastMessage()).toContain(`- ${askId}: "Publish?"`);
+    await h.turn("t3");
+    expect(h.lastMessage()).not.toContain("<bot_asks>");
+  });
+
+  it("keeps asks of another Bot out of reach", () => {
+    const h = setup();
+    const { askId } = h.agent.ask(h.createBot("two"), { text: "Ship?", options: ["yes"], scope: "once" });
+    expect(() => h.agent.withdrawAsk(h.bot, askId)).toThrow("bot_ask_not_found");
+  });
+});
+
 describe("Bot needs-you feed", () => {
   it("aggregates asks, uncertain wakes, approvals and questions", async () => {
     const h = setup();

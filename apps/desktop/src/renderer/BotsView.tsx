@@ -1,6 +1,6 @@
 import {useRef,useState} from "react";
 import {useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
-import {CircleAlert,Plus} from "lucide-react";
+import {CircleAlert,Plus,X} from "lucide-react";
 import {
   BOT_NEEDS_YOU_LABELS,botAgo,botCheckLiveness,botCreationPrompt,botNeedsYouText,botWorkRows,orderBots,selectedBot,
   type BotDetail,type BotNeedsYouItem,type BotSummary,type BotWorkRow
@@ -62,7 +62,8 @@ function NeedsYou({host,items,bots,openThread}:{host:HostStatus;items:BotNeedsYo
     {open&&<div className="bots-needs-list">{items.map(item=>{
       const threadId=item.threadId??bots.find(bot=>bot.id===item.botId)?.homeConversationId;
       return <article className="ui-card bots-card" key={item.kind+":"+item.id}>
-        <strong>{BOT_NEEDS_YOU_LABELS[item.kind]} · {item.botName}</strong>
+        <header><strong>{BOT_NEEDS_YOU_LABELS[item.kind]} · {item.botName}</strong>
+          {item.kind==="bot_ask"&&<button className="icon-button" aria-label="Close without answering" title="Close without answering" disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"dismissBotAsk",item.botId,item.id)))}><X size={15}/></button>}</header>
         <p>{botNeedsYouText(item)}</p>
         {item.kind==="bot_ask"&&item.scope==="rule_candidate"&&<p className="meta">May become a standing rule</p>}
         <div className="inline-actions">
@@ -74,11 +75,16 @@ function NeedsYou({host,items,bots,openThread}:{host:HostStatus;items:BotNeedsYo
   </section>;
 }
 
-function MemoryUndo({host,detail}:{host:HostStatus;detail:BotDetail}){
+/** `closable` is for the Chat tab. Setup keeps the edit available until it can no longer be undone. */
+function MemoryUndo({host,detail,closable=false}:{host:HostStatus;detail:BotDetail;closable?:boolean}){
   const action=useBotAction(host);
-  if(!detail.memoryUndo?.canUndo)return null;
+  const key="nexus.desktop.botMemorySeen:"+host.serverId+":"+detail.bot.id;
+  const [seen,setSeen]=useState(()=>localStorage.getItem(key));
+  if(!detail.memoryUndo?.canUndo||(closable&&seen===detail.memoryUndo.changedAt))return null;
+  const changedAt=detail.memoryUndo.changedAt;
   return <div className="ui-banner bots-undo"><span>Memory was updated</span>
     <button className="secondary" disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"undoBotMemory",detail.bot.id)))}>戻す</button>
+    {closable&&<button className="icon-button" aria-label="Close" title="Close" onClick={()=>{localStorage.setItem(key,changedAt);setSeen(changedAt);}}><X size={15}/></button>}
     {action.error&&<span className="error" role="alert">{action.error}</span>}
   </div>;
 }
@@ -187,7 +193,7 @@ function BotPane({host,botId,openThread,deleted}:{host:HostStatus;botId:string;o
       {data?.bot.pausedAt&&<p className="meta">Paused</p>}
       {data&&detail.isError&&<p className="error">Unconfirmed · showing last known</p>}
       {!data?detail.isError?<p className="error">Bot unavailable. <button onClick={()=>void detail.refetch()}>Retry</button></p>:<p className="meta">Loading Bot…</p>:
-        segment==="chat"?<><MemoryUndo host={host} detail={data}/>{homeId?<button className="primary" onClick={()=>openThread(host,homeId)}>Open chat</button>:<p className="meta">The Bot chat is not ready yet.</p>}</>:
+        segment==="chat"?<><MemoryUndo host={host} detail={data} closable/>{homeId?<button className="primary" onClick={()=>openThread(host,homeId)}>Open chat</button>:<p className="meta">The Bot chat is not ready yet.</p>}</>:
         segment==="work"?<Work host={host} detail={data} openThread={openThread}/>:
         <Setup host={host} detail={data} deleted={deleted}/>}
     </div>

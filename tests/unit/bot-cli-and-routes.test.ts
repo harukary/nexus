@@ -155,6 +155,15 @@ describe("nexus bot routes", () => {
     expect(h.store.bots.getAsk(bot.id, askId)?.deliveredToHomeAt).not.toBeNull();
   });
 
+  it("withdraws its own ask and rejects one too long for the card", async () => {
+    const h = setup();
+    const home = (await h.newBot("one")).homeConversationId!;
+    expect((await h.agent("ask", home, { text: "x".repeat(201), options: ["yes"] })).status).toBe(400);
+    const { askId } = (await h.agent("ask", home, { text: "Ship?", options: ["yes"] })).body;
+    expect((await h.agent("ask-withdraw", home, { askId })).body).toEqual({ askId, state: "withdrawn" });
+    expect((await h.agent("ask-withdraw", home, { askId: "missing" })).status).toBe(404);
+  });
+
   it("pauses, stops and deletes a Bot but never the Leader", async () => {
     const h = setup();
     const bot = await h.newBot("one");
@@ -179,7 +188,9 @@ describe("nexus bot routes", () => {
   it("keeps agent endpoints away from paired devices", () => {
     expect(isMobileOperatorRouteAllowed("POST", "/api/bots/b/pause")).toBe(true);
     expect(isMobileOperatorRouteAllowed("POST", "/api/bots/b/asks/a/answer")).toBe(true);
+    expect(isMobileOperatorRouteAllowed("POST", "/api/bots/b/asks/a/dismiss")).toBe(true);
     expect(isMobileOperatorRouteAllowed("POST", "/api/bots/agent/dispatch")).toBe(false);
+    expect(isMobileOperatorRouteAllowed("POST", "/api/bots/agent/ask-withdraw")).toBe(false);
   });
 
   it("builds CLI requests without a caller identity", async () => {
@@ -192,6 +203,11 @@ describe("nexus bot routes", () => {
     expect(tool.buildBotRequest(["dispatch", "--thread-id", "t", "--prompt", "go", "--request-id", "r"]))
       .toMatchObject({ endpoint: "/api/bots/agent/dispatch", body: { threadId: "t", prompt: "go", requestId: "r" } });
     expect(tool.buildBotRequest(["ask", "--text", "q", "--options", '["a"]']).body).toEqual({ text: "q", options: ["a"] });
+    expect(tool.buildBotRequest(["ask", "--withdraw", "ask_1"]))
+      .toMatchObject({ endpoint: "/api/bots/agent/ask-withdraw", body: { askId: "ask_1" } });
+    expect(() => tool.buildBotRequest(["ask", "--withdraw", "ask_1", "--text", "q"])).toThrow();
+    expect(() => tool.buildBotRequest(["ask", "--text", "q".repeat(201), "--options", '["a"]'])).toThrow("200 characters");
+    expect(() => tool.buildBotRequest(["ask", "--text", "q", "--options", JSON.stringify(["a".repeat(61)])])).toThrow("60 characters");
     expect(() => tool.buildBotRequest(["organize", "--thread-id", "t"])).toThrow();
   });
 });

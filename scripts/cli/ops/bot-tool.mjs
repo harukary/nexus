@@ -17,10 +17,13 @@ export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot schedule pause|delete --check-id <id>
   nexus bot notify --message <text> [--request-id <id>]
   nexus bot ask --text <text> --options <json-array> [--thread-id <id>] [--scope once|rule_candidate]
+  nexus bot ask --withdraw <ask-id>
   nexus bot profile --name <name> [--icon <icon>]
 All accept --pretty. A check runs on a schedule when --every (1800 or more, up to 10 schedules) is set.
 Rules: {"kind":"changed"|"always"}, {"kind":"exit_code","expected":0}, {"kind":"contains","text":""}, {"kind":"regex","pattern":""}.
 history covers this Bot's chat before Home resets. Without a selector it lists recent exchanges with the user.
+ask --text is at most 200 characters and each option at most 60. Put details in your reply.
+ask --withdraw closes your own open question once it is answered in the chat or no longer needed.
 Reuse --request-id only to retry the same input after an uncertain response.`;
 
 const allowed = {
@@ -28,7 +31,7 @@ const allowed = {
   dispatch: ["thread-id","project-id","title","prompt","backend","model","request-id"],
   organize: ["thread-id","rename","archive","resume"],
   schedule: ["check-id","name","every","rule","decision-rules"],
-  notify: ["message","request-id"], ask: ["text","options","thread-id","scope"], profile: ["name","icon"]
+  notify: ["message","request-id"], ask: ["text","options","thread-id","scope","withdraw"], profile: ["name","icon"]
 };
 const booleans = ["archive","resume","pretty"];
 const invalid = message => { throw new CliInputError(message); };
@@ -91,11 +94,17 @@ export function buildBotRequest(argv) {
   } else if (command === "notify") {
     need("message");
     body = {requestId: requestId(), message: flags.message};
+  } else if (command === "ask" && flags.withdraw !== undefined) {
+    need("withdraw");
+    if (["text","options","thread-id","scope"].some(key => flags[key] !== undefined)) invalid("--withdraw cannot be combined with other flags");
+    return {endpoint: "/api/bots/agent/ask-withdraw", body: {askId: flags.withdraw}, pretty: flags.pretty === "true"};
   } else if (command === "ask") {
     need("text","options");
     const options = json(flags.options, "options");
     if (!Array.isArray(options) || !options.length || options.some(item => typeof item !== "string" || !item.trim()))
       invalid("--options must be a non-empty JSON array of strings");
+    if (flags.text.trim().length > 200) invalid("--text must be at most 200 characters. Ask in one or two short sentences and put the details in your reply");
+    if (options.length > 10 || options.some(item => item.trim().length > 60)) invalid("--options takes at most 10 labels of 60 characters each");
     if (flags.scope !== undefined && !["once","rule_candidate"].includes(flags.scope)) invalid("--scope must be once or rule_candidate");
     body = {text: flags.text, options, ...optional("thread-id","threadId"), ...optional("scope")};
   } else if (command === "profile") {

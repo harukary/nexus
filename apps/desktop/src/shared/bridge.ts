@@ -44,6 +44,7 @@ export type ApiMethods = {
   resetBotHome: (id:string) => ClientMethod<"resetBotHome">;
   undoBotMemory: (id:string) => ClientMethod<"undoBotMemory">;
   answerBotAsk: (botId:string,askId:string,answer:string) => ClientMethod<"answerBotAsk">;
+  dismissBotAsk: (botId:string,askId:string) => ClientMethod<"dismissBotAsk">;
   listBotNeedsYou: () => ClientMethod<"listBotNeedsYou">;
   listBotThreads: () => ClientMethod<"listConversations">;
   listProjects: () => ReturnType<NexusApiClient["listProjects"]>;

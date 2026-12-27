@@ -145,7 +145,7 @@ export function ConversationShell({
   focus?: "interaction" | "latest";
   onBack?: () => void;
   /** The tab supplies both safe areas. Keep the Thread header for file navigation. */
-  embedded?: { header: React.ReactNode; aboveComposer?: React.ReactNode };
+  embedded?: { header: React.ReactNode; aboveComposer?: (timeline: readonly TimelineEntry[]) => React.ReactNode };
   onOpenConversation: (id: string, anchorMessageId?: number, replace?: boolean) => void;
 }) {
   const { apiClient, activeProfile } = useAuth();
@@ -1145,7 +1145,7 @@ export function ConversationShell({
         onMutate={handleQueueMutation}/>:null}
       {showChat&&aside?.threadId===conversationId?<SideQuestionCard item={aside} close={()=>setAside(null)}
         retry={()=>void askAside(aside.question)} fork={()=>forkAside(aside.question)}/>:null}
-      {showChat && embedded?.aboveComposer}
+      {showChat && embedded?.aboveComposer?.(timeline)}
       {/* Floating pill composer (shown on Chat) */}
       {showChat ? (
         <FloatingComposer

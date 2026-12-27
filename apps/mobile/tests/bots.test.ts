@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import { buildTimeline } from "@nexus/client/timeline";
 import { NexusApiClient } from "@nexus/client/client";
 import { botCheckLiveness, botNeedsYouText, botWorkRows, orderBots, selectedBot } from "@nexus/client/bots";
-import { assignedWorkRows, botAttention, checkStatus, creationDraft } from "../src/features/tabs/botPresentation";
-import type { ConversationSummary } from "@nexus/client/types";
+import { assignedWorkRows, botAttention, checkStatus, creationDraft, isSetAside, lastPersonInputAt, nextAsk } from "../src/features/tabs/botPresentation";
+import type { ConversationSummary, TimelineBlock } from "@nexus/client/types";
 
 function client(body: unknown) {
   const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => Response.json(body));
@@ -26,6 +27,7 @@ describe("Bot client", () => {
     await api.resetBotHome("b");
     await api.undoBotMemory("b");
     await api.answerBotAsk("b", "ask/1", "yes");
+    await api.dismissBotAsk("b", "ask/1");
     expect(calls()).toEqual([
       ["GET", "/api/bots", undefined],
       ["GET", "/api/bots/bot%2F1", undefined],
@@ -36,7 +38,8 @@ describe("Bot client", () => {
       ["DELETE", "/api/bots/b", undefined],
       ["POST", "/api/bots/b/reset-home", {}],
       ["POST", "/api/bots/b/memory/undo", {}],
-      ["POST", "/api/bots/b/asks/ask%2F1/answer", { answer: "yes" }]
+      ["POST", "/api/bots/b/asks/ask%2F1/answer", { answer: "yes" }],
+      ["POST", "/api/bots/b/asks/ask%2F1/dismiss", {}]
     ]);
   });
 
@@ -86,21 +89,43 @@ describe("Bot presentation", () => {
     expect(selectedBot(bots, "a")?.id).toBe("a");
   });
 
-  it("counts all Needs you kinds but only puts the selected Bot’s next ask above the composer", () => {
+  it("counts all Needs you kinds but only puts the selected Bot’s asks above the composer", () => {
     const base = { botId: "a", botName: "A", createdAt: "2026-01-01", threadId: "thread" };
     const ask = { ...base, kind: "bot_ask" as const, id: "ask", options: ["Yes", "No"], text: "Proceed?", scope: "once" as const };
     const other = { ...ask, botId: "lead", id: "other" };
     const thread = { ...base, threadRole: "work" as const, title: null };
-    const { counts, ask: inline } = botAttention([
+    const { counts, asks } = botAttention([
       other, { ...thread, kind: "approval", id: "approval", method: "exec" },
       { ...thread, kind: "question", id: "question", prompts: [] },
       { ...base, kind: "uncertain", id: "wake", source: "wake" },
       ask, { ...ask, id: "next" }
     ], "a");
     expect([...counts]).toEqual([["lead", 1], ["a", 5]]);
-    expect(inline).toEqual(ask);
-    expect(botAttention([other], "a").ask).toBeUndefined();
+    expect(asks.map(item => item.id)).toEqual(["ask", "next"]);
+    expect(botAttention([other], "a").asks).toEqual([]);
     expect(botAttention([], "lead").counts.size).toBe(0);
+  });
+
+  it("sets a question aside once the person writes something else", () => {
+    const at = (time: string) => Date.parse("2026-01-01T" + time + "Z");
+    const input = { kind: "user", phase: "final", direction: "inbound", fileRefs: [], artifactIds: [], text: "" };
+    const block = (messageId: number, createdAt: string, extra: object = {}) =>
+      ({ running: false, backend: null, parts: [{ kind: "message", message: { ...input, messageId, createdAt, ...extra } }] });
+    const typed = lastPersonInputAt(buildTimeline([
+      block(1, "2026-01-01 10:00:00"), block(2, "2026-01-01 10:09:00", { automated: "bot_wake" }),
+      block(3, "2026-01-01 10:10:00", { direction: "outbound", kind: "assistant" })
+    ] as unknown as TimelineBlock[]));
+    expect(typed).toBe(at("10:00:00"));
+    expect(lastPersonInputAt([])).toBe(0);
+
+    const ask = { kind: "bot_ask" as const, botId: "a", botName: "A", threadId: null, options: ["Yes"], text: "Proceed?", scope: "once" as const };
+    const first = { ...ask, id: "first", createdAt: "2026-01-01 10:01:00" }, second = { ...ask, id: "second", createdAt: "2026-01-01 10:05:00" };
+    expect(isSetAside(first.createdAt, typed)).toBe(false);
+    expect(nextAsk([first, second], typed)?.id).toBe("first");
+    expect(nextAsk([first, second], at("10:03:00"))?.id).toBe("second");
+    expect(nextAsk([first, second], at("10:06:00"))?.id).toBe("first");
+    expect(isSetAside("2026-01-01T10:05:00.500Z", at("10:06:00"))).toBe(true);
+    expect(nextAsk([], typed)).toBeUndefined();
   });
 
   it("prefills the Leader’s composer without dropping an existing draft or duplicating the prompt", () => {

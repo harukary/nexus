@@ -482,6 +482,9 @@ export class NexusApiClient {
   answerBotAsk(botId: string, askId: string, answer: string): Promise<import("./bots").BotAskAnswer> {
     return this.request("POST", this.botEndpoint(botId, "/asks/" + encodeURIComponent(askId) + "/answer"), { body: { answer } });
   }
+  dismissBotAsk(botId: string, askId: string): Promise<{ ask: { id: string; state: string } }> {
+    return this.request("POST", this.botEndpoint(botId, "/asks/" + encodeURIComponent(askId) + "/dismiss"), { body: {} });
+  }
   listBotNeedsYou(botId?: string, signal?: AbortSignal): Promise<import("./bots").BotNeedsYou> {
     return this.request("GET", "/api/bots/needs-you" + (botId === undefined ? "" : "?botId=" + encodeURIComponent(botId)), { signal });
   }

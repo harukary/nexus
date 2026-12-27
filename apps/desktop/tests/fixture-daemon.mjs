@@ -1,4 +1,5 @@
 // A real HTTP/SQLite Nexus daemon with an inert test backend. No user config or paid API.
+import {createHash} from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -212,6 +213,14 @@ async function create(name) {
         if(i===3&&j===0)ctx.store.conversations.assignBot("default",created.json().conversationId,{id:"fixture-bot",role:"work"});
       }
     }
+  }
+  if(process.env.NEXUS_BOTS_FIXTURE==="1"){
+    const [bot]=(await ctx.app.inject({method:"GET",url:"/api/bots",headers})).json().bots;
+    ctx.store.bots.createAsk({id:"ask_fixture",botId:bot.id,text:"Publish the new top page?",scope:"once",optionsJson:JSON.stringify(["Publish","Keep the old page"])});
+    const files=path.join(ctx.env.NEXUS_HOME,".nexus","agents",bot.slug),hash=text=>createHash("sha256").update(text).digest("hex");
+    const before="# Memory\n",after="# Memory\n- The new page is ready.\n";
+    fs.writeFileSync(path.join(files,"MEMORY.md"),after);
+    fs.writeFileSync(path.join(files,".memory-undo.json"),JSON.stringify({undo:{previousContent:before,previousHash:hash(before),afterHash:hash(after),changedAt:new Date().toISOString()}}));
   }
   const backendOrigin=await ctx.app.listen({host:"127.0.0.1",port:0});
   const origin=acceptance?await acceptanceRelay(name,ctx.app,backendOrigin):backendOrigin;

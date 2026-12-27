@@ -23,6 +23,7 @@ import type { ArtifactRecord } from "../storage/artifact-repository.js";
 import {MAX_INVOCATIONS,renderInvocations,type InvocationCatalog,type InvocationRef,type ResolvedSubagentInvocation} from "../context/invocation-catalog.js";
 import type {SubagentDispatcher} from "../runtime/subagent-dispatch.js";
 import {buildBotInitialInput} from "../bots/files.js";
+import {askNotice} from "../bots/ask-notice.js";
 import {beginMemoryTurn,clearMemoryCorrectionNotice,discardMemoryTurn,memoryCorrectionNotice,settleMemoryTurn} from "../bots/memory-undo.js";
 import {resolveBotHomeCwd} from "../bots/paths.js";
 
@@ -522,7 +523,8 @@ export class ConversationService {
           .map(a=>({id:a.record.id,name:a.record.originalName,mimeType:a.record.mimeType,path:a.localPath,sizeBytes:a.record.sizeBytes}));
         const resolvedRefs=fileRefs.map(file=>file.ref);
         // A Home session that has not seen this input's backend yet gets the Bot context.
-        let botContext="",botCorrection="";
+        let botContext="",botCorrection="",botAsks="";
+        let homeBotId="",dismissedAsks:string[]=[];
         if(conversation.botRole==="home"){
           const {bot,contextHome}=this.botForHome(conversation);
           // A steered input joins the running turn, which keeps its own snapshot.
@@ -530,6 +532,10 @@ export class ConversationService {
           homeMemory={contextHome,slug:bot.slug,started};
           if(started)beginMemoryTurn(contextHome,bot.slug);
           botCorrection=memoryCorrectionNotice(contextHome,bot.slug);
+          const dismissed=this.deps.store.bots.listUndeliveredDismissals(bot.id);
+          dismissedAsks=dismissed.map(ask=>ask.id);
+          homeBotId=bot.id;
+          botAsks=askNotice(this.deps.store.bots.listPendingAsks(bot.id),dismissed);
           const target=backend??this.deps.resolveBackend?.(input.conversationId);
           if(!conversation.executionHeadSessionId||conversation.executionHeadGeneration!==conversation.generation||
               (target&&conversation.executionHeadBackend!==target)){
@@ -541,7 +547,7 @@ export class ConversationService {
         dispatched = true;
         const result = await this.deps.forward({
           conversationId: input.conversationId,
-          message:[botContext,botCorrection,referenceContext,invocationContext,input.message].filter(Boolean).join("\n\n"),
+          message:[botContext,botCorrection,botAsks,referenceContext,invocationContext,input.message].filter(Boolean).join("\n\n"),
           displayText,
           ...(localAttachments.length > 0 ? { localAttachments } : {}),
           ...(input.intent ? {intent: input.intent} : {}),
@@ -583,6 +589,8 @@ export class ConversationService {
           try{clearMemoryCorrectionNotice(homeMemory.contextHome,homeMemory.slug);}
           catch{/* Repeating the correction is harmless; the send is already accepted. */}
         }
+        try{for(const askId of dismissedAsks)this.deps.store.bots.markAskDelivered(homeBotId,askId);}
+        catch{/* Repeating the notice is harmless; the send is already accepted. */}
         return accepted;
       } catch (error) {
         // Settle the durable receipt before releasing the Thread lock. A queued caller must observe uncertainty.

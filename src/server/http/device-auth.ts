@@ -92,6 +92,7 @@ const MOBILE_OPERATOR_ROUTES: ReadonlyArray<{ method: string; pattern: RegExp }>
   route("POST", "/api/bots/:p/resume"),
   route("POST", "/api/bots/:p/stop-all"),
   route("POST", "/api/bots/:p/asks/:p/answer"),
+  route("POST", "/api/bots/:p/asks/:p/dismiss"),
 
   route("GET", "/api/project-folders"),
   route("POST", "/api/project-repositories/lookup"),

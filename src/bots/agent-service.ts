@@ -296,6 +296,11 @@ export class BotAgentService {
     return { askId: ask.id, state: ask.state };
   }
 
+  withdrawAsk(bot: BotRecord, askId: string) {
+    const ask = this.deps.bots.closeAsk(bot.id, askId, "withdrawn");
+    return { askId: ask.id, state: ask.state };
+  }
+
   profile(bot: BotRecord, input: { name: string; icon?: string }) {
     const updated = this.deps.store.bots.updateBot({
       workspaceId: this.deps.workspaceId, id: bot.id, name: input.name,
