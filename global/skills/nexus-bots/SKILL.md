@@ -88,7 +88,7 @@ Respect operator pauses and removals: if an Automation is paused by the operator
 
 Only create a specialist when requested or when a responsibility clearly needs separate identity, memory or settings. Check whether an existing Bot can cover it. Only the leader role can create Bots.
 
-1. Confirm the smallest useful Project scope and available tools. Write a short `AGENTS.md` describing the role, expected outcomes, permitted reversible actions, approval boundaries, when to report, and initial Automations.
+1. Confirm the smallest useful Project scope and available tools. Write a short `AGENTS.md` describing the role, expected outcomes, permitted reversible actions, approval boundaries, when to report, the Bot's model routing policy (usual backend and model, when to escalate to a stronger one, and remaining-quota and saving rules), and initial Automations.
 2. Create the Bot with its instructions and verify its entry in overview.
 
 ```bash
