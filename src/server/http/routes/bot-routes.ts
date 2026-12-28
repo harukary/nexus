@@ -143,7 +143,7 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
 
   agentRoute("/api/bots/agent/create", createSchema, (bot, { conversationId: _caller, ...body }) =>
     ({ bot: deps.agent.create(bot, defined(body)) }));
-  agentRoute("/api/bots/agent/overview", z.object(caller).strict(), bot => deps.agent.overview(bot), false);
+  agentRoute("/api/bots/agent/overview", z.object(caller).strict(), bot => deps.agent.overviewWithLimits(bot), false);
   agentRoute("/api/bots/agent/history", historySchema, (bot, { conversationId: _caller, ...body }) =>
     deps.agent.history(bot, defined(body)), false);
   agentRoute("/api/bots/agent/dispatch", dispatchSchema, (bot, { conversationId: _caller, ...body }) =>

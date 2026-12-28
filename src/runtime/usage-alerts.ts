@@ -1,7 +1,7 @@
 import type {AgentBackendPort} from "../backends/port.js";
 import {readAntigravityUsage,readClaudeUsage} from "../backends/usage-readers.js";
 import type {Env} from "../config/env.js";
-import {codexUsageWindows} from "../server/http/routes/usage-routes.js";
+import {codexUsageWindows} from "../backends/usage-service.js";
 import type {CloudOutboxRepository} from "../storage/cloud-outbox-repository.js";
 
 /** Matches the default remaining usage at which Goals stop continuing. */

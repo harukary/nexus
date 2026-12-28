@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { BackendKind } from "../backends/port.js";
 import type { SessionTurnOverrides } from "../backends/contract.js";
+import type { BackendLimit } from "../backends/usage-service.js";
 import { BackendMessageNotSentError } from "../backends/send-error.js";
 import type { ConversationService } from "../conversations/service.js";
 import type { CronRuntime } from "../runtime/cron-runtime.js";
@@ -45,6 +46,7 @@ export class BotAgentService {
     conversations: ConversationService;
     contextHome: string;
     workDefaults?: () => { backend: BackendKind; model: string | null; configuredBackends: BackendKind[] };
+    backendLimits?: () => Promise<BackendLimit[]>;
     resolveBackend?: (conversationId: string) => BackendKind;
     resolveOverrides?: (conversationId: string) => SessionTurnOverrides | undefined;
     automations?: Pick<CronRuntime, "createJob" | "updateJob" | "removeJob" | "schedulingEnabled">;
@@ -63,6 +65,12 @@ export class BotAgentService {
   create(caller: BotRecord, input: Parameters<BotService["createBot"]>[0]) {
     if (!caller.isLeader) throw new Error("bot_leader_required");
     return this.deps.bots.publicBot(this.deps.bots.createBot(input));
+  }
+
+  /** `overview` plus the quota left per backend; a failed reading never fails the overview. */
+  async overviewWithLimits(bot: BotRecord) {
+    const backendLimits = await this.deps.backendLimits?.().catch(() => []) ?? [];
+    return { ...this.overview(bot), backendLimits };
   }
 
   overview(bot: BotRecord) {

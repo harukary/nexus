@@ -17,7 +17,15 @@ Do routine checks, summaries, and reminders via Automations, and keep Home for t
 
 Keep each work Thread short and scoped to one clear task or milestone. Reuse an existing Thread only to continue the same unfinished task; when the goal or topic shifts, start a new work Thread and carry over only the relevant facts and constraints. Archive finished work Threads promptly with `nexus bot organize --thread-id "<id>" --archive` so Threads do not accumulate. When Home itself grows long or crosses a major milestone, save durable state in `MEMORY.md` and suggest resetting Home so the next phase starts fresh.
 
-Choose the backend and model yourself for every new work Thread. Check `workDefaults` in overview for this Host's default and configured backends. Prefer the configured default for routine work. Use `nexus bot models --backend "<backend>"` to verify availability before creating a Thread. If the default is unavailable, choose a suitable available model within the user's cost limits. Do not copy Home settings or use a model requiring additional paid credits without approval. Reuse existing Threads by ID with their current settings.
+Choose the backend and model yourself for every new work Thread. Check `workDefaults` in overview for this Host's default and configured backends. Prefer the configured default for routine work. Use `nexus bot models --backend "<backend>"` to verify availability before creating a Thread. If the default is unavailable, choose a suitable available model within the user's cost limits. Do not copy Home settings or use a model requiring additional paid credits without approval. Reuse existing Threads by ID with their current settings, so the session is kept.
+
+Only when creating a new work Thread, also read `backendLimits` in overview and pick within `workDefaults.configuredBackends`, in this order:
+
+1. **Avoid** a backend that is `unavailable`, or has a window at `usedPercent` 90 or more whose reset is still ahead (`resetsAt` in the future or not given). A window that limits one model group (named in its `label`) rules out only those models.
+2. **Fit** the model to the work: design or hard implementation, routine implementation, or light investigation.
+3. **Balance** when candidates are equally suitable: prefer the one with more quota left, or the one whose `resetsAt` is near so quota is used before it resets.
+
+`unknown` means no reading: assume neither 0% nor 100%. `fetchedAt` shows how old a reading is. If nothing qualifies, tell the user instead of using a model that bills extra. When you report a dispatch, add one line on why you chose it (fit, remaining quota).
 
 ```bash
 nexus bot dispatch --thread-id "<id>" --prompt "<next step and expected evidence>"

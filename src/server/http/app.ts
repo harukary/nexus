@@ -70,6 +70,7 @@ import { registerMonitoringRoutes } from "./routes/monitoring-routes.js";
 import { registerUsageAnalyticsRoutes } from "./routes/usage-analytics-routes.js";
 import { registerLogRoutes } from "./routes/log-routes.js";
 import { registerUsageRoutes } from "./routes/usage-routes.js";
+import { createBackendUsageService } from "../../backends/usage-service.js";
 import { registerPromptRoutes } from "./routes/codex-prompt-routes.js";
 import {SubagentStore} from "../../context/subagent-definitions.js";
 import {SubagentDispatcher} from "../../runtime/subagent-dispatch.js";
@@ -526,6 +527,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
           : null;
       }
     });
+    const backendUsage = createBackendUsageService({ env: deps.env, appServerClient: deps.appServerClient, ...(deps.providerManagement ? { usageAccountScope: backend => deps.providerManagement!.usageAccountScope(backend) } : {}) });
     registerBotRoutes(secured, {
       service: botService,
       agent: new BotAgentService({
@@ -538,6 +540,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
             : backend === "codex" ? deps.store.getSettings().model : null;
           return { backend, model: model || null, configuredBackends: deps.appServerClient.listConfiguredBackends?.() ?? [backend] };
         },
+        backendLimits: () => backendUsage.limits(),
         ...(deps.cronRuntime?{automations:deps.cronRuntime}:{})
       }),
       kickWakes:()=>botWakes.kick(),
@@ -733,7 +736,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
     registerAutomationRoutes(secured,{store:deps.store,agent:deps.appServerClient,
       ...(deps.cronRuntime?{runtime:deps.cronRuntime}:{})});
 
-    registerUsageRoutes(secured, { env: deps.env, appServerClient: deps.appServerClient, ...(deps.providerManagement ? { usageAccountScope: backend => deps.providerManagement!.usageAccountScope(backend) } : {}) });
+    registerUsageRoutes(secured, { env: deps.env, usage: backendUsage });
     registerProviderManagementRoutes(secured, deps.providerManagement);
     registerDecisionModelRoutes(secured, deps.decisionModel ?? new DecisionModel(nexusHome));
 
