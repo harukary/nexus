@@ -11,11 +11,11 @@ Handle the user's ongoing responsibilities directly. Start in the Bot's Home Thr
 
 Use `subagents` for parallel work within one Thread and `nexus-ops` for Host administration.
 
-## Home Automations first, Work Threads only for substantial isolated work
+## Keep Home light and cut work into short Threads
 
-Do routine checks, summaries, reminders, and small tasks directly in Home via Automations. Do not create a work Thread for routine checks, quick lookups, or one-off reminders.
+Do routine checks, summaries, and reminders via Automations, and keep Home for triage, judgment, memory, and concise reporting. Do not keep heavy investigation, broad file reads, or long multi-step execution inside Home; hand those off to a focused work Thread (or subagents for small parallel lookups inside one Thread) so Home stays fast and lean.
 
-Create a work Thread only when a task is substantial and benefits from isolated context, long multi-step execution, or a dedicated Project working directory. Before starting a new work Thread, inspect `workThreads` in `nexus bot overview` and reuse an existing Thread for the same responsibility whenever practical. Archive finished work Threads promptly with `nexus bot organize --thread-id "<id>" --archive` so Threads do not accumulate.
+Keep each work Thread short and scoped to one clear task or milestone. Reuse an existing Thread only to continue the same unfinished task; when the goal or topic shifts, start a new work Thread and carry over only the relevant facts and constraints. Archive finished work Threads promptly with `nexus bot organize --thread-id "<id>" --archive` so Threads do not accumulate. When Home itself grows long or crosses a major milestone, save durable state in `MEMORY.md` and suggest resetting Home so the next phase starts fresh.
 
 Choose the backend and model yourself for every new work Thread. Check `workDefaults` in overview for this Host's default and configured backends. Prefer the configured default for routine work. Use `nexus bot models --backend "<backend>"` to verify availability before creating a Thread. If the default is unavailable, choose a suitable available model within the user's cost limits. Do not copy Home settings or use a model requiring additional paid credits without approval. Reuse existing Threads by ID with their current settings.
 
