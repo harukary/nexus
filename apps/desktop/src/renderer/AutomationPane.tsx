@@ -73,6 +73,7 @@ function DefinitionDialog({host,id,ready,close,openThread,onRuns,onEdit}:{host:H
       {def.filter?.origins?.length?row("Origins",def.filter.origins.join(", ")):null}
       {def.filter?.condition&&row("Condition",conditionLabel(def.filter.condition))}
       {def.filter?.probe&&row("Probe",def.filter.probe.command)}
+      {def.filter?.decision&&row("Decision filter",(def.filter.decision.enabled?"On · ":"Off · ")+def.filter.decision.prompt)}
       {def.nextRunAtMs!=null&&row("Next run",time(def.nextRunAtMs))}
       {def.lastDispatchStatus&&row("Last dispatch",def.lastDispatchStatus)}
       {body!==undefined&&<div className="inspector-record"><strong>{def.action.kind==="agent"?"Prompt":"Script"}</strong><p className="long-text">{body}</p></div>}
@@ -126,6 +127,7 @@ export function RunsDialog({host,jobId,runId,close,openThread,openTask,select}:P
         {run.backendKind&&row("Backend",BACKEND_LABELS[run.backendKind].full)}
         {run.turnId&&row("Turn ID",run.turnId)}{run.projectId&&row("Project",run.projectId)}
         {run.reasonCode&&row("Outcome",run.reasonCode)}
+        {run.decisionStatus&&row("Decision",run.decisionStatus+(run.decisionReason?" · "+run.decisionReason:""))}
         {run.state==="accepted"&&<p className="meta">Dispatch acceptance and execution completion are separate states.</p>}
         <div className="inline-actions">
           {run.conversationId&&<button className="secondary" disabled={detail.isError} onClick={()=>openThread(run.conversationId!)}>Open execution Thread</button>}

@@ -8,6 +8,7 @@ import {useInfiniteQuery,useQuery} from "@tanstack/react-query";
 import {RefreshCw} from "lucide-react";
 import {BACKEND_LABELS,type BackendKind} from "@nexus/client/types";
 import {ProviderAction,ProviderControls,ProviderPermissions,type ProviderTarget} from "./ProviderManagement";
+import {DecisionModelCard} from "./DecisionModel";
 import {HostManagementPane} from "./HostManagementPane";
 import {ContextPane} from "./ContextPane";
 import {AutomationPane} from "./AutomationPane";
@@ -73,7 +74,8 @@ export function ProvidersPane({host}:Props){
         {p.configurationBlocker&&<div className="ui-banner is-error">{p.configurationBlocker}</div>}
         <ProviderControls host={host} provider={p} operations={operations.data??[]} ready={providers.isSuccess&&!providers.isError&&operations.isSuccess&&!operations.isError&&!target&&!permissions} open={setTarget} permissions={()=>setPermissions(p.backend)}/>
       </div>
-    </section>)}</>:(()=>{
+    </section>)}
+    <DecisionModelCard key={host.serverId+":"+host.deviceId} host={host}/></>:(()=>{
       const backends=usage.data?.backends??[];
       const active=backends.filter(b=>b.windows.length>0||b.available);
       const unavailable=backends.filter(b=>b.windows.length===0&&!b.available);

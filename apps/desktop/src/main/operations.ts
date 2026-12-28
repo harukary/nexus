@@ -4,7 +4,7 @@ import {confirmForkReceipt} from "@nexus/client/threadActions";
 import {isProjectIconPath, PROJECT_ICON_MAX_BYTES} from "@nexus/client/projectIcon";
 import { randomUUID } from "node:crypto";
 import { PROJECT_CREATION_SLOT, SCHEDULE_CREATION_SLOT, type ApiMethods, type ContextScope, type ForkRequest, type PendingOperation, type WorkspaceScope } from "../shared/bridge";
-import type { ScheduledTaskSchedule, ScheduledTaskCondition, ScheduledTaskSettings } from "@nexus/client/types";
+import type { DecisionFilter, ScheduledTaskSchedule, ScheduledTaskCondition, ScheduledTaskSettings } from "@nexus/client/types";
 import type { SkillUsageAnalyticsQuery, ThreadUsageAnalyticsQuery, UsageAnalyticsQuery, UsageAnalyticsRange, UsageAnalyticsThreadSort } from "@nexus/client/usageAnalytics";
 import type { SendReceipts } from "./send-receipts";
 
@@ -175,6 +175,11 @@ function conditionBody(value:unknown):ScheduledTaskCondition|null{
     }
     default:throw new Error("Invalid condition.");
   }
+}
+function decisionBody(value:unknown):DecisionFilter{
+  const raw=object(value);keys(raw,["enabled","prompt"]);
+  if(typeof raw.enabled!=="boolean")throw new Error("Invalid Decision filter.");
+  return {enabled:raw.enabled,prompt:raw.prompt===""?"":text(raw.prompt,4000)};
 }
 function githubKind(value:unknown){
   if(value!=="issues"&&value!=="pulls")throw new Error("Invalid GitHub item kind.");
@@ -642,6 +647,19 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
       if(before!==undefined){const raw=object(before);keys(raw,["createdAt","id"]);text(raw.createdAt,128);text(raw.id);}
       return client.listTaskExecutions(before);
     },
+    getDecisionModel:()=>client.getDecisionModel(),
+    updateDecisionModel:input=>{
+      const raw=object(input);keys(raw,["preset","baseUrl","model","enabled","apiKey"]);
+      if(typeof raw.enabled!=="boolean")throw new Error("Invalid enabled state.");
+      const preset=raw.preset;
+      if(preset!=="openrouter"&&preset!=="openai"&&preset!=="gemini"&&preset!=="custom")throw new Error("Invalid preset.");
+      const optional=(value:unknown,max:number)=>value===undefined||value===null||value===""?undefined:text(value,max);
+      const baseUrl=optional(raw.baseUrl,2048),apiKey=optional(raw.apiKey,4096);
+      return client.updateDecisionModel({preset,enabled:raw.enabled,model:optional(raw.model,256)??"",
+        baseUrl:baseUrl??null,...(apiKey?{apiKey}:{})});
+    },
+    deleteDecisionModelApiKey:()=>client.deleteDecisionModelApiKey(),
+    testDecisionModel:()=>client.testDecisionModel(),
     getProviderManagement:()=>client.getProviderManagement(),
     getProviderPermissions:kind=>client.getProviderPermissions(backend(kind)),
     updateProviderPermissions:async(kind,expected,changes)=>{
@@ -723,8 +741,9 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
       });
     },
     updateScheduledTask:(id,input)=>{
-      const raw=object(input);keys(raw,["name","message","schedule","enabled","deleteAfterRun","expectedConfigVersion","condition"]);
-      return client.updateScheduledTask(text(id),{...taskSettings(raw),expectedConfigVersion:revision(raw.expectedConfigVersion),...(raw.condition===undefined?{}:{condition:conditionBody(raw.condition)})});
+      const raw=object(input);keys(raw,["name","message","schedule","enabled","deleteAfterRun","expectedConfigVersion","condition","decision"]);
+      return client.updateScheduledTask(text(id),{...taskSettings(raw),expectedConfigVersion:revision(raw.expectedConfigVersion),...(raw.condition===undefined?{}:{condition:conditionBody(raw.condition)}),
+        ...(raw.decision===undefined?{}:{decision:decisionBody(raw.decision)})});
     },
     deleteScheduledTask:(id,version)=>client.deleteScheduledTask(text(id),revision(version)),
     testScheduledTask:(id,version)=>client.testScheduledTask(text(id),revision(version)),

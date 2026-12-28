@@ -18,6 +18,7 @@ import { OperationSheet,type OperationTarget } from "./OperationSheet";
 import {providerLabel,workspaceSummary} from "../../utils/integrationStatus";
 import { canRestartHost, hostManagementKey, requestHostRestart, restartPhase } from "../../utils/hostRestart";
 import { ProviderPermissionsSheet } from "./ProviderPermissionsSheet";
+import { DecisionModelSection } from "./DecisionModelSection";
 import { ChevronRight } from "lucide-react-native";
 import { HostSelector } from "../../components/HostSelector";
 import { resolveHostIndex } from "../../utils/hostSelection";
@@ -339,6 +340,7 @@ export function UsageScreen() {
           })}
         </View>;
       })()}
+      {viewHost.client?<DecisionModelSection key={hostKey(viewHost)} client={viewHost.client} serverId={viewHost.profile.serverId} deviceId={viewHost.profile.deviceId}/>:null}
       </>:<Text style={{fontSize:13,color:colors.fg.secondary,paddingVertical:12}}>Pair a host in Settings.</Text>}
       </ScrollView>
       </RetainedPane>

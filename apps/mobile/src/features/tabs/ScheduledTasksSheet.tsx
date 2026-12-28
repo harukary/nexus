@@ -10,6 +10,8 @@ import type { ConversationSummary, ScheduledTask, ScheduledTaskCondition, Schedu
 import { BottomSheetModal } from "../../components/BottomSheetModal";
 import { ASCII_INPUT_PROPS } from "../../components/keyboard";
 import { useTheme } from "../../theme";
+import { useI18n } from "../../i18n/I18nProvider";
+import { useDecisionModel } from "./DecisionModelSection";
 import { conversationDisplayName } from "../../utils/conversationName";
 import { conditionLabel, deviceTimeZone, fromScheduleForm, scheduleLabel, toCondition, toScheduleForm, WEEKDAYS } from "../../utils/scheduledTasks";
 
@@ -120,6 +122,11 @@ function TaskEditor({client,serverId,deviceId,conversation,bot,job,pickingTarget
   const [flags,setFlags]=useState(originalCondition?.kind==="stdout_regex"?originalCondition.flags??"":"");
   const [target,setTarget]=useState<TargetSelection|null>(null);
   const [targetMode,setTargetMode]=useState<"existing"|"new">("existing");
+  const [decisionEnabled,setDecisionEnabled]=useState(job?.decision?.enabled??false);
+  const [decisionPrompt,setDecisionPrompt]=useState(job?.decision?.prompt??"");
+  const decisionModel=useDecisionModel(client,serverId,deviceId);
+  const {locale}=useI18n();
+  const L=(ja:string,en:string)=>locale==="ja"?ja:en;
   const [search,setSearch]=useState("");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -166,6 +173,7 @@ function TaskEditor({client,serverId,deviceId,conversation,bot,job,pickingTarget
     if(nextEnabled&&next.kind==="at"&&next.atMs<=Date.now())throw new Error("Choose a future date and time.");
     return {name:name.trim(),message:message.trim(),enabled:nextEnabled,schedule:next,deleteAfterRun:next.kind==="at"?deleteAfterRun:saved?.schedule.kind===next.kind?saved.deleteAfterRun:false};
   }
+  const decisionChanged=Boolean(saved?.probe)&&(decisionEnabled!==(saved?.decision?.enabled??false)||decisionPrompt.trim()!==(saved?.decision?.prompt??""));
   async function save() {
     if(busy||uncertain||configChanged||running)return;
     setError("");setTestResult("");
@@ -173,10 +181,12 @@ function TaskEditor({client,serverId,deviceId,conversation,bot,job,pickingTarget
     try{input=buildSettings();nextCondition=condition();}
     catch(e){setError(failure(e));return;}
     if(!saved&&!target&&!conversation&&!bot){setError("Select or create a conversation.");return;}
+    if(saved?.probe&&decisionEnabled&&!decisionPrompt.trim()){setError(L("Decision filter の判定条件を入力してください。","Enter what the Decision filter should look for."));return;}
     setBusy(true);
     try{
       if(saved){
-        const result=await client.updateScheduledTask(saved.id,{...input,expectedConfigVersion:saved.configVersion,...(saved.probe?{condition:nextCondition}:{})});
+        const result=await client.updateScheduledTask(saved.id,{...input,expectedConfigVersion:saved.configVersion,...(saved.probe?{condition:nextCondition}:{}),
+          ...(decisionChanged?{decision:{enabled:decisionEnabled,prompt:decisionPrompt.trim()}}:{})});
         setSaved(result);
       } else if (bot) {
         const result=await client.createScheduledTask({...input,botId:bot.id});
@@ -263,6 +273,7 @@ function TaskEditor({client,serverId,deviceId,conversation,bot,job,pickingTarget
     message.trim()!==saved.message||
     deleteAfterRun!==saved.deleteAfterRun||
     JSON.stringify(schedule)!==JSON.stringify(toScheduleForm(saved.schedule))||
+    decisionChanged||
     (saved.probe&&(
       conditionKind!==(originalCondition?.kind??"command_success")||
       conditionValue!==(originalCondition?.kind==="command_exit_code"?String(originalCondition.exitCode):originalCondition?.kind==="stdout_contains"?originalCondition.value:originalCondition?.kind==="stdout_regex"?originalCondition.pattern:"")||
@@ -319,6 +330,15 @@ function TaskEditor({client,serverId,deviceId,conversation,bot,job,pickingTarget
         {button("Test Trigger",()=>Alert.alert("Test saved trigger?", "This runs the registered command (up to 60 seconds) without starting the agent. The script may update its own state.",[{text:"Cancel",style:"cancel"},{text:"Test Trigger",onPress:()=>void test()}]),{disabled:saved.enabled||running||configChanged})}
         <Text style={{color:colors.fg.secondary,fontSize:12}}>{saved.enabled?"Pause the task before testing.":"Tests use the saved condition: "+conditionLabel(saved.condition)+". Save changes before testing."}</Text>
     </View>:null}
+    {saved?.probe?<View style={{gap:8}}>
+      <View style={styles.switchRow}><Text style={{flex:1,color:colors.fg.primary,fontWeight:"600"}}>Decision filter</Text><ThemedSwitch accessibilityLabel="Decision filter" disabled={busy} value={decisionEnabled} onValueChange={setDecisionEnabled}/></View>
+      {decisionEnabled?<>
+        {field(L("起動する条件","Start only when"),decisionPrompt,setDecisionPrompt,{multiline:true,placeholder:L("どんな変化ならエージェントを起こすか","Which changes are worth waking the agent for?")})}
+        {decisionModel.data&&!decisionModel.data.apiKeyConfigured?<Text style={{fontSize:12,color:colors.status.attention}}>{L("API キー未登録：機械判定のみで動作します","No API key: mechanical checks only")}</Text>:null}
+        {decisionModel.data?.apiKeyConfigured&&!decisionModel.data.enabled?<Text style={{fontSize:12,color:colors.status.attention}}>{L("Decision Model がオフのため機械判定のみで動作します","Decision Model is off: mechanical checks only")}</Text>:null}
+        {decisionModel.isError?<Text style={{fontSize:12,color:colors.status.danger}}>{L("Decision Model の状態を確認できません。","Decision Model status unavailable.")}</Text>:null}
+      </>:null}
+    </View>:<Text style={{fontSize:12,color:colors.fg.secondary}}>{L("Decision filter は、ホスト CLI でトリガーコマンドを登録した Automation で使えます。","The Decision filter needs a trigger command registered through the host CLI.")}</Text>}
     {testResult?<Text style={{color:colors.fg.primary,fontSize:13}}>{testResult}</Text>:null}
     {!saved?<View style={styles.switchRow}><Text style={{flex:1,color:colors.fg.primary,fontWeight:"600"}}>Enabled</Text><ThemedSwitch accessibilityLabel="Enabled" disabled={busy} value={enabled} onValueChange={setEnabled}/></View>:null}
     {configChanged?<Text style={{color:colors.status.attention,fontSize:13}}>Settings changed elsewhere. Close and reopen this task.</Text>:null}

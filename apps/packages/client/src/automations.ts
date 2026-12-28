@@ -100,6 +100,8 @@ export function scheduledRunStatus(run:ScheduledRun):string{
       default:return "Accepted · turn unconfirmed";
     }
   }
+  if(run.reasonCode==="decision_filtered")return "Skipped by Decision filter";
+  if(run.reasonCode==="decision_error")return "Decision error";
   return {queued:"Queued",preparing:"Preparing",dispatching:"Dispatching",skipped:"Skipped",failed:"Dispatch failed",
     uncertain:"Acceptance unconfirmed",interrupted:"Interrupted"}[run.state];
 }

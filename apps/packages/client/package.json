@@ -20,6 +20,7 @@
     "./fileEditing": "./src/fileEditing.ts",
     "./scheduledTasks": "./src/scheduledTasks.ts",
     "./automations": "./src/automations.ts",
+    "./decisionModel": "./src/decisionModel.ts",
     "./projectNavigation": "./src/projectNavigation.ts",
     "./composerCompletion": "./src/composerCompletion.ts",
     "./cloudNotifications": "./src/cloudNotifications.ts",

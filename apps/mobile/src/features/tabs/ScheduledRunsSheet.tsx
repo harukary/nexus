@@ -64,7 +64,9 @@ export function ScheduledRunsSheet({client,serverId,deviceId,hostName,jobId,init
       cron_dispatch_unconfirmed:L("送信受付を確認できません。自動再送しません。","Acceptance unconfirmed. This run will not be replayed automatically."),
       cron_run_interrupted:L("実行処理が中断されました。自動再送しません。","The run was interrupted and will not be replayed automatically."),
       cron_dispatch_failed:L("AIへの送信に失敗しました。","Dispatch failed."),
-      cron_preparation_failed:L("実行準備に失敗しました。","Preparation failed.")
+      cron_preparation_failed:L("実行準備に失敗しました。","Preparation failed."),
+      decision_filtered:L("Decision filter が起動不要と判定しました。","The Decision filter judged that no run is needed."),
+      decision_error:L("Decision Model の呼び出しに失敗したため起動していません。","Nothing was started because the Decision Model call failed.")
     } as Record<string,string>)[code]??code;
   };
   const statusColor=(value:ScheduledRun)=>scheduledRunActive(value)?colors.status.running:
@@ -80,6 +82,7 @@ export function ScheduledRunsSheet({client,serverId,deviceId,hostName,jobId,init
         {row(L("定義","Definition"),run.jobName+(run.definitionAvailable?"":L("（削除済み）"," (removed)")))}
         {row(L("状態","Status"),scheduledRunStatus(run)+(detail.isError?L(" · 最終確認時"," · last known"):""))}
         {run.reasonCode?row(L("理由","Outcome"),reason(run.reasonCode)??run.reasonCode):null}
+        {run.decisionStatus?row("Decision",run.decisionStatus+(run.decisionReason?" · "+run.decisionReason:"")):null}
         {row(L("対象","Target"),run.actionKind==="command"?L("コマンド","Command"):run.targetKind==="bot"?"Bot":run.targetKind==="conversation"?L("既存Thread","Existing Thread"):run.targetKind==="dedicated"?L("専用Thread","Dedicated Thread"):run.targetKind==="fork"?L("元Threadから分岐","Fork source Thread"):L("実行ごとに新規Thread","New Thread per run"))}
         {row(L("準備開始","Started"),date(run.startedAtMs))}
         {run.state==="accepted"?<Text style={{color:colors.fg.secondary,fontSize:12,paddingVertical:10}}>

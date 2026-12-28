@@ -8,6 +8,10 @@ import type {
   ScheduledTask,
   ScheduledTaskSummary,
   AutomationDefinition,
+  DecisionFilter,
+  DecisionModelSettings,
+  DecisionModelTestResult,
+  DecisionModelUpdate,
   AutomationRunReceipt,
   ScheduledTaskSettings,
   ScheduledTaskCondition,
@@ -214,7 +218,8 @@ function scheduledTaskSummary(def:AutomationDefinition):ScheduledTaskSummary {
 function scheduledTaskDetail(def:AutomationDefinition):ScheduledTask {
   if(def.action.kind!=="agent"||typeof def.action.prompt!=="string")
     throw new NexusApiError("unavailable","The host did not return the schedule instructions");
-  return {...scheduledTaskSummary(def),message:def.action.prompt,probe:def.filter?.probe??null,condition:def.filter?.condition??null};
+  return {...scheduledTaskSummary(def),message:def.action.prompt,probe:def.filter?.probe??null,condition:def.filter?.condition??null,
+    decision:def.filter?.decision??null};
 }
 
 /** Only a first submission with an explicit pre-acceptance rejection can be
@@ -784,11 +789,13 @@ export class NexusApiClient {
     }});
     return scheduledTaskDetail(definition);
   }
-  async updateScheduledTask(id:string,input:ScheduledTaskSettings&{expectedConfigVersion:string;condition?:ScheduledTaskCondition|null}):Promise<ScheduledTask> {
-    const {name,enabled,schedule,message,deleteAfterRun,expectedConfigVersion,condition}=input;
+  async updateScheduledTask(id:string,input:ScheduledTaskSettings&{expectedConfigVersion:string;condition?:ScheduledTaskCondition|null;decision?:DecisionFilter}):Promise<ScheduledTask> {
+    const {name,enabled,schedule,message,deleteAfterRun,expectedConfigVersion,condition,decision}=input;
+    // Sent only when edited, so an older Host still accepts the rest of the edit.
+    const filter={...(condition!==undefined?{condition}:{}),...(decision?{decision}:{})};
     const definition=await this.request<AutomationDefinition>("PATCH","/api/automation/definitions/"+encodeURIComponent(id),{body:{
       name,enabled,expectedRevision:expectedConfigVersion,trigger:{kind:"schedule",schedule,deleteAfterRun},
-      action:{prompt:message},...(condition!==undefined?{filter:{condition}}:{})
+      action:{prompt:message},...(Object.keys(filter).length?{filter}:{})
     }});
     return scheduledTaskDetail(definition);
   }
@@ -1080,6 +1087,19 @@ export class NexusApiClient {
    * Unified usage across backends. Servers without GET /api/usage (404/501) fall back to the
    * per-backend endpoints; every requested backend is always present with an explicit availability.
    */
+  getDecisionModel(signal?:AbortSignal):Promise<DecisionModelSettings> {
+    return this.request("GET","/api/decision-model",{signal});
+  }
+  updateDecisionModel(input:DecisionModelUpdate):Promise<DecisionModelSettings> {
+    return this.request("PUT","/api/decision-model",{body:input});
+  }
+  deleteDecisionModelApiKey():Promise<DecisionModelSettings> {
+    return this.request("DELETE","/api/decision-model/api-key");
+  }
+  testDecisionModel():Promise<DecisionModelTestResult> {
+    return this.request("POST","/api/decision-model/test",{timeoutMs:40_000});
+  }
+
   async getProviderManagement(signal?:AbortSignal): Promise<ProviderManagementState[]> {
     return this.request("GET", "/api/provider-management", { timeoutMs: 35_000,signal });
   }

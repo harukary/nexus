@@ -5,6 +5,7 @@ import type { ScheduledTask, ScheduledTaskCondition, ScheduledTaskSchedule, Sche
 import { conditionLabel, deviceTimeZone, fromScheduleForm, toCondition, toScheduleForm, WEEKDAYS } from "@nexus/client/scheduledTasks";
 import { SCHEDULE_CREATION_SLOT, unwrap, type HostStatus } from "../shared/bridge";
 import { Modal } from "./Modal";
+import { useDecisionModel } from "./DecisionModel";
 
 const schedules:Array<[ScheduledTaskSchedule["kind"],string]>=[["at","Once"],["every","Every N seconds"],["hourly","Hourly"],["interval","Aligned interval"],["daily","Daily"],["weekly","Weekly"]];
 const conditions:Array<[ScheduledTaskCondition["kind"],string]>=[["command_success","Exit code 0"],["command_exit_code","Exit code"],["stdout_contains","Output contains"],["stdout_regex","Output matches"],["stdout_changed","Output changed"],["always","Always"]];
@@ -19,6 +20,8 @@ export function ScheduledTaskDialog({host,job,thread,bot,close}:Props){
   const [value,setValue]=useState(originalCondition?.kind==="command_exit_code"?String(originalCondition.exitCode):originalCondition?.kind==="stdout_contains"?originalCondition.value:originalCondition?.kind==="stdout_regex"?originalCondition.pattern:"");
   const [flags,setFlags]=useState(originalCondition?.kind==="stdout_regex"?originalCondition.flags??"":"");
   const [target,setTarget]=useState(thread?.id??job?.conversationId??"");
+  const [decisionEnabled,setDecisionEnabled]=useState(job?.decision?.enabled??false),[decisionPrompt,setDecisionPrompt]=useState(job?.decision?.prompt??"");
+  const decisionModel=useDecisionModel(host);
   const [query,setQuery]=useState("");
   const [busy,setBusy]=useState(false),[blocked,setBlocked]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   const lock=useRef(false);
@@ -30,7 +33,7 @@ export function ScheduledTaskDialog({host,job,thread,bot,close}:Props){
   const candidates=navigation.data?.pages.flatMap(p=>p.conversations).filter(c=>!c.archivedAt&&!c.botId&&!c.conversationId.startsWith("system:"))??[];
   const [selectedLabel,setSelectedLabel]=useState(thread?.title??"");
   const connected=host.state==="connected";
-  const draft=JSON.stringify([name,message,enabled,deleteAfterRun,form,condition,value,flags,target]);
+  const draft=JSON.stringify([name,message,enabled,deleteAfterRun,form,condition,value,flags,target,decisionEnabled,decisionPrompt]);
   const initialDraft=useRef(draft);
   const dismiss=()=>{if(!lock.current&&(draft===initialDraft.current||window.confirm("Discard unsaved task changes?")))close();};
   const activity=useQuery({queryKey:[...prefix,"activity"],enabled:connected,queryFn:()=>window.nexus.call(host.serverId,"getSystemActivity").then(unwrap),retry:false});
@@ -70,7 +73,10 @@ export function ScheduledTaskDialog({host,job,thread,bot,close}:Props){
       if(job.probe)nextCondition=!originalCondition&&condition==="command_success"?null:
         originalCondition?.kind==="stdout_contains"&&condition==="stdout_contains"&&value===originalCondition.value?originalCondition:
         originalCondition?.kind==="stdout_regex"&&condition==="stdout_regex"&&value===originalCondition.pattern&&flags===(originalCondition.flags??"")?originalCondition:toCondition(condition,value,flags);
-      unwrap(await window.nexus.call(host.serverId,"updateScheduledTask",job.id,{...input,expectedConfigVersion:job.configVersion,...(job.probe?{condition:nextCondition}:{})}));
+      const decisionChanged=decisionEnabled!==(job.decision?.enabled??false)||decisionPrompt.trim()!==(job.decision?.prompt??"");
+      if(decisionEnabled&&!decisionPrompt.trim())throw new Error("Enter what the Decision filter should look for.");
+      unwrap(await window.nexus.call(host.serverId,"updateScheduledTask",job.id,{...input,expectedConfigVersion:job.configVersion,...(job.probe?{condition:nextCondition}:{}),
+        ...(job.probe&&decisionChanged?{decision:{enabled:decisionEnabled,prompt:decisionPrompt.trim()}}:{})}));
     }else if(bot){
       unwrap(await window.nexus.call(host.serverId,"createScheduledTask",{...input,botId:bot.id}));
     }else{
@@ -124,6 +130,13 @@ export function ScheduledTaskDialog({host,job,thread,bot,close}:Props){
       {condition==="stdout_regex"&&field("Flags",flags,setFlags)}
       <p className="meta">{job.enabled?"Pause the task before testing.":"Tests use the saved condition: "+conditionLabel(job.condition)}</p>
       <button className="secondary" disabled={!canMutate||job.enabled} onClick={test}>Test saved trigger</button></div>}
+    {job?.probe?<div className="inspector-record"><strong>Decision filter</strong>
+      <label className="option"><input type="checkbox" checked={decisionEnabled} disabled={busy||blocked} onChange={e=>setDecisionEnabled(e.target.checked)}/>Ask the Decision Model before starting</label>
+      {decisionEnabled&&<><label className="field">Start only when<textarea aria-label="Decision prompt" rows={4} maxLength={4000} value={decisionPrompt} disabled={busy||blocked} onChange={e=>setDecisionPrompt(e.target.value)} placeholder="Which changes are worth waking the agent for?"/></label>
+        {decisionModel.data&&!decisionModel.data.apiKeyConfigured&&<p className="ui-banner" role="status">No API key registered: this task runs on the mechanical condition only. Register one under Providers.</p>}
+        {decisionModel.data?.apiKeyConfigured&&!decisionModel.data.enabled&&<p className="ui-banner" role="status">The Decision Model is off: only the mechanical condition applies.</p>}
+        {decisionModel.isError&&<p className="error">Decision Model status unavailable.</p>}</>}
+    </div>:<p className="meta">The Decision filter needs a trigger command registered through the host CLI.</p>}
     {notice&&<p role="status">{notice}</p>}{error&&<p className="error" role="alert">{error}</p>}
     <div className="modal-actions">{job&&<button className="danger-button" disabled={!canMutate} onClick={remove}>Delete task</button>}<button className="secondary" disabled={busy} onClick={dismiss}>Close</button><button className="primary" disabled={!canMutate||!name.trim()||!message.trim()||(!job&&!bot&&!target)} onClick={save}>{job?"Save task":"Create task"}</button></div>
   </Modal>;

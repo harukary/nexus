@@ -70,6 +70,7 @@ export function AutomationDetailSheet({client,serverId,deviceId,epoch,hostName,i
       {def.filter?.origins?.length?row("Origins",def.filter.origins.join(", ")):null}
       {def.filter?.condition?row("Condition",conditionLabel(def.filter.condition)):null}
       {def.filter?.probe?row("Probe",def.filter.probe.command):null}
+      {def.filter?.decision?row("Decision filter",(def.filter.decision.enabled?"On · ":"Off · ")+def.filter.decision.prompt):null}
       {def.nextRunAtMs!=null?row("Next run",new Date(def.nextRunAtMs).toLocaleString()):null}
       {def.lastDispatchStatus?row("Last dispatch",def.lastDispatchStatus):null}
       {body!==undefined?<View style={{gap:8,paddingVertical:12}}>

@@ -258,6 +258,26 @@ export type ScheduledTaskCondition =
 
 export type AutomationDisabledBy = "operator" | "bot";
 
+export interface DecisionFilter {enabled:boolean;prompt:string}
+export type DecisionPreset="openrouter"|"openai"|"gemini"|"custom";
+export interface DecisionModelSettings {
+  preset:DecisionPreset;
+  baseUrl:string|null;
+  effectiveBaseUrl:string|null;
+  model:string;
+  enabled:boolean;
+  apiKeyConfigured:boolean;
+  apiKeyHint:string|null;
+}
+export interface DecisionModelUpdate {
+  preset:DecisionPreset;
+  baseUrl?:string|null;
+  model:string;
+  enabled:boolean;
+  apiKey?:string;
+}
+export type DecisionModelTestResult={ok:true;trigger:boolean;reason:string}|{ok:false;error:string};
+
 export interface ScheduledTaskSettings {
   name:string;
   enabled:boolean;
@@ -281,6 +301,7 @@ export interface ScheduledTask extends ScheduledTaskSummary {
   message:string;
   probe:{kind:"command";command:string;cwd?:string;timeoutSec?:number}|null;
   condition:ScheduledTaskCondition|null;
+  decision?:DecisionFilter|null;
 }
 
 export type AutomationTrigger =
@@ -294,7 +315,7 @@ export type AutomationDefinition = {
   action:({kind:"agent";target:ScheduledTask["target"]|{kind:"fork"};backend?:BackendKind|"inherit";model?:string;reasoningEffort?:string;prompt?:string;workTarget?:AutomationWorkTarget}
     |{kind:"command";shell:string;timeoutSec:number;script?:string;workTarget:AutomationWorkTarget});
   filter?:{projectIds?:string[];conversationIds?:string[];backends?:BackendKind[];origins?:string[];
-    probe?:NonNullable<ScheduledTask["probe"]>;condition?:ScheduledTaskCondition};
+    probe?:NonNullable<ScheduledTask["probe"]>;condition?:ScheduledTaskCondition;decision?:DecisionFilter};
   conditional?:boolean;running:boolean;nextRunAtMs:number|null;lastRunAtMs:number|null;lastDispatchStatus:string|null;
   permissions:{readBody:boolean;manage:boolean;run:boolean;test:boolean};
 };
@@ -345,6 +366,8 @@ export interface ScheduledRun {
   dispatchDurationMs:number|null;
   state:"queued"|"preparing"|"dispatching"|"accepted"|"skipped"|"failed"|"uncertain"|"interrupted";
   reasonCode:string|null;
+  decisionStatus?:"unconfigured"|"passed"|"filtered"|"error"|null;
+  decisionReason?:string|null;
   conversationId:string|null;
   anchorMessageId:number|null;
   projectId:string|null;
