@@ -509,8 +509,8 @@
           "property": "RequestReceiptMatch"
         }
       ],
-      "reviewedCommit": "ea79418ec0594af997bc7ffe5c60d9fe4c20d949",
-      "fingerprint": "1eda862fcc878326e4caaeaac238b401b8f73a0b516e0a7f12e895e2d97b9435"
+      "reviewedCommit": "64fcfae4b338185842459b3e91dbcf9bc1037dfd",
+      "fingerprint": "b48b14a2cfd36983b2223ddfcd26786329e8daa0c94b54e062dd256d72f80b20"
     },
     {
       "id": "goal-idle-admission",
@@ -873,8 +873,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "ea79418ec0594af997bc7ffe5c60d9fe4c20d949",
-      "fingerprint": "d2102abb9a0d63ba6d3b3ba31ea30d6c004b04ee3b1fbca4b28cc4d9bd4bf497"
+      "reviewedCommit": "64fcfae4b338185842459b3e91dbcf9bc1037dfd",
+      "fingerprint": "34894103c99fc1c6a3c0ec755b4526aa316cbd5a0a49614f7a429d7200c4268a"
     },
     {
       "id": "client-sync",
@@ -1357,8 +1357,8 @@
           }
         }
       ],
-      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
-      "fingerprint": "1027e35501b473230719f597f325d001db4c50d4d56aceda18906c78cdb509d5"
+      "reviewedCommit": "64fcfae4b338185842459b3e91dbcf9bc1037dfd",
+      "fingerprint": "b544dd727eaedf6fd5baee8cb200498b552e827b3fd6af80b027755cd6a01057"
     },
     {
       "id": "legacy-context-migration",
@@ -1721,8 +1721,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "ea79418ec0594af997bc7ffe5c60d9fe4c20d949",
-      "fingerprint": "16a3f2f4543aea8d73456de5b5ba359d683e5df284acc857104164cc0a83c33a"
+      "reviewedCommit": "64fcfae4b338185842459b3e91dbcf9bc1037dfd",
+      "fingerprint": "3363be3af65280fceb3769cf165e636b62a02e8379a828fbe005016e9a1daae0"
     },
     {
       "id": "automation-settlement",
@@ -1876,8 +1876,8 @@
           "property": "NoRollbackAfterLaunch"
         }
       ],
-      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
-      "fingerprint": "177eb6b727c00444d4d3d38ab36efc12939442efd8bbed8d7a2c68bc28f3efec"
+      "reviewedCommit": "64fcfae4b338185842459b3e91dbcf9bc1037dfd",
+      "fingerprint": "afe555827d2524b4a8218cd19a5da1d87900a77bb228fea36c39f444a5d1199d"
     },
     {
       "id": "release-recovery-retention",
@@ -2028,8 +2028,8 @@
           "property": "CurrentScrollOwner"
         }
       ],
-      "reviewedCommit": "6a065636ed0d2e22e5f6cff7a62fed7a6b34d204",
-      "fingerprint": "23a2db4599eb8bc82c84a9bb36a84a5b5497de6e61c2eddc53a827a111ad0a40"
+      "reviewedCommit": "64fcfae4b338185842459b3e91dbcf9bc1037dfd",
+      "fingerprint": "e00af14fa50195c6c53064ecf996064247d12854d58693e5ddb4f909c44c3e2e"
     },
     {
       "id": "task-runner",
@@ -2168,7 +2168,7 @@
       "sources": [
         {
           "path": "src/bots/wake-runtime.ts",
-          "contract": "claimPendingBatch fixes pending wakes and prompt; beforeDispatch revalidates deleted, paused, revision and Home; never-sent batches return to pending (cancelled only on delete); recoverStaleClaims requeues unsent claims and marks unknown sends uncertain without retry."
+          "contract": "beforeWake may replace an idle oversized Home only while no batch is claimed (covered by ResetHome, which switches the Home at any point); claimPendingBatch fixes pending wakes and prompt; beforeDispatch revalidates deleted, paused, revision and Home; never-sent batches return to pending (cancelled only on delete); recoverStaleClaims requeues unsent claims and marks unknown sends uncertain without retry."
         },
         {
           "path": "src/storage/bot-repository.ts",
@@ -2208,8 +2208,8 @@
           "property": "NoCancelWithoutDelete"
         }
       ],
-      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
-      "fingerprint": "c4308a3250b8126ee94316f37b6361d66943332f578ec14f5e787446417c8647"
+      "reviewedCommit": "64fcfae4b338185842459b3e91dbcf9bc1037dfd",
+      "fingerprint": "25a4639ebeebb9246bb13e2b6ce89a094fb137f471524b02d1a7a18157f7fde1"
     }
   ]
 }
