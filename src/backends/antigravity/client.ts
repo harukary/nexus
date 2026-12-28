@@ -608,6 +608,8 @@ export class AntigravityClient implements AgentBackendPort {
         ...(status === "failed" ? { errorMessage: "Antigravity reached its execution limit." } : {})
       });
     } finally {
+      turn.textCheckpoint.cancel();
+      turn.thoughtCheckpoint.cancel();
       this.turns.delete(turn.threadId);
       this.cancelPermissions(turn);
     }
@@ -640,6 +642,8 @@ export class AntigravityClient implements AgentBackendPort {
     if (turn.text || turn.thought) turn.segment++;
     turn.text = "";
     turn.thought = "";
+    turn.textCheckpoint.cancel();
+    turn.thoughtCheckpoint.cancel();
     turn.textCheckpoint = new CheckpointClock();
     turn.thoughtCheckpoint = new CheckpointClock();
   }
@@ -667,12 +671,18 @@ export class AntigravityClient implements AgentBackendPort {
       const itemType = thought ? "reasoning" : "agentMessage";
       if (thought) turn.thought += content.data.text;
       else turn.text += content.data.text;
-      if ((thought ? turn.thoughtCheckpoint : turn.textCheckpoint).take()) {
+      const clock = thought ? turn.thoughtCheckpoint : turn.textCheckpoint;
+      const segment = turn.segment;
+      const emitChunk = () => {
+        if (turn.cancelled || turn.segment !== segment || this.turns.get(turn.threadId) !== turn) return;
+        const currentText = thought ? turn.thought : turn.text;
+        if (!currentText) return;
         this.emit(turn, "item/updated", {
-          item: { id: turn.turnId + ":" + itemType + ":" + turn.segment, type: itemType,
-            text: thought ? turn.thought : turn.text }
+          item: { id: turn.turnId + ":" + itemType + ":" + segment, type: itemType,
+            text: currentText }
         });
-      }
+      };
+      if (clock.take(undefined, emitChunk)) emitChunk();
     } else if (type === "tool_call" || type === "tool_call_update") {
       if (typeof update.toolCallId !== "string" || !update.toolCallId.trim() || update.toolCallId.length > 512) return;
       this.startTurn(turn);

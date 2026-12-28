@@ -684,7 +684,10 @@ export class ClaudeCliClient implements AgentConversationClient {
       draft.published = text;
     };
     const flushDrafts = () => {
-      for (const [id,draft] of drafts) publishDraft(id,draft);
+      for (const [id,draft] of drafts) {
+        draft.clock.cancel();
+        publishDraft(id,draft);
+      }
       drafts.clear();
       currentDraftId = undefined;
     };
@@ -696,7 +699,10 @@ export class ClaudeCliClient implements AgentConversationClient {
         const id = pickString(getNestedRecord(event,"message"),["id"]);
         if (currentDraftId) {
           const prior = drafts.get(currentDraftId);
-          if (prior) publishDraft(currentDraftId,prior);
+          if (prior) {
+            prior.clock.cancel();
+            publishDraft(currentDraftId,prior);
+          }
         }
         currentDraftId = id && !completedMessages.has(id) ? id : undefined;
         if (currentDraftId && !drafts.has(currentDraftId)) drafts.set(currentDraftId,{blocks:new Map(),clock:new CheckpointClock(),published:""});
@@ -706,6 +712,7 @@ export class ClaudeCliClient implements AgentConversationClient {
       const draft = id ? drafts.get(id) : undefined;
       if (!id || !draft) return;
       if (event.type === "message_stop") {
+        draft.clock.cancel();
         publishDraft(id,draft);
         currentDraftId = undefined;
         return;
@@ -719,7 +726,9 @@ export class ClaudeCliClient implements AgentConversationClient {
                  typeof delta.text === "string" && draft.blocks.has(event.index)) {
         draft.blocks.set(event.index,(draft.blocks.get(event.index) ?? "")+delta.text);
       } else return;
-      if (draft.blocks.get(event.index)?.trim() && draft.clock.take()) publishDraft(id,draft);
+      if (draft.blocks.get(event.index)?.trim() && draft.clock.take(undefined, () => {
+        if (!settled && drafts.get(id) === draft) publishDraft(id,draft);
+      })) publishDraft(id,draft);
     };
     const tools = new Map<string, {kind:"tool" | "subagent"; preview:ToolPreview; completed?:boolean}>();
     const emitWork = (id: string, kind: "tool" | "subagent", status: "in_progress" | "completed" | "failed", preview: ToolPreview) => {
@@ -853,6 +862,7 @@ export class ClaudeCliClient implements AgentConversationClient {
                   if (!completedMessages.has(messageKey)) {
                     completedMessages.add(messageKey);
                     if (nativeId) {
+                      drafts.get(nativeId)?.clock.cancel();
                       drafts.delete(nativeId);
                       if (currentDraftId === nativeId) currentDraftId = undefined;
                     }
@@ -931,7 +941,10 @@ export class ClaudeCliClient implements AgentConversationClient {
             // A result can confirm the only unfinished stream when its text agrees.
             const candidate = drafts.size === 1 ? [...drafts.entries()][0] : undefined;
             const matching = candidate && draftText(candidate[1]) === latestAssistant ? candidate[0] : undefined;
-            if (matching) drafts.delete(matching);
+            if (matching) {
+              drafts.get(matching)?.clock.cancel();
+              drafts.delete(matching);
+            }
             this.emitStream("item/completed", input, {
               type: "agentMessage", id: "assistant:"+(matching ?? "1"), text: latestAssistant
             });

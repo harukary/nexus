@@ -56,4 +56,118 @@ describe("assistant checkpoint cadence", () => {
     stream.flush(emit);
     expect(emit).toHaveBeenCalledTimes(2);
   });
+
+  it("flushes trailing buffered chunks after the 300 ms interval expires", () => {
+    vi.useFakeTimers();
+    try {
+      const clock = new CheckpointClock();
+      const flushA = vi.fn();
+      const flushB = vi.fn();
+      expect(clock.take(performance.now(), flushA)).toBe(true);
+      expect(flushA).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(50);
+      expect(clock.take(performance.now(), flushA)).toBe(false);
+      vi.advanceTimersByTime(50);
+      expect(clock.take(performance.now(), flushB)).toBe(false);
+
+      vi.advanceTimersByTime(199);
+      expect(flushA).not.toHaveBeenCalled();
+      expect(flushB).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(flushA).not.toHaveBeenCalled();
+      expect(flushB).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(1000);
+      expect(flushB).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels a pending trailing flush when superseded or cancelled", () => {
+    vi.useFakeTimers();
+    try {
+      const clock = new CheckpointClock();
+      const stale = vi.fn();
+      expect(clock.take(performance.now(), stale)).toBe(true);
+      vi.advanceTimersByTime(100);
+      expect(clock.take(performance.now(), stale)).toBe(false);
+
+      clock.cancel();
+      vi.advanceTimersByTime(1000);
+      expect(stale).not.toHaveBeenCalled();
+
+      // Synchronously taking at the interval boundary clears the pending timer first.
+      const fresh = new CheckpointClock();
+      const dropped = vi.fn();
+      expect(fresh.take(0, dropped)).toBe(true);
+      expect(fresh.take(100, dropped)).toBe(false);
+      expect(fresh.take(300)).toBe(true);
+      vi.advanceTimersByTime(1000);
+      expect(dropped).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("flushes trailing Codex deltas on timer and clears pending timers on completion, abort, or dispose", () => {
+    vi.useFakeTimers();
+    try {
+      const stream = new CodexAssistantStream();
+      const emit = vi.fn();
+      const native = {threadId:"session",turnId:"turn",itemId:"a"};
+
+      stream.observe("item/agentMessage/delta",{...native,delta:"Hello"},emit);
+      expect(emit).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(80);
+      stream.observe("item/agentMessage/delta",{...native,delta:", world"},emit);
+      expect(emit).toHaveBeenCalledTimes(1);
+
+      vi.advanceTimersByTime(219);
+      expect(emit).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(1);
+      expect(emit).toHaveBeenCalledTimes(2);
+      expect(emit).toHaveBeenLastCalledWith("item/updated",{
+        threadId:"session",turnId:"turn",
+        item:{type:"agentMessage",id:"a",text:"Hello, world"}
+      });
+
+      // Completion cancels any trailing timer so no post-completion write occurs.
+      vi.advanceTimersByTime(50);
+      stream.observe("item/agentMessage/delta",{...native,delta:"!"},emit);
+      expect(emit).toHaveBeenCalledTimes(2);
+      stream.observe("item/completed",{...native,item:{id:"a",type:"agentMessage",text:"Hello, world!"}},emit);
+      vi.advanceTimersByTime(1000);
+      expect(emit).toHaveBeenCalledTimes(2);
+
+      // Abort cancels and flushes immediately; subsequent timer advance writes nothing more.
+      const native2 = {threadId:"session",turnId:"turn2",itemId:"b"};
+      stream.observe("item/agentMessage/delta",{...native2,delta:"Part"},emit);
+      vi.advanceTimersByTime(50);
+      stream.observe("item/agentMessage/delta",{...native2,delta:"ial"},emit);
+      expect(emit).toHaveBeenCalledTimes(3);
+      stream.observe("codex/event/turn_aborted",{threadId:"session",turnId:"turn2"},emit);
+      expect(emit).toHaveBeenCalledTimes(4);
+      expect(emit).toHaveBeenLastCalledWith("item/updated",{
+        threadId:"session",turnId:"turn2",
+        item:{type:"agentMessage",id:"b",text:"Partial"}
+      });
+      vi.advanceTimersByTime(1000);
+      expect(emit).toHaveBeenCalledTimes(4);
+
+      // Dispose clears timers without emitting.
+      const native3 = {threadId:"session",turnId:"turn3",itemId:"c"};
+      stream.observe("item/agentMessage/delta",{...native3,delta:"First"},emit);
+      vi.advanceTimersByTime(50);
+      stream.observe("item/agentMessage/delta",{...native3,delta:" tail"},emit);
+      expect(emit).toHaveBeenCalledTimes(5);
+      stream.dispose();
+      vi.advanceTimersByTime(1000);
+      expect(emit).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

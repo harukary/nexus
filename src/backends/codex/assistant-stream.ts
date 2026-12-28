@@ -28,15 +28,20 @@ export class CodexAssistantStream {
       const draft = this.drafts.get(key) ?? {threadId,turnId,itemId,text:"",published:"",clock:new CheckpointClock()};
       draft.text += payload.delta;
       this.drafts.set(key,draft);
-      if (draft.text.trim() && draft.clock.take()) this.publish(draft,emit);
+      if (draft.text.trim() && draft.clock.take(undefined, () => {
+        if (this.drafts.get(key) === draft) this.publish(draft, emit);
+      })) this.publish(draft,emit);
     } else if (method === "item/completed" && itemId && item?.type === "agentMessage") {
       const key = JSON.stringify([threadId,turnId,itemId]);
       // Native final text supersedes the checkpoint. Do not lose an incomplete item if
       // the completion notification contains no assistant text/content at all.
       const draft = this.drafts.get(key);
-      if (draft && !(typeof item.text === "string" && item.text.trim()) &&
-          !(Array.isArray(item.content) && item.content.length)) this.publish(draft,emit);
-      this.drafts.delete(key);
+      if (draft) {
+        draft.clock.cancel();
+        if (!(typeof item.text === "string" && item.text.trim()) &&
+            !(Array.isArray(item.content) && item.content.length)) this.publish(draft,emit);
+        this.drafts.delete(key);
+      }
     } else if (["turn/completed","turn/failed","codex/event/task_complete","codex/event/turn_aborted"].includes(method)) {
       this.flush(emit,threadId,turnId);
     }
@@ -45,8 +50,14 @@ export class CodexAssistantStream {
   flush(emit: Emit, threadId?: string, turnId?: string): void {
     for (const [key,draft] of this.drafts) {
       if ((threadId !== undefined && draft.threadId !== threadId) || (turnId !== undefined && draft.turnId !== turnId)) continue;
+      draft.clock.cancel();
       this.publish(draft,emit);
       this.drafts.delete(key);
     }
+  }
+
+  dispose(): void {
+    for (const draft of this.drafts.values()) draft.clock.cancel();
+    this.drafts.clear();
   }
 }

@@ -1118,6 +1118,7 @@ export class OpencodeClient implements AgentConversationClient {
     }
     this.stopEventLoop();
     this.clearTurnNoEventTimers();
+    for (const buffer of this.messageBuffers.values()) buffer.checkpoint.cancel();
     if (this.child && !this.child.killed) {
       this.child.kill();
     }
@@ -1148,6 +1149,7 @@ export class OpencodeClient implements AgentConversationClient {
     }
     this.stopEventLoop();
     this.clearTurnNoEventTimers();
+    for (const buffer of this.messageBuffers.values()) buffer.checkpoint.cancel();
     const rejectReady = this.rejectReady;
     this.resolveReady = null;
     this.rejectReady = null;
@@ -1225,6 +1227,7 @@ export class OpencodeClient implements AgentConversationClient {
       this.baseUrl = null;
       this.stopEventLoop();
       this.clearTurnNoEventTimers();
+      for (const buffer of this.messageBuffers.values()) buffer.checkpoint.cancel();
       for (const [sessionId, state] of this.sessionState.entries()) {
         this.sessionState.set(sessionId, {
           ...state,
@@ -1734,8 +1737,12 @@ export class OpencodeClient implements AgentConversationClient {
     if (phase === "delta") {
       const delta = typeof parsed.delta === "string" ? parsed.delta : "";
       map.set(ordinalKey, (map.get(ordinalKey) ?? "") + delta);
-      if (kind === "text" && delta.trim() && buffer.turnId && buffer.checkpoint.take()) {
-        this.emitMessageSnapshot(parsed.sessionID,parsed.assistantMessageID,buffer);
+      if (kind === "text" && delta.trim() && buffer.turnId) {
+        const emitSnapshot = () => {
+          if (this.closed || buffer.emitted || this.messageBuffers.get(parsed.assistantMessageID) !== buffer) return;
+          this.emitMessageSnapshot(parsed.sessionID,parsed.assistantMessageID,buffer);
+        };
+        if (buffer.checkpoint.take(undefined, emitSnapshot)) emitSnapshot();
       }
       return;
     }
@@ -1825,6 +1832,7 @@ export class OpencodeClient implements AgentConversationClient {
   /** Preserve uncommitted text before the active execution binding is discarded. */
   private flushLiveSnapshots(): void {
     for (const [id,buffer] of this.messageBuffers) {
+      buffer.checkpoint.cancel();
       if (!buffer.emitted) this.emitMessageSnapshot(buffer.sessionId,id,buffer);
     }
   }
@@ -1856,6 +1864,7 @@ export class OpencodeClient implements AgentConversationClient {
       return false;
     }
     buffer.emitted = true;
+    buffer.checkpoint.cancel();
     if (!partial) this.dispatchedMessageIds.add(assistantMessageId);
     const state = this.sessionState.get(sessionId);
     if (text.trim().length === 0 && buffer.mediaUrls.size === 0) {
