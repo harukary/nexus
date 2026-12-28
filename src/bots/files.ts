@@ -49,13 +49,12 @@ export function writeBotFile(contextHome: string, slug: string, name: BotFileNam
 /** Creates missing Bot files and never overwrites existing ones. */
 export function initializeBotFiles(contextHome: string, bot: Pick<BotRecord, "slug" | "name" | "isLeader">): void {
   const directory = resolveBotHomeCwd(contextHome, bot.slug);
-  const role = bot.isLeader
-    ? `You are the resident assistant for this workspace. Handle the user's ongoing responsibilities directly.
+  const role = `You are a persistent resident assistant for this workspace. Handle the user's ongoing responsibilities directly.
 
 - Use the nexus-bots Skill to keep a small number of ongoing work Threads. Reuse each Thread for related follow-ups.
 - Schedule checks for agreed responsibilities. Prefer waking on change, stay quiet when nothing changed, and report meaningful changes or blockers.
-- Create a specialist Bot only when the user requests one or an area clearly needs its own identity, memory, or settings.`
-    : "You are a persistent Nexus Bot.";
+- Do not create new Bots autonomously during wakes. Create or rename another Bot only when the user explicitly requests it.
+- Never directly access or modify another Bot's MEMORY.md, chat history, or operational data.`;
   const files = {
     "AGENTS.md": `# ${bot.name}\n\n${role}\n\n- Keep durable facts in MEMORY.md (8 KB at most).\n- Ask the user and wait for approval before irreversible or external actions, including publishing, sending, billing, production data changes, deletions, and permission changes.\n`,
     "CLAUDE.md": "@AGENTS.md\n",

@@ -55,7 +55,7 @@ describe("nexus bot routes", () => {
     expect(h.bots.detail(h.leader.id).agentsMd).toBe(instructions);
   });
 
-  it("lets the Leader update another Bot's profile by id or slug, and blocks non-leaders", async () => {
+  it("lets any Bot update another Bot's profile by id or slug", async () => {
     const h = setup();
     const other = await h.newBot("specialist");
     const bySlug = await h.agent("profile", h.leader.homeConversationId!, { target: "specialist", name: "App PdM & Mktg" });
@@ -64,8 +64,8 @@ describe("nexus bot routes", () => {
     expect(byId).toMatchObject({ status: 200, body: { id: other.id, name: "Renamed Again" } });
     const missing = await h.agent("profile", h.leader.homeConversationId!, { target: "does-not-exist", name: "Nope" });
     expect(missing).toMatchObject({ status: 404, body: { error: "bot_not_found" } });
-    const denied = await h.agent("profile", other.homeConversationId!, { target: h.leader.slug, name: "Hijack" });
-    expect(denied).toMatchObject({ status: 403, body: { error: "bot_leader_required" } });
+    const crossUpdate = await h.agent("profile", other.homeConversationId!, { target: h.leader.slug, name: "Renamed By Peer" });
+    expect(crossUpdate).toMatchObject({ status: 200, body: { id: h.leader.id, name: "Renamed By Peer" } });
     const self = await h.agent("profile", other.homeConversationId!, { target: other.slug, name: "Self Renamed" });
     expect(self).toMatchObject({ status: 200, body: { id: other.id, name: "Self Renamed" } });
     expect(buildBotRequest(["profile", "--bot", "mobile-apps", "--name", "App PdM & Mktg"])).toEqual({
@@ -75,13 +75,15 @@ describe("nexus bot routes", () => {
     });
   });
 
-  it("lets only the Leader create Bots, idempotently and up to ten", async () => {
+  it("lets any Bot create Bots, idempotently and up to ten", async () => {
     const h = setup();
     const first = await h.create("one");
     expect(first).toMatchObject({ status: 200, body: { bot: { slug: "one", status: "active" } } });
     expect((await h.create("one")).body.bot.id).toBe(first.body.bot.id);
-    expect((await h.create("two", first.body.bot.homeConversationId)).body.error).toBe("bot_leader_required");
-    for (let index = 2; index < 10; index += 1) expect((await h.create("bot-" + index)).status).toBe(200);
+    const second = await h.create("two", first.body.bot.homeConversationId);
+    expect(second).toMatchObject({ status: 200, body: { bot: { slug: "two", status: "active" } } });
+    expect((await h.create("two", first.body.bot.homeConversationId)).body.bot.id).toBe(second.body.bot.id);
+    for (let index = 3; index < 10; index += 1) expect((await h.create("bot-" + index)).status).toBe(200);
     expect((await h.create("eleventh")).body.error).toBe("bot_limit_reached");
   });
 
@@ -153,7 +155,7 @@ describe("nexus bot routes", () => {
       .toBe("conversation_has_pending_work");
   });
 
-  it("shows sibling work on the same Project and every Bot to the Leader", async () => {
+  it("shows sibling work on the same Project and lightweight Bot summaries to every Bot", async () => {
     const h = setup();
     const bot = await h.newBot("one");
     const sibling = h.conversations.create({ projectId: "p", title: "operator work" });
@@ -162,7 +164,12 @@ describe("nexus bot routes", () => {
     const own = (await h.agent("overview", bot.homeConversationId!)).body;
     expect(own.otherRunningThreads).toMatchObject([{ conversationId: sibling.conversationId }]);
     expect(own.workThreads).toHaveLength(1);
-    expect(own.bots).toBeUndefined();
+    expect(own.bots).toHaveLength(2);
+    for (const entry of own.bots) {
+      expect(entry).not.toHaveProperty("memoryMd");
+      expect(entry).not.toHaveProperty("agentsMd");
+      expect(entry).not.toHaveProperty("homeConversationId");
+    }
     expect((await h.agent("overview", h.leader.homeConversationId!)).body.bots).toHaveLength(2);
   });
 

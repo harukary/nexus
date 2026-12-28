@@ -10,7 +10,7 @@ export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot overview
   nexus bot history [--query <text> | --before <message-id> | --message-id <id>] [--limit <1-50>]
   nexus bot models --backend <name>
-  nexus bot create --name <name> --slug <slug> [--projects <id,...>] [--agents-md <text>] [--request-id <id>]   (Leader Bot only)
+  nexus bot create --name <name> --slug <slug> [--projects <id,...>] [--agents-md <text>] [--request-id <id>]
   nexus bot dispatch --thread-id <id> (--prompt <text> | --prompt-file <path> | --stdin) [--request-id <id>]
   nexus bot dispatch --project-id <id> --title <title> (--prompt <text> | --prompt-file <path> | --stdin) --backend <name> --model <model> [--request-id <id>]
   nexus bot organize --thread-id <id> --rename <title> | --archive | --resume
@@ -21,7 +21,7 @@ export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot notify --message <text> (--topic-key <key> | --thread-id <id>) [--request-id <id>]
   nexus bot ask --text <text> (--options <json-array> | --option <text> [--option <text>...]) (--topic-key <key> | --thread-id <id>) [--scope once|rule_candidate]
   nexus bot ask --withdraw <notice-id>
-  nexus bot profile [--bot <id-or-slug>] --name <name> [--icon <icon>]   (--bot for another Bot: Leader Bot only)
+  nexus bot profile [--bot <id-or-slug>] --name <name> [--icon <icon>]
 All accept --pretty.
 Bot Automations run in this Bot's Home via the canonical Automation engine (up to 10; --every must be 1800s or more).
 history covers this Bot's chat before Home resets. Without a selector it lists recent exchanges with the user.
@@ -33,7 +33,9 @@ ask --withdraw closes your own open notice once it is settled in the chat or no 
 that change is worth waking you; without a registered API key the change check alone decides. Both are set on create.
 Prefer --prompt-file, --watch-file, --decision-file or --stdin for long or shell-sensitive text (quotes, $(), ?).
 While your reports go unread, clock-only repeats rest.
-Reuse --request-id only to retry the same input after an uncertain response.`;
+Reuse --request-id only to retry the same input after an uncertain response.
+All Bots share flat permissions: create or rename other Bots only on explicit user request, never from autonomous wakes.
+overview includes only lightweight metadata for other Bots; never directly access another Bot's memory, chat, or data.`;
 
 const allowed = {
   overview: [], history: ["query","before","message-id","limit"], models: ["backend"], create: ["name","slug","projects","agents-md","request-id"],

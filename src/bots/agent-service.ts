@@ -62,8 +62,7 @@ export class BotAgentService {
     return bot;
   }
 
-  create(caller: BotRecord, input: Parameters<BotService["createBot"]>[0]) {
-    if (!caller.isLeader) throw new Error("bot_leader_required");
+  create(_caller: BotRecord, input: Parameters<BotService["createBot"]>[0]) {
     return this.deps.bots.publicBot(this.deps.bots.createBot(input));
   }
 
@@ -103,12 +102,10 @@ export class BotAgentService {
         runningWorkThreads: store.bots.countRunningWorkThreads(workspaceId),
         maxRunningWorkThreads: MAX_RUNNING_WORK_THREADS
       },
-      ...(bot.isLeader ? {
-        bots: store.bots.listBots(workspaceId).map(item => ({
-          id: item.id, slug: item.slug, name: item.name, status: item.status, paused: Boolean(item.pausedAt),
-          projectIds: item.projectIds, ...store.bots.summaryCounts(workspaceId, item.id)
-        }))
-      } : {})
+      bots: store.bots.listBots(workspaceId).map(item => ({
+        id: item.id, slug: item.slug, name: item.name, status: item.status, paused: Boolean(item.pausedAt),
+        projectIds: item.projectIds, ...store.bots.summaryCounts(workspaceId, item.id)
+      }))
     };
   }
 
@@ -362,16 +359,12 @@ export class BotAgentService {
 
   profile(bot: BotRecord, input: { target?: string; name: string; icon?: string }) {
     const targetRef = input.target;
-    if (targetRef !== undefined && !bot.isLeader && targetRef !== bot.id && targetRef !== bot.slug) {
-      throw new Error("bot_leader_required");
-    }
     const target = targetRef === undefined
       ? bot
       : this.deps.store.bots.getBot(this.deps.workspaceId, targetRef)
         ?? this.deps.store.bots.listBots(this.deps.workspaceId).find(item => item.slug === targetRef)
         ?? null;
     if (!target) throw new Error("bot_not_found");
-    if (target.id !== bot.id && !bot.isLeader) throw new Error("bot_leader_required");
     const updated = this.deps.store.bots.updateBot({
       workspaceId: this.deps.workspaceId, id: target.id, name: input.name,
       ...(input.icon !== undefined ? { icon: input.icon } : {})

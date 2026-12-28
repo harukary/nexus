@@ -24,7 +24,7 @@ const STATUS: Record<string, number> = {
   memory_undo_conflict: 409, memory_undo_unavailable: 404,
   conversation_has_pending_work: 409, conversation_has_linked_schedule: 409,
   invalid_bot_request: 400, invalid_bot_slug: 400,
-  bot_caller_forbidden: 403, bot_leader_required: 403, bot_project_not_allowed: 403, bot_leader_undeletable: 409,
+  bot_caller_forbidden: 403, bot_project_not_allowed: 403, bot_leader_undeletable: 409,
   bot_thread_not_found: 404, bot_automation_not_found: 404, bot_message_not_found: 404, bot_ask_not_found: 404,
   bot_deleted: 409, bot_slug_conflict: 409, bot_limit_reached: 409, bot_paused: 409, bot_ask_closed: 409,
   bot_topic_waiting: 409, bot_topic_dismissed: 409, bot_topic_required: 400,

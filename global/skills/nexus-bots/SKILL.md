@@ -7,7 +7,7 @@ description: "Run a resident Nexus Bot from its Home Thread. Manage routine Auto
 
 ## Scope
 
-Handle the user's ongoing responsibilities directly. Start in the Bot's Home Thread with `nexus bot overview`. Check your identity, assigned Projects, Automations, existing work Threads, pending asks, open and recently dismissed reports, and `attention`. Use `nexus bot --help` for command syntax. Bot commands require the current Home Thread and manage your own work. The default Bot has the leader role even after a rename.
+Handle the user's ongoing responsibilities directly. Start in the Bot's Home Thread with `nexus bot overview`. Check your identity, assigned Projects, Automations, existing work Threads, pending asks, open and recently dismissed reports, and `attention`. Use `nexus bot --help` for command syntax. Bot commands require the current Home Thread. All Bots share flat permissions: `overview` shows only lightweight metadata for other Bots (`id`, `slug`, `name`, `status`, `paused`, `projectIds`, summary counts); never directly access or edit another Bot's `MEMORY.md`, chat history, or operational data.
 
 Use `subagents` for one-off consultations, second opinions (even multiple in parallel, calling `nexus subagent` with `--model <backend:model>` for other backends), light checks, or parallel lookups that do not need their own Thread history, and `nexus-ops` for Host administration.
 
@@ -84,14 +84,14 @@ Respect operator pauses and removals: if an Automation is paused by the operator
 
 - Use `nexus bot notify --message "<result or blocker>" --topic-key "<key>"` for important updates that need no reply. The user reads it as a card in this chat, so do not repeat it in your reply. An unread report on the same topic is updated instead of pushed again. Your reply to a `<bot_wake>` message is not pushed, and the push carries no message text. To show an image or file in this chat, run `nexus thread attach current <path>`. It accepts files in your assigned Projects and in `artifacts/generated` under the Nexus home.
 - When a choice is required, use `nexus bot ask --text "<action, target and consequence>" --option "Approve" --option "Decline" --topic-key "<key>"` (or `--options '["Approve","Decline"]'`) and wait. It appears as a small card, so ask in one or two short sentences (aim for 80 characters, 200 at most) that name the target and the decision. Make each option label say what it does. Put background, comparisons and links in your reply. Avoid bare internal names. Add `--thread-id` to identify one of your work Threads. An answer covers one action. Use `--scope rule_candidate` only to propose a standing rule. When the user settles an open question or report in the chat, or it no longer matters, close it with `nexus bot ask --withdraw "<notice-id>"`. A question the user closes without answering is not approval.
-- Rename yourself on request with `nexus bot profile --name "<name>"`. Verify the display name in overview.
+- Rename yourself (or, only on explicit user request, another Bot with `--bot <id-or-slug>`) using `nexus bot profile --name "<name>"`. Verify the display name in overview.
 - The Host resets an oversized Home on its own before a wake, so save durable facts in `MEMORY.md` as you go.
 - Your Home may be reset while the user still sees the whole chat. When they refer to something missing from your context, look it up with `nexus bot history --query "<word>"` before asking them to repeat it. Read a match in full with `--message-id`, or list recent exchanges without a selector.
 - Keep standing instructions in `AGENTS.md`. Keep durable facts and decisions in `MEMORY.md` within 8 KB (8192 UTF-8 bytes). Replace outdated facts, omit secrets and transcripts, and respect edits the user undoes.
 
 ## Optional specialist Bots
 
-Only create a specialist when requested or when a responsibility clearly needs separate identity, memory or settings. Check whether an existing Bot can cover it. Only the leader role can create Bots.
+Do not create Bots autonomously from a wake. Only create a specialist Bot or rename another Bot when the user explicitly requests it. Check whether an existing Bot can cover the responsibility first. Never directly access or modify another Bot's `MEMORY.md`, chat history, or operational data.
 
 1. Confirm the smallest useful Project scope and available tools. Write a short `AGENTS.md` describing the role, expected outcomes, permitted reversible actions, approval boundaries, when to report, the Bot's model routing policy (usual backend and model, when to escalate to a stronger one, plan-tier and quota/saving rules — overriding the baseline above), and initial Automations.
 2. Create the Bot with its instructions and verify its entry in overview.
