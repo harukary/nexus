@@ -133,8 +133,8 @@
           "property": "PreserveOtherRegistrations"
         }
       ],
-      "reviewedCommit": "a6bf544b893634294dc16b381a7843aa755ef296",
-      "fingerprint": "b3eb22241d5cd59412233643bb729a4d94b6543524e718b19a4aa125de4e0a84"
+      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
+      "fingerprint": "b2038db4fc5d6b2a506f6aec695199bf181f86bbb06a506bc3300d72a5042bd7"
     },
     {
       "id": "notification-context",
@@ -509,8 +509,8 @@
           "property": "RequestReceiptMatch"
         }
       ],
-      "reviewedCommit": "6a065636ed0d2e22e5f6cff7a62fed7a6b34d204",
-      "fingerprint": "879467651d5ce7c02a66b4fc443a1c5ae1e84206a47bf71221e498d55847fcd8"
+      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
+      "fingerprint": "af932e9d8e5508726babf8c6b5805362217c39a75d5eb5bf5aaff314ace8ff71"
     },
     {
       "id": "goal-idle-admission",
@@ -735,7 +735,7 @@
         "One host runtime with atomic repository transactions. No fairness or schedule liveness claim.",
         "Thread execution identity is immutable. Historical context identifiers in SQLite are retained only for pre-existing ownership boundaries. Explicit closure is modeled after positive native idle (or a definitively missing known session) and no in-flight work; no external provider or filesystem guarantee is implied.",
         "Normal finalization also prefers durable acceptance/uncertainty over the callback fallback; uncertain outcomes pause and skip queued event runs. The separate automation-settlement model covers one-shot/recurring reschedule and retained manual request identity. Exact target equality is checked before existing-Thread dispatch; target resolution and filesystem behavior are excluded.",
-        "A resting Bot's clock-only repeat is a Skip before admission. For a Bot target the run settles accepted once the wake is in the Bot inbox, with no send receipt; delivery is covered by bot-wake-admission. A crash between the inbox insert and run settlement is outside this model: recovery settles uncertain and disables the definition without replaying the run."
+        "A resting Bot's clock-only repeat is a Skip before admission. A Decision filter call is a bounded wait inside preparing: trigger false and a failed call are the same Skip before admission (no effect), and trigger true proceeds through the same source checks and admission. The model call, its verdict and the probe baseline are outside this model. For a Bot target the run settles accepted once the wake is in the Bot inbox, with no send receipt; delivery is covered by bot-wake-admission. A crash between the inbox insert and run settlement is outside this model: recovery settles uncertain and disables the definition without replaying the run."
       ],
       "cases": [
         {
@@ -752,8 +752,8 @@
           "property": "NoRecursiveDispatch"
         }
       ],
-      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
-      "fingerprint": "bcae26900babe2391142fbbf6f8d329855217e6b8ec346a842a33e5934ddc0a2"
+      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
+      "fingerprint": "3900b53749eef8edc13673166579e3943a5158f67982fafb2feeea5b5546eac5"
     },
     {
       "id": "host-lifecycle",
@@ -873,8 +873,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
-      "fingerprint": "916d71ec76b79fefcccce689e0f6d1d5bb01e92697fded27f8756edd2ac81993"
+      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
+      "fingerprint": "d4f6dfe1fb343544ff031c6df827fb9e265f6e0b6a02ef167cabc05ef208c2b7"
     },
     {
       "id": "client-sync",
@@ -1357,8 +1357,8 @@
           }
         }
       ],
-      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
-      "fingerprint": "5a9b3686d9407a612ff50f0da01b09e646b752d29971b9c94066527f8b8316cb"
+      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
+      "fingerprint": "1027e35501b473230719f597f325d001db4c50d4d56aceda18906c78cdb509d5"
     },
     {
       "id": "legacy-context-migration",
@@ -1721,8 +1721,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
-      "fingerprint": "73de96fb6b5cc91c8b9f73db06c3cff511472aa224890507d095f613a69a96a3"
+      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
+      "fingerprint": "2d6dc9f223f44990970edd54cd733b4494e155eb9fce1a0737a90c498e4ef961"
     },
     {
       "id": "automation-settlement",
@@ -1804,8 +1804,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
-      "fingerprint": "0a95772d3e7b3daa2b06b56389829feb636c21ac1c5b1ea569785739711feadf"
+      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
+      "fingerprint": "6c050ad7bdce0fb0451aff6f9e9ee77975f62f6b57761d8643887e958e30f6d3"
     },
     {
       "id": "release-handoff",
@@ -1876,8 +1876,8 @@
           "property": "NoRollbackAfterLaunch"
         }
       ],
-      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
-      "fingerprint": "186c2468fafce971c7aee6e27653c553207b595cacd742331fe88bce02ce09f4"
+      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
+      "fingerprint": "177eb6b727c00444d4d3d38ab36efc12939442efd8bbed8d7a2c68bc28f3efec"
     },
     {
       "id": "release-recovery-retention",
@@ -1947,8 +1947,8 @@
           "property": "SafeReclamation"
         }
       ],
-      "reviewedCommit": "6a065636ed0d2e22e5f6cff7a62fed7a6b34d204",
-      "fingerprint": "7bef82efc335e5eb043e7f93cdff701834d3f13b58c49ef600f2b01aec3dec62"
+      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
+      "fingerprint": "7a474ecaec37d3b733ac244cfb5e5d66a0bd18fe14a60791e56c56058817dfdd"
     },
     {
       "id": "timeline-navigation",
@@ -2208,8 +2208,8 @@
           "property": "NoCancelWithoutDelete"
         }
       ],
-      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
-      "fingerprint": "5d2414bf9dea54e2b8fbdccafaeeb2644f87d5f6dd5871e60ed652b5e1b84475"
+      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
+      "fingerprint": "c4308a3250b8126ee94316f37b6361d66943332f578ec14f5e787446417c8647"
     }
   ]
 }
