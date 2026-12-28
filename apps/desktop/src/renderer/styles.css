@@ -345,7 +345,7 @@ svg{flex:none}
 .context-details progress{width:100%;accent-color:var(--focus)}
 .attachment-dragging .composer{outline:2px solid var(--focus);outline-offset:2px}
 .attachment-drop-label{position:absolute;z-index:10;top:0;left:50%;transform:translate(-50%,-100%);padding:7px 10px;background:var(--accent);color:var(--on-accent);border-radius:6px;white-space:nowrap;pointer-events:none}
-.timeline{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;overflow-anchor:none}
+.timeline{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;overflow-anchor:none;scrollbar-gutter:stable}
 .history-loading{position:sticky;top:8px;z-index:3;height:0;display:flex;justify-content:center;pointer-events:none}
 .history-loading span{height:max-content;padding:4px 10px;border:1px solid var(--border);border-radius:999px;background:var(--surface-elevated);color:var(--muted);font-size:12px}
 .interaction-history{display:flex;flex-direction:column;gap:10px;margin-top:12px;max-height:60vh;overflow-y:auto}
@@ -413,7 +413,7 @@ svg{flex:none}
 .message.automated .work-summary{max-width:100%}
 .message.automated .work-summary span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .automated-text{border-left:2px solid var(--border-subtle);margin:4px 0 0 10px;padding:4px 12px;color:var(--muted);font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
-.work-log .markdown{font-size:13px;color:var(--fg);padding:7px 0}
+.work-log .markdown{color:var(--fg);padding:7px 0}
 .tool-group{margin:4px 0}
 .collapsed{transform:rotate(-90deg)}
 .tool-detail{padding:0 6px}

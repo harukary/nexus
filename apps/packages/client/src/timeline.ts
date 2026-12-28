@@ -47,6 +47,47 @@ export function buildTimeline(blocks:TimelineBlock[]):TimelineEntry[]{
   return entries;
 }
 
+/** The reply still being written. It is drawn without the source label and
+ * message actions so that moving into the work log when a tool starts does not
+ * shrink what the reader is looking at; both appear once it is final. */
+export const isLiveReply=(entry:TimelineEntry)=>
+  entry.kind==="assistant"&&entry.running&&entry.msg.kind==="assistant"&&entry.msg.phase==="partial";
+
+function share<T>(previous:unknown,next:T):T{
+  if(Object.is(previous,next))return next;
+  if(!previous||!next||typeof previous!=="object"||typeof next!=="object"||Array.isArray(previous)!==Array.isArray(next))return next;
+  const before=previous as Record<string,unknown>,after=next as Record<string,unknown>;
+  const keys=Object.keys(after);
+  let same=keys.length===Object.keys(before).length;
+  const result=(Array.isArray(next)?[]:{}) as Record<string,unknown>;
+  for(const key of keys){
+    result[key]=share(before[key],after[key]);
+    if(!(key in before)||result[key]!==before[key])same=false;
+  }
+  return (same?previous:result) as T;
+}
+
+/** Keeps the identity of unchanged blocks, parts and messages across a re-read,
+ * matching blocks by ID because a sliding window shifts their positions. The
+ * page itself stays a new object unless nothing at all changed. */
+export function shareTimelinePage(previous:TimelinePage|null|undefined,next:TimelinePage):TimelinePage{
+  if(!previous)return next;
+  const byId=new Map(previous.blocks.map(block=>[block.id,block]));
+  const blocks=next.blocks.map(block=>share(byId.get(block.id),block));
+  const unchanged=blocks.length===previous.blocks.length&&blocks.every((block,index)=>block===previous.blocks[index]);
+  if(unchanged&&previous.latestSeq===next.latestSeq&&previous.hasMoreOlder===next.hasMoreOlder&&previous.hasMoreNewer===next.hasMoreNewer)return previous;
+  return {...next,blocks:unchanged?previous.blocks:blocks};
+}
+
+/** Whether a scroll position keeps following the latest content. Only moving
+ * up leaves it: content that grew before the scroll event arrived must not. */
+export function followAfterScroll(following:boolean,previousTop:number,top:number,bottomGap:number):boolean{
+  if(bottomGap<=1)return true;
+  if(top<previousTop)return false;
+  if(top>previousTop&&bottomGap<64)return true;
+  return following;
+}
+
 export const TIMELINE_WINDOW_LIMIT=20;
 
 /** Bound mounted history to complete input blocks, keeping the newly read

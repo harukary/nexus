@@ -79,6 +79,31 @@ test("history scrolls continuously and keeps the reading position",async()=>{
     await page.getByRole("button",{name:"Scroll to bottom"}).click();
     await expect(input(14)).toHaveCount(1);
     await expect.poll(()=>feed.evaluate(node=>node.scrollHeight-node.scrollTop-node.clientHeight),{timeout:15000}).toBeLessThan(64);
+    // Height changes without a new page keep a reader at the latest end there,
+    // and never move one who scrolled up, even slightly.
+    const gap=()=>feed.evaluate(node=>node.scrollHeight-node.scrollTop-node.clientHeight);
+    const grow=()=>feed.evaluate(node=>{
+      const block=document.createElement("div");block.style.height="300px";block.className="test-growth";
+      node.querySelector(".timeline-inner")!.append(block);
+    });
+    const shrink=()=>feed.evaluate(node=>node.querySelectorAll(".test-growth").forEach(block=>block.remove()));
+    await expect.poll(gap).toBeLessThan(2);
+    await grow();
+    await expect.poll(gap).toBeLessThan(2);
+    await shrink();
+    await feed.evaluate(node=>{node.scrollTop-=30;});
+    await expect.poll(gap).toBeGreaterThan(20);
+    const held=await feed.evaluate(node=>node.scrollTop);
+    await grow();
+    await page.waitForTimeout(500);
+    expect(await feed.evaluate(node=>node.scrollTop)).toBe(held);
+    await shrink();
+    // Re-rendering the Thread keeps the rendered Markdown nodes.
+    const paragraph=input(14).locator("p").first();
+    await paragraph.evaluate(node=>{node.setAttribute("data-kept","1");});
+    await composer.fill("typing re-renders the thread");
+    await expect(paragraph).toHaveAttribute("data-kept","1");
+    await composer.fill("");
     // Find reaches an input outside the mounted range and returns.
     await page.reload();
     await expect(input(14)).toBeInViewport();

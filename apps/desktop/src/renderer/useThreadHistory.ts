@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState,type MutableRefObject,type RefObject} from "react";
 import {useQueryClient,type QueryKey} from "@tanstack/react-query";
-import {containsBlockMessage,boundTimelineWindow,extendVisibleHistory,historyCursor,historyPrefetchDirection,historyRequestLimit,HISTORY_INITIAL_SIZE,TIMELINE_WINDOW_LIMIT,type HistoryDirection} from "@nexus/client/timeline";
+import {containsBlockMessage,boundTimelineWindow,followAfterScroll,extendVisibleHistory,historyCursor,historyPrefetchDirection,historyRequestLimit,HISTORY_INITIAL_SIZE,TIMELINE_WINDOW_LIMIT,type HistoryDirection} from "@nexus/client/timeline";
 import type {TimelineCursor,TimelinePage} from "@nexus/client/types";
 import {unwrap,type HostStatus} from "../shared/bridge";
 
@@ -43,9 +43,14 @@ export function useThreadHistory({host,threadId,queryKey,page,feed,following,hol
   const settle=()=>{
     const node=feed.current;
     if(!node)return;
+    following.current=!read()?.hasMoreNewer&&followAfterScroll(following.current,lastTop.current,node.scrollTop,bottomGap(node));
     lastTop.current=node.scrollTop;
-    following.current=!read()?.hasMoreNewer&&bottomGap(node)<64;
     record();
+  };
+  const stick=()=>{
+    const node=feed.current!;
+    node.scrollTop=node.scrollHeight;
+    lastTop.current=node.scrollTop;
   };
   const alignTop=(item:HTMLElement)=>{
     const node=feed.current!;
@@ -70,13 +75,26 @@ export function useThreadHistory({host,threadId,queryKey,page,feed,following,hol
       const latest=entries(node).filter(item=>item.classList.contains("user")).at(-1);
       if(latest)alignTop(latest);
     }else if(following.current&&!page.hasMoreNewer){
-      node.scrollTop=node.scrollHeight;
+      stick();
     }else if(anchor.current){
       const item=entries(node).find(entry=>entry.dataset.entry===anchor.current!.key);
       if(item)node.scrollTop+=item.getBoundingClientRect().top-node.getBoundingClientRect().top-anchor.current.offset;
     }
     settle();
   },[page,hold]);
+
+  // Images, an opened work log, a request card or the composer change heights
+  // without a new page. Only a reader at the latest end is moved.
+  useEffect(()=>{
+    const node=feed.current,content=node?.querySelector(".timeline-inner");
+    if(!node||!content)return;
+    const observer=new ResizeObserver(()=>{
+      if(!positioned.current||jump.current!==null||!following.current||read()?.hasMoreNewer)return;
+      stick();record();
+    });
+    observer.observe(node);observer.observe(content);
+    return()=>observer.disconnect();
+  },[threadId]);
 
   const load=async(direction:HistoryDirection)=>{
     const basis=read();

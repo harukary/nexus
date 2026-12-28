@@ -1,5 +1,5 @@
-import {createContext,useContext,useState,type ReactNode} from "react";
-import ReactMarkdown from "react-markdown";
+import {createContext,memo,useContext,useMemo,useState,type ReactNode} from "react";
+import ReactMarkdown,{type Components,type Options} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import {Copy,Check} from "lucide-react";
@@ -48,16 +48,36 @@ function hasInlineArtifactNode(node:unknown):boolean{
  if(record.tagName==="img"&&typeof record.properties?.src==="string"&&parseArtifactRefUri(record.properties.src))return true;
  return Array.isArray(record.children)?record.children.some(hasInlineArtifactNode):false;
 }
-export function Message({text,allowHtmlPreview=false,streaming=false,artifactContext}:{text:string;allowHtmlPreview?:boolean;streaming?:boolean;artifactContext?:{host:HostStatus;message:ConversationMessage;names?:Record<string,string>}}){
- return <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} skipHtml urlTransform={safeMarkdownUrl} disallowedElements={["iframe","video","audio","object","embed","script","style"]} components={{
-  a:({href,children})=><SafeLink href={href}>{children}</SafeLink>,
-  img:({src,alt})=>{
-   const artifactId=parseArtifactRefUri(src);
-   if(!artifactId||!artifactContext)return null;
-   return <InlineArtifact host={artifactContext.host} message={artifactContext.message} artifactId={artifactId} alt={alt} names={artifactContext.names}/>;
-  },
-  p:({node,children})=>hasInlineArtifactNode(node)?<div className="markdown-artifact-block">{children}</div>:<p>{children}</p>,
-  pre:({children})=><CodeBlock allowHtmlPreview={allowHtmlPreview} streaming={streaming}>{children}</CodeBlock>,
-  table:({children})=><div className="markdown-table"><table>{children}</table></div>
- }}>{text}</ReactMarkdown></div>;
+type ArtifactContext={host:HostStatus;message:ConversationMessage;names?:Record<string,string>};
+type MessageProps={text:string;allowHtmlPreview?:boolean;streaming?:boolean;artifactContext?:ArtifactContext};
+const MessageContext=createContext<Omit<MessageProps,"text">>({});
+// Element types must keep their identity: a new renderer function would rebuild
+// every node, remounting previews and attachments and dropping the selection.
+function InlineImage({src,alt}:{src?:unknown;alt?:string}){
+ const {artifactContext}=useContext(MessageContext);
+ const artifactId=parseArtifactRefUri(typeof src==="string"?src:undefined);
+ if(!artifactId||!artifactContext)return null;
+ return <InlineArtifact host={artifactContext.host} message={artifactContext.message} artifactId={artifactId} alt={alt} names={artifactContext.names}/>;
 }
+function Pre({children}:{children?:ReactNode}){
+ const {allowHtmlPreview,streaming}=useContext(MessageContext);
+ return <CodeBlock allowHtmlPreview={allowHtmlPreview} streaming={streaming}>{children}</CodeBlock>;
+}
+export const markdownComponents:Components={
+ a:({href,children})=><SafeLink href={href}>{children}</SafeLink>,
+ img:({src,alt})=><InlineImage src={src} alt={alt}/>,
+ p:({node,children})=>hasInlineArtifactNode(node)?<div className="markdown-artifact-block">{children}</div>:<p>{children}</p>,
+ pre:({children})=><Pre>{children}</Pre>,
+ table:({children})=><div className="markdown-table"><table>{children}</table></div>
+};
+const remarkPlugins:Options["remarkPlugins"]=[remarkGfm];
+const rehypePlugins:Options["rehypePlugins"]=[rehypeHighlight];
+export function sameMessageProps(a:MessageProps,b:MessageProps):boolean{
+ return a.text===b.text&&a.allowHtmlPreview===b.allowHtmlPreview&&a.streaming===b.streaming&&
+  a.artifactContext?.host===b.artifactContext?.host&&a.artifactContext?.message===b.artifactContext?.message&&a.artifactContext?.names===b.artifactContext?.names;
+}
+/** Parsing and highlighting are repeated only for the message that changed. */
+export const Message=memo(function Message({text,allowHtmlPreview=false,streaming=false,artifactContext}:MessageProps){
+ const context=useMemo(()=>({allowHtmlPreview,streaming,artifactContext}),[allowHtmlPreview,streaming,artifactContext]);
+ return <MessageContext.Provider value={context}><div className="markdown"><ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} skipHtml urlTransform={safeMarkdownUrl} disallowedElements={["iframe","video","audio","object","embed","script","style"]} components={markdownComponents}>{text}</ReactMarkdown></div></MessageContext.Provider>;
+},sameMessageProps);

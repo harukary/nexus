@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {useQuery,useQueryClient,replaceEqualDeep} from "@tanstack/react-query";
 import type {ConversationSnapshot,TimelineCursor,TimelinePage} from "@nexus/client/types";
-import {boundTimelineWindow,timelineRefreshCursor,HISTORY_INITIAL_SIZE,TIMELINE_WINDOW_LIMIT} from "@nexus/client/timeline";
+import {boundTimelineWindow,shareTimelinePage,timelineRefreshCursor,HISTORY_INITIAL_SIZE,TIMELINE_WINDOW_LIMIT} from "@nexus/client/timeline";
 import {mergeConversationSnapshot} from "@nexus/client/conversationSync";
 import {unwrap,type HostStatus} from "../shared/bridge";
 
@@ -35,7 +35,7 @@ export function useThreadSync(host:HostStatus,threadId:string,anchorMessageId?:n
   const following=useRef(false);
   // A window left in the middle of history is not where a reopened Thread starts.
   useState(()=>{if(qc.getQueryData<TimelinePage>(timelineKey)?.hasMoreNewer)qc.removeQueries({queryKey:timelineKey});});
-  const timeline=useQuery({queryKey:timelineKey,enabled:host.state==="connected",refetchInterval:streamState==="connected"?false:5000,
+  const timeline=useQuery({queryKey:timelineKey,structuralSharing:(previous,next)=>shareTimelinePage(previous as TimelinePage|undefined,next as TimelinePage),enabled:host.state==="connected",refetchInterval:streamState==="connected"?false:5000,
     // Refreshes re-read the mounted input range; history paging merges into the same entry.
     queryFn:async()=>{
       const current=qc.getQueryData<TimelinePage>(timelineKey);
