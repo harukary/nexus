@@ -873,8 +873,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "64fcfae4b338185842459b3e91dbcf9bc1037dfd",
-      "fingerprint": "34894103c99fc1c6a3c0ec755b4526aa316cbd5a0a49614f7a429d7200c4268a"
+      "reviewedCommit": "6b11a184edd4fbdb16331585e16d648894749990",
+      "fingerprint": "a374bfa47f772b3ec0cb400b972fc2e201fc098c6e376ce098c4c4a5ab398ab0"
     },
     {
       "id": "client-sync",
@@ -1357,8 +1357,8 @@
           }
         }
       ],
-      "reviewedCommit": "64fcfae4b338185842459b3e91dbcf9bc1037dfd",
-      "fingerprint": "b544dd727eaedf6fd5baee8cb200498b552e827b3fd6af80b027755cd6a01057"
+      "reviewedCommit": "6b11a184edd4fbdb16331585e16d648894749990",
+      "fingerprint": "cf3c56aecd79e53ed6966b25700999ab39dbf3359105b9844fdfeb1a199a7c90"
     },
     {
       "id": "legacy-context-migration",
@@ -1721,8 +1721,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "64fcfae4b338185842459b3e91dbcf9bc1037dfd",
-      "fingerprint": "3363be3af65280fceb3769cf165e636b62a02e8379a828fbe005016e9a1daae0"
+      "reviewedCommit": "6b11a184edd4fbdb16331585e16d648894749990",
+      "fingerprint": "4bd14c3b9bf2dbfc592ccb4458d745bb38769b0708270d79de47eda709a0582e"
     },
     {
       "id": "automation-settlement",
@@ -1876,8 +1876,8 @@
           "property": "NoRollbackAfterLaunch"
         }
       ],
-      "reviewedCommit": "64fcfae4b338185842459b3e91dbcf9bc1037dfd",
-      "fingerprint": "afe555827d2524b4a8218cd19a5da1d87900a77bb228fea36c39f444a5d1199d"
+      "reviewedCommit": "6b11a184edd4fbdb16331585e16d648894749990",
+      "fingerprint": "6d59bebe9fb9071c41305572aba4056bd9ba3153d920f49d3421212e38917285"
     },
     {
       "id": "release-recovery-retention",
