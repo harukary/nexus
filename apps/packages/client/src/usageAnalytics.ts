@@ -1,12 +1,29 @@
 import type { BackendKind, SharedSkillMode } from "./types";
 
 export type UsageAnalyticsRange = "24h" | "7d" | "30d" | "all";
-export type UsageAnalyticsThreadSort = "weighted" | "cache_write" | "cache_read" | "context_load" | "turns" | "recent";
+export type UsageAnalyticsThreadSort =
+  | "cost"
+  | "weighted"
+  | "cache_write"
+  | "cache_read"
+  | "context_load"
+  | "turns"
+  | "recent";
 export type UsageTokenMetricsKind = "exact" | "context_only";
+export type UsageTurnPricingStatus = "priced" | "unpriced_model" | "context_only";
 export type UsageCacheGapBucketKey = "first_turn" | "within_5m" | "5m_to_1h" | "over_1h";
 export type UsageInsightSeverity = "info" | "warn";
+export type UsageAttributionKind = "bot" | "project" | "unassigned";
 export type SkillAnalyticsScope = "common" | "user" | "repository" | "unlisted";
 export type SkillAnalyticsFlag = "zero_use" | "rare_use" | "heavy_frontmatter" | "monolithic" | "unused_references";
+
+export interface EstimatedUsdBreakdown {
+  uncachedInput: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+  reasoning: number;
+}
 
 export interface UsageAnalyticsQuery {
   range?: UsageAnalyticsRange;
@@ -33,6 +50,11 @@ export interface UsageMetricsTotals {
   turns: number;
   exactTokenTurns: number;
   contextOnlyTurns: number;
+  pricedTurns?: number;
+  unpricedModelTurns?: number;
+  unpricedModels?: string[];
+  estimatedUsd?: number | null;
+  estimatedUsdBreakdown?: EstimatedUsdBreakdown | null;
   uncachedInputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
@@ -80,17 +102,83 @@ export interface UsageProjectBreakdown {
   totals: UsageMetricsTotals;
 }
 
+export interface UsageModelBreakdown {
+  backend: BackendKind;
+  model: string | null;
+  priced: boolean;
+  totals: UsageMetricsTotals;
+}
+
+export interface UsageAttributionItem {
+  kind: UsageAttributionKind;
+  id: string | null;
+  label: string;
+  slug: string | null;
+  threadCount: number;
+  backends: BackendKind[];
+  totals: UsageMetricsTotals;
+}
+
 export interface UsageDailyPoint {
   date: string;
   turns: number;
   exactTokenTurns: number;
   contextOnlyTurns: number;
+  pricedTurns?: number;
+  unpricedModelTurns?: number;
+  estimatedUsd?: number | null;
   uncachedInputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
   outputTokens: number;
   weightedTokens: number;
   sumStepContext: number;
+}
+
+export interface UsageDailyBackendPoint {
+  date: string;
+  backend: BackendKind;
+  turns: number;
+  exactTokenTurns: number;
+  contextOnlyTurns: number;
+  pricedTurns: number;
+  unpricedModelTurns: number;
+  estimatedUsd: number | null;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  weightedTokens: number;
+  sumStepContext: number;
+}
+
+export interface UsageQuotaHistoryPoint {
+  observedAt: string;
+  usedPercent: number;
+  resetsAt: string | null;
+}
+
+export interface UsageQuotaWindowHistory {
+  windowKey: string;
+  label: string;
+  quotaGroupId: string | null;
+  quotaGroupLabel: string | null;
+  bucketId: string | null;
+  durationMinutes: number | null;
+  latestUsedPercent: number | null;
+  latestResetsAt: string | null;
+  latestObservedAt: string | null;
+  peakUsedPercent: number | null;
+  consumedDeltaPercent: number | null;
+  resetEvents: string[];
+  capHitCount: number;
+  capHitDates: string[];
+  points: UsageQuotaHistoryPoint[];
+}
+
+export interface UsageQuotaHistoryBackend {
+  backend: BackendKind;
+  windows: UsageQuotaWindowHistory[];
 }
 
 export interface UsageAnalyticsInsight {
@@ -105,12 +193,18 @@ export interface UsageAnalyticsInsight {
 export interface UsageAnalyticsSummaryResponse {
   generatedAt: string;
   window: UsageAnalyticsWindow;
+  pricingVersion?: string;
+  pricingNote?: string;
   totals: UsageMetricsTotals;
   cacheGapBuckets: UsageCacheGapBucket[];
   byBackend: UsageBackendBreakdown[];
   byOrigin: UsageOriginBreakdown[];
   byProject: UsageProjectBreakdown[];
+  byModel?: UsageModelBreakdown[];
+  attribution?: UsageAttributionItem[];
   daily: UsageDailyPoint[];
+  dailyByBackend?: UsageDailyBackendPoint[];
+  quotaHistory?: UsageQuotaHistoryBackend[];
   insights: UsageAnalyticsInsight[];
 }
 
@@ -176,6 +270,8 @@ export interface ThreadUsageTurnItem {
   updatedAt: string;
   prevTurnGapSec: number | null;
   tokenMetricsKind: UsageTokenMetricsKind;
+  pricingStatus?: UsageTurnPricingStatus;
+  estimatedUsd?: number | null;
   uncachedInputTokens: number | null;
   cacheReadTokens: number | null;
   cacheWriteTokens: number | null;
@@ -316,4 +412,55 @@ export function formatGapDuration(seconds: number | null | undefined): string {
 export function contextPeakPercent(peak: number | null | undefined, windowSize: number | null | undefined): number | null {
   if (!peak || !windowSize || windowSize <= 0) return null;
   return Math.min(100, Math.round((peak / windowSize) * 100));
+}
+
+export function formatEstimatedUsd(value: number | null | undefined, options?: { partial?: boolean }): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  const abs = Math.abs(value);
+  const formatted =
+    abs === 0
+      ? "$0.00"
+      : abs < 0.01
+        ? `$${value.toFixed(4)}`
+        : abs < 100
+          ? `$${value.toFixed(2)}`
+          : `$${value.toFixed(1)}`;
+  return options?.partial ? `${formatted}*` : formatted;
+}
+
+export function pricingCoveragePercent(
+  totals: Pick<UsageMetricsTotals, "turns" | "pricedTurns">
+): number | null {
+  if (!totals.turns || totals.turns <= 0 || totals.pricedTurns === undefined) return null;
+  return Math.max(0, Math.min(100, Math.round((totals.pricedTurns / totals.turns) * 1000) / 10));
+}
+
+export function totalExactTokens(
+  totals: Pick<
+    UsageMetricsTotals,
+    "uncachedInputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "outputTokens"
+  >
+): number {
+  return (
+    totals.uncachedInputTokens +
+    totals.cacheReadTokens +
+    totals.cacheWriteTokens +
+    totals.outputTokens
+  );
+}
+
+export function tokenCompositionShares(
+  totals: Pick<
+    UsageMetricsTotals,
+    "uncachedInputTokens" | "cacheReadTokens" | "cacheWriteTokens" | "outputTokens"
+  >
+): { cacheRead: number; cacheWrite: number; uncachedInput: number; output: number } | null {
+  const sum = totalExactTokens(totals);
+  if (sum <= 0) return null;
+  return {
+    cacheRead: totals.cacheReadTokens / sum,
+    cacheWrite: totals.cacheWriteTokens / sum,
+    uncachedInput: totals.uncachedInputTokens / sum,
+    output: totals.outputTokens / sum
+  };
 }
