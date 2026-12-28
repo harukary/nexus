@@ -642,7 +642,7 @@ printf '%s\\n' 'opencode-go/path-probe-model'
     const missingSubagentPrompt = run(["subagent", "run", "--model", "codex:gpt-5.4-mini"]);
     expect(missingSubagentPrompt.error).toBeUndefined();
     expect(missingSubagentPrompt.status).toBe(2);
-    expect(missingSubagentPrompt.stderr).toContain("subagent run requires either --prompt-file <path> or <message...>");
+    expect(missingSubagentPrompt.stderr).toContain("subagent run requires --prompt-file <path>, --stdin or <message...>");
 
     const invalidReasoning = run(["subagent", "run", "--model", "codex:gpt-5.4-mini", "--reasoning-effort", "extreme", "inspect"]);
     expect(invalidReasoning.error).toBeUndefined();
