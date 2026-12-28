@@ -20,6 +20,8 @@ import { ConversationShell } from "../../src/features/conversation/ConversationS
 import { NotificationsScreen } from "../../src/features/notifications/NotificationsScreen";
 import { resourceKey } from "@nexus/client/projectOrder";
 import { RetainedPane } from "../../src/components/RetainedPane";
+import { mobileTabBarStyle } from "../../src/features/tabs/MobileTabBar";
+import { resolveMainTabFromPathname, setLastMainTab, TABLET_BREAKPOINT } from "../../src/features/tabs/mobileTabState";
 
 export const unstable_settings = { initialRouteName: "index" };
 
@@ -65,9 +67,14 @@ function TabletAdaptiveLayout(){
 }
 export default function TabsLayout(){
   const {width}=useWindowDimensions();const {theme}=useTheme();const {t}=useI18n();const insets=useSafeAreaInsets();const {colors}=theme;
+  const pathname=usePathname();
   const needsYou=useBotNeedsYou(botsEnabled).totalCount;
-  if(width>=768)return <TabletAdaptiveLayout/>;
-  return <Tabs backBehavior="history" screenOptions={{headerShown:false,tabBarActiveTintColor:colors.accent.text,tabBarInactiveTintColor:colors.fg.secondary,tabBarStyle:{backgroundColor:colors.bg.chrome,borderTopColor:colors.border.subtle,height:50+insets.bottom,paddingBottom:Math.max(4,insets.bottom),paddingTop:4},tabBarLabelStyle:{fontSize:11,fontWeight:"500"},tabBarLabel:({color,children})=><Text numberOfLines={1} maxFontSizeMultiplier={1.35} style={{color,fontSize:11,fontWeight:"500"}}>{children}</Text>}}>
+  useEffect(()=>{
+    const active=resolveMainTabFromPathname(pathname);
+    if(active)setLastMainTab(active);
+  },[pathname]);
+  if(width>=TABLET_BREAKPOINT)return <TabletAdaptiveLayout/>;
+  return <Tabs backBehavior="history" screenOptions={{headerShown:false,tabBarActiveTintColor:colors.accent.text,tabBarInactiveTintColor:colors.fg.secondary,tabBarStyle:mobileTabBarStyle(colors,insets.bottom),tabBarLabelStyle:{fontSize:11,fontWeight:"500"},tabBarLabel:({color,children})=><Text numberOfLines={1} maxFontSizeMultiplier={1.35} style={{color,fontSize:11,fontWeight:"500"}}>{children}</Text>}}>
     <Tabs.Screen name="activity" options={{title:t("tabActivity"),tabBarIcon:({color})=><Home size={20} color={color}/>}}/>
     <Tabs.Screen name="index" options={{title:t("tabProjects"),tabBarIcon:({color})=><Folder size={20} color={color}/>}}/>
     <Tabs.Screen name="projects" options={{href:null}}/>

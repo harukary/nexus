@@ -147,6 +147,7 @@ export function ConversationShell({
   focus,
   onBack,
   embedded,
+  hideBottomInset,
   onOpenConversation
 }: {
   conversationId: string;
@@ -160,6 +161,8 @@ export function ConversationShell({
     timelineTopInset?: number;
     aboveComposer?: (timeline: readonly TimelineEntry[]) => React.ReactNode;
   };
+  /** Set when a footer tab bar below this screen owns the bottom safe area inset. */
+  hideBottomInset?: boolean;
   onOpenConversation: (id: string, anchorMessageId?: number, replace?: boolean) => void;
 }) {
   const { apiClient, activeProfile } = useAuth();
@@ -1093,7 +1096,7 @@ export function ConversationShell({
         {/* Panes stay mounted after first visit so their state survives tab switches. */}
         <View style={{flex:1,position:"relative"}}>
         {hasFileScope && fileSource && mountedPanes.files ? (
-          <RetainedPane active={activeTab==="files"} style={{paddingBottom:keyboardVisible?0:insets.bottom}}>
+          <RetainedPane active={activeTab==="files"} style={{paddingBottom:keyboardVisible||hideBottomInset?0:insets.bottom}}>
             <FilesViewerPane
               source={fileSource}
               sourceLabel={fileSource.kind==="thread"?snapshot?.workTarget?.workingDirectory?.split("/").filter(Boolean).at(-1):undefined}
@@ -1107,7 +1110,7 @@ export function ConversationShell({
         ) : null}
 
         {projectId && mountedPanes.changes ? (
-          <RetainedPane active={activeTab==="changes"} style={{paddingBottom:keyboardVisible?0:insets.bottom}}>
+          <RetainedPane active={activeTab==="changes"} style={{paddingBottom:keyboardVisible||hideBottomInset?0:insets.bottom}}>
             <GitChangesPane projectId={projectId} rootId={rootId} visible={activeTab==="changes"} onAskAi={handleAskAiFromFile} />
           </RetainedPane>
         ) : null}
@@ -1324,7 +1327,7 @@ export function ConversationShell({
           runningBackend={activeTurn?.backendKind ?? null}
           isRunning={isRunning}
           disabled={!snapshot || snapshotQuery.isError || !isHydrated || busyAction || Boolean(pendingSend)}
-          bottomInset={keyboardVisible || embedded ? 0 : insets.bottom}
+          bottomInset={keyboardVisible || embedded || hideBottomInset ? 0 : insets.bottom}
         />
       ) : null}
 
