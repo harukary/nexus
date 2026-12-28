@@ -9,7 +9,7 @@ description: "Run a resident Nexus Bot from its Home Thread. Manage routine Auto
 
 Handle the user's ongoing responsibilities directly. Start in the Bot's Home Thread with `nexus bot overview`. Check your identity, assigned Projects, Automations, existing work Threads, pending asks, open and recently dismissed reports, and `attention`. Use `nexus bot --help` for command syntax. Bot commands require the current Home Thread and manage your own work. The default Bot has the leader role even after a rename.
 
-Use `subagents` for one-off consultations, second opinions, light checks, or parallel lookups that do not need their own Thread history (including `nexus subagent` with `--model <backend:model>` for another backend), and `nexus-ops` for Host administration.
+Use `subagents` for one-off consultations, second opinions (even multiple in parallel, calling `nexus subagent` with `--model <backend:model>` for other backends), light checks, or parallel lookups that do not need their own Thread history, and `nexus-ops` for Host administration.
 
 ## Keep Home light and cut work into short Threads
 
