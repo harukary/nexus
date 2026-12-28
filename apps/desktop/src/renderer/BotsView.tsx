@@ -124,12 +124,13 @@ function Work({host,detail,openThread}:{host:HostStatus;detail:BotDetail;openThr
       unwrap(await window.nexus.call(host.serverId,"setAutomationEnabled",item.id,!item.enabled,item.revision));
     });
   };
+  const automations=detail.automations??[];
   return <>
     <h2>Active work</h2>
     <div className="ui-card">{rows.active.map(line)}{!rows.active.length&&<div className="ui-empty">No active work</div>}</div>
     <div className="bots-file-header"><h2>Automations</h2><button className="secondary" disabled={action.busy||host.state!=="connected"} onClick={()=>setEditor({kind:"create"})}>New automation</button></div>
     {action.error&&<p className="error" role="alert">{action.error}</p>}
-    <div className="ui-card">{detail.automations.map(item=>{
+    <div className="ui-card">{automations.map(item=>{
       const liveness=botAutomationLiveness(item,Boolean(detail.bot.pausedAt));
       const timing=item.trigger.kind==="schedule"?scheduleLabel(item.trigger.schedule):`Event · ${item.trigger.event}`;
       return <div className="ui-list-row" key={item.id}>
@@ -142,7 +143,7 @@ function Work({host,detail,openThread}:{host:HostStatus;detail:BotDetail;openThr
           {item.trigger.kind==="schedule"&&<button className="secondary" disabled={action.busy} onClick={()=>openAutomation(item)}>Edit</button>}
         </div>
       </div>;
-    })}{!detail.automations.length&&<div className="ui-empty">No automations</div>}</div>
+    })}{!automations.length&&<div className="ui-empty">No automations</div>}</div>
     {!!rows.completed.length&&<><h2>Recently finished</h2><div className="ui-card">{rows.completed.map(line)}</div></>}
     {editor&&<ScheduledTaskDialog host={host} job={editor.kind==="edit"?editor.job:undefined} bot={{id:detail.bot.id,name:detail.bot.name}} close={()=>setEditor(null)}/>}
   </>;

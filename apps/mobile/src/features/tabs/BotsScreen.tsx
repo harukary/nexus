@@ -269,7 +269,8 @@ function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: B
   const [expanded, setExpanded] = useState(true);
   const [automationSheet, setAutomationSheet] = useState<{ kind: "create" } | { kind: "edit"; id: string } | null>(null);
   const { locale } = useI18n();
-  const hasSchedule = detail.automations.some(item => item.trigger.kind === "schedule");
+  const automations = detail.automations ?? [];
+  const hasSchedule = automations.some(item => item.trigger.kind === "schedule");
   const activity = useQuery({
     queryKey: ["system-activity", host.profile.serverId, host.profile.deviceId],
     enabled: Boolean(host.client && active && hasSchedule),
@@ -295,7 +296,7 @@ function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: B
         <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
           style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Text style={{ flex: 1, fontWeight: "600", color: colors.fg.primary }}>
-            {L(`Automation（${detail.automations.length}件）`, `Automations (${detail.automations.length})`)}
+            {L(`Automation（${automations.length}件）`, `Automations (${automations.length})`)}
           </Text>
           {expanded ? <ChevronDown size={18} color={colors.fg.secondary} /> : <ChevronRight size={18} color={colors.fg.secondary} />}
         </Pressable>
@@ -308,7 +309,7 @@ function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: B
         <Text style={{ color: colors.status.attention, paddingVertical: 8 }}>
           {L("このホストでは定期実行がオフです。予定の時刻に実行されません。", "Automatic scheduling is off on this host. Scheduled automations will not run.")}
         </Text> : null}
-      {expanded ? detail.automations.map(item => {
+      {expanded ? automations.map(item => {
         const liveness = automationStatus(item, !!detail.bot.pausedAt, locale === "ja");
         const tone = liveness.tone === "error" ? colors.status.danger : liveness.tone === "paused" ? colors.status.attention : colors.fg.secondary;
         const timing = item.trigger.kind === "schedule" ? scheduleLabel(item.trigger.schedule) : `Event · ${item.trigger.event}`;
@@ -323,7 +324,7 @@ function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: B
           {editable ? <ChevronRight size={16} color={colors.fg.muted} /> : null}
         </Pressable>;
       }) : null}
-      {expanded && !detail.automations.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("Automationはありません", "No automations")}</Text> : null}
+      {expanded && !automations.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("Automationはありません", "No automations")}</Text> : null}
       <Section title={L("担当スレッド", "Assigned threads")} />
       {rows.map(line)}
       {!detail.workThreads.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("担当スレッドはありません", "No assigned threads")}</Text> : null}
