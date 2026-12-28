@@ -147,7 +147,7 @@
         },
         {
           "path": "src/storage/cloud-outbox-repository.ts",
-          "contract": "configure resets queue on changed scope; setContext atomically scrubs pending labels; next scopes reads"
+          "contract": "configure resets queue on changed scope; setContext atomically scrubs pending labels; next scopes reads; recordDecisionFailure captures one key per skipped Decision run in a single statement under the same enrollment and consent guard (best effort after run settlement, so a crash between the two loses the notification)"
         },
         {
           "path": "src/runtime/cloud-host-link.ts",
@@ -211,8 +211,8 @@
           "property": "FirstAcceptedImmutable"
         }
       ],
-      "reviewedCommit": "446eab5081b59654bbf6585c287a4335aaa17197",
-      "fingerprint": "15b4057e1b426ec04b9cd1cb13635423476c36895ad227c719d7e4a0e90db337"
+      "reviewedCommit": "ea79418ec0594af997bc7ffe5c60d9fe4c20d949",
+      "fingerprint": "c8c514faed770dc01b109aee58a599d3213c2f5d0bdb05557392f5ef59b82f56"
     },
     {
       "id": "thread-execution",
@@ -509,8 +509,8 @@
           "property": "RequestReceiptMatch"
         }
       ],
-      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
-      "fingerprint": "af932e9d8e5508726babf8c6b5805362217c39a75d5eb5bf5aaff314ace8ff71"
+      "reviewedCommit": "ea79418ec0594af997bc7ffe5c60d9fe4c20d949",
+      "fingerprint": "1eda862fcc878326e4caaeaac238b401b8f73a0b516e0a7f12e895e2d97b9435"
     },
     {
       "id": "goal-idle-admission",
@@ -735,7 +735,7 @@
         "One host runtime with atomic repository transactions. No fairness or schedule liveness claim.",
         "Thread execution identity is immutable. Historical context identifiers in SQLite are retained only for pre-existing ownership boundaries. Explicit closure is modeled after positive native idle (or a definitively missing known session) and no in-flight work; no external provider or filesystem guarantee is implied.",
         "Normal finalization also prefers durable acceptance/uncertainty over the callback fallback; uncertain outcomes pause and skip queued event runs. The separate automation-settlement model covers one-shot/recurring reschedule and retained manual request identity. Exact target equality is checked before existing-Thread dispatch; target resolution and filesystem behavior are excluded.",
-        "A resting Bot's clock-only repeat is a Skip before admission. A Decision filter call is a bounded wait inside preparing: trigger false and a failed call are the same Skip before admission (no effect), and trigger true proceeds through the same source checks and admission. The model call, its verdict and the probe baseline are outside this model. For a Bot target the run settles accepted once the wake is in the Bot inbox, with no send receipt; delivery is covered by bot-wake-admission. A crash between the inbox insert and run settlement is outside this model: recovery settles uncertain and disables the definition without replaying the run."
+        "A resting Bot's clock-only repeat is a Skip before admission. A Decision filter call is a bounded wait inside preparing: trigger false and a failed call are the same Skip before admission (no effect), and trigger true proceeds through the same source checks and admission. The model call, its verdict and the probe baseline are outside this model. For a Bot target the run settles accepted once the wake is in the Bot inbox, with no send receipt; delivery is covered by bot-wake-admission. A crash between the inbox insert and run settlement is outside this model: recovery settles uncertain and disables the definition without replaying the run. Reporting a failed Decision call and switching the Host setting off after a rejected key happen after that Skip has settled, contain their own errors and change no run or definition; both are outside this model and covered by implementation tests."
       ],
       "cases": [
         {
@@ -752,8 +752,8 @@
           "property": "NoRecursiveDispatch"
         }
       ],
-      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
-      "fingerprint": "3900b53749eef8edc13673166579e3943a5158f67982fafb2feeea5b5546eac5"
+      "reviewedCommit": "ea79418ec0594af997bc7ffe5c60d9fe4c20d949",
+      "fingerprint": "cea13ad8ece32a1d84056343d0027b92d6d98411a197bec2e66389ff509f707a"
     },
     {
       "id": "host-lifecycle",
@@ -873,8 +873,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
-      "fingerprint": "d4f6dfe1fb343544ff031c6df827fb9e265f6e0b6a02ef167cabc05ef208c2b7"
+      "reviewedCommit": "ea79418ec0594af997bc7ffe5c60d9fe4c20d949",
+      "fingerprint": "d2102abb9a0d63ba6d3b3ba31ea30d6c004b04ee3b1fbca4b28cc4d9bd4bf497"
     },
     {
       "id": "client-sync",
@@ -1721,8 +1721,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
-      "fingerprint": "2d6dc9f223f44990970edd54cd733b4494e155eb9fce1a0737a90c498e4ef961"
+      "reviewedCommit": "ea79418ec0594af997bc7ffe5c60d9fe4c20d949",
+      "fingerprint": "16a3f2f4543aea8d73456de5b5ba359d683e5df284acc857104164cc0a83c33a"
     },
     {
       "id": "automation-settlement",
@@ -1804,8 +1804,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
-      "fingerprint": "6c050ad7bdce0fb0451aff6f9e9ee77975f62f6b57761d8643887e958e30f6d3"
+      "reviewedCommit": "ea79418ec0594af997bc7ffe5c60d9fe4c20d949",
+      "fingerprint": "ea31177f8e4d98149afd1b30e0e5e6b633568f26546e72ccc28fba6bcc8f55af"
     },
     {
       "id": "release-handoff",
