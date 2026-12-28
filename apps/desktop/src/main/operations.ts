@@ -50,7 +50,7 @@ function usageAnalyticsRange(raw: unknown): UsageAnalyticsRange {
   return raw;
 }
 function usageAnalyticsSort(raw: unknown): UsageAnalyticsThreadSort {
-  if (raw !== "weighted" && raw !== "cache_write" && raw !== "cache_read" && raw !== "context_load" && raw !== "turns" && raw !== "recent") {
+  if (raw !== "cost" && raw !== "weighted" && raw !== "cache_write" && raw !== "cache_read" && raw !== "context_load" && raw !== "turns" && raw !== "recent") {
     throw new Error("Invalid usage analytics sort.");
   }
   return raw;

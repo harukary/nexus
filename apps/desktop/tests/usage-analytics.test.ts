@@ -197,14 +197,14 @@ describe("desktop IPC operations for usage analytics", () => {
 
     await ops.getUsageAnalyticsSummary({ range: "7d", backend: "claude" });
     await ops.listBotUsageAnalytics({ range: "30d" });
-    await ops.listThreadUsageAnalytics({ range: "24h", sort: "cache_write", limit: 25 });
+    await ops.listThreadUsageAnalytics({ range: "24h", sort: "cost", limit: 25 });
     await ops.getThreadUsageAnalytics("conv-123", { range: "all", backend: "antigravity" });
 
     expect(client.getUsageAnalyticsSummary).toHaveBeenCalledWith({ range: "7d", backend: "claude" });
     expect(client.listBotUsageAnalytics).toHaveBeenCalledWith({ range: "30d" });
     expect(client.listThreadUsageAnalytics).toHaveBeenCalledWith({
       range: "24h",
-      sort: "cache_write",
+      sort: "cost",
       limit: 25
     });
     expect(client.getThreadUsageAnalytics).toHaveBeenCalledWith("conv-123", {
@@ -250,12 +250,22 @@ describe("UsageAnalyticsPane rendering", () => {
     }
   });
 
-  it("renders overview KPIs, insights, cache gap buckets, and honest context-only backend metrics", () => {
+  it("renders neutral overview KPIs, API equivalent USD, byModel, MECE attribution, quota history, and context-only metrics without insights", () => {
     const qc = new QueryClient();
     const summary: UsageAnalyticsSummaryResponse = {
       generatedAt: "2026-12-28T07:00:00Z",
       window: { range: "7d", from: "2026-12-21T07:00:00Z", to: "2026-12-28T07:00:00Z" },
-      totals: makeTotals({ turns: 14, exactTokenTurns: 10, contextOnlyTurns: 4, over1hTurns: 3 }),
+      pricingVersion: "api-rates-2026-04-est",
+      pricingNote: "Estimated from published API rates.",
+      totals: makeTotals({
+        turns: 14,
+        exactTokenTurns: 10,
+        contextOnlyTurns: 4,
+        pricedTurns: 10,
+        unpricedModelTurns: 0,
+        estimatedUsd: 18.5,
+        over1hTurns: 3
+      }),
       cacheGapBuckets: [
         {
           bucket: "within_5m",
@@ -283,13 +293,15 @@ describe("UsageAnalyticsPane rendering", () => {
         }
       ],
       byBackend: [
-        { backend: "claude", totals: makeTotals({ turns: 10, exactTokenTurns: 10, contextOnlyTurns: 0 }) },
+        { backend: "claude", totals: makeTotals({ turns: 10, exactTokenTurns: 10, contextOnlyTurns: 0, pricedTurns: 10, estimatedUsd: 18.5 }) },
         {
           backend: "antigravity",
           totals: makeTotals({
             turns: 4,
             exactTokenTurns: 0,
             contextOnlyTurns: 4,
+            pricedTurns: 0,
+            estimatedUsd: null,
             weightedTokens: null,
             cacheHitRate: null,
             cacheWriteTokens: 0,
@@ -304,12 +316,24 @@ describe("UsageAnalyticsPane rendering", () => {
         { origin: "cron", totals: makeTotals({ turns: 2, over1hTurns: 2 }) }
       ],
       byProject: [{ projectId: "proj-1", projectName: "Nexus", totals: makeTotals() }],
+      byModel: [
+        { backend: "claude", model: "claude-sonnet-4-6", priced: true, totals: makeTotals({ turns: 10, pricedTurns: 10, estimatedUsd: 18.5 }) },
+        { backend: "antigravity", model: null, priced: false, totals: makeTotals({ turns: 4, exactTokenTurns: 0, contextOnlyTurns: 4, pricedTurns: 0, estimatedUsd: null }) }
+      ],
+      attribution: [
+        { kind: "bot", id: "bot-1", label: "Ops Bot", slug: "ops", threadCount: 3, backends: ["claude"], totals: makeTotals({ turns: 6, pricedTurns: 6, estimatedUsd: 10.5 }) },
+        { kind: "project", id: "proj-1", label: "Nexus", slug: null, threadCount: 2, backends: ["claude"], totals: makeTotals({ turns: 4, pricedTurns: 4, estimatedUsd: 8.0 }) },
+        { kind: "unassigned", id: null, label: "No project", slug: null, threadCount: 1, backends: ["antigravity"], totals: makeTotals({ turns: 4, exactTokenTurns: 0, contextOnlyTurns: 4, pricedTurns: 0, estimatedUsd: null }) }
+      ],
       daily: [
         {
           date: "2026-12-27",
           turns: 6,
           exactTokenTurns: 4,
           contextOnlyTurns: 2,
+          pricedTurns: 4,
+          unpricedModelTurns: 0,
+          estimatedUsd: 7.5,
           uncachedInputTokens: 800,
           cacheReadTokens: 30_000,
           cacheWriteTokens: 7_000,
@@ -322,6 +346,9 @@ describe("UsageAnalyticsPane rendering", () => {
           turns: 8,
           exactTokenTurns: 6,
           contextOnlyTurns: 2,
+          pricedTurns: 6,
+          unpricedModelTurns: 0,
+          estimatedUsd: 11.0,
           uncachedInputTokens: 1_200,
           cacheReadTokens: 50_000,
           cacheWriteTokens: 11_000,
@@ -330,16 +357,65 @@ describe("UsageAnalyticsPane rendering", () => {
           sumStepContext: 180_000
         }
       ],
-      insights: [
+      dailyByBackend: [
         {
-          code: "over_1h_cache_writes",
-          severity: "warn",
-          title: "Cold cache rewrites after 1h gaps",
-          detail: "3 turns resumed after >1h and accounted for 89% of cache writes.",
-          conversationId: "conv-cold-1",
-          botId: "bot-1"
+          date: "2026-12-27",
+          backend: "claude",
+          turns: 4,
+          exactTokenTurns: 4,
+          contextOnlyTurns: 0,
+          pricedTurns: 4,
+          unpricedModelTurns: 0,
+          estimatedUsd: 7.5,
+          uncachedInputTokens: 800,
+          cacheReadTokens: 30_000,
+          cacheWriteTokens: 7_000,
+          outputTokens: 1_500,
+          weightedTokens: 22_000,
+          sumStepContext: 140_000
+        },
+        {
+          date: "2026-12-28",
+          backend: "claude",
+          turns: 6,
+          exactTokenTurns: 6,
+          contextOnlyTurns: 0,
+          pricedTurns: 6,
+          unpricedModelTurns: 0,
+          estimatedUsd: 11.0,
+          uncachedInputTokens: 1_200,
+          cacheReadTokens: 50_000,
+          cacheWriteTokens: 11_000,
+          outputTokens: 2_500,
+          weightedTokens: 35_000,
+          sumStepContext: 180_000
         }
-      ]
+      ],
+      quotaHistory: [
+        {
+          backend: "claude",
+          windows: [
+            {
+              windowKey: "shared::week",
+              label: "week",
+              quotaGroupId: "shared",
+              quotaGroupLabel: null,
+              bucketId: "week",
+              durationMinutes: 10080,
+              latestUsedPercent: 52,
+              latestResetsAt: "2027-01-03T00:00:00Z",
+              latestObservedAt: "2026-12-28T06:00:00Z",
+              peakUsedPercent: 100,
+              consumedDeltaPercent: 64,
+              resetEvents: ["2026-12-27T01:00:00Z"],
+              capHitCount: 1,
+              capHitDates: ["2026-12-28"],
+              points: []
+            }
+          ]
+        }
+      ],
+      insights: []
     };
     qc.setQueryData([...scope, "usage-analytics", "summary", "7d", "all"], summary);
 
@@ -351,25 +427,29 @@ describe("UsageAnalyticsPane rendering", () => {
           createElement(UsageAnalyticsPane, { host: HOST, openThread: () => {} })
         )
       );
+      expect(html).toContain("$18.50*");
+      expect(html).toContain("71.4% priced · 4 unpriced");
       expect(html).toContain("10 exact · 4 context-only");
-      expect(html).toContain("3 cold (&gt;1h)");
-      expect(html).toContain("Cold cache rewrites after 1h gaps");
-      expect(html).toContain("Open thread");
-      expect(html).toContain("View bot");
+      expect(html).toContain("Wk +64% · cap 1x");
+      expect(html).toContain("Attribution (MECE)");
+      expect(html).toContain("Bot · Home+Work");
+      expect(html).toContain("By model");
+      expect(html).toContain("claude-sonnet-4-6");
+      expect(html).toContain("Antigravity");
+      expect(html).toContain("No tokens");
+      expect(html).toContain("Context load 320k");
+      expect(html).toContain("Daily trend");
       expect(html).toContain("First turn");
       expect(html).toContain("&lt;5m");
       expect(html).toContain("5m–1h");
       expect(html).toContain("&gt;1h");
-      expect(html).toContain("Antigravity");
-      expect(html).toContain("Context-only");
-      expect(html).toContain("Context load 320k");
-      expect(html).toContain("Daily trend");
+      expect(html).not.toContain("Usage insights");
     } finally {
       qc.clear();
     }
   });
 
-  it("renders Bots view with Home vs Work split and Threads view with inline turn drilldown", () => {
+  it("renders Bots view with Home+Work merged and Threads view with API equivalent USD and inline turn drilldown", () => {
     const qc = new QueryClient();
     const botsData: BotUsageAnalyticsResponse = {
       generatedAt: "2026-12-28T07:00:00Z",
@@ -382,7 +462,7 @@ describe("UsageAnalyticsPane rendering", () => {
           status: "active",
           isLeader: false,
           wakeCount: 11,
-          totals: makeTotals({ turns: 9, over1hTurns: 4 }),
+          totals: makeTotals({ turns: 9, pricedTurns: 9, estimatedUsd: 9.25, over1hTurns: 4 }),
           home: makeTotals({ turns: 5, weightedTokens: 32_000, over1hTurns: 3 }),
           work: makeTotals({ turns: 4, weightedTokens: 25_000, over1hTurns: 1 }),
           threads: [
@@ -391,7 +471,7 @@ describe("UsageAnalyticsPane rendering", () => {
               title: "Kobo Home",
               botRole: "home",
               backends: ["claude"],
-              totals: makeTotals({ turns: 5, weightedTokens: 32_000 }),
+              totals: makeTotals({ turns: 5, pricedTurns: 5, estimatedUsd: 5.5, weightedTokens: 32_000 }),
               lastActivityAt: "2026-12-28T06:50:00Z"
             }
           ]
@@ -401,7 +481,7 @@ describe("UsageAnalyticsPane rendering", () => {
     const threadsData: ThreadUsageAnalyticsListResponse = {
       generatedAt: "2026-12-28T07:00:00Z",
       window: { range: "7d", from: null, to: null },
-      sort: "weighted",
+      sort: "cost",
       items: [
         {
           conversationId: "conv-1",
@@ -414,7 +494,7 @@ describe("UsageAnalyticsPane rendering", () => {
           botRole: null,
           backends: ["claude"],
           models: ["claude-sonnet-4-5"],
-          totals: makeTotals({ turns: 6, weightedTokens: 44_000 }),
+          totals: makeTotals({ turns: 6, pricedTurns: 6, estimatedUsd: 4.8, weightedTokens: 44_000 }),
           lastActivityAt: "2026-12-28T06:55:00Z"
         }
       ]
@@ -436,6 +516,8 @@ describe("UsageAnalyticsPane rendering", () => {
           updatedAt: "2026-12-28T06:41:00Z",
           prevTurnGapSec: 5_400,
           tokenMetricsKind: "exact",
+          pricingStatus: "priced",
+          estimatedUsd: 1.25,
           uncachedInputTokens: 1_000,
           cacheReadTokens: 20_000,
           cacheWriteTokens: 14_000,
@@ -456,7 +538,7 @@ describe("UsageAnalyticsPane rendering", () => {
     };
 
     qc.setQueryData([...scope, "usage-analytics", "bots", "7d", "all"], botsData);
-    qc.setQueryData([...scope, "usage-analytics", "threads", "7d", "all", "weighted"], threadsData);
+    qc.setQueryData([...scope, "usage-analytics", "threads", "7d", "all", "cost"], threadsData);
     qc.setQueryData([...scope, "usage-analytics", "thread-detail", "conv-1", "7d", "all"], detailData);
 
     try {
@@ -468,10 +550,11 @@ describe("UsageAnalyticsPane rendering", () => {
         )
       );
       expect(botsHtml).toContain("Kobo");
+      expect(botsHtml).toContain("Home + Work");
+      expect(botsHtml).toContain("$9.25");
       expect(botsHtml).toContain("11 wakes");
-      expect(botsHtml).toContain("<strong>Home</strong>");
-      expect(botsHtml).toContain("<strong>Work</strong>");
       expect(botsHtml).toContain("Kobo Home");
+      expect(botsHtml).not.toContain("<strong>Home</strong>");
 
       const threadsHtml = renderToStaticMarkup(
         createElement(
@@ -486,9 +569,10 @@ describe("UsageAnalyticsPane rendering", () => {
         )
       );
       expect(threadsHtml).toContain("Usage Analytics Implementation");
+      expect(threadsHtml).toContain("$4.80");
+      expect(threadsHtml).toContain("$1.25");
       expect(threadsHtml).toContain("claude-sonnet-4-5");
       expect(threadsHtml).toContain("1.5h");
-      expect(threadsHtml).toContain("is-attention");
       expect(threadsHtml).toContain("57.1%");
       expect(threadsHtml).toContain("65%");
     } finally {
