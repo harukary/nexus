@@ -936,8 +936,8 @@
           "property": "NoStaleCursorReset"
         }
       ],
-      "reviewedCommit": "047451648a4dcc067d09597209420f49469aa074",
-      "fingerprint": "0d9732a38fd8700960a14b8df2759e5ba34058bb5174c4a763f6c470349c3500"
+      "reviewedCommit": "898deac40243606c7596474d96b764cead33d92e",
+      "fingerprint": "6b007c14d2d2fe7591cb5c2cbb48478b6ddf4d529a297b996eff5ad5ac37ae99"
     },
     {
       "id": "worktree",
@@ -1657,8 +1657,8 @@
           "property": "PinMovesOnlyWithArchive"
         }
       ],
-      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
-      "fingerprint": "0f8e9c9f4d422f62011ada79cb454c48d7843d5b6e8b6f18b5368549f5915e56"
+      "reviewedCommit": "898deac40243606c7596474d96b764cead33d92e",
+      "fingerprint": "f76f0932977fa1d2fec98bc068c85fdf0275f205ba201f65e7eee9749f7d999e"
     },
     {
       "id": "listener-ownership",
@@ -1957,7 +1957,7 @@
       "sources": [
         {
           "path": "apps/mobile/src/features/conversation/useThreadTimeline.ts",
-          "contract": "cancelHistoryPrefetch detaches owner before abort; returnToLatest and jumpInput supersede history; loadHistory rejects cancelled or non-current result and only clears matching owner. Explicit latest navigation retains ownership through native scroll settlement and blocks background history and refresh; drag or new navigation invalidates deferred scroll callbacks by epoch. Geometry correction preserves follow intent. Geometry callbacks from an obsolete range cannot replace measured scroll state (tested at the hook boundary outside this model). Coalesced layout/content follow rechecks navigation epoch, range identity, and current ownership in requestAnimationFrame."
+          "contract": "cancelHistoryPrefetch detaches owner before abort; returnToLatest and jumpInput supersede history; loadHistory rejects cancelled or non-current result and only clears matching owner. Explicit latest navigation retains ownership through native scroll settlement and blocks background history and refresh; drag or new navigation invalidates deferred scroll callbacks by epoch. Geometry correction preserves follow intent. Geometry callbacks from an obsolete range cannot replace measured scroll state (tested at the hook boundary outside this model). Coalesced layout/content follow rechecks navigation epoch, range identity, and current ownership in requestAnimationFrame. Content growth that outran a follow scroll event keeps the follow intent and re-enters that same guarded frame; re-read ranges share unchanged objects under a new page identity."
         },
         {
           "path": "apps/mobile/src/features/conversation/ConversationShell.tsx",
@@ -2028,8 +2028,8 @@
           "property": "CurrentScrollOwner"
         }
       ],
-      "reviewedCommit": "f3e2d287a0d01d750ca2847222c930fdeeebf963",
-      "fingerprint": "bda82a34e13e66114132ebc713f9dffb42139a2c3f50517fda538d82555aefcb"
+      "reviewedCommit": "898deac40243606c7596474d96b764cead33d92e",
+      "fingerprint": "b31a25f2d64c787904164a063645084b06421eaf80972146c3313943ed553156"
     },
     {
       "id": "task-runner",
