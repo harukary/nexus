@@ -28,7 +28,7 @@ Nexus は既存のコーディングエージェントを置き換えず、そ�
 
 Nexus 自体は LLM を提供しません。モデルの利用資格、課金、認証、権限は各バックエンドの規約と設定に従います。
 
-セルフホスト利用は Nexus アカウント不要で無料です。通知向けの任意の有料クラウドサービス **Nexus Connect** は計画中であり、現時点では購入できません。詳細は <https://nexus.harukary.com> を参照してください。
+セルフホスト利用は Nexus アカウント不要で無料です。通知向けの任意の有料クラウドサービス **Nexus Connect** は [App Store](https://apps.apple.com/app/id6842094244)・[Google Play](https://play.google.com/store/apps/details?id=com.harukary.nexus) アプリ内で提供中です（EEA・英国では提供していません）。詳細は <https://nexus.harukary.com> を参照してください。
 
 ## なぜ Nexus か
 
@@ -128,8 +128,8 @@ pnpm build
 pnpm dev
 ```
 
-- **Desktop**: [リリース](https://github.com/harukary/nexus/releases/latest)から macOS Apple Silicon 版アプリを取得するか、`apps/desktop/` からビルドします（詳細は [Nexus Desktop](apps/desktop/README.md)）。Connections からローカルの Nexus CLI とペアリングするか、別ホストの `nexusctl pair --json true` の QR payload を入力します。
-- **Mobile**: `apps/mobile/`（Expo / React Native）からビルドします。ホストとスマートフォンを同じ Tailscale tailnet に接続し、ホストで `nexusctl pair` を実行して必要に応じて private HTTPS 設定を承認し、アプリで QR コードを読み取ります。
+- **Desktop**: `brew install --cask harukary/tap/nexus`、[リリース](https://github.com/harukary/nexus/releases/latest)（macOS Apple Silicon）、または `apps/desktop/` からのビルド（詳細は [Nexus Desktop](apps/desktop/README.md)）で導入します。Connections からローカルの Nexus CLI とペアリングするか、別ホストの `nexusctl pair --json true` の QR payload を入力します。
+- **Mobile**: [App Store](https://apps.apple.com/app/id6842094244) または [Google Play](https://play.google.com/store/apps/details?id=com.harukary.nexus) から導入するか、`apps/mobile/`（Expo / React Native）からビルドします。ホストとスマートフォンを同じ Tailscale tailnet に接続し、ホストで `nexusctl pair` を実行して必要に応じて private HTTPS 設定を承認し、アプリで QR コードを読み取ります。
 
 ペアリングにはワンタイムコードを使い、Daemon の管理者トークンを直接入力する必要はありません。許可するディレクトリは `nexusctl project add .` で Project として登録します。
 

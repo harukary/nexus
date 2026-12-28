@@ -28,7 +28,7 @@ Nexus does not replace your coding agents. It adds one operating layer outside t
 
 Nexus does not provide any LLM. Model access, billing, authentication, and permissions follow the terms and settings of each backend.
 
-Self-hosted use needs no Nexus account and is free. **Nexus Connect**, an optional paid cloud service for notifications, is planned and not yet available for purchase; see <https://nexus.harukary.com>.
+Self-hosted use needs no Nexus account and is free. **Nexus Connect**, an optional paid cloud service for notifications, is available via the [App Store](https://apps.apple.com/app/id6842094244) and [Google Play](https://play.google.com/store/apps/details?id=com.harukary.nexus) (not offered in the EEA or the United Kingdom); see <https://nexus.harukary.com>.
 
 ## Why Nexus?
 
@@ -128,8 +128,8 @@ pnpm build
 pnpm dev
 ```
 
-- **Desktop**: download the macOS Apple Silicon app from [Releases](https://github.com/harukary/nexus/releases/latest) or build from `apps/desktop/` (see [Nexus Desktop](apps/desktop/README.md)). Pair with the local Nexus CLI from Connections, or enter the QR payload from `nexusctl pair --json true` for another host.
-- **Mobile**: build from `apps/mobile/` (Expo / React Native). Connect the host and phone to the same Tailscale tailnet, run `nexusctl pair` on the host, approve the private HTTPS setup if asked, and scan the QR code in the app.
+- **Desktop**: install with `brew install --cask harukary/tap/nexus`, download the macOS Apple Silicon app from [Releases](https://github.com/harukary/nexus/releases/latest), or build from `apps/desktop/` (see [Nexus Desktop](apps/desktop/README.md)). Pair with the local Nexus CLI from Connections, or enter the QR payload from `nexusctl pair --json true` for another host.
+- **Mobile**: install from the [App Store](https://apps.apple.com/app/id6842094244) or [Google Play](https://play.google.com/store/apps/details?id=com.harukary.nexus), or build from `apps/mobile/` (Expo / React Native). Connect the host and phone to the same Tailscale tailnet, run `nexusctl pair` on the host, approve the private HTTPS setup if asked, and scan the QR code in the app.
 
 Pairing uses a one-time code; you never enter the daemon's admin token. Register any allowed directory as a Project with `nexusctl project add .`.
 
