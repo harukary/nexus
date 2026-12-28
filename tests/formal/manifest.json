@@ -133,8 +133,8 @@
           "property": "PreserveOtherRegistrations"
         }
       ],
-      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
-      "fingerprint": "b2038db4fc5d6b2a506f6aec695199bf181f86bbb06a506bc3300d72a5042bd7"
+      "reviewedCommit": "2e8afcd93643ba6d3ff016355c8b2be079f8b75f",
+      "fingerprint": "e5ac238650373be4f3065f468ec2ad145471ddbae7eec7a8a3806c4e22837566"
     },
     {
       "id": "notification-context",
@@ -2158,8 +2158,8 @@
           "property": "NoOrphanLock"
         }
       ],
-      "reviewedCommit": "244c52d6c9bc6988d8b15aa9ab259723181e0873",
-      "fingerprint": "cdc0989a28e4be6579f2ae9419d4e22390218a644fec49df18e42ceaedd99a90"
+      "reviewedCommit": "2e8afcd93643ba6d3ff016355c8b2be079f8b75f",
+      "fingerprint": "4db0e0210a9a0900335d771a046938564f6a830ca48b5ef9c9651e71b6e80fa6"
     },
     {
       "id": "bot-wake-admission",
