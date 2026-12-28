@@ -133,8 +133,8 @@
           "property": "PreserveOtherRegistrations"
         }
       ],
-      "reviewedCommit": "2e8afcd93643ba6d3ff016355c8b2be079f8b75f",
-      "fingerprint": "e5ac238650373be4f3065f468ec2ad145471ddbae7eec7a8a3806c4e22837566"
+      "reviewedCommit": "724f5b4d3d034af4d58eab18ae67f17d3d340f15",
+      "fingerprint": "b4e2e87789d08465e4e76c1ce71d9c2dc9c65afc31ea21a4ee03aaf1cc97299b"
     },
     {
       "id": "notification-context",
@@ -873,8 +873,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "83d8220f6265f76eebfab2a87839afeabe334332",
-      "fingerprint": "66096176704f1ee0b68dcd1e74b5a852256b13a093b9e2f50f2e0221c0a28f88"
+      "reviewedCommit": "724f5b4d3d034af4d58eab18ae67f17d3d340f15",
+      "fingerprint": "bdfef6c878c0b5f6423faf63978154b5d1d39c66936b02f4a875dcf5802bd4a3"
     },
     {
       "id": "client-sync",
@@ -1357,8 +1357,8 @@
           }
         }
       ],
-      "reviewedCommit": "83d8220f6265f76eebfab2a87839afeabe334332",
-      "fingerprint": "54a97a7ef1185282f9136a44de61877d3f86674f2c46adb614e3fbfe861a5735"
+      "reviewedCommit": "724f5b4d3d034af4d58eab18ae67f17d3d340f15",
+      "fingerprint": "b13706abba6b26aa36c42a56b4321aa95874b1307f86f2656ad3f2ab98ddc660"
     },
     {
       "id": "legacy-context-migration",
@@ -1721,8 +1721,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "83d8220f6265f76eebfab2a87839afeabe334332",
-      "fingerprint": "ceaf889f72f857fbcf9ad22d984243c4457fe0435145ae6c7bb094fbce213703"
+      "reviewedCommit": "724f5b4d3d034af4d58eab18ae67f17d3d340f15",
+      "fingerprint": "0f494a0b2b6e0a92c0cb52eac28da9759e4326d2def4f7946e12665b64788fc2"
     },
     {
       "id": "automation-settlement",
@@ -1876,8 +1876,8 @@
           "property": "NoRollbackAfterLaunch"
         }
       ],
-      "reviewedCommit": "83d8220f6265f76eebfab2a87839afeabe334332",
-      "fingerprint": "428b4755c4691366518e8b00f1c81eed409a38ced01b40e55ff60142034880c2"
+      "reviewedCommit": "724f5b4d3d034af4d58eab18ae67f17d3d340f15",
+      "fingerprint": "d68979a6f5b05f15456361e4633a7d45a1c8389a3fc0db8d2f8f5f816b3e1868"
     },
     {
       "id": "release-recovery-retention",
@@ -1947,8 +1947,8 @@
           "property": "SafeReclamation"
         }
       ],
-      "reviewedCommit": "1e84d13cbec0989c56aec8252780014cc32728dd",
-      "fingerprint": "7a474ecaec37d3b733ac244cfb5e5d66a0bd18fe14a60791e56c56058817dfdd"
+      "reviewedCommit": "724f5b4d3d034af4d58eab18ae67f17d3d340f15",
+      "fingerprint": "d2df95720d97dd14f012f07d8e9edf699a25f97131ed1c96519223c20c4e195f"
     },
     {
       "id": "timeline-navigation",

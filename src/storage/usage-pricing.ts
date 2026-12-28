@@ -6,7 +6,7 @@
  * (unpriced) rather than $0 so missing coverage is never hidden.
  */
 
-export const USAGE_PRICING_VERSION = "api-rates-2026-04-est";
+export const USAGE_PRICING_VERSION = "api-rates-2026-12-est";
 export const USAGE_PRICING_NOTE =
   "Estimated from published API rates (versioned reference table). Unpriced models and context-only turns are reported separately, never coerced to $0.";
 
@@ -29,6 +29,24 @@ export interface ModelApiRates {
   reasoning: number;
   /** True when backend output_tokens already includes reasoning/thinking tokens. */
   reasoningIncludedInOutput: boolean;
+  /** Long-context rates, used when a turn's peak request context exceeds the threshold. */
+  longContext?: LongContextRates;
+}
+
+export interface LongContextRates {
+  abovePromptTokens: number;
+  uncachedInput: number;
+  cacheRead: number;
+  cacheWrite5m: number;
+  cacheWrite1h: number;
+  cacheWriteOther: number;
+  output: number;
+}
+
+/** Rate tables that take precedence over the built-in one. Keys are lower-case model ids. */
+export interface PricingTables {
+  override?: ReadonlyMap<string, ModelApiRates>;
+  remote?: ReadonlyMap<string, ModelApiRates>;
 }
 
 export interface EstimatedUsdBreakdown {
@@ -92,7 +110,67 @@ function geminiRates(id: string, input: number, cachedInput: number, output: num
   };
 }
 
+interface TokenRates {
+  input: number;
+  cacheRead: number;
+  cacheWrite5m: number;
+  cacheWrite1h: number;
+  output: number;
+}
+
+/** Exact published rates for models whose cache discount does not follow the family ratio. */
+function tableRates(id: string, base: TokenRates, long?: TokenRates & { abovePromptTokens: number }): ModelApiRates {
+  const convert = (rates: TokenRates) => ({
+    uncachedInput: rates.input,
+    cacheRead: rates.cacheRead,
+    cacheWrite5m: rates.cacheWrite5m,
+    cacheWrite1h: rates.cacheWrite1h,
+    cacheWriteOther: rates.cacheWrite5m,
+    output: rates.output
+  });
+  return {
+    id,
+    ...convert(base),
+    reasoning: base.output,
+    reasoningIncludedInOutput: true,
+    ...(long ? { longContext: { abovePromptTokens: long.abovePromptTokens, ...convert(long) } } : {})
+  };
+}
+
+function exactModel(name: string): RegExp {
+  return new RegExp(`^${name.replace(/\./g, "\\.")}(?:-\\d{8}|-\\d{4}-\\d{2}-\\d{2})?$`, "i");
+}
+
+function currentRule(name: string, base: TokenRates, long?: TokenRates & { abovePromptTokens: number }): PricingRule {
+  return { pattern: exactModel(name), rates: tableRates(name, base, long) };
+}
+
+// Claude 5.x cache reads are 0.05x (Fable 0.025x) of input, not the 0.1x of earlier generations.
+const SONNET_5 = { input: 2, cacheRead: 0.1, cacheWrite5m: 2.5, cacheWrite1h: 4, output: 10 };
+const OPUS_5 = { input: 4, cacheRead: 0.2, cacheWrite5m: 5, cacheWrite1h: 8, output: 20 };
+
 const PRICING_RULES: readonly PricingRule[] = [
+  currentRule("claude-sonnet-5-5", SONNET_5),
+  currentRule("claude-sonnet-5-6", SONNET_5),
+  currentRule("claude-opus-5-5", OPUS_5),
+  currentRule("claude-opus-5-6", OPUS_5),
+  currentRule("claude-fable-5-2", { input: 8, cacheRead: 0.2, cacheWrite5m: 10, cacheWrite1h: 16, output: 40 }),
+  currentRule(
+    "claude-haiku-5-5",
+    { input: 0.1, cacheRead: 0.01, cacheWrite5m: 0.125, cacheWrite1h: 0.2, output: 0.5 },
+    { abovePromptTokens: 100_000, input: 0.5, cacheRead: 0.05, cacheWrite5m: 0.625, cacheWrite1h: 1, output: 2.5 }
+  ),
+  currentRule(
+    "gpt-6.2-sol",
+    { input: 2, cacheRead: 0.1, cacheWrite5m: 2.5, cacheWrite1h: 2.5, output: 10 },
+    { abovePromptTokens: 272_000, input: 4, cacheRead: 0.2, cacheWrite5m: 5, cacheWrite1h: 5, output: 15 }
+  ),
+  currentRule(
+    "gpt-6.3-astra",
+    { input: 8, cacheRead: 0.4, cacheWrite5m: 10, cacheWrite1h: 10, output: 40 },
+    { abovePromptTokens: 272_000, input: 16, cacheRead: 0.8, cacheWrite5m: 20, cacheWrite1h: 20, output: 60 }
+  ),
+
   // Anthropic Claude (USD / 1M tokens, published API reference rates)
   { pattern: /^claude-opus-4[-.]?(?:5|6)(?:-\d{8})?$/i, rates: claudeRates("claude-opus-4.5+", 5.0, 25.0) },
   { pattern: /^claude-opus-4(?:[-.]?(?:0|1))?(?:-\d{8})?$/i, rates: claudeRates("claude-opus-4", 15.0, 75.0) },
@@ -132,15 +210,44 @@ export function normalizePricingModelName(model: string | null | undefined): str
   return cleaned.length > 0 ? cleaned : null;
 }
 
-export function resolveModelPricing(model: string | null | undefined): ModelApiRates | null {
-  const normalized = normalizePricingModelName(model);
-  if (!normalized) return null;
-  for (const rule of PRICING_RULES) {
-    if (rule.pattern.test(normalized)) {
-      return rule.rates;
-    }
+const FREE_RATES: ModelApiRates = tableRates("free", {
+  input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0
+});
+
+/** Internal markers such as "<synthetic>" are not models and are neither priced nor reported as unpriced. */
+export function isPlaceholderModel(model: string | null | undefined): boolean {
+  return /^<.*>$/.test(model?.trim() ?? "");
+}
+
+function lookupTable(
+  table: ReadonlyMap<string, ModelApiRates> | undefined,
+  full: string,
+  bare: string | null
+): ModelApiRates | null {
+  if (!table) return null;
+  const candidates = [full, bare, bare?.replace(/-\d{8}$/, "")];
+  for (const key of candidates) {
+    const rates = key ? table.get(key) : undefined;
+    if (rates) return rates;
   }
   return null;
+}
+
+/** Order: local override, explicit free variant, synced public catalog, built-in table. */
+export function resolveModelPricing(
+  model: string | null | undefined,
+  tables: PricingTables = {}
+): ModelApiRates | null {
+  const full = model?.trim().toLowerCase();
+  if (!full || isPlaceholderModel(full)) return null;
+  const normalized = normalizePricingModelName(full);
+  const override = lookupTable(tables.override, full, normalized);
+  if (override) return override;
+  if (/[:-]free$/.test(full)) return FREE_RATES;
+  const remote = lookupTable(tables.remote, full, normalized);
+  if (remote) return remote;
+  if (!normalized) return null;
+  return PRICING_RULES.find((rule) => rule.pattern.test(normalized))?.rates ?? null;
 }
 
 export function roundUsd(value: number): number {
@@ -157,9 +264,13 @@ export function estimateTurnApiCost(input: {
   cacheWriteOtherTokens: number;
   outputTokens: number;
   reasoningTokens: number;
-}): TurnCostEstimate | null {
-  const rates = resolveModelPricing(input.model);
-  if (!rates) return null;
+  /** Largest single-request context seen in the turn; selects long-context rates. */
+  peakPromptTokens?: number | null;
+}, tables: PricingTables = {}): TurnCostEstimate | null {
+  const resolved = resolveModelPricing(input.model, tables);
+  if (!resolved) return null;
+  const long = resolved.longContext;
+  const rates = long && (input.peakPromptTokens ?? 0) > long.abovePromptTokens ? { ...resolved, ...long, reasoning: long.output } : resolved;
 
   const uncachedInput = (input.uncachedInputTokens * rates.uncachedInput) / 1_000_000;
   const cacheRead = (input.cacheReadTokens * rates.cacheRead) / 1_000_000;

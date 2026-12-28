@@ -194,6 +194,7 @@ export interface UsageAnalyticsSummaryResponse {
   generatedAt: string;
   window: UsageAnalyticsWindow;
   pricingVersion?: string;
+  pricingSource?: string;
   pricingNote?: string;
   totals: UsageMetricsTotals;
   cacheGapBuckets: UsageCacheGapBucket[];

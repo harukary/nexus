@@ -70,6 +70,7 @@ import { registerMonitoringRoutes } from "./routes/monitoring-routes.js";
 import { registerUsageAnalyticsRoutes } from "./routes/usage-analytics-routes.js";
 import { registerLogRoutes } from "./routes/log-routes.js";
 import { registerUsageRoutes } from "./routes/usage-routes.js";
+import type { PricingCatalogSync } from "../../runtime/pricing-catalog-sync.js";
 import { createBackendUsageService } from "../../backends/usage-service.js";
 import { registerPromptRoutes } from "./routes/codex-prompt-routes.js";
 import {SubagentStore} from "../../context/subagent-definitions.js";
@@ -99,6 +100,7 @@ import { HostRuntime } from "../host-runtime.js";
 
 const APP_PROCESS_STARTED_AT = new Date().toISOString();
 interface AppDeps {
+  pricingCatalog?: PricingCatalogSync;
   cloudLink?:CloudHostLink;
   nativeMcpLogin?: NativeMcpLoginService;
   mcpGatewayOAuth?: McpGatewayOAuthService;
@@ -648,6 +650,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
 
     registerUsageAnalyticsRoutes(secured, {
       store: deps.store,
+      ...(deps.pricingCatalog ? { pricingCatalog: deps.pricingCatalog } : {}),
       loadSkillCatalog: () => loadSharedSkillCatalog({
         nexusHome: deps.env.NEXUS_HOME,
         commonRoot: path.join(deps.repoRoot, "global"),

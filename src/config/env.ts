@@ -37,6 +37,7 @@ const envSchema = z.object({
   GATEWAY_PORT: z.coerce.number().int().positive().default(18889),
   PUBLIC_BASE_URL: z.string().default(""),
   NEXUS_CLOUD_ORIGIN: z.string().default(""),
+  NEXUS_PRICING_SYNC: z.enum(["", "on", "off"]).default(""),
   GATEWAY_AUTH_TOKEN: z.string().min(1, "GATEWAY_AUTH_TOKEN is required"),
   CF_ACCESS_TEAM_DOMAIN: z.string().default(""),
   CF_ACCESS_AUD: z.string().default(""),

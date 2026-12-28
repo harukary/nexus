@@ -1,4 +1,5 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, mkdirSync } from "node:fs";
+import path from "node:path";
 import { createInterface } from "node:readline";
 
 export function start({ trace, scenario }) {
@@ -84,6 +85,18 @@ export function start({ trace, scenario }) {
           return authRequired();
         }
         if (scenario === "turn-auth") return authRequired();
+        if (scenario === "transcript") {
+          const logs = path.join(process.env.NEXUS_ANTIGRAVITY_BRAIN_DIR, sessionId, ".system_generated", "logs");
+          mkdirSync(logs, { recursive: true });
+          const step = (value) => appendFileSync(path.join(logs, "transcript.jsonl"), JSON.stringify(
+            { created_at: new Date().toISOString(), content: "mock-secret-transcript-body", ...value }) + "\n");
+          step({ step_index: count * 10, type: "USER_INPUT" });
+          step({ step_index: count * 10 + 1, type: "PLANNER_RESPONSE", thinking: "mock-secret-thinking",
+            model: "gemini-4-neon-high", input_tokens: 100, cache_read_tokens: 40, output_tokens: 7 });
+          count++;
+          chunk(sessionId, "agent_message_chunk", "final");
+          return reply({ stopReason: "end_turn" });
+        }
         if (scenario === "disconnect") return process.exit(3);
         if (scenario === "usage") {
           update(sessionId, { sessionUpdate: "usage_update", used: 42000, size: 1048576, _meta: { private: "mock-secret" } });

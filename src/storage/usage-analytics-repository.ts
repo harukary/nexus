@@ -4,10 +4,12 @@ import type { BackendUsageDto } from "../backends/usage-service.js";
 import { getNestedRecord, parseJsonObject, pickNestedString, pickString } from "../core/payload.js";
 import {
   estimateTurnApiCost,
+  isPlaceholderModel,
   roundUsd,
   USAGE_PRICING_NOTE,
   USAGE_PRICING_VERSION,
-  type EstimatedUsdBreakdown
+  type EstimatedUsdBreakdown,
+  type PricingTables
 } from "./usage-pricing.js";
 
 export type UsageAnalyticsRange = "24h" | "7d" | "30d" | "all";
@@ -195,6 +197,7 @@ export interface UsageAnalyticsSummaryResponse {
   generatedAt: string;
   window: UsageAnalyticsWindow;
   pricingVersion: string;
+  pricingSource: string;
   pricingNote: string;
   totals: UsageMetricsTotals;
   cacheGapBuckets: UsageCacheGapBucket[];
@@ -436,6 +439,10 @@ function normalizeIsoTimestamp(value: string | null | undefined, fallbackMs = Da
   return new Date(ms ?? fallbackMs).toISOString();
 }
 
+function realModel(model: string | null | undefined): string | null {
+  return model && !isPlaceholderModel(model) ? model : null;
+}
+
 export function computeWeightedTokens(tokens: {
   uncachedInputTokens: number;
   cacheReadTokens: number;
@@ -508,7 +515,7 @@ function createEmptyTotals(): UsageMetricsTotals {
   };
 }
 
-function estimateRowCost(row: LedgerRow) {
+function estimateRowCost(row: LedgerRow, tables: PricingTables) {
   if (row.token_metrics_kind !== "exact") return null;
   return estimateTurnApiCost({
     model: row.model,
@@ -519,11 +526,12 @@ function estimateRowCost(row: LedgerRow) {
     cacheWrite1hTokens: row.cache_write_1h_tokens ?? 0,
     cacheWriteOtherTokens: row.cache_write_other_tokens ?? 0,
     outputTokens: row.output_tokens ?? 0,
-    reasoningTokens: row.reasoning_tokens ?? 0
-  });
+    reasoningTokens: row.reasoning_tokens ?? 0,
+    peakPromptTokens: row.peak_context_used
+  }, tables);
 }
 
-function aggregateTotals(rows: readonly LedgerRow[]): UsageMetricsTotals {
+function aggregateTotals(rows: readonly LedgerRow[], tables: PricingTables): UsageMetricsTotals {
   if (rows.length === 0) {
     return createEmptyTotals();
   }
@@ -567,7 +575,7 @@ function aggregateTotals(rows: readonly LedgerRow[]): UsageMetricsTotals {
       reasoningTokens += row.reasoning_tokens ?? 0;
       weightedSum += row.weighted_tokens ?? 0;
 
-      const cost = estimateRowCost(row);
+      const cost = estimateRowCost(row, tables);
       if (cost) {
         pricedTurns += 1;
         usdTotal += cost.totalUsd;
@@ -576,7 +584,7 @@ function aggregateTotals(rows: readonly LedgerRow[]): UsageMetricsTotals {
         usdCacheWrite += cost.breakdown.cacheWrite;
         usdOutput += cost.breakdown.output;
         usdReasoning += cost.breakdown.reasoning;
-      } else {
+      } else if (!isPlaceholderModel(row.model)) {
         unpricedModelTurns += 1;
         unpricedModelSet.add(row.model?.trim() ? row.model.trim() : `${row.backend_kind}/unknown`);
       }
@@ -722,13 +730,41 @@ function downsampleQuotaPoints(points: readonly UsageQuotaHistoryPoint[]): Usage
   return sampled;
 }
 
+/** The active rate tables and where they came from. */
+export interface UsagePricingSnapshot {
+  version: string;
+  source: string;
+  tables: PricingTables;
+}
+
+const BUILTIN_PRICING: UsagePricingSnapshot = { version: USAGE_PRICING_VERSION, source: "builtin", tables: {} };
+
+export interface AntigravityTurnWindow {
+  turnId: string;
+  startMs: number;
+  endMs: number;
+  contextOnly: boolean;
+}
+
+export interface AntigravityTokenUsage {
+  inputTokens: number;
+  cacheReadTokens: number;
+  outputTokens: number;
+  model: string | null;
+}
+
 export class UsageAnalyticsRepository {
+  private pricingProvider: () => UsagePricingSnapshot = () => BUILTIN_PRICING;
   private readonly pendingTurnMeta = new Map<string, { model?: string; effort?: string }>();
 
   constructor(
     private readonly db: DatabaseSync,
     private readonly executeWithRetry: <T>(operation: () => T, operationName?: string) => T
   ) {}
+
+  setPricingProvider(provider: () => UsagePricingSnapshot): void {
+    this.pricingProvider = provider;
+  }
 
   private hasAnalyticsTables(): boolean {
     const row = this.db
@@ -1944,6 +1980,62 @@ export class UsageAnalyticsRepository {
       return;
     }
 
+    if (input.eventType === "backend.antigravity.token_usage") {
+      const inputTokens = nonNegInt(payload.inputTokens);
+      const cacheReadTokens = nonNegInt(payload.cacheReadTokens);
+      const outputTokens = nonNegInt(payload.outputTokens);
+      if (inputTokens === null || cacheReadTokens === null || outputTokens === null) {
+        return;
+      }
+      if (!this.getLedgerRow(input.workspaceId, "antigravity", backendSessionId, turnId)) {
+        const dims = this.resolveDimensions({
+          workspaceId: input.workspaceId,
+          backend: "antigravity",
+          backendSessionId,
+          turnId,
+          conversationIdHint: input.conversationId ?? pickString(payload, ["conversationId", "conversation_id"]),
+          modelHint: null,
+          effortHint: null,
+          contextWindowHint: null,
+          pendingKey
+        });
+        this.insertLedgerRow({
+          workspaceId: input.workspaceId,
+          backend: "antigravity",
+          backendSessionId,
+          turnId,
+          dims,
+          startedAt: timestamp,
+          updatedAt: timestamp,
+          prevTurnGapSec: this.computePrevTurnGapSec(
+            input.workspaceId, dims.conversationId, "antigravity", backendSessionId, turnId, timestamp
+          ),
+          tokenMetricsKind: "context_only",
+          uncachedInputTokens: null,
+          cacheReadTokens: null,
+          cacheWrite5mTokens: null,
+          cacheWrite1hTokens: null,
+          cacheWriteOtherTokens: null,
+          outputTokens: null,
+          reasoningTokens: null,
+          weightedTokens: null,
+          stepCount: 0,
+          peakContextUsed: null,
+          contextWindow: dims.contextWindow,
+          sumStepContext: 0,
+          toolCalls: 0,
+          hasCumulativeUsage: 0
+        });
+      }
+      this.applyAntigravityTokenUsage(input.workspaceId, backendSessionId, turnId, {
+        inputTokens,
+        cacheReadTokens,
+        outputTokens,
+        model: pickString(payload, ["model"])
+      });
+      return;
+    }
+
     if (input.eventType !== "backend.antigravity.usage_update") {
       return;
     }
@@ -2031,15 +2123,6 @@ export class UsageAnalyticsRepository {
                reasoning_effort = COALESCE(?, reasoning_effort),
                context_window = COALESCE(?, context_window),
                prev_turn_gap_sec = COALESCE(prev_turn_gap_sec, ?),
-               token_metrics_kind = 'context_only',
-               uncached_input_tokens = NULL,
-               cache_read_tokens = NULL,
-               cache_write_5m_tokens = NULL,
-               cache_write_1h_tokens = NULL,
-               cache_write_other_tokens = NULL,
-               output_tokens = NULL,
-               reasoning_tokens = NULL,
-               weighted_tokens = NULL,
                step_count = step_count + 1,
                peak_context_used = ?,
                sum_step_context = sum_step_context + ?,
@@ -2066,6 +2149,115 @@ export class UsageAnalyticsRepository {
           turnId
         );
     }
+  }
+
+  /**
+   * Replace (never add to) a turn's token counts with the totals read from the Antigravity transcript.
+   * The transcript has no cache-write or separate reasoning fields, so both are recorded as 0.
+   */
+  applyAntigravityTokenUsage(
+    workspaceId: string,
+    backendSessionId: string,
+    turnId: string,
+    usage: AntigravityTokenUsage
+  ): void {
+    const weighted = computeWeightedTokens({
+      uncachedInputTokens: usage.inputTokens,
+      cacheReadTokens: usage.cacheReadTokens,
+      cacheWrite5mTokens: 0,
+      cacheWrite1hTokens: 0,
+      cacheWriteOtherTokens: 0,
+      outputTokens: usage.outputTokens
+    });
+    this.executeWithRetry(() => this.db
+      .prepare(
+        `UPDATE usage_turn_ledger
+         SET token_metrics_kind = 'exact',
+             uncached_input_tokens = ?,
+             cache_read_tokens = ?,
+             cache_write_5m_tokens = 0,
+             cache_write_1h_tokens = 0,
+             cache_write_other_tokens = 0,
+             output_tokens = ?,
+             reasoning_tokens = 0,
+             weighted_tokens = ?,
+             model = COALESCE(model, ?)
+         WHERE workspace_id = ? AND backend_kind = 'antigravity' AND backend_session_id = ? AND turn_id = ?`
+      )
+      .run(usage.inputTokens, usage.cacheReadTokens, usage.outputTokens, weighted, realModel(usage.model),
+        workspaceId, backendSessionId, turnId), "applyAntigravityTokenUsage");
+  }
+
+  listAntigravityContextOnlySessions(): Array<{ workspaceId: string; backendSessionId: string }> {
+    if (!this.hasAnalyticsTables()) return [];
+    return this.db
+      .prepare(
+        `SELECT DISTINCT workspace_id AS workspaceId, backend_session_id AS backendSessionId
+         FROM usage_turn_ledger
+         WHERE backend_kind = 'antigravity' AND token_metrics_kind = 'context_only'`
+      )
+      .all() as Array<{ workspaceId: string; backendSessionId: string }>;
+  }
+
+  /** Time span of every recorded turn of one session, from the ledger and the retained turn events. */
+  listAntigravityTurnWindows(workspaceId: string, backendSessionId: string): AntigravityTurnWindow[] {
+    const rows = this.db
+      .prepare(
+        `SELECT turn_id AS turnId, started_at AS startedAt, updated_at AS updatedAt,
+                token_metrics_kind AS kind
+         FROM usage_turn_ledger
+         WHERE workspace_id = ? AND backend_kind = 'antigravity' AND backend_session_id = ?`
+      )
+      .all(workspaceId, backendSessionId) as Array<{ turnId: string; startedAt: string; updatedAt: string; kind: string }>;
+    const events = this.db.prepare(
+      `SELECT created_at AS createdAt FROM antigravity_backend_events
+       WHERE workspace_id = ? AND thread_id = ? AND turn_id = ? AND event_type IN ('turn/started','turn/completed')`
+    );
+    return rows.flatMap((row) => {
+      const times = [
+        row.startedAt,
+        row.updatedAt,
+        ...(events.all(workspaceId, backendSessionId, row.turnId) as Array<{ createdAt: string }>).map((e) => e.createdAt)
+      ].map((value) => parseTimestampMs(value)).filter((value): value is number => value !== null);
+      return times.length
+        ? [{ turnId: row.turnId, startMs: Math.min(...times), endMs: Math.max(...times), contextOnly: row.kind === "context_only" }]
+        : [];
+    });
+  }
+
+  /**
+   * Restore the model of turns that were stored under a placeholder such as "<synthetic>",
+   * using the other Claude events of the same turn. Without one the model becomes unknown.
+   */
+  repairPlaceholderModels(): number {
+    if (!this.hasAnalyticsTables()) return 0;
+    const rows = this.db
+      .prepare(
+        `SELECT workspace_id AS workspaceId, backend_session_id AS sessionId, turn_id AS turnId
+         FROM usage_turn_ledger
+         WHERE backend_kind = 'claude' AND model LIKE '<%>'`
+      )
+      .all() as Array<{ workspaceId: string; sessionId: string; turnId: string }>;
+    if (!rows.length) return 0;
+    const events = this.db.prepare(
+      `SELECT payload_json AS payloadJson FROM claude_backend_events
+       WHERE workspace_id = ? AND turn_id = ?
+         AND event_type IN ('backend.claude.turn_started','backend.claude.assistant_usage')
+       ORDER BY id DESC`
+    );
+    const update = this.db.prepare(
+      `UPDATE usage_turn_ledger SET model = ?
+       WHERE workspace_id = ? AND backend_kind = 'claude' AND backend_session_id = ? AND turn_id = ?`
+    );
+    for (const row of rows) {
+      let model: string | null = null;
+      for (const event of events.all(row.workspaceId, row.turnId) as Array<{ payloadJson: string }>) {
+        model = realModel(pickString(parseJsonObject(event.payloadJson), ["model"]));
+        if (model) break;
+      }
+      this.executeWithRetry(() => update.run(model, row.workspaceId, row.sessionId, row.turnId), "repairPlaceholderModels");
+    }
+    return rows.length;
   }
 
   private getWatermark(workspaceId: string, backend: BackendKind, backendSessionId: string): WatermarkRow | null {
@@ -2298,7 +2490,7 @@ export class UsageAnalyticsRepository {
              reasoning_effort = COALESCE(?, reasoning_effort)
          WHERE workspace_id = ? AND backend_kind = ? AND backend_session_id = ? AND turn_id = ?`
       )
-      .run(meta.model ?? null, meta.reasoningEffort ?? null, workspaceId, backend, backendSessionId, turnId);
+      .run(realModel(meta.model), meta.reasoningEffort ?? null, workspaceId, backend, backendSessionId, turnId);
   }
 
   private incrementToolCallsIfTurnExists(
@@ -2435,7 +2627,7 @@ export class UsageAnalyticsRepository {
     }
 
     const pending = this.pendingTurnMeta.get(input.pendingKey);
-    let model = input.modelHint ?? pending?.model ?? null;
+    let model = realModel(input.modelHint) ?? realModel(pending?.model);
     let reasoningEffort = input.effortHint ?? pending?.effort ?? null;
     let contextWindow = input.contextWindowHint;
 
@@ -2450,7 +2642,7 @@ export class UsageAnalyticsRepository {
         .get(input.workspaceId, input.backend, input.backendSessionId, input.turnId) as
         | { model: string | null; reasoningEffort: string | null }
         | undefined;
-      model = model ?? dim?.model ?? null;
+      model = model ?? realModel(dim?.model);
       reasoningEffort = reasoningEffort ?? dim?.reasoningEffort ?? null;
     }
 
@@ -2469,7 +2661,7 @@ export class UsageAnalyticsRepository {
         | undefined;
       if (turnRow) {
         const meta = typeof turnRow.metadataJson === "string" ? parseJsonObject(turnRow.metadataJson) : null;
-        model = model ?? pickString(meta, ["model", "contextModel"]) ?? turnRow.requestedModel ?? null;
+        model = model ?? realModel(pickString(meta, ["model", "contextModel"])) ?? realModel(turnRow.requestedModel);
         reasoningEffort = reasoningEffort ?? pickString(meta, ["effort"]) ?? turnRow.requestedEffort ?? null;
         contextWindow = contextWindow ?? positiveInt(meta?.contextWindowTokens);
       }
@@ -2621,6 +2813,7 @@ export class UsageAnalyticsRepository {
                WHERE event_type IN (
                  'turn/started',
                  'backend.antigravity.usage_update',
+                 'backend.antigravity.token_usage',
                  'backend.antigravity.tool_call'
                )
                ORDER BY id ASC`
@@ -2779,7 +2972,7 @@ export class UsageAnalyticsRepository {
       botRole: latest.resolved_bot_role ?? null,
       backends,
       models,
-      totals: aggregateTotals(rows),
+      totals: aggregateTotals(rows, this.pricingProvider().tables),
       lastActivityAt
     };
   }
@@ -2789,7 +2982,7 @@ export class UsageAnalyticsRepository {
     const nowMs = Date.now();
     const window = this.resolveWindow(query, nowMs);
     const rows = this.queryJoinedLedgerRows(query, window);
-    const totals = aggregateTotals(rows);
+    const totals = aggregateTotals(rows, this.pricingProvider().tables);
 
     // Cache gap buckets (exact turns only so cache hit rate and avg cache write stay honest).
     const bucketRows = new Map<UsageCacheGapBucketKey, JoinedLedgerRow[]>(
@@ -2805,7 +2998,7 @@ export class UsageAnalyticsRepository {
 
     const cacheGapBuckets: UsageCacheGapBucket[] = GAP_BUCKET_ORDER.map((bucket) => {
       const items = bucketRows.get(bucket)!;
-      const agg = aggregateTotals(items);
+      const agg = aggregateTotals(items, this.pricingProvider().tables);
       return {
         bucket,
         turns: agg.exactTokenTurns,
@@ -2830,7 +3023,7 @@ export class UsageAnalyticsRepository {
     const byBackend: UsageBackendBreakdown[] = [...backendGroups.entries()]
       .map(([backend, groupRows]) => ({
         backend,
-        totals: aggregateTotals(groupRows)
+        totals: aggregateTotals(groupRows, this.pricingProvider().tables)
       }))
       .sort((a, b) => compareLoadDesc(a.totals, b.totals) || a.backend.localeCompare(b.backend));
 
@@ -2845,7 +3038,7 @@ export class UsageAnalyticsRepository {
     const byOrigin: UsageOriginBreakdown[] = [...originGroups.entries()]
       .map(([origin, groupRows]) => ({
         origin,
-        totals: aggregateTotals(groupRows)
+        totals: aggregateTotals(groupRows, this.pricingProvider().tables)
       }))
       .sort((a, b) => compareLoadDesc(a.totals, b.totals) || a.origin.localeCompare(b.origin));
 
@@ -2871,7 +3064,7 @@ export class UsageAnalyticsRepository {
       .map((group) => ({
         projectId: group.projectId,
         projectName: group.projectName,
-        totals: aggregateTotals(group.rows)
+        totals: aggregateTotals(group.rows, this.pricingProvider().tables)
       }))
       .sort((a, b) => compareLoadDesc(a.totals, b.totals) || a.projectName.localeCompare(b.projectName));
 
@@ -2893,7 +3086,7 @@ export class UsageAnalyticsRepository {
     }
     const byModel: UsageModelBreakdown[] = [...modelGroups.values()]
       .map((group) => {
-        const agg = aggregateTotals(group.rows);
+        const agg = aggregateTotals(group.rows, this.pricingProvider().tables);
         return {
           backend: group.backend,
           model: group.model,
@@ -2969,7 +3162,7 @@ export class UsageAnalyticsRepository {
         slug: group.slug,
         threadCount: group.conversations.size,
         backends: [...group.backends].sort(),
-        totals: aggregateTotals(group.rows)
+        totals: aggregateTotals(group.rows, this.pricingProvider().tables)
       }))
       .sort((a, b) => compareCostOrLoadDesc(a.totals, b.totals) || a.label.localeCompare(b.label));
 
@@ -2993,7 +3186,7 @@ export class UsageAnalyticsRepository {
     const daily: UsageDailyPoint[] = [...dailyGroups.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([date, dayRows]) => {
-        const agg = aggregateTotals(dayRows);
+        const agg = aggregateTotals(dayRows, this.pricingProvider().tables);
         return {
           date,
           turns: agg.turns,
@@ -3014,7 +3207,7 @@ export class UsageAnalyticsRepository {
     const dailyByBackend: UsageDailyBackendPoint[] = [...dailyBackendGroups.values()]
       .sort((a, b) => a.date.localeCompare(b.date) || a.backend.localeCompare(b.backend))
       .map(({ date, backend, rows: groupRows }) => {
-        const agg = aggregateTotals(groupRows);
+        const agg = aggregateTotals(groupRows, this.pricingProvider().tables);
         return {
           date,
           backend,
@@ -3038,7 +3231,8 @@ export class UsageAnalyticsRepository {
     return {
       generatedAt: new Date(nowMs).toISOString(),
       window,
-      pricingVersion: USAGE_PRICING_VERSION,
+      pricingVersion: this.pricingProvider().version,
+      pricingSource: this.pricingProvider().source,
       pricingNote: USAGE_PRICING_NOTE,
       totals,
       cacheGapBuckets,
@@ -3168,7 +3362,7 @@ export class UsageAnalyticsRepository {
             title,
             botRole: latest.resolved_bot_role ?? null,
             backends,
-            totals: aggregateTotals(threadRows),
+            totals: aggregateTotals(threadRows, this.pricingProvider().tables),
             lastActivityAt
           };
         })
@@ -3186,9 +3380,9 @@ export class UsageAnalyticsRepository {
         status: meta?.status ?? "deleted",
         isLeader: Boolean(meta?.isLeader),
         wakeCount: wakeCounts.get(botId) ?? 0,
-        totals: aggregateTotals(botLedgerRows),
-        home: aggregateTotals(homeRows),
-        work: aggregateTotals(workRows),
+        totals: aggregateTotals(botLedgerRows, this.pricingProvider().tables),
+        home: aggregateTotals(homeRows, this.pricingProvider().tables),
+        work: aggregateTotals(workRows, this.pricingProvider().tables),
         threads
       };
     });
@@ -3313,7 +3507,7 @@ export class UsageAnalyticsRepository {
             cacheWriteTokens: cacheWrite!
           })
         : null;
-      const cost = estimateRowCost(row);
+      const cost = estimateRowCost(row, this.pricingProvider().tables);
       const pricingStatus: UsageTurnPricingStatus = !isExact
         ? "context_only"
         : cost

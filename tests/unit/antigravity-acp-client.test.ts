@@ -28,7 +28,8 @@ function setup(scenario = "normal", approvalPolicy = "on-request", terminalSandb
   const sessions = createTestStore();
   const onApprovalRequest = vi.fn<ConstructorParameters<typeof AntigravityClient>[0]["onApprovalRequest"]>(async () => {});
   const onEvent = vi.fn<ConstructorParameters<typeof AntigravityClient>[0]["onEvent"]>();
-  const options = { cwd, command, sessions, settings: () => ({ approvalPolicy, terminalSandbox: terminalSandbox ?? undefined }), onEvent,
+  const env = scenario === "transcript" ? { ...process.env, NEXUS_ANTIGRAVITY_BRAIN_DIR: path.join(cwd, "brain") } : undefined;
+  const options = { cwd, command, sessions, ...(env ? { env } : {}), settings: () => ({ approvalPolicy, terminalSandbox: terminalSandbox ?? undefined }), onEvent,
     onApprovalRequest, ...(sharedMcpServers ? { sharedMcpServers } : {}) };
   const newClient = () => {
     const client = new AntigravityClient(options);
@@ -74,6 +75,24 @@ describe("Antigravity ACP client with fake native agent", () => {
     const requests = records().filter(({ method }) => method === "session/new");
     expect(requests[0]?.params).toMatchObject({ mcpServers: [] });
     expect(requests.at(-1)?.params).toMatchObject({ mcpServers: scenario === "normal" ? servers : [] });
+  });
+
+  it("reports only each turn's own transcript token counts before the turn completes", async () => {
+    const { client, onEvent } = setup("transcript");
+    const usage = () => onEvent.mock.calls.map(([event]) => event)
+      .filter(({ method }) => method === "backend.antigravity.token_usage")
+      .map(({ payloadJson }) => JSON.parse(payloadJson));
+    for (let turn = 0; turn < 2; turn++) {
+      const accepted = await client.sendUserMessage(direct());
+      await client.waitUntilThreadIdle(accepted);
+      await vi.waitFor(() => expect(usage()).toHaveLength(turn + 1));
+    }
+    expect(usage().at(-1)).toMatchObject({
+      inputTokens: 100, cacheReadTokens: 40, outputTokens: 7, llmCalls: 1, model: "gemini-4-neon"
+    });
+    const methods = onEvent.mock.calls.map(([event]) => event.method);
+    expect(methods.indexOf("backend.antigravity.token_usage")).toBeLessThan(methods.indexOf("turn/completed"));
+    expect(JSON.stringify(usage())).not.toContain("mock-secret");
   });
 
   it("sends validated native upload image bytes", async () => {

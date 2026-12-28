@@ -1,6 +1,9 @@
 import type { ResolveAutomationBackend } from "../backends/antigravity/policy.js";
 import { loadNexusConfig } from "../config/product-config.js";
 import { AntigravityClient } from "../backends/antigravity/client.js";
+import { antigravityBrainDir } from "../backends/antigravity/transcript.js";
+import { backfillAntigravityUsage } from "../backends/antigravity/usage-backfill.js";
+import { PricingCatalogSync } from "../runtime/pricing-catalog-sync.js";
 import path from "node:path";
 import {execFile,execFileSync} from "node:child_process";
 import {acquireRuntimeOwner} from "../storage/runtime-owner.js";
@@ -93,6 +96,8 @@ async function bootstrap(): Promise<void> {
     const store = new SqliteStore(env.SQLITE_PATH, { busyTimeoutMs: env.SQLITE_BUSY_TIMEOUT_MS });
     const backendSessionStore: BackendSessionStorePort = store;
     const eventBus = new EventBus();
+    const pricingCatalog = new PricingCatalogSync({ nexusHome: env.NEXUS_HOME });
+    store.usageAnalytics.setPricingProvider(() => pricingCatalog.snapshot());
     const nexusContextHome = resolveNexusContextHome(env.NEXUS_CONTEXT_HOME);
     const migrationBundle = loadStorageMigrations({ repoRoot });
     if (APP_SERVER_DEVELOPER_INSTRUCTIONS.length === 0) {
@@ -1070,6 +1075,7 @@ async function bootstrap(): Promise<void> {
       resolveSecret: resolveMcpSecret,
     });
     const { app, runtime } = createApp({
+      pricingCatalog,
       resolveOpencodeRootSession: (sessionId) => opencodeRawClient.resolveDispatchThreadId(sessionId),
       cloudLink,
       nativeMcpLogin,
@@ -1171,6 +1177,7 @@ async function bootstrap(): Promise<void> {
       clearTimeout(logRetentionTimer);
       clearTimeout(startupLogRetentionTimer);
       clearInterval(eventLoopDelayTimer);
+      pricingCatalog.stop();
       eventLoopDelayMonitor.disable();
       // Fastify does not surface errors from preClose. Explicitly stop admission
       // and drain all participants before releasing the port or their database.
@@ -1306,6 +1313,12 @@ async function bootstrap(): Promise<void> {
         }:undefined);
         if (shuttingDown) return;
         usageAlerts.start();
+        if (env.NEXUS_PRICING_SYNC !== "off") pricingCatalog.start();
+        void (async () => {
+          store.ensureUsageAnalyticsBackfilled();
+          store.usageAnalytics.repairPlaceholderModels();
+          await backfillAntigravityUsage(store.usageAnalytics, antigravityBrainDir(antigravityEnv), () => shuttingDown);
+        })().catch(() => console.warn(JSON.stringify({ tag: "nexus.usage_backfill_failed" })));
         runReleaseRetentionSweep();
         // A startup record confirms a particular operation only when the
         // previous owner reached the scheduled restart and this host is ready.

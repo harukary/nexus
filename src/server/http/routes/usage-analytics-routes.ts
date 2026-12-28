@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { BACKEND_KINDS } from "../../../backends/contract.js";
+import type { PricingCatalogSync } from "../../../runtime/pricing-catalog-sync.js";
 import type { SqliteStore } from "../../../storage/sqlite.js";
 import { buildSkillUsageAnalytics, type SkillCatalog } from "../../../context/skill-usage-analytics.js";
 import type {
@@ -74,8 +75,14 @@ export function registerUsageAnalyticsRoutes(
   deps: {
     store: SqliteStore;
     loadSkillCatalog: () => SkillCatalog;
+    pricingCatalog?: PricingCatalogSync;
   }
 ): void {
+  secured.post("/api/monitoring/analytics/pricing/refresh", async (_request, reply) => {
+    if (!deps.pricingCatalog) return reply.code(503).send({ status: "failed", reason: "unavailable" });
+    return deps.pricingCatalog.refresh();
+  });
+
   secured.get("/api/monitoring/analytics/skills", async (request) => {
     const q = skillUsageQuerySchema.parse(request.query);
     const range = q.range ?? "30d";

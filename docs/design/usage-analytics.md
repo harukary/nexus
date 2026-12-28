@@ -14,12 +14,13 @@ Existing `monitoring-repository.ts` turn summaries only extract token updates fr
 
 1. **Preserve provider honesty (never fabricate missing metrics)**:
    - Backends with exact token telemetry (`claude`, `codex`, `opencode`) record normalized exact token counts (`token_metrics_kind = 'exact'`).
-   - Backends that only emit context-window snapshots (`antigravity` `usage_update`) record `token_metrics_kind = 'context_only'` with `step_count`, `peak_context_used`, `context_window`, and `sum_step_context`. Exact token totals and weighted scores are kept `null` rather than estimated.
+   - Turns that only have context-window snapshots (`antigravity` `usage_update` without a readable transcript) record `token_metrics_kind = 'context_only'` with `step_count`, `peak_context_used`, `context_window`, and `sum_step_context`. Exact token totals and weighted scores are kept `null` rather than estimated.
 2. **Normalize provider semantics at ingestion time**:
    - **Claude (`backend.claude.usage` + `backend.claude.assistant_usage`)**: `input_tokens` is uncached input; `cache_read_input_tokens` is cache read; `cache_creation.ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens` split cache-write TTLs accurately; `output_tokens_details.thinking_tokens` provides reasoning tokens; `assistant_usage` tracks step count and peak context.
    - **Codex (`thread/tokenUsage/updated`)**: `tokenUsage.total` is thread-cumulative and `inputTokens` **includes** `cachedInputTokens`. We compute idempotent per-turn deltas via `usage_session_watermarks` and normalize `uncached_input = max(0, delta_input - delta_cache_read)`.
    - **OpenCode (`backend.opencode.usage` + `backend.opencode.step_ended`)**: `backend.opencode.usage` is session-cumulative (delta-tracked via `usage_session_watermarks` when present) and `step_ended` provides per-step token sums, step counts, and peak context.
-   - **Antigravity (`backend.antigravity.usage_update`)**: Each snapshot updates `step_count`, `peak_context_used`, `context_window`, and `sum_step_context`.
+   - **Antigravity (`backend.antigravity.usage_update`)**: Each snapshot updates `step_count`, `peak_context_used`, `context_window`, and `sum_step_context`. Snapshots never downgrade a turn that already has exact counts.
+   - **Antigravity transcript (`backend.antigravity.token_usage`)**: see [Antigravity token counts](#antigravity-token-counts).
 3. **Single comparable load score (`weightedTokens`)**:
    - For `exact` turns:
      `round(uncached_input * 1.0 + cache_write_5m * 1.25 + cache_write_1h * 2.0 + cache_write_other * 1.25 + cache_read * 0.1 + output * 5.0)`
@@ -30,6 +31,32 @@ Existing `monitoring-repository.ts` turn summaries only extract token updates fr
    - Existing raw backend events are backfilled once (guarded by a `usage_analytics_backfill_state` marker) so existing installations immediately see historical analytics.
 5. **Live metadata resolution**:
    - Queries `LEFT JOIN` current `conversations`, `conversation_project_bindings`, `projects`, and `bots` so renamed titles, re-bound projects, and Bot labels stay up to date while preserving snapshots for archived/deleted threads.
+
+## Antigravity token counts
+
+ACP reports only context usage, so token counts come from the CLI's own transcript at `~/.gemini/antigravity-cli/brain/<session>/.system_generated/logs/transcript.jsonl` (`NEXUS_ANTIGRAVITY_BRAIN_DIR` overrides the `brain` directory).
+
+- Only `step_index`, `type`, `created_at`, `model`, and the token counts are taken. Conversation text, thinking, and tool output are never returned, logged, or stored.
+- `input_tokens` excludes cache reads. There is no cache-write or separate reasoning field, so both are `0`.
+- **Live turns**: the file size is noted before the prompt is sent; lines appended by the time the turn ends are summed and recorded as one `backend.antigravity.token_usage` event. The event replaces the turn's counts, so replay is idempotent.
+- **Earlier turns**: at Host start, context-only rows are filled from the transcript. Steps are grouped per prompt (from one `USER_INPUT` to the next) and assigned to the turn whose `turn/started`–`turn/completed` span they overlap; a turn whose initiating prompt did not overlap takes the latest unmatched prompt from the preceding 120s. Prompts outside every turn (direct CLI use) are ignored. Missing or broken transcripts leave rows unchanged and are retried at the next start.
+
+## Pricing
+
+USD is computed when a query is read; the ledger stores no amounts, so a rate change applies to past turns without a migration. Rates are looked up in this order:
+
+1. `$NEXUS_HOME/pricing.json` (local override, re-read when it changes; an invalid file is ignored as a whole).
+2. Models ending in `:free` or `-free` cost `$0` and count as priced.
+3. The public [LiteLLM price list](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json), fetched without authentication at most once a day (first check 10s after start, then every 6h), capped at 32MB with a 20s timeout, and cached in `$NEXUS_HOME/data/pricing-catalog.json`. A failed fetch keeps the previous tables. `NEXUS_PRICING_SYNC=off` disables automatic fetching; `POST /api/monitoring/analytics/pricing/refresh` fetches on demand.
+4. The built-in table in `src/storage/usage-pricing.ts`.
+
+Override example (USD per 1M tokens; `cacheRead` and `cacheWrite5m` default to `input`, `cacheWrite1h` to `cacheWrite5m`):
+
+```json
+{ "models": { "example-model": { "input": 2, "output": 10, "cacheRead": 0.1 } } }
+```
+
+Long-context rates apply to a whole turn when its peak request context exceeds the model's threshold. The ledger keeps per-turn sums, so this is an approximation when only some requests of a turn were long. Placeholder names such as `<synthetic>` are neither priced nor listed as unpriced. Summary responses report `pricingVersion` and `pricingSource`.
 
 ## SQLite Schema (`051_usage_analytics.sql`)
 

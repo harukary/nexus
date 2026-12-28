@@ -17,6 +17,8 @@ import { ApprovalContextMissingError, BackendTurnConflictError } from "../send-e
 import { readAcpCatalog, readSelections } from "./catalog.js";
 import { buildAcpPrompt, type AcpPromptBlock } from "./images.js";
 import { AntigravityPolicyError, AntigravityUncertainError, antigravityLaunchArgs, assertAntigravityInput } from "./policy.js";
+import { antigravityBrainDir, antigravityTranscriptPath, markTranscript, readTranscriptSince, totalTranscriptTokens,
+  type TranscriptMark } from "./transcript.js";
 import type { readPublishedAntigravityAcpMcp } from "../../context/antigravity-context.js";
 
 const capability = z.object({}).passthrough().nullish();
@@ -86,6 +88,7 @@ type ActiveTurn = {
   nativePermissionObserved?: boolean;
   toolCalls: Map<string, ToolCallContent>;
   pendingUsage?: z.infer<typeof usageUpdateSchema>;
+  transcript?: { file: string; mark: TranscriptMark };
   accept: () => void;
   reject: (error: Error) => void;
   prompts: PromptCall[];
@@ -447,6 +450,8 @@ export class AntigravityClient implements AgentBackendPort {
         });
       }
       this.turns.set(turn.threadId, turn);
+      const file = antigravityTranscriptPath(antigravityBrainDir(this.deps.env), turn.threadId);
+      if (file) turn.transcript = { file, mark: markTranscript(file) };
       this.dispatchPrompt(turn, prompt);
     } catch (error) {
       if (unbound) {
@@ -593,6 +598,7 @@ export class AntigravityClient implements AgentBackendPort {
         if (!turn.started) turn.reject(error);
         else {
           this.flushOutput(turn, false, true);
+          this.emitTokenUsage(turn);
           this.emit(turn, "turn/failed", { errorMessage: error.message });
         }
         return;
@@ -603,6 +609,7 @@ export class AntigravityClient implements AgentBackendPort {
       const status = stopReason === "cancelled" ? "interrupted"
         : stopReason === "max_tokens" || stopReason === "max_turn_requests" ? "failed" : "completed";
       this.flushOutput(turn, status === "completed", status !== "completed");
+      if (turn.started) this.emitTokenUsage(turn);
       this.emit(turn, "turn/completed", {
         stopReason, turn: { id: turn.turnId, status },
         ...(status === "failed" ? { errorMessage: "Antigravity reached its execution limit." } : {})
@@ -620,6 +627,17 @@ export class AntigravityClient implements AgentBackendPort {
     const payloadJson = JSON.stringify({ threadId, turnId, workspaceId, conversationId, ...data });
     // Let durable send acceptance and channel binding finish before outbound projection.
     setImmediate(() => this.deps.onEvent({ method, payloadJson }));
+  }
+
+  /** Counts only; see transcript.ts. A missing transcript leaves the turn context-only. */
+  private emitTokenUsage(turn: ActiveTurn): void {
+    if (!turn.transcript) return;
+    try {
+      const totals = totalTranscriptTokens(readTranscriptSince(turn.transcript.file, turn.transcript.mark));
+      if (totals) this.emit(turn, "backend.antigravity.token_usage", { ...totals });
+    } catch {
+      // Usage accounting never changes the outcome of a turn.
+    }
   }
 
   private startTurn(turn: ActiveTurn): void {
