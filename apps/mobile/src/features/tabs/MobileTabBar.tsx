@@ -1,7 +1,7 @@
 import React, { useSyncExternalStore } from "react";
 import { Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Bot, Folder, Home, Layers, Settings } from "lucide-react-native";
+import { Bot, Folder, LayoutDashboard, Layers, Settings } from "lucide-react-native";
 import { useTheme } from "../../theme";
 import { useI18n } from "../../i18n/I18nProvider";
 import { botsEnabled } from "./botsEnabled";
@@ -45,8 +45,8 @@ export function MobileTabBar({
   const needsYou = useBotNeedsYou(botsEnabled).totalCount;
   const badge = formatTabBadge(needsYou);
 
-  const allItems: { id: MobileTabId; label: string; Icon: typeof Home }[] = [
-    { id: "activity", label: t("tabActivity"), Icon: Home },
+  const allItems: { id: MobileTabId; label: string; Icon: typeof LayoutDashboard }[] = [
+    { id: "activity", label: t("tabActivity"), Icon: LayoutDashboard },
     { id: "index", label: t("tabProjects"), Icon: Folder },
     { id: "bots", label: "Bots", Icon: Bot },
     { id: "usage", label: t("tabProviders"), Icon: Layers },

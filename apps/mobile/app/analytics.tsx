@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react-native";
 import { HostSelector } from "../src/components/HostSelector";
 import { UsageAnalyticsPane, usageAnalyticsHostKey } from "../src/features/tabs/UsageAnalyticsPane";
+import { conversationRouteParams } from "../src/utils/conversationNavigation";
 import { useAuth } from "../src/state/authStore";
 import { useScreenActive } from "../src/state/screenActivity";
 import { resolveHostIndex } from "../src/utils/hostSelection";
@@ -30,12 +31,24 @@ export default function AnalyticsRoute() {
       <Pressable accessibilityRole="button" accessibilityLabel={locale === "ja" ? "戻る" : "Back"} onPress={() => router.back()} style={styles.action}>
         <ArrowLeft size={21} color={colors.fg.primary} />
       </Pressable>
-      <Text accessibilityRole="header" style={{ flex: 1, fontSize: 20, fontWeight: "600", color: colors.fg.primary }}>{locale === "ja" ? "分析" : "Analytics"}</Text>
+      <Text accessibilityRole="header" style={{ flex: 1, fontSize: 20, fontWeight: "600", color: colors.fg.primary }}>Dashboard</Text>
     </View>
     <HostSelector />
     <ScrollView key={host?.profile.serverId} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 16 + insets.bottom }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={colors.fg.secondary} />}>
-      <UsageAnalyticsPane host={host} active={active} />
+      <UsageAnalyticsPane
+        host={host}
+        active={active}
+        onOpenThread={
+          host
+            ? conversationId =>
+                router.push({
+                  pathname: "/conversation/[id]",
+                  params: conversationRouteParams({ serverId: host.profile.serverId, conversationId })
+                })
+            : undefined
+        }
+      />
     </ScrollView>
   </View>;
 }

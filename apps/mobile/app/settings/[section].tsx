@@ -11,10 +11,10 @@ import {useI18n} from "../../src/i18n/I18nProvider";
 export default function SettingsDetailRoute(){
   const router=useRouter(),insets=useSafeAreaInsets(),{hosts}=useAuth();
   const {section:raw,hostId,deviceId}=useLocalSearchParams<{section:string;hostId?:string;deviceId?:string}>();
-  const section:SettingsSection=raw==="hosts"||raw==="host"||raw==="appearance"?raw:"overview";
+  const section:SettingsSection=raw==="hosts"||raw==="host"||raw==="appearance"||raw==="context"||raw==="automations"?raw:"overview";
   const {theme:{colors}}=useTheme(),{t,locale}=useI18n();
   const host=hosts.find(h=>h.profile.serverId===hostId&&h.profile.deviceId===deviceId);
-  const title=section==="hosts"?"Hosts":section==="host"?host?.profile.displayName??"Host":section==="appearance"?t("settingsAppearance"):t("tabSettings");
+  const title=section==="hosts"?"Hosts":section==="host"?host?.profile.displayName??"Host":section==="appearance"?t("settingsAppearance"):section==="context"?"Context":section==="automations"?"Automations":t("tabSettings");
   const back=()=>router.back();
   return <View style={{flex:1,backgroundColor:colors.bg.canvas,paddingTop:insets.top,paddingBottom:insets.bottom}}>
     <View style={[styles.header,{borderColor:colors.border.subtle}]}>

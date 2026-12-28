@@ -33,7 +33,13 @@ type OlderExecutions={tasks?:{items:TaskExecution[];next:{createdAt:string;id:st
 const scopeKey=(host:{profile:{serverId:string;deviceId:string};epoch:number})=>host.profile.serverId+":"+host.profile.deviceId+":"+host.epoch;
 
 
-export function ActivityScreen({onSelectConversation}: {onSelectConversation:(target:ConversationTarget)=>void}) {
+export function ActivityScreen({
+  onSelectConversation,
+  mode = "full"
+}: {
+  onSelectConversation: (target: ConversationTarget) => void;
+  mode?: "full" | "automation";
+}) {
   const {hosts,activeProfile} = useAuth();
   const selectedIndex=resolveHostIndex(hosts,activeProfile?.serverId??null);
   const selectedHost=hosts[selectedIndex];
@@ -41,11 +47,11 @@ export function ActivityScreen({onSelectConversation}: {onSelectConversation:(ta
   const {colors} = theme;
   const screenActive = useScreenActive();
   const pager = useRef<PagerView>(null);
-  const [tab,setTab] = useState<Tab>("Activity");
+  const [tab,setTab] = useState<Tab>(mode==="automation"?"Automation":"Activity");
   const [activitySubviews,setActivitySubviews]=useState<Record<string,ActivitySubview>>({});
   const activityScope=selectedHost?scopeKey(selectedHost):"no-host";
   const activitySubview=activitySubviews[activityScope]??"attention";
-  const [visited,setVisited] = useState<Set<Tab>>(new Set(["Activity"]));
+  const [visited,setVisited] = useState<Set<Tab>>(new Set([mode==="automation"?"Automation":"Activity"]));
   const [older,setOlder] = useState<Record<string,{items:History;next:number|null}>>({});
   const [loadingHistory,setLoadingHistory] = useState<Record<string,boolean>>({});
   const historyLoads=useRef(new Set<string>());
@@ -246,6 +252,7 @@ export function ActivityScreen({onSelectConversation}: {onSelectConversation:(ta
   const executionHost=hosts.find(h=>h.profile.serverId===executionSheet?.serverId&&h.profile.deviceId===executionSheet?.deviceId);
   return <View style={{flex:1}}>
     <HostSelector/>
+    {mode==="automation"?<View style={{flex:1,backgroundColor:colors.bg.canvas}}>{renderPage("Automation")}</View>:<>
     <View style={[styles.tabs,{borderColor:colors.border.subtle}]}>
       {tabs.map((name,index)=><Pressable key={name} accessibilityRole="tab" accessibilityState={{selected:tab===name}} onPress={()=>pager.current?.setPage(index)} style={[styles.tab,{borderBottomColor:tab===name?colors.accent.text:"transparent"}]}>
         <Text style={{fontSize:13,fontWeight:tab===name?"600":"400",color:tab===name?colors.accent.text:colors.fg.secondary}}>{name}</Text>
@@ -261,6 +268,7 @@ export function ActivityScreen({onSelectConversation}: {onSelectConversation:(ta
         {visited.has(name)?renderPage(name):<ActivityIndicator color={colors.accent.text} style={{margin:24}}/>}
       </View>)}
     </PagerView>
+    </>}
     {executionSheet&&executionHost?.client?<TaskExecutionSheet key={executionSheet.serverId+":"+executionSheet.deviceId+":"+executionHost.epoch+":"+executionSheet.task.id} client={executionHost.client} serverId={executionSheet.serverId} deviceId={executionSheet.deviceId} task={executionSheet.task} hostName={executionHost.profile.displayName} onClose={()=>setExecutionSheet(null)} onOpenConversation={(conversationId,anchorMessageId)=>onSelectConversation({serverId:executionSheet.serverId,conversationId,...(anchorMessageId!==undefined?{anchorMessageId}:{})})}/>:null}
     {automation&&automationHost?.client?<AutomationDetailSheet key={scopeKey(automationHost)+":"+automation.id} client={automationHost.client}
       serverId={automation.serverId} deviceId={automation.deviceId} epoch={automation.epoch} hostName={automationHost.profile.displayName} id={automation.id}

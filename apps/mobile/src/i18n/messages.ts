@@ -4,7 +4,7 @@ export const MESSAGES = {
   en: {
     appName: "Nexus",
     appTagline: "Mobile client for your Nexus host",
-    tabActivity: "Home",
+    tabActivity: "Dashboard",
     tabProjects: "Projects",
     tabUsage: "Usage",
     tabProviders: "Providers",

@@ -21,12 +21,28 @@ vi.mock("react-native", () => ({
 }));
 
 vi.mock("lucide-react-native", () => ({
-  AlertTriangle: () => null,
-  Bot: () => null,
-  ChevronDown: () => null,
-  ChevronUp: () => null,
+  Check: () => null,
+  ChevronRight: () => null,
+  Code2: () => null,
+  Copy: () => null,
   Info: () => null,
   RefreshCw: () => null
+}));
+
+vi.mock("expo-clipboard", () => ({
+  setStringAsync: vi.fn()
+}));
+
+vi.mock("react-native-svg", () => ({
+  default: () => null,
+  Circle: () => null,
+  Line: () => null,
+  Rect: () => null,
+  Text: () => null
+}));
+
+vi.mock("../src/components/BottomSheetModal", () => ({
+  BottomSheetModal: () => null
 }));
 
 vi.mock("@tanstack/react-query", () => ({
@@ -35,6 +51,7 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 
 vi.mock("../src/theme", () => ({
+  MONO_FONT_FAMILY: "monospace",
   TABULAR_NUMS: ["tabular-nums"],
   useTheme: vi.fn()
 }));
@@ -99,6 +116,184 @@ describe("Usage Analytics client endpoints", () => {
       ["GET", "/api/monitoring/analytics/threads?range=24h&sort=cache_write&limit=50"],
       ["GET", "/api/monitoring/analytics/threads/conv%2F123?range=all"]
     ]);
+  });
+});
+
+import {
+  buildDailyChartModel,
+  buildMeceBotsRows,
+  buildMeceProjectsRows,
+  buildModelRows,
+  buildNeutralJsonSnapshot,
+  formatQuotaLine,
+  summarizeBackendQuota
+} from "../src/features/tabs/dashboardModel";
+import {
+  formatEstimatedUsd,
+  pricingCoveragePercent,
+  type UsageAnalyticsSummaryResponse,
+  type UsageMetricsTotals
+} from "@nexus/client/usageAnalytics";
+
+function sampleTotals(overrides: Partial<UsageMetricsTotals> = {}): UsageMetricsTotals {
+  return {
+    turns: 10,
+    exactTokenTurns: 10,
+    contextOnlyTurns: 0,
+    pricedTurns: 10,
+    unpricedModelTurns: 0,
+    unpricedModels: [],
+    estimatedUsd: 12.5,
+    estimatedUsdBreakdown: {
+      uncachedInput: 2.0,
+      cacheRead: 3.0,
+      cacheWrite: 4.5,
+      output: 3.0,
+      reasoning: 0
+    },
+    uncachedInputTokens: 100_000,
+    cacheReadTokens: 1_000_000,
+    cacheWriteTokens: 200_000,
+    cacheWrite5mTokens: 150_000,
+    cacheWrite1hTokens: 50_000,
+    cacheWriteOtherTokens: 0,
+    outputTokens: 50_000,
+    reasoningTokens: 0,
+    weightedTokens: 500_000,
+    cacheHitRate: 0.77,
+    over1hTurns: 1,
+    stepCount: 12,
+    peakContextUsed: 120_000,
+    contextWindow: 200_000,
+    sumStepContext: 600_000,
+    toolCalls: 14,
+    ...overrides
+  };
+}
+
+describe("Dashboard primary-data view model", () => {
+  it("builds MECE Bots and Projects slices, daily chart with reset/cap markers, and neutral JSON", () => {
+    const summary: UsageAnalyticsSummaryResponse = {
+      generatedAt: "2026-12-28T12:00:00Z",
+      window: { range: "7d", from: "2026-12-21T12:00:00Z", to: "2026-12-28T12:00:00Z" },
+      pricingVersion: "api-rates-2026-04-est",
+      pricingNote: "Estimated from published API rates.",
+      totals: sampleTotals({ turns: 16, exactTokenTurns: 14, contextOnlyTurns: 2, pricedTurns: 12, unpricedModelTurns: 2, estimatedUsd: 20.0 }),
+      cacheGapBuckets: [],
+      byBackend: [
+        { backend: "claude", totals: sampleTotals({ turns: 10, pricedTurns: 10, estimatedUsd: 14.0 }) },
+        { backend: "codex", totals: sampleTotals({ turns: 4, pricedTurns: 2, unpricedModelTurns: 2, estimatedUsd: 6.0 }) },
+        {
+          backend: "antigravity",
+          totals: sampleTotals({
+            turns: 2,
+            exactTokenTurns: 0,
+            contextOnlyTurns: 2,
+            pricedTurns: 0,
+            estimatedUsd: null,
+            estimatedUsdBreakdown: null,
+            weightedTokens: null,
+            cacheHitRate: null
+          })
+        }
+      ],
+      byOrigin: [],
+      byProject: [],
+      byModel: [
+        { backend: "claude", model: "claude-sonnet-4-6", priced: true, totals: sampleTotals({ turns: 10, pricedTurns: 10, estimatedUsd: 14.0 }) },
+        { backend: "codex", model: "local/custom", priced: false, totals: sampleTotals({ turns: 2, pricedTurns: 0, unpricedModelTurns: 2, estimatedUsd: null }) }
+      ],
+      attribution: [
+        {
+          kind: "bot",
+          id: "bot-ops",
+          label: "Ops Bot",
+          slug: "ops",
+          threadCount: 5,
+          backends: ["claude"],
+          totals: sampleTotals({ turns: 8, pricedTurns: 8, estimatedUsd: 10.0 })
+        },
+        {
+          kind: "project",
+          id: "proj-api",
+          label: "API",
+          slug: null,
+          threadCount: 4,
+          backends: ["codex"],
+          totals: sampleTotals({ turns: 6, pricedTurns: 4, unpricedModelTurns: 2, estimatedUsd: 8.0 })
+        },
+        {
+          kind: "unassigned",
+          id: null,
+          label: "No project",
+          slug: null,
+          threadCount: 2,
+          backends: ["antigravity"],
+          totals: sampleTotals({ turns: 2, exactTokenTurns: 0, contextOnlyTurns: 2, pricedTurns: 0, estimatedUsd: 2.0 })
+        }
+      ],
+      daily: [
+        { date: "2026-12-27", turns: 8, exactTokenTurns: 8, contextOnlyTurns: 0, pricedTurns: 8, unpricedModelTurns: 0, estimatedUsd: 12.0, uncachedInputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, weightedTokens: 0, sumStepContext: 0 },
+        { date: "2026-12-28", turns: 8, exactTokenTurns: 6, contextOnlyTurns: 2, pricedTurns: 4, unpricedModelTurns: 2, estimatedUsd: 8.0, uncachedInputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, weightedTokens: 0, sumStepContext: 0 }
+      ],
+      dailyByBackend: [
+        { date: "2026-12-27", backend: "claude", turns: 8, exactTokenTurns: 8, contextOnlyTurns: 0, pricedTurns: 8, unpricedModelTurns: 0, estimatedUsd: 12.0, uncachedInputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, weightedTokens: 0, sumStepContext: 0 },
+        { date: "2026-12-28", backend: "codex", turns: 6, exactTokenTurns: 6, contextOnlyTurns: 0, pricedTurns: 4, unpricedModelTurns: 2, estimatedUsd: 8.0, uncachedInputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0, weightedTokens: 0, sumStepContext: 0 }
+      ],
+      quotaHistory: [
+        {
+          backend: "claude",
+          windows: [
+            {
+              windowKey: "shared::week",
+              label: "week",
+              quotaGroupId: "shared",
+              quotaGroupLabel: null,
+              bucketId: "week",
+              durationMinutes: 10080,
+              latestUsedPercent: 45,
+              latestResetsAt: "2027-01-03T00:00:00Z",
+              latestObservedAt: "2026-12-28T11:00:00Z",
+              peakUsedPercent: 100,
+              consumedDeltaPercent: 68,
+              resetEvents: ["2026-12-27T01:00:00Z"],
+              capHitCount: 1,
+              capHitDates: ["2026-12-28"],
+              points: []
+            }
+          ]
+        }
+      ],
+      insights: []
+    };
+
+    const botsRows = buildMeceBotsRows(summary, "en");
+    expect(botsRows.map(r => r.label)).toEqual(["Ops Bot", "Direct threads (non-Bot)"]);
+    expect(botsRows.reduce((s, r) => s + r.totals.turns, 0)).toBe(summary.totals.turns);
+
+    const projRows = buildMeceProjectsRows(summary, "en");
+    expect(projRows.map(r => r.label)).toEqual(["API", "No project", "Bots (1 combined)"]);
+    expect(projRows.reduce((s, r) => s + r.totals.turns, 0)).toBe(summary.totals.turns);
+
+    const modelRows = buildModelRows(summary, "en");
+    expect(modelRows[1]?.tag).toBe("unpriced");
+    expect(formatEstimatedUsd(modelRows[1]?.totals.estimatedUsd)).toBe("—");
+    expect(pricingCoveragePercent(summary.totals)).toBe(75);
+
+    const chart = buildDailyChartModel(summary);
+    expect(chart.metric).toBe("usd");
+    expect(chart.hasResetEvents).toBe(true);
+    expect(chart.hasCapHits).toBe(true);
+    expect(chart.bars[0]?.resetBackends).toEqual(["claude"]);
+    expect(chart.bars[1]?.capHitBackends).toEqual(["claude"]);
+
+    const quota = summarizeBackendQuota(summary.quotaHistory, "claude");
+    expect(formatQuotaLine(quota, "en")).toBe("Wk +68% · cap 1x");
+    expect(formatQuotaLine(null, "en")).toBe("No quota history");
+
+    const rawJson = buildNeutralJsonSnapshot(summary);
+    expect(rawJson).toContain("api-rates-2026-04-est");
+    expect(rawJson).not.toContain("insights");
   });
 });
 

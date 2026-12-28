@@ -3,13 +3,18 @@ import React, { useState } from "react";
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useQueries } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { Check, ChevronRight, Cloud, Download, ExternalLink, Minus, Plus, Monitor, Palette } from "lucide-react-native";
+import { BookOpen, Check, ChevronRight, Clock, Cloud, Download, ExternalLink, Minus, Plus, Monitor, Palette } from "lucide-react-native";
 import { openSitePage, type SitePage } from "../../utils/siteLinks";
 import {HostManagementSheet} from "./HostManagementSheet";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
+import { HostSelector } from "../../components/HostSelector";
 import { StatusBadge } from "../../components/StatusBadge";
 import { ThemedSwitch } from "../../components/ThemedSwitch";
-import { useAuth } from "../../state/authStore";
+import { HostScope, useAuth } from "../../state/authStore";
+import { resolveHostIndex } from "../../utils/hostSelection";
+import { conversationRouteParams } from "../../utils/conversationNavigation";
+import { HostSharedContextPane } from "../skills/HostSharedContextPane";
+import { ActivityScreen } from "./ActivityScreen";
 import { useCloudAccount } from "../../state/cloudAccount";
 import {useScreenActive} from "../../state/screenActivity";
 import {
@@ -58,13 +63,13 @@ const CAPABILITY_LABELS: Record<CapabilityKey, { ja: string; en: string }> = {
   push: { ja: "プッシュ通知", en: "Push notifications" }
 };
 
-export type SettingsSection="overview"|"hosts"|"host"|"appearance";
+export type SettingsSection="overview"|"hosts"|"host"|"appearance"|"context"|"automations";
 export function SettingsScreen({section="overview",hostId,deviceId,onBack}:{
   section?:SettingsSection;hostId?:string;deviceId?:string;onBack?:()=>void
 }={}) {
   const router = useRouter();
   const screenActive=useScreenActive();
-  const { hosts, renameProfile, disconnectProfile } = useAuth();
+  const { hosts, activeProfile, renameProfile, disconnectProfile } = useAuth();
   const { configured:cloudConfigured,plusActive }=useCloudAccount();
   const { theme, preferences, updatePreferences } = useTheme();
   const { t, locale } = useI18n();
@@ -82,7 +87,7 @@ export function SettingsScreen({section="overview",hostId,deviceId,onBack}:{
   const detailHost=hosts[hostIndex];
   const detailInfo=detailHost?.client?infoQueries[hostIndex]?.data:undefined;
   const detailCapabilities=CAPABILITY_ORDER.filter(key=>detailInfo?.capabilities[key]===true);
-  const open=(next:"hosts"|"appearance"|"host",target?:{serverId:string;deviceId:string})=>router.push({pathname:"/settings/[section]",params:{section:next,...(target?{hostId:target.serverId,deviceId:target.deviceId}:{})}});
+  const open=(next:"hosts"|"appearance"|"host"|"context"|"automations",target?:{serverId:string;deviceId:string})=>router.push({pathname:"/settings/[section]",params:{section:next,...(target?{hostId:target.serverId,deviceId:target.deviceId}:{})}});
   const knownCount=hosts.filter((h,i)=>h.client&&infoQueries[i].isSuccess&&!infoQueries[i].isError).length;
   const checking=hosts.some((h,i)=>h.client&&!infoQueries[i].isSuccess&&!infoQueries[i].isError);
   const settingRow=(label:string,subtitle:string,Icon:typeof Monitor,action:()=>void)=><Pressable accessibilityRole="button" onPress={action} style={[styles.settingRow,{borderBottomColor:colors.border.subtle}]}>
@@ -113,6 +118,51 @@ export function SettingsScreen({section="overview",hostId,deviceId,onBack}:{
     ]);
   };
 
+  if (section === "context") {
+    const selectedIndex = resolveHostIndex(hosts, activeProfile?.serverId ?? null);
+    const selectedHost = hosts[selectedIndex];
+    return (
+      <View style={[styles.shell, { backgroundColor: colors.bg.chrome }]}>
+        <HostSelector />
+        <View
+          style={[
+            styles.canvas,
+            {
+              backgroundColor: colors.bg.canvas,
+              borderTopLeftRadius: radius.sheet,
+              borderTopRightRadius: radius.sheet
+            }
+          ]}
+        >
+          {selectedHost?.client ? (
+            <HostScope serverId={selectedHost.profile.serverId}>
+              <HostSharedContextPane />
+            </HostScope>
+          ) : (
+            <Text style={{ padding: 16, fontSize: 13, color: colors.fg.secondary }}>
+              {selectedHost
+                ? L("設定から再ペアリングしてください。", "Host unavailable. Pair again in Settings.")
+                : L("設定からホストを追加してください。", "Pair a host in Settings.")}
+            </Text>
+          )}
+        </View>
+      </View>
+    );
+  }
+
+  if (section === "automations") {
+    return (
+      <View style={[styles.shell, { backgroundColor: colors.bg.chrome }]}>
+        <ActivityScreen
+          mode="automation"
+          onSelectConversation={target =>
+            router.push({ pathname: "/conversation/[id]", params: conversationRouteParams(target) })
+          }
+        />
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.shell, { backgroundColor: colors.bg.chrome }]}>
       <View
@@ -131,7 +181,10 @@ export function SettingsScreen({section="overview",hostId,deviceId,onBack}:{
             {settingRow("Hosts",checking?L("接続状態を確認中","Checking connections"):L(knownCount+" / "+hosts.length+" 接続済み",knownCount+" / "+hosts.length+" connected"),Monitor,()=>open("hosts"))}
             {cloudConfigured?settingRow("Nexus Connect",plusActive?L("利用中","Active"):L("アカウント・契約・通知","Account, subscription & notifications"),Cloud,()=>router.push("/connect")):null}
             <Text accessibilityRole="header" style={[styles.sectionTitle,{color:colors.fg.secondary,marginTop:24}]}>{L("環境設定","Preferences")}</Text>
+            {settingRow("Context",L("Skills・Prompts・Subagents・MCP・Hooks","Skills, Prompts, Subagents, MCP & Hooks"),BookOpen,()=>open("context"))}
             {settingRow(t("settingsAppearance"),[preferences.appearance==="system"?t("appearanceSystem"):preferences.appearance==="light"?t("appearanceLight"):t("appearanceDark"),locale==="ja"?THEME_PRESET_META[preferences.preset].labelJa:THEME_PRESET_META[preferences.preset].labelEn].join(" · "),Palette,()=>open("appearance"))}
+            <Text accessibilityRole="header" style={[styles.sectionTitle,{color:colors.fg.secondary,marginTop:24}]}>{L("詳細","Advanced")}</Text>
+            {settingRow("Automations",L("定期実行・トリガー定義と実行履歴","Scheduled tasks, triggers & run history"),Clock,()=>open("automations"))}
             <Text accessibilityRole="header" style={[styles.sectionTitle,{color:colors.fg.secondary,marginTop:24}]}>{L("このアプリについて","About")}</Text>
             {settingRow(L("Mac版とホストを入手","Get Nexus for Mac"),L("デスクトップアプリとホストの導入手順","Desktop app and Host setup"),Download,()=>openSitePage("download/",locale))}
             {siteRow(L("Webサイト","Website"),"")}

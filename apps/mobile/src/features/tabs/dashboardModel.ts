@@ -1,0 +1,596 @@
+import { BACKEND_DISPLAY_ORDER, type BackendKind } from "@nexus/client/types";
+import {
+  formatEstimatedUsd,
+  formatTokenCount,
+  totalExactTokens,
+  type BotUsageAnalyticsResponse,
+  type ThreadUsageAnalyticsListResponse,
+  type UsageAnalyticsSummaryResponse,
+  type UsageAttributionItem,
+  type UsageDailyBackendPoint,
+  type UsageMetricsTotals,
+  type UsageModelBreakdown,
+  type UsageQuotaHistoryBackend,
+  type UsageQuotaWindowHistory
+} from "@nexus/client/usageAnalytics";
+
+export type DashboardBreakdownTab = "bots" | "projects" | "models" | "threads";
+
+export interface ProviderQuotaSummary {
+  backend: BackendKind;
+  weekly: UsageQuotaWindowHistory | null;
+  shortWindow: UsageQuotaWindowHistory | null;
+  primaryWindow: UsageQuotaWindowHistory | null;
+  capHitCount: number;
+  resetDates: string[];
+  capHitDates: string[];
+}
+
+export interface DailyStackedBar {
+  date: string;
+  shortLabel: string;
+  totalValue: number;
+  turns: number;
+  estimatedUsd: number | null;
+  segments: Array<{ backend: BackendKind; value: number; estimatedUsd: number | null; turns: number }>;
+  resetBackends: BackendKind[];
+  capHitBackends: BackendKind[];
+}
+
+export interface DailyChartModel {
+  metric: "usd" | "turns";
+  maxValue: number;
+  bars: DailyStackedBar[];
+  activeBackends: BackendKind[];
+  hasResetEvents: boolean;
+  hasCapHits: boolean;
+}
+
+export interface BreakdownRowItem {
+  key: string;
+  kind: "bot" | "project" | "unassigned" | "non_bot_total" | "bots_total" | "model";
+  id: string | null;
+  label: string;
+  sublabel: string;
+  tag: string | null;
+  backend?: BackendKind;
+  sharePercent: number | null;
+  barPercent: number;
+  totals: UsageMetricsTotals;
+  threadCount?: number;
+  priced?: boolean;
+}
+
+export function providerChartColor(backend: BackendKind, scheme: "light" | "dark"): string {
+  switch (backend) {
+    case "claude":
+      return scheme === "dark" ? "#E0876A" : "#D97757";
+    case "codex":
+      return scheme === "dark" ? "#60A5FA" : "#2563EB";
+    case "antigravity":
+      return scheme === "dark" ? "#2DD4BF" : "#0D9488";
+    case "opencode":
+      return scheme === "dark" ? "#A1A1AA" : "#71717A";
+  }
+}
+
+export function summarizeBackendQuota(
+  quotaHistory: readonly UsageQuotaHistoryBackend[] | undefined,
+  backend: BackendKind
+): ProviderQuotaSummary | null {
+  const entry = quotaHistory?.find(item => item.backend === backend);
+  if (!entry || entry.windows.length === 0) return null;
+
+  const weekly =
+    entry.windows.find(w => w.durationMinutes !== null && w.durationMinutes >= 7 * 1440) ??
+    entry.windows.find(w => /week|7d/i.test(w.label)) ??
+    null;
+  const shortWindow =
+    entry.windows.find(w => w.durationMinutes !== null && w.durationMinutes > 0 && w.durationMinutes <= 360) ??
+    entry.windows.find(w => /5h|session/i.test(w.label)) ??
+    null;
+  const primaryWindow = weekly ?? shortWindow ?? entry.windows[0] ?? null;
+
+  const resetDates = new Set<string>();
+  const capHitDates = new Set<string>();
+  let capHitCount = 0;
+  for (const w of entry.windows) {
+    capHitCount += w.capHitCount;
+    for (const dt of w.capHitDates) capHitDates.add(dt);
+    for (const ts of w.resetEvents) resetDates.add(ts.slice(0, 10));
+  }
+
+  return {
+    backend,
+    weekly,
+    shortWindow,
+    primaryWindow,
+    capHitCount,
+    resetDates: [...resetDates].sort(),
+    capHitDates: [...capHitDates].sort()
+  };
+}
+
+export function formatQuotaLine(
+  quota: ProviderQuotaSummary | null,
+  locale: "ja" | "en"
+): string {
+  if (!quota || !quota.primaryWindow) {
+    return locale === "ja" ? "枠履歴なし" : "No quota history";
+  }
+  const parts: string[] = [];
+  const win = quota.weekly ?? quota.primaryWindow;
+  const prefix = quota.weekly ? (locale === "ja" ? "週枠" : "Wk") : win.label;
+  if (win.consumedDeltaPercent !== null && win.consumedDeltaPercent > 0) {
+    parts.push(`${prefix} +${Math.round(win.consumedDeltaPercent)}%`);
+  } else if (win.latestUsedPercent !== null) {
+    parts.push(`${prefix} ${Math.round(win.latestUsedPercent)}%`);
+  }
+  if (quota.capHitCount > 0) {
+    parts.push(locale === "ja" ? `上限 ${quota.capHitCount}回` : `cap ${quota.capHitCount}x`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : (locale === "ja" ? "枠履歴記録中" : "Recording quota");
+}
+
+function emptyTotals(): UsageMetricsTotals {
+  return {
+    turns: 0,
+    exactTokenTurns: 0,
+    contextOnlyTurns: 0,
+    pricedTurns: 0,
+    unpricedModelTurns: 0,
+    unpricedModels: [],
+    estimatedUsd: null,
+    estimatedUsdBreakdown: null,
+    uncachedInputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    cacheWrite5mTokens: 0,
+    cacheWrite1hTokens: 0,
+    cacheWriteOtherTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+    weightedTokens: null,
+    cacheHitRate: null,
+    over1hTurns: 0,
+    stepCount: 0,
+    peakContextUsed: null,
+    contextWindow: null,
+    sumStepContext: 0,
+    toolCalls: 0
+  };
+}
+
+export function mergeTotals(list: readonly UsageMetricsTotals[]): UsageMetricsTotals {
+  if (list.length === 0) return emptyTotals();
+  let turns = 0;
+  let exactTokenTurns = 0;
+  let contextOnlyTurns = 0;
+  let pricedTurns = 0;
+  let unpricedModelTurns = 0;
+  const unpricedModels = new Set<string>();
+  let usdSum = 0;
+  let hasUsd = false;
+  let usdUncached = 0;
+  let usdRead = 0;
+  let usdWrite = 0;
+  let usdOut = 0;
+  let usdReason = 0;
+  let hasUsdBreakdown = false;
+  let uncachedInputTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWriteTokens = 0;
+  let cacheWrite5mTokens = 0;
+  let cacheWrite1hTokens = 0;
+  let cacheWriteOtherTokens = 0;
+  let outputTokens = 0;
+  let reasoningTokens = 0;
+  let weightedSum = 0;
+  let over1hTurns = 0;
+  let stepCount = 0;
+  let peakContextUsed: number | null = null;
+  let contextWindow: number | null = null;
+  let sumStepContext = 0;
+  let toolCalls = 0;
+
+  for (const t of list) {
+    turns += t.turns;
+    exactTokenTurns += t.exactTokenTurns;
+    contextOnlyTurns += t.contextOnlyTurns;
+    pricedTurns += t.pricedTurns ?? 0;
+    unpricedModelTurns += t.unpricedModelTurns ?? 0;
+    for (const m of t.unpricedModels ?? []) unpricedModels.add(m);
+    if (t.estimatedUsd !== null && t.estimatedUsd !== undefined) {
+      hasUsd = true;
+      usdSum += t.estimatedUsd;
+    }
+    if (t.estimatedUsdBreakdown) {
+      hasUsdBreakdown = true;
+      usdUncached += t.estimatedUsdBreakdown.uncachedInput;
+      usdRead += t.estimatedUsdBreakdown.cacheRead;
+      usdWrite += t.estimatedUsdBreakdown.cacheWrite;
+      usdOut += t.estimatedUsdBreakdown.output;
+      usdReason += t.estimatedUsdBreakdown.reasoning;
+    }
+    uncachedInputTokens += t.uncachedInputTokens;
+    cacheReadTokens += t.cacheReadTokens;
+    cacheWriteTokens += t.cacheWriteTokens;
+    cacheWrite5mTokens += t.cacheWrite5mTokens;
+    cacheWrite1hTokens += t.cacheWrite1hTokens;
+    cacheWriteOtherTokens += t.cacheWriteOtherTokens;
+    outputTokens += t.outputTokens;
+    reasoningTokens += t.reasoningTokens;
+    if (t.weightedTokens !== null) weightedSum += t.weightedTokens;
+    over1hTurns += t.over1hTurns;
+    stepCount += t.stepCount;
+    if (t.peakContextUsed !== null) {
+      peakContextUsed = peakContextUsed === null ? t.peakContextUsed : Math.max(peakContextUsed, t.peakContextUsed);
+    }
+    if (t.contextWindow !== null) {
+      contextWindow = contextWindow === null ? t.contextWindow : Math.max(contextWindow, t.contextWindow);
+    }
+    sumStepContext += t.sumStepContext;
+    toolCalls += t.toolCalls;
+  }
+
+  const denom = uncachedInputTokens + cacheReadTokens + cacheWriteTokens;
+  return {
+    turns,
+    exactTokenTurns,
+    contextOnlyTurns,
+    pricedTurns,
+    unpricedModelTurns,
+    unpricedModels: [...unpricedModels].sort(),
+    estimatedUsd: hasUsd ? Math.round(usdSum * 1_000_000) / 1_000_000 : null,
+    estimatedUsdBreakdown: hasUsdBreakdown
+      ? {
+          uncachedInput: Math.round(usdUncached * 1_000_000) / 1_000_000,
+          cacheRead: Math.round(usdRead * 1_000_000) / 1_000_000,
+          cacheWrite: Math.round(usdWrite * 1_000_000) / 1_000_000,
+          output: Math.round(usdOut * 1_000_000) / 1_000_000,
+          reasoning: Math.round(usdReason * 1_000_000) / 1_000_000
+        }
+      : null,
+    uncachedInputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    cacheWrite5mTokens,
+    cacheWrite1hTokens,
+    cacheWriteOtherTokens,
+    outputTokens,
+    reasoningTokens,
+    weightedTokens: exactTokenTurns > 0 ? weightedSum : null,
+    cacheHitRate: exactTokenTurns > 0 && denom > 0 ? cacheReadTokens / denom : null,
+    over1hTurns,
+    stepCount,
+    peakContextUsed,
+    contextWindow,
+    sumStepContext,
+    toolCalls
+  };
+}
+
+export function buildDailyChartModel(summary: UsageAnalyticsSummaryResponse): DailyChartModel {
+  const byBackendPoints: readonly UsageDailyBackendPoint[] = summary.dailyByBackend ?? [];
+  const hasUsd =
+    byBackendPoints.some(p => (p.estimatedUsd ?? 0) > 0) ||
+    summary.daily.some(d => (d.estimatedUsd ?? 0) > 0);
+  const metric: "usd" | "turns" = hasUsd ? "usd" : "turns";
+
+  // Collect reset dates (weekly preferred) & cap hit dates per backend
+  const resetByDate = new Map<string, Set<BackendKind>>();
+  const capByDate = new Map<string, Set<BackendKind>>();
+  for (const backendEntry of summary.quotaHistory ?? []) {
+    for (const win of backendEntry.windows) {
+      const isWeekly = (win.durationMinutes !== null && win.durationMinutes >= 7 * 1440) || /week|7d/i.test(win.label);
+      if (isWeekly) {
+        for (const ts of win.resetEvents) {
+          const day = ts.slice(0, 10);
+          const set = resetByDate.get(day) ?? new Set<BackendKind>();
+          set.add(backendEntry.backend);
+          resetByDate.set(day, set);
+        }
+      }
+      for (const day of win.capHitDates) {
+        const set = capByDate.get(day) ?? new Set<BackendKind>();
+        set.add(backendEntry.backend);
+        capByDate.set(day, set);
+      }
+    }
+  }
+
+  const datesSet = new Set<string>();
+  for (const d of summary.daily) datesSet.add(d.date);
+  for (const p of byBackendPoints) datesSet.add(p.date);
+  const dates = [...datesSet].sort();
+
+  const pointsByDate = new Map<string, UsageDailyBackendPoint[]>();
+  for (const p of byBackendPoints) {
+    const list = pointsByDate.get(p.date) ?? [];
+    list.push(p);
+    pointsByDate.set(p.date, list);
+  }
+  const dailyMap = new Map(summary.daily.map(d => [d.date, d]));
+  const activeBackendsSet = new Set<BackendKind>();
+
+  const bars: DailyStackedBar[] = dates.map(date => {
+    const dayPoints = pointsByDate.get(date) ?? [];
+    const fallbackDay = dailyMap.get(date);
+    const segments: DailyStackedBar["segments"] = [];
+
+    if (dayPoints.length > 0) {
+      for (const bk of BACKEND_DISPLAY_ORDER) {
+        const pt = dayPoints.find(p => p.backend === bk);
+        if (!pt) continue;
+        const val = metric === "usd" ? (pt.estimatedUsd ?? 0) : pt.turns;
+        if (val > 0 || pt.turns > 0) {
+          activeBackendsSet.add(bk);
+          segments.push({ backend: bk, value: val, estimatedUsd: pt.estimatedUsd, turns: pt.turns });
+        }
+      }
+    } else if (fallbackDay) {
+      const val = metric === "usd" ? (fallbackDay.estimatedUsd ?? 0) : fallbackDay.turns;
+      segments.push({
+        backend: "claude",
+        value: val,
+        estimatedUsd: fallbackDay.estimatedUsd ?? null,
+        turns: fallbackDay.turns
+      });
+    }
+
+    const totalValue = segments.reduce((sum, s) => sum + s.value, 0);
+    const turns = fallbackDay?.turns ?? segments.reduce((sum, s) => sum + s.turns, 0);
+    const estimatedUsd =
+      fallbackDay?.estimatedUsd !== undefined
+        ? fallbackDay.estimatedUsd
+        : segments.some(s => s.estimatedUsd !== null)
+          ? segments.reduce((sum, s) => sum + (s.estimatedUsd ?? 0), 0)
+          : null;
+
+    return {
+      date,
+      shortLabel: date.length >= 10 ? date.slice(5) : date,
+      totalValue,
+      turns,
+      estimatedUsd,
+      segments,
+      resetBackends: [...(resetByDate.get(date) ?? [])].sort(),
+      capHitBackends: [...(capByDate.get(date) ?? [])].sort()
+    };
+  });
+
+  const maxValue = Math.max(metric === "usd" ? 0.01 : 1, ...bars.map(b => b.totalValue));
+  const activeBackends = BACKEND_DISPLAY_ORDER.filter(b => activeBackendsSet.has(b));
+  return {
+    metric,
+    maxValue,
+    bars,
+    activeBackends,
+    hasResetEvents: bars.some(b => b.resetBackends.length > 0),
+    hasCapHits: bars.some(b => b.capHitBackends.length > 0)
+  };
+}
+
+function shareForItem(item: UsageMetricsTotals, grand: UsageMetricsTotals): { sharePercent: number | null; barPercent: number } {
+  if (grand.estimatedUsd && grand.estimatedUsd > 0 && item.estimatedUsd !== null && item.estimatedUsd !== undefined) {
+    const pct = Math.round((item.estimatedUsd / grand.estimatedUsd) * 1000) / 10;
+    return { sharePercent: pct, barPercent: Math.max(2, Math.min(100, Math.round(pct))) };
+  }
+  if (grand.turns > 0) {
+    const pct = Math.round((item.turns / grand.turns) * 1000) / 10;
+    return { sharePercent: pct, barPercent: Math.max(2, Math.min(100, Math.round(pct))) };
+  }
+  return { sharePercent: null, barPercent: 0 };
+}
+
+function formatTurnsAndTokens(totals: UsageMetricsTotals, locale: "ja" | "en", threadCount?: number): string {
+  const parts: string[] = [];
+  if (threadCount !== undefined) {
+    parts.push(locale === "ja" ? `${threadCount}スレッド` : `${threadCount} threads`);
+  }
+  parts.push(locale === "ja" ? `${totals.turns}ターン` : `${totals.turns} turns`);
+  const exactSum = totalExactTokens(totals);
+  if (exactSum > 0) {
+    parts.push(`${formatTokenCount(exactSum)} tok`);
+  } else if (totals.contextOnlyTurns > 0) {
+    parts.push(locale === "ja" ? "トークン未取得" : "no tokens");
+  }
+  return parts.join(" · ");
+}
+
+function fallbackAttribution(summary: UsageAnalyticsSummaryResponse): UsageAttributionItem[] {
+  if (summary.attribution && summary.attribution.length > 0) return summary.attribution;
+  return summary.byProject.map(p => ({
+    kind: p.projectId ? "project" : "unassigned",
+    id: p.projectId,
+    label: p.projectId ? p.projectName : "No project",
+    slug: null,
+    threadCount: 0,
+    backends: [],
+    totals: p.totals
+  }));
+}
+
+/** MECE breakdown centered on Bots (each Bot Home+Work merged) + non-Bot threads row = 100% of totals. */
+export function buildMeceBotsRows(
+  summary: UsageAnalyticsSummaryResponse,
+  locale: "ja" | "en"
+): BreakdownRowItem[] {
+  const items = fallbackAttribution(summary);
+  const botItems = items.filter(i => i.kind === "bot");
+  const nonBotItems = items.filter(i => i.kind !== "bot");
+
+  const rows: BreakdownRowItem[] = botItems.map(item => {
+    const { sharePercent, barPercent } = shareForItem(item.totals, summary.totals);
+    return {
+      key: `bot:${item.id ?? item.label}`,
+      kind: "bot",
+      id: item.id,
+      label: item.label,
+      sublabel: formatTurnsAndTokens(item.totals, locale, item.threadCount),
+      tag: "Home+Work",
+      sharePercent,
+      barPercent,
+      totals: item.totals,
+      threadCount: item.threadCount
+    };
+  });
+
+  if (nonBotItems.length > 0) {
+    const merged = mergeTotals(nonBotItems.map(i => i.totals));
+    const threadCount = nonBotItems.reduce((sum, i) => sum + i.threadCount, 0);
+    const { sharePercent, barPercent } = shareForItem(merged, summary.totals);
+    rows.push({
+      key: "non-bot-total",
+      kind: "non_bot_total",
+      id: null,
+      label: locale === "ja" ? "直接スレッド（Bot外）" : "Direct threads (non-Bot)",
+      sublabel: formatTurnsAndTokens(merged, locale, threadCount),
+      tag: null,
+      sharePercent,
+      barPercent,
+      totals: merged,
+      threadCount
+    });
+  }
+
+  return rows;
+}
+
+/** MECE breakdown: non-Bot Projects + non-Bot No project + Bots (Home+Work merged) = 100% of totals. */
+export function buildMeceProjectsRows(
+  summary: UsageAnalyticsSummaryResponse,
+  locale: "ja" | "en"
+): BreakdownRowItem[] {
+  const items = fallbackAttribution(summary);
+  const nonBotItems = items.filter(i => i.kind !== "bot");
+  const botItems = items.filter(i => i.kind === "bot");
+
+  const rows: BreakdownRowItem[] = nonBotItems.map(item => {
+    const { sharePercent, barPercent } = shareForItem(item.totals, summary.totals);
+    return {
+      key: `${item.kind}:${item.id ?? "none"}`,
+      kind: item.kind === "project" ? "project" : "unassigned",
+      id: item.id,
+      label: item.kind === "unassigned" ? (locale === "ja" ? "Project なし" : "No project") : item.label,
+      sublabel: formatTurnsAndTokens(item.totals, locale, item.threadCount),
+      tag: null,
+      sharePercent,
+      barPercent,
+      totals: item.totals,
+      threadCount: item.threadCount
+    };
+  });
+
+  if (botItems.length > 0) {
+    const merged = mergeTotals(botItems.map(i => i.totals));
+    const threadCount = botItems.reduce((sum, i) => sum + i.threadCount, 0);
+    const { sharePercent, barPercent } = shareForItem(merged, summary.totals);
+    rows.push({
+      key: "bots-total",
+      kind: "bots_total",
+      id: null,
+      label: locale === "ja" ? `Bots（${botItems.length}件合算）` : `Bots (${botItems.length} combined)`,
+      sublabel: formatTurnsAndTokens(merged, locale, threadCount),
+      tag: "Home+Work",
+      sharePercent,
+      barPercent,
+      totals: merged,
+      threadCount
+    });
+  }
+
+  return rows;
+}
+
+export function buildModelRows(
+  summary: UsageAnalyticsSummaryResponse,
+  locale: "ja" | "en"
+): BreakdownRowItem[] {
+  const models: readonly UsageModelBreakdown[] = summary.byModel ?? [];
+  return models.map(entry => {
+    const { sharePercent, barPercent } = shareForItem(entry.totals, summary.totals);
+    const unpricedTag =
+      entry.totals.contextOnlyTurns > 0 && entry.totals.exactTokenTurns === 0
+        ? (locale === "ja" ? "トークン未取得" : "no tokens")
+        : !entry.priced
+          ? (locale === "ja" ? "単価未登録" : "unpriced")
+          : null;
+    return {
+      key: `model:${entry.backend}:${entry.model ?? "unknown"}`,
+      kind: "model",
+      id: entry.model,
+      label: entry.model ?? (locale === "ja" ? `${entry.backend}（モデル未記録）` : `${entry.backend} (unknown model)`),
+      sublabel: formatTurnsAndTokens(entry.totals, locale),
+      tag: unpricedTag,
+      backend: entry.backend,
+      sharePercent,
+      barPercent,
+      totals: entry.totals,
+      priced: entry.priced
+    };
+  });
+}
+
+export function formatTotalsAmount(totals: UsageMetricsTotals): { text: string; partial: boolean } {
+  const unpricedCount = (totals.unpricedModelTurns ?? 0) + totals.contextOnlyTurns;
+  const partial = unpricedCount > 0 && (totals.pricedTurns ?? 0) > 0;
+  return {
+    text: formatEstimatedUsd(totals.estimatedUsd, { partial }),
+    partial
+  };
+}
+
+/** Neutral, machine-readable primary-data snapshot for AI operational review (zero evaluative fields). */
+export function buildNeutralJsonSnapshot(
+  summary: UsageAnalyticsSummaryResponse,
+  bots?: BotUsageAnalyticsResponse,
+  threads?: ThreadUsageAnalyticsListResponse
+): string {
+  const snapshot = {
+    generatedAt: summary.generatedAt,
+    window: summary.window,
+    pricingVersion: summary.pricingVersion ?? null,
+    pricingNote: summary.pricingNote ?? null,
+    totals: summary.totals,
+    byBackend: summary.byBackend,
+    byModel: summary.byModel ?? [],
+    attributionMece: summary.attribution ?? [],
+    cacheGapBuckets: summary.cacheGapBuckets,
+    dailyByBackend: summary.dailyByBackend ?? [],
+    quotaHistory: (summary.quotaHistory ?? []).map(b => ({
+      backend: b.backend,
+      windows: b.windows.map(w => ({
+        windowKey: w.windowKey,
+        label: w.label,
+        durationMinutes: w.durationMinutes,
+        latestUsedPercent: w.latestUsedPercent,
+        latestResetsAt: w.latestResetsAt,
+        peakUsedPercent: w.peakUsedPercent,
+        consumedDeltaPercent: w.consumedDeltaPercent,
+        resetEvents: w.resetEvents,
+        capHitCount: w.capHitCount,
+        capHitDates: w.capHitDates,
+        pointCount: w.points.length
+      }))
+    })),
+    botsCombined: (bots?.items ?? []).map(b => ({
+      botId: b.botId,
+      slug: b.slug,
+      name: b.name,
+      wakeCount: b.wakeCount,
+      threadCount: b.threads.length,
+      totals: b.totals
+    })),
+    topThreads: (threads?.items ?? []).slice(0, 15).map(t => ({
+      conversationId: t.conversationId,
+      title: t.title,
+      projectName: t.projectName,
+      botName: t.botName,
+      backends: t.backends,
+      models: t.models,
+      totals: t.totals
+    }))
+  };
+  return JSON.stringify(snapshot, null, 2);
+}
