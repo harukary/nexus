@@ -4,20 +4,34 @@ import {randomUUID} from "node:crypto";
 import {z} from "zod";
 
 /** Host-owned settings for the one question a Decision filter asks: is this change
- * worth starting the Automation's action? One tool-free OpenAI-compatible call. */
+ * worth starting the Automation's action? Supports OpenAI-compatible Chat Completions
+ * and the Gemini Decisions API (v1beta/decisions). */
 
 export const DECISION_PRESETS = {
   openrouter: "https://openrouter.ai/api/v1",
   openai: "https://api.openai.com/v1",
-  gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
+  gemini: "https://generativelanguage.googleapis.com/v1beta/decisions",
   custom: null
 } as const;
 export type DecisionPreset = keyof typeof DECISION_PRESETS;
+
+export const GEMINI_DECISIONS_MODELS = ["gemini-decision-2", "gemini-decision-1"] as const;
+
+export function isGeminiDecisionsEndpoint(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl);
+    const pathname = url.pathname.replace(/\/+$/, "");
+    return url.hostname.toLowerCase() === "generativelanguage.googleapis.com" && /\/v1[^/]*\/decisions$/.test(pathname);
+  } catch {
+    return false;
+  }
+}
 
 /** Previous and current probe output share this budget. */
 export const DECISION_OBSERVATION_BYTES = 8 * 1024;
 const EXCERPT_BYTES = DECISION_OBSERVATION_BYTES / 2;
 const RESPONSE_BYTES = 64 * 1024;
+const MODELS_RESPONSE_BYTES = 2 * 1024 * 1024;
 const REASON_CHARS = 500;
 const SUMMARY_CHARS = 2000;
 
@@ -29,6 +43,12 @@ export const decisionModelUpdateSchema = z.object({
   apiKey: z.string().trim().min(1).max(4096).regex(/^[\x21-\x7e]+$/).optional()
 }).strict();
 export type DecisionModelUpdate = z.infer<typeof decisionModelUpdateSchema>;
+
+export const decisionModelListQuerySchema = z.object({
+  preset: z.enum(["openrouter", "openai", "gemini", "custom"]).optional(),
+  baseUrl: z.string().trim().max(2048).optional()
+}).strict();
+export type DecisionModelListQuery = z.infer<typeof decisionModelListQuerySchema>;
 
 const storedSchema = z.object({
   preset: z.enum(["openrouter", "openai", "gemini", "custom"]),
@@ -47,8 +67,28 @@ const answerSchema = z.object({
   summary: z.string().nullish()
 });
 
+const geminiDecisionResponseSchema = z.object({
+  answers: z.object({
+    trigger: z.object({
+      type: z.literal("noul").optional(),
+      noul: z.number().finite().min(0).max(1)
+    })
+  })
+});
+
+const modelsResponseSchema = z.object({
+  data: z.array(z.object({
+    id: z.string().trim().min(1).max(256)
+  }))
+});
+
 export type DecisionModelErrorCode =
-  | "config_unreadable" | "auth_failed" | "http_error" | "network_error" | "timeout" | "invalid_response";
+  | "config_unreadable" | "auth_failed" | "model_not_found" | "http_error" | "network_error" | "timeout" | "invalid_response";
+
+export type DecisionModelListOutcome =
+  | {status: "unconfigured"}
+  | {status: "ok"; models: string[]; source: "catalog" | "provider"}
+  | {status: "error"; code: DecisionModelErrorCode};
 
 export type DecisionOutcome =
   /** No key, no model or switched off: the mechanical condition alone decides. */
@@ -225,6 +265,58 @@ export class DecisionModel {
       {criterion: "Trigger when a new item appears.", previous: "item 1", current: "item 1\nitem 2", exitCode: 0});
   }
 
+  /** Returns selectable model IDs for the saved endpoint or an explicit preset/baseUrl.
+   * Never sends a stored API key to a different endpoint. */
+  async listModels(query?: DecisionModelListQuery): Promise<DecisionModelListOutcome> {
+    let config: Stored | null;
+    try { config = this.read(); }
+    catch { return {status: "error", code: "config_unreadable"}; }
+    let target: string | null;
+    if (query?.preset !== undefined || query?.baseUrl !== undefined) {
+      const preset = query.preset ?? config?.preset ?? "openrouter";
+      const baseUrl = query.baseUrl ? normalizeBaseUrl(query.baseUrl) : undefined;
+      target = effectiveBaseUrl({preset, baseUrl});
+      if (!target) throw new DecisionModelConfigError("base_url_required");
+    } else {
+      target = effectiveBaseUrl(config ?? {preset: "openrouter"});
+    }
+    if (!target) throw new DecisionModelConfigError("base_url_required");
+    if (isGeminiDecisionsEndpoint(target)) {
+      return {status: "ok", models: [...GEMINI_DECISIONS_MODELS], source: "catalog"};
+    }
+    if (!config?.apiKey) return {status: "unconfigured"};
+    if (effectiveBaseUrl(config) !== target) {
+      throw new DecisionModelConfigError("api_key_required_for_endpoint_change");
+    }
+    const apiKey = config.apiKey;
+    const scrub = (value: string, chars: number) => value.split(apiKey).join("[redacted]").slice(0, chars);
+    const signal = AbortSignal.timeout(this.timeoutMs);
+    let text: string;
+    try {
+      const response = await this.fetchImpl(target + "/models", {
+        method: "GET",
+        redirect: "error",
+        signal,
+        headers: {Authorization: "Bearer " + apiKey}
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return {status: "error", code: httpErrorCode(response.status)};
+      }
+      text = await readBounded(response, MODELS_RESPONSE_BYTES);
+    } catch (error) {
+      if (signal.aborted) return {status: "error", code: "timeout"};
+      return {status: "error", code: error instanceof ResponseTooLarge ? "invalid_response" : "network_error"};
+    }
+    try {
+      const parsed = modelsResponseSchema.parse(JSON.parse(text));
+      const models = [...new Set(parsed.data.map(item => scrub(item.id, 256)))].sort((a, b) => a.localeCompare(b));
+      return {status: "ok", models, source: "provider"};
+    } catch {
+      return {status: "error", code: "invalid_response"};
+    }
+  }
+
   private async call(config: Stored, apiKey: string, input: DecisionInput): Promise<DecisionOutcome> {
     const scrub = (value: string, chars: number) => value.split(apiKey).join("[redacted]").slice(0, chars);
     const observation = {
@@ -232,27 +324,46 @@ export class DecisionModel {
       current: scrub(decisionExcerpt(input.current), EXCERPT_BYTES),
       exitCode: input.exitCode
     };
+    const target = effectiveBaseUrl(config)!;
+    const decisionsApi = isGeminiDecisionsEndpoint(target);
     const signal = AbortSignal.timeout(this.timeoutMs);
     let text: string;
     try {
-      const response = await this.fetchImpl(effectiveBaseUrl(config)! + "/chat/completions", {
-        method: "POST",
-        redirect: "error",
-        signal,
-        headers: {Authorization: "Bearer " + apiKey, "Content-Type": "application/json"},
-        body: JSON.stringify({
-          model: config.model,
-          response_format: {type: "json_object"},
-          messages: [
-            {role: "system", content: SYSTEM_PROMPT + "\n" + input.criterion},
-            {role: "user", content: JSON.stringify(observation)}
-          ]
-        })
-      });
+      const response = decisionsApi
+        ? await this.fetchImpl(target, {
+            method: "POST",
+            redirect: "error",
+            signal,
+            headers: {"x-goog-api-key": apiKey, "Content-Type": "application/json"},
+            body: JSON.stringify({
+              model: config.model,
+              input: `Previous: ${observation.previous ?? "none"}\nCurrent: ${observation.current}\nexitCode: ${observation.exitCode}`,
+              questions: {
+                trigger: {
+                  type: "noul",
+                  instructions: input.criterion
+                }
+              }
+            })
+          })
+        : await this.fetchImpl(target + "/chat/completions", {
+            method: "POST",
+            redirect: "error",
+            signal,
+            headers: {Authorization: "Bearer " + apiKey, "Content-Type": "application/json"},
+            body: JSON.stringify({
+              model: config.model,
+              response_format: {type: "json_object"},
+              messages: [
+                {role: "system", content: SYSTEM_PROMPT + "\n" + input.criterion},
+                {role: "user", content: JSON.stringify(observation)}
+              ]
+            })
+          });
       // Provider error bodies are never read: they can echo credentials.
       if (!response.ok) {
         await response.body?.cancel();
-        return {status: "error", code: response.status === 401 || response.status === 403 ? "auth_failed" : "http_error"};
+        return {status: "error", code: httpErrorCode(response.status)};
       }
       text = await readBounded(response, RESPONSE_BYTES);
     } catch (error) {
@@ -260,6 +371,12 @@ export class DecisionModel {
       return {status: "error", code: error instanceof ResponseTooLarge ? "invalid_response" : "network_error"};
     }
     try {
+      if (decisionsApi) {
+        const parsed = geminiDecisionResponseSchema.parse(JSON.parse(text));
+        const noul = parsed.answers.trigger.noul;
+        const reason = `noul=${noul.toFixed(2)}`;
+        return noul >= 0.5 ? {status: "passed", reason} : {status: "filtered", reason};
+      }
       const body = JSON.parse(text) as {choices?: Array<{message?: {content?: unknown}}>};
       const answer = answerSchema.parse(JSON.parse(String(body.choices?.[0]?.message?.content)));
       const reason = scrub(answer.reason, REASON_CHARS);
@@ -292,6 +409,12 @@ export class DecisionModel {
       fs.rmSync(temporary, {force: true});
     }
   }
+}
+
+function httpErrorCode(status: number): DecisionModelErrorCode {
+  if (status === 401 || status === 403) return "auth_failed";
+  if (status === 404) return "model_not_found";
+  return "http_error";
 }
 
 class ResponseTooLarge extends Error {}

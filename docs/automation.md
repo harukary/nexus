@@ -131,10 +131,11 @@ The Decision Model is a Host setting, shown under Providers in Desktop and Mobil
 | --- | --- |
 | `GET /api/decision-model` | Settings, `apiKeyConfigured`, a masked hint and `disabledReason` |
 | `PUT /api/decision-model` | `preset` (`openrouter`, `openai`, `gemini`, `custom`), optional `baseUrl`, `model`, `enabled`, optional `apiKey` |
+| `GET /api/decision-model/models` | List selectable model IDs (`catalog` for Gemini Decisions API, `provider` via `GET {baseUrl}/models` for OpenAI-compatible endpoints) |
 | `DELETE /api/decision-model/api-key` | Remove the key and return to mechanical filtering |
 | `POST /api/decision-model/test` | One explicit call with a fixed sample |
 
-The endpoint is any OpenAI-compatible Chat Completions API that supports JSON object responses. No default model is chosen; a model is required to register a key. The key is stored only in `$NEXUS_HOME/secrets/decision-model.json` (mode `0600`), is never returned, and is accepted only over a direct loopback connection or a local HTTPS proxy. The provider URL must be HTTPS or loopback HTTP, redirects are refused, and changing the endpoint requires entering the key again. No environment variable overrides these settings. Model calls are billed by the provider, at most one per run that passes the mechanical condition.
+The `gemini` preset targets the Gemini Decisions API (`https://generativelanguage.googleapis.com/v1beta/decisions`) using the `x-goog-api-key` header and `noul` scoring (`noul >= 0.5` triggers; its catalog is `gemini-decision-2` and `gemini-decision-1`). `openrouter`, `openai`, and other `custom` endpoints use OpenAI-compatible Chat Completions with JSON object responses. A `custom` URL pointing at the Gemini Decisions API endpoint uses the Decisions API contract. No default model is chosen; a model is required to register a key. The key is stored only in `$NEXUS_HOME/secrets/decision-model.json` (mode `0600`), is never returned, and is accepted only over a direct loopback connection or a local HTTPS proxy. The provider URL must be HTTPS or loopback HTTP, redirects are refused, and changing the endpoint requires entering the key again. No environment variable overrides these settings. Model calls are billed by the provider, at most one per run that passes the mechanical condition.
 
 ## Agent/operator commands
 

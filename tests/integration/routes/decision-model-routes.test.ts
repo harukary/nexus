@@ -89,6 +89,38 @@ describe("decision model routes", () => {
     expect((await h.ctx.app.inject({ method: "GET", url: "/api/decision-model" })).statusCode).toBe(401);
   });
 
+  it("lists catalog and provider models with private no-store headers and never leaks the key", async () => {
+    const h = setup();
+    const gemini = await h.request("GET", "/api/decision-model/models?preset=gemini");
+    expect(gemini.statusCode).toBe(200);
+    expect(gemini.headers["cache-control"]).toBe("private, no-store");
+    expect(gemini.json()).toEqual({ ok: true, models: ["gemini-decision-2", "gemini-decision-1"], source: "catalog" });
+    expect(h.fetchMock).not.toHaveBeenCalled();
+
+    const invalidQuery = await h.request("GET", "/api/decision-model/models?preset=bad");
+    expect(invalidQuery.statusCode).toBe(400);
+    expect(invalidQuery.headers["cache-control"]).toBe("private, no-store");
+
+    await h.request("PUT", "/api/decision-model", { ...body, apiKey: KEY });
+    h.fetchMock.mockImplementationOnce(async () =>
+      new Response(JSON.stringify({ data: [{ id: "vendor/b" }, { id: "vendor/a" }] })));
+    const listed = await h.request("GET", "/api/decision-model/models");
+    expect(listed.statusCode).toBe(200);
+    expect(listed.headers["cache-control"]).toBe("private, no-store");
+    expect(listed.body).not.toContain(KEY);
+    expect(listed.json()).toEqual({ ok: true, models: ["vendor/a", "vendor/b"], source: "provider" });
+
+    h.fetchMock.mockImplementationOnce(async () => new Response(`echo ${KEY}`, { status: 404 }));
+    const missing = await h.request("GET", "/api/decision-model/models");
+    expect(missing.statusCode).toBe(200);
+    expect(missing.body).not.toContain(KEY);
+    expect(missing.json()).toEqual({ ok: false, error: "model_not_found" });
+
+    const crossEndpoint = await h.request("GET", "/api/decision-model/models?preset=openai");
+    expect(crossEndpoint.statusCode).toBe(409);
+    expect(crossEndpoint.json()).toEqual({ error: "api_key_required_for_endpoint_change" });
+  });
+
   it("lets a paired device manage the model and edit the filter of a registered probe", async () => {
     const h = setup(true);
     const pairing = h.ctx.store.devices.createPairingRequest({ origin: "https://host.example" });
@@ -98,6 +130,8 @@ describe("decision model routes", () => {
     const device = { headers: { authorization: "Bearer " + paired.token } };
     for (const [method, url, payload, status] of [
       ["GET", "/api/decision-model", undefined, 200],
+      ["GET", "/api/decision-model/models", undefined, 409],
+      ["GET", "/api/decision-model/models?preset=gemini", undefined, 200],
       ["PUT", "/api/decision-model", { ...body, apiKey: KEY }, 200],
       ["POST", "/api/decision-model/test", undefined, 200],
       ["DELETE", "/api/decision-model/api-key", undefined, 200]

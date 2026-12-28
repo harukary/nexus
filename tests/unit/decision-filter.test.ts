@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CronRuntime } from "../../src/runtime/cron-runtime.js";
 import { cronJobConfigVersion } from "../../src/runtime/automation-definition.js";
 import { projectCronRun } from "../../src/runtime/cron-run-view.js";
-import { DECISION_OBSERVATION_BYTES, DecisionModel, decisionExcerpt } from "../../src/runtime/decision-model.js";
+import { DECISION_OBSERVATION_BYTES, DECISION_PRESETS, DecisionModel, decisionExcerpt } from "../../src/runtime/decision-model.js";
 import { EventBus } from "../../src/core/event-bus.js";
 import { SqliteStore } from "../../src/storage/sqlite.js";
 import { BotAgentService } from "../../src/bots/agent-service.js";
@@ -348,6 +348,91 @@ describe("automation decision filter", () => {
     expect(excerpt.startsWith("先頭")).toBe(true);
     expect(excerpt.endsWith("末尾")).toBe(true);
     expect(excerpt).not.toContain("\uFFFD");
+  });
+
+  it("uses the Gemini Decisions API contract with x-goog-api-key only and noul threshold", async () => {
+    const h = setup({
+      register: false,
+      respond: async () => new Response(JSON.stringify({
+        answers: { trigger: { confidence: 0.9817622440013005, noul: 0.9817622440013005, type: "noul" } },
+        usage: { total_tokens: 90, total_input_tokens: 90, total_output_tokens: 0 }
+      }))
+    });
+    expect(DECISION_PRESETS.gemini).toBe("https://generativelanguage.googleapis.com/v1beta/decisions");
+    h.model.save({ preset: "gemini", model: "gemini-decision-2", enabled: true, apiKey: KEY });
+    const passed = await h.run("item 1");
+    expect(passed).toMatchObject({ state: "accepted", decisionStatus: "passed", decisionReason: "noul=0.98" });
+    const [url, init] = h.fetchMock.mock.calls[0]!;
+    expect(url).toBe("https://generativelanguage.googleapis.com/v1beta/decisions");
+    const headers = init!.headers as Record<string, string>;
+    expect(headers["x-goog-api-key"]).toBe(KEY);
+    expect(headers.Authorization).toBeUndefined();
+    expect(JSON.parse(String(init!.body))).toEqual({
+      model: "gemini-decision-2",
+      input: "Previous: none\nCurrent: item 1\nexitCode: 0",
+      questions: { trigger: { type: "noul", instructions: "Only new items matter." } }
+    });
+
+    h.fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({
+      answers: { trigger: { confidence: 0.42, noul: 0.42, type: "noul" } }
+    })));
+    const filtered = await h.run("item 2");
+    expect(filtered).toMatchObject({ state: "skipped", reasonCode: "decision_filtered",
+      decisionStatus: "filtered", decisionReason: "noul=0.42" });
+
+    // Custom preset pointing at the Gemini Decisions API endpoint uses the same contract.
+    h.model.save({ preset: "custom", baseUrl: "https://generativelanguage.googleapis.com/v1beta/decisions/",
+      model: "gemini-decision-1", enabled: true });
+    h.fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({
+      answers: { trigger: { noul: 0.5, type: "noul" } }
+    })));
+    const boundary = await h.run("item 3");
+    expect(boundary).toMatchObject({ state: "accepted", decisionStatus: "passed", decisionReason: "noul=0.50" });
+    expect(h.fetchMock.mock.calls[2]![0]).toBe("https://generativelanguage.googleapis.com/v1beta/decisions");
+    expect((h.fetchMock.mock.calls[2]![1]!.headers as Record<string, string>).Authorization).toBeUndefined();
+  });
+
+  it("maps HTTP 404 to model_not_found without reading the error body or auto-disabling", async () => {
+    const h = setup({ respond: async () => new Response(`missing ${KEY}`, { status: 404 }) });
+    const run = await h.run("item 1");
+    expect(run).toMatchObject({ state: "skipped", reasonCode: "decision_error", decisionStatus: "error", decisionReason: "model_not_found" });
+    expect(h.model.view()).toMatchObject({ enabled: true, disabledReason: null });
+    expect(JSON.stringify(run)).not.toContain(KEY);
+  });
+
+  it("lists catalog models for Gemini Decisions API without calling fetch or requiring a key", async () => {
+    const h = setup({ register: false });
+    expect(await h.model.listModels({ preset: "gemini" })).toEqual({
+      status: "ok",
+      models: ["gemini-decision-2", "gemini-decision-1"],
+      source: "catalog"
+    });
+    expect(await h.model.listModels({ preset: "custom", baseUrl: "https://generativelanguage.googleapis.com/v1beta/decisions" })).toEqual({
+      status: "ok",
+      models: ["gemini-decision-2", "gemini-decision-1"],
+      source: "catalog"
+    });
+    expect(h.fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("lists and sorts OpenAI-compatible models and refuses endpoint changes without a new key", async () => {
+    const h = setup({
+      respond: async () => new Response(JSON.stringify({
+        data: [{ id: "gpt-4o-mini" }, { id: "gpt-4o" }, { id: "gpt-4o-mini" }]
+      }))
+    });
+    expect(await h.model.listModels()).toEqual({
+      status: "ok",
+      models: ["gpt-4o", "gpt-4o-mini"],
+      source: "provider"
+    });
+    expect(h.fetchMock.mock.calls[0]![0]).toBe("https://api.openai.com/v1/models");
+    expect((h.fetchMock.mock.calls[0]![1]!.headers as Record<string, string>).Authorization).toBe("Bearer " + KEY);
+    await expect(h.model.listModels({ preset: "openrouter" })).rejects.toThrow("api_key_required_for_endpoint_change");
+    expect(h.fetchMock).toHaveBeenCalledTimes(1);
+
+    h.fetchMock.mockImplementationOnce(async () => new Response(`secret ${KEY}`, { status: 404 }));
+    expect(await h.model.listModels()).toEqual({ status: "error", code: "model_not_found" });
   });
 
   it("leaves existing definition revisions unchanged and versions the filter", () => {

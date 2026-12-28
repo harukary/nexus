@@ -1,5 +1,5 @@
 import type {FastifyInstance,FastifyReply,FastifyRequest} from "fastify";
-import {DecisionModelConfigError,decisionModelUpdateSchema,isLoopbackHostname,type DecisionModel} from "../../../runtime/decision-model.js";
+import {DecisionModelConfigError,decisionModelListQuerySchema,decisionModelUpdateSchema,isLoopbackHostname,type DecisionModel} from "../../../runtime/decision-model.js";
 
 /** The Host speaks plain HTTP itself, so a key is only accepted directly over
  * loopback or through a local TLS-terminating proxy. */
@@ -34,6 +34,17 @@ export function registerDecisionModelRoutes(secured:FastifyInstance,decisionMode
     if(parsed.data.apiKey!==undefined&&!isSecureKeyTransport(request))
       return reply.code(400).send({error:"secure_connection_required"});
     return respond(reply,()=>decisionModel.save(parsed.data));
+  });
+  secured.get(root+"/models",async(request,reply)=>{
+    reply.header("Cache-Control","private, no-store");
+    const parsed=decisionModelListQuerySchema.safeParse(request.query??{});
+    if(!parsed.success)return reply.code(400).send({error:"invalid_decision_model"});
+    return respond(reply,async()=>{
+      const outcome=await decisionModel.listModels(parsed.data);
+      if(outcome.status==="unconfigured")return reply.code(409).send({error:"decision_model_not_configured"});
+      return outcome.status==="error"?{ok:false,error:outcome.code}:
+        {ok:true,models:outcome.models,source:outcome.source};
+    });
   });
   secured.delete(root+"/api-key",async(_request,reply)=>respond(reply,()=>decisionModel.deleteApiKey()));
   secured.post(root+"/test",async(_request,reply)=>respond(reply,async()=>{
