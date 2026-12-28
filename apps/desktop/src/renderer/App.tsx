@@ -466,6 +466,7 @@ export function App(){
          requestedAction={currentTab.meta?.rowAction}
        focused={isFocused}
        jump={currentTab.meta?.jump}
+       openThreadLink={(id,messageId)=>openTarget({kind:"thread",...threadLocation(tabHost,id)},"active",messageId===undefined?undefined:{jump:{messageId,query:"",token:crypto.randomUUID()}})}
        consumeJump={token=>setLayout(cur=>consumeTabJump(cur,pane.id,currentTab.id,token))}
          consumeAction={token=>setLayout(cur=>consumeTabRowAction(cur,pane.id,currentTab.id,token))}
          draft={drafts[tabDraftKey]??emptyInput()}

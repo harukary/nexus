@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { Check, Copy } from "lucide-react-native";
 import { MONO_FONT_FAMILY, useTheme } from "../theme";
 import { isHtmlPreviewLanguage } from "@nexus/client/htmlPreview";
 import type { FileRef } from "@nexus/client/types";
+import { parseThreadLink, type OpenThreadLink } from "@nexus/client/threadLink";
 import { HtmlPreviewCard } from "./HtmlPreviewCard";
 import {
   estimateTableColumnWidths,
@@ -96,6 +97,9 @@ function CodeBlockView({ language, content }: { language: string; content: strin
   );
 }
 
+/** Provided by a Thread; elsewhere a Thread link stays plain text. */
+export const ThreadLinkContext = createContext<OpenThreadLink | null>(null);
+
 export function MarkdownContent({
   text,
   fileRefs,
@@ -117,6 +121,7 @@ export function MarkdownContent({
 }) {
   const { theme } = useTheme();
   const { colors, radius } = theme;
+  const openThreadLink = useContext(ThreadLinkContext);
   const [copiedInlineKey, setCopiedInlineKey] = useState<string | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -181,6 +186,14 @@ export function MarkdownContent({
       if (relativePress) {
         return (
           <Text key={key} accessibilityRole="link" onPress={relativePress} style={{ color: colors.accent.text, textDecorationLine: "underline" }}>
+            {tok.label}
+          </Text>
+        );
+      }
+      const thread = openThreadLink ? parseThreadLink(tok.url) : null;
+      if (thread) {
+        return (
+          <Text key={key} accessibilityRole="link" onPress={() => openThreadLink!(thread.conversationId, thread.messageId)} style={{ color: colors.accent.text, textDecorationLine: "underline" }}>
             {tok.label}
           </Text>
         );

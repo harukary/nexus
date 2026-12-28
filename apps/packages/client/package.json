@@ -28,6 +28,7 @@
     "./hookPresentation": "./src/hookPresentation.ts",
     "./htmlPreview": "./src/htmlPreview.ts",
     "./artifactRef": "./src/artifactRef.ts",
+    "./threadLink": "./src/threadLink.ts",
     "./projectOrder": "./src/projectOrder.ts",
     "./usageCalendar": "./src/usageCalendar.ts",
     "./usageAnalytics": "./src/usageAnalytics.ts",

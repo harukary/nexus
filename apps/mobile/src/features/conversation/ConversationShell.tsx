@@ -80,7 +80,7 @@ import {
 import { TABULAR_NUMS, useTheme } from "../../theme";
 import { useI18n } from "../../i18n/I18nProvider";
 import { StatusBadge } from "../../components/StatusBadge";
-import { MarkdownContent, MemoizedMarkdownContent } from "../../components/MarkdownContent";
+import { MarkdownContent, MemoizedMarkdownContent, ThreadLinkContext } from "../../components/MarkdownContent";
 import { ApprovalCard, QuestionCard } from "../../components/InteractionCards";
 import { FloatingComposer } from "../../components/FloatingComposer";
 import { File } from "expo-file-system";
@@ -880,6 +880,7 @@ export function ConversationShell({
   );
 
   return (
+    <ThreadLinkContext.Provider value={onOpenConversation}>
     <KeyboardAvoidingScreen style={{ backgroundColor: colors.bg.chrome, paddingTop: embedded ? 0 : insets.top }}>
       {/* 1-line quiet chrome header (52pt) */}
       {embedded && showChat ? embedded.header : <View style={styles.header}>
@@ -1662,6 +1663,7 @@ export function ConversationShell({
         </View>
       </Modal>
     </KeyboardAvoidingScreen>
+    </ThreadLinkContext.Provider>
   );
 }
 

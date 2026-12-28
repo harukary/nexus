@@ -184,6 +184,21 @@ async function create(name) {
         declineEffect:"continue",message:true,remember:{scope:"local",targets:["Bash(mkdir release-notes *)"]}}});
     }
   }
+  if(process.env.NEXUS_THREAD_LINK_FIXTURE==="1"){
+    const repo=ctx.store.conversations,workspaceId="default",backendKind="codex";
+    const linked=async(title,text)=>{
+      const created=await ctx.app.inject({method:"POST",url:"/api/conversations",headers,payload:{title,projectId}});
+      const conversationId=created.json().conversationId,backendSessionId=title,turnId="turn";
+      repo.reserveSend({workspaceId,conversationId,actorId:"fixture-user",requestId:title,requestHash:title});
+      repo.acceptedSend({workspaceId,conversationId,actorId:"fixture-user",requestId:title,origin:"human",inputKey:title,text:title+" input",backendKind,backendSessionId,turnId,mode:"start"});
+      repo.upsertOutput({workspaceId,conversationId,generation:0,backendKind,backendSessionId,turnId,itemKey:"answer",phase:"final",text,mediaUrls:[],sourceKey:title+"-final"});
+      repo.markTurn({workspaceId,backendKind,backendSessionId,turnId,status:"completed"});
+      return conversationId;
+    };
+    const target=await linked(name+" link target","Linked result body");
+    const {messageId}=ctx.store.bots.latestReply(workspaceId,target);
+    await linked(name+" link source",`Done. [Open result](nexus://thread/${target}?message=${messageId}) [Not a thread](nexus://app/index.html)`);
+  }
   if(process.env.NEXUS_AUTOMATED_FIXTURE==="1"){
     const created=await ctx.app.inject({method:"POST",url:"/api/conversations",headers,payload:{title:name+" watched service",projectId}});
     const conversationId=created.json().conversationId,repo=ctx.store.conversations;
