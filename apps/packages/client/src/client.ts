@@ -8,7 +8,10 @@ import type {
   ScheduledTask,
   ScheduledTaskSummary,
   AutomationDefinition,
+  DecisionActiveUpdate,
   DecisionFilter,
+  DecisionProfileCreate,
+  DecisionProfileUpdate,
   DecisionModelListInput,
   DecisionModelListResult,
   DecisionModelSettings,
@@ -1098,13 +1101,26 @@ export class NexusApiClient {
   deleteDecisionModelApiKey():Promise<DecisionModelSettings> {
     return this.request("DELETE","/api/decision-model/api-key");
   }
-  testDecisionModel():Promise<DecisionModelTestResult> {
-    return this.request("POST","/api/decision-model/test",{timeoutMs:40_000});
+  createDecisionProfile(input:DecisionProfileCreate):Promise<DecisionModelSettings> {
+    return this.request("POST","/api/decision-model/profiles",{body:input});
+  }
+  updateDecisionProfile(profileId:string,input:DecisionProfileUpdate):Promise<DecisionModelSettings> {
+    return this.request("PATCH","/api/decision-model/profiles/"+encodeURIComponent(profileId),{body:input});
+  }
+  deleteDecisionProfile(profileId:string):Promise<DecisionModelSettings> {
+    return this.request("DELETE","/api/decision-model/profiles/"+encodeURIComponent(profileId));
+  }
+  setActiveDecisionModel(input:DecisionActiveUpdate):Promise<DecisionModelSettings> {
+    return this.request("PUT","/api/decision-model/active",{body:input});
+  }
+  testDecisionModel(profileId?:string):Promise<DecisionModelTestResult> {
+    return this.request("POST","/api/decision-model/test",{timeoutMs:40_000,...(profileId?{body:{profileId}}:{})});
   }
   listDecisionModelModels(input?:DecisionModelListInput,signal?:AbortSignal):Promise<DecisionModelListResult> {
     const params=new URLSearchParams();
     if(input?.preset)params.set("preset",input.preset);
     if(input?.baseUrl)params.set("baseUrl",input.baseUrl);
+    if(input?.profileId)params.set("profileId",input.profileId);
     const query=params.toString();
     return this.request("GET","/api/decision-model/models"+(query?"?"+query:""),{timeoutMs:40_000,signal});
   }

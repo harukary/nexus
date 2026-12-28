@@ -31,7 +31,7 @@ describe("decision model routes", () => {
       extra: { headers?: Record<string, string>; remoteAddress?: string } = {}) =>
       ctx.app.inject({ method, url, headers: { ...auth, ...extra.headers },
         ...(extra.remoteAddress ? { remoteAddress: extra.remoteAddress } : {}), ...(payload ? { payload } : {}) });
-    return { ctx, request, fetchMock, model };
+    return { ctx, request, fetchMock, model, home };
   }
 
   it("registers, masks, tests and deletes the key", async () => {
@@ -121,6 +121,77 @@ describe("decision model routes", () => {
     expect(crossEndpoint.json()).toEqual({ error: "api_key_required_for_endpoint_change" });
   });
 
+  it("reads a single-connection file as one active profile", async () => {
+    const h = setup();
+    fs.mkdirSync(path.join(h.home, "secrets"), { recursive: true });
+    fs.writeFileSync(path.join(h.home, "secrets", "decision-model.json"),
+      JSON.stringify({ preset: "openai", model: "model-a", enabled: false, apiKey: KEY, disabledReason: "auth_error" }));
+    const read = await h.request("GET", "/api/decision-model");
+    expect(read.body).not.toContain(KEY);
+    expect(read.json()).toMatchObject({ preset: "openai", model: "model-a", enabled: false, apiKeyConfigured: true,
+      disabledReason: "auth_error", activeProfileId: "default", profiles: [{ id: "default", label: "OpenAI",
+        preset: "openai", baseUrl: null, apiKeyConfigured: true, disabledReason: "auth_error", savedModels: ["model-a"] }] });
+    expect((await h.request("PUT", "/api/decision-model/active", { enabled: true })).json())
+      .toMatchObject({ enabled: true, disabledReason: null });
+  });
+
+  it("switches between saved connections and keeps a rejected one off", async () => {
+    const h = setup();
+    const first = (await h.request("POST", "/api/decision-model/profiles",
+      { label: "Work", preset: "openrouter", model: "vendor/a", apiKey: KEY })).json();
+    const firstId = first.activeProfileId as string;
+    const second = await h.request("POST", "/api/decision-model/profiles", { preset: "openai", apiKey: KEY + "-openai" });
+    expect(second.body).not.toContain(KEY);
+    expect(second.json().activeProfileId).toBe(firstId);
+    const secondId = second.json().profiles[1].id as string;
+    await h.request("PATCH", "/api/decision-model/profiles/" + secondId, { savedModels: ["model-b", "model-c"] });
+    const switched = (await h.request("PUT", "/api/decision-model/active", { profileId: secondId, model: "model-c" })).json();
+    expect(switched).toMatchObject({ activeProfileId: secondId, preset: "openai", model: "model-c", enabled: true });
+
+    h.fetchMock.mockImplementationOnce(async () => new Response("", { status: 401 }));
+    expect(await h.model.decide({ criterion: "New items.", previous: null, current: KEY, exitCode: 0 }))
+      .toEqual({ status: "error", code: "auth_failed", autoDisabled: true });
+    // No registered key reaches the provider, including another connection's.
+    expect(String(h.fetchMock.mock.calls[0]![1]!.body)).not.toContain(KEY);
+    expect((await h.request("GET", "/api/decision-model")).json()).toMatchObject({ enabled: false, disabledReason: "auth_error" });
+    expect((await h.request("PUT", "/api/decision-model/active", { profileId: firstId })).json())
+      .toMatchObject({ enabled: true, disabledReason: null, model: "vendor/a" });
+    expect((await h.request("PUT", "/api/decision-model/active", { profileId: secondId })).json())
+      .toMatchObject({ enabled: false, disabledReason: "auth_error" });
+    expect((await h.request("PATCH", "/api/decision-model/profiles/" + secondId, { apiKey: KEY + "-next" })).json())
+      .toMatchObject({ enabled: true, disabledReason: null });
+
+    await h.request("POST", "/api/decision-model/test", { profileId: firstId });
+    expect(h.fetchMock.mock.calls.at(-1)![0]).toBe("https://openrouter.ai/api/v1/chat/completions");
+    h.fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ data: [{ id: "vendor/z" }] })));
+    expect((await h.request("GET", "/api/decision-model/models?profileId=" + firstId)).json())
+      .toEqual({ ok: true, models: ["vendor/z"], source: "provider" });
+
+    const moved = await h.request("PATCH", "/api/decision-model/profiles/" + firstId, { preset: "openai" });
+    expect(moved.json()).toEqual({ error: "api_key_required_for_endpoint_change" });
+    expect((await h.request("DELETE", "/api/decision-model/profiles/" + secondId)).json())
+      .toMatchObject({ activeProfileId: null, apiKeyConfigured: false, profiles: [{ id: firstId }] });
+    expect((await h.request("DELETE", "/api/decision-model/profiles/" + secondId)).statusCode).toBe(404);
+  });
+
+  it("stores and removes profile keys only over a secure transport", async () => {
+    const h = setup();
+    const insecure = { remoteAddress: "192.168.1.20" };
+    const create = { preset: "openrouter", model: "vendor/a", apiKey: KEY };
+    expect((await h.request("POST", "/api/decision-model/profiles", create, insecure)).json())
+      .toEqual({ error: "secure_connection_required" });
+    const id = (await h.request("POST", "/api/decision-model/profiles", create)).json().activeProfileId as string;
+    const url = "/api/decision-model/profiles/" + id;
+    for (const [method, target, payload] of [["PATCH", url, { apiKey: null }], ["DELETE", url, undefined],
+      ["DELETE", "/api/decision-model/api-key", undefined]] as const) {
+      expect((await h.request(method, target, payload, insecure)).json()).toEqual({ error: "secure_connection_required" });
+    }
+    expect((await h.request("PATCH", url, { apiKey: null })).json().apiKeyConfigured).toBe(false);
+    const invalid = await h.request("POST", "/api/decision-model/profiles", { ...create, preset: KEY });
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.body).not.toContain(KEY);
+  });
+
   it("lets a paired device manage the model and edit the filter of a registered probe", async () => {
     const h = setup(true);
     const pairing = h.ctx.store.devices.createPairingRequest({ origin: "https://host.example" });
@@ -134,6 +205,10 @@ describe("decision model routes", () => {
       ["GET", "/api/decision-model/models?preset=gemini", undefined, 200],
       ["PUT", "/api/decision-model", { ...body, apiKey: KEY }, 200],
       ["POST", "/api/decision-model/test", undefined, 200],
+      ["POST", "/api/decision-model/profiles", { preset: "gemini" }, 200],
+      ["PUT", "/api/decision-model/active", { enabled: false }, 200],
+      ["PATCH", "/api/decision-model/profiles/missing", { label: "x" }, 404],
+      ["DELETE", "/api/decision-model/profiles/missing", undefined, 404],
       ["DELETE", "/api/decision-model/api-key", undefined, 200]
     ] as const) {
       const response = await h.request(method, url, payload, device);

@@ -752,8 +752,8 @@
           "property": "NoRecursiveDispatch"
         }
       ],
-      "reviewedCommit": "ccd5f14b9c6a6a58562408e090118216351a9ae5",
-      "fingerprint": "fe2222b4170a29c42b47ec13133307fd0dec225411c4f628118a391b2e658099"
+      "reviewedCommit": "00ba576274868a7459c2abe1f90737d96e31f1b6",
+      "fingerprint": "e2fc60d783ea57e960e7321ad131071fb2b5bbda236cf61e1a7c96891144c67c"
     },
     {
       "id": "host-lifecycle",
@@ -1804,8 +1804,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "ccd5f14b9c6a6a58562408e090118216351a9ae5",
-      "fingerprint": "bd5894546ec03b463e10d1fbb4543a3c6352c66552ac045be0a4dd2f2f010a0d"
+      "reviewedCommit": "00ba576274868a7459c2abe1f90737d96e31f1b6",
+      "fingerprint": "3f1dca1f6f3d2eff512b7978d2b8615154c4cf9559863bb5d4af317cf8bfeb91"
     },
     {
       "id": "release-handoff",

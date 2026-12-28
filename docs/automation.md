@@ -121,7 +121,7 @@ Execution order:
 
 A configured call that fails (authentication, timeout, network, redirect, non-2xx, malformed answer or an unreadable settings file) starts nothing. The run is recorded as skipped with reason `decision_error` and a fixed error code in `decisionReason`. The change stays unjudged, so a recurring schedule judges it again at its ordinary cadence. A one-time schedule is disabled and an Event run is not retried. The `previous` output is the last one that was accepted or filtered. Each run records `decisionStatus` (`unconfigured`, `passed`, `filtered` or `error`) and `decisionReason`. `automation test` evaluates only the mechanical condition.
 
-A rejected key (HTTP 401 or 403) would fail every run, so the Host switches the Decision Model off and records `disabledReason: "auth_error"`. The rejected run itself is still `decision_error`; later runs use the mechanical condition alone. Saving a new API key or switching the model on again clears the reason, and deleting the key returns to the no-key default. `test` never switches the model off. Some providers also answer 403 for a permission or policy refusal that a new key does not fix.
+A rejected key (HTTP 401 or 403) would fail every run, so the Host switches that connection off and records `disabledReason: "auth_error"`. The rejected run itself is still `decision_error`; later runs use the mechanical condition alone. Saving a new API key or switching the model on again clears the reason, deleting the key returns to the no-key default, and switching to another connection uses that one. `test` never switches the model off. Some providers also answer 403 for a permission or policy refusal that a new key does not fix.
 
 Failures are reported once, not per run: the switch-off once, and other errors when a definition starts failing (not again while its last judged run failed, or within six hours of a failure). A Bot definition raises a notice on that Bot, which carries its own push; any other definition sends an `automation.failed` push for the run, when Push is enrolled. Both cases write a `decision_model.auto_disabled` or `decision_model.call_failed` event log entry, and the switch-off also appears in system activity.
 
@@ -129,13 +129,17 @@ The Decision Model is a Host setting, shown under Providers in Desktop and Mobil
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/decision-model` | Settings, `apiKeyConfigured`, a masked hint and `disabledReason` |
-| `PUT /api/decision-model` | `preset` (`openrouter`, `openai`, `gemini`, `custom`), optional `baseUrl`, `model`, `enabled`, optional `apiKey` |
-| `GET /api/decision-model/models` | List selectable model IDs (`catalog` for Gemini Decisions API, `provider` via `GET {baseUrl}/models` for OpenAI-compatible endpoints) |
-| `DELETE /api/decision-model/api-key` | Remove the key and return to mechanical filtering |
-| `POST /api/decision-model/test` | One explicit call with a fixed sample |
+| `GET /api/decision-model` | The active connection (`apiKeyConfigured`, a masked hint, `disabledReason`), `activeProfileId` and `profiles` |
+| `PUT /api/decision-model` | Single-connection update of the active profile: `preset` (`openrouter`, `openai`, `gemini`, `custom`), optional `baseUrl`, `model`, `enabled`, optional `apiKey` |
+| `POST /api/decision-model/profiles` | Add a connection: `preset`, optional `label`, `baseUrl`, `model`, `savedModels`, `apiKey` |
+| `PATCH /api/decision-model/profiles/:id` | Change a connection; omitted fields are kept and `apiKey: null` removes the key |
+| `DELETE /api/decision-model/profiles/:id` | Delete a connection. Deleting the active one leaves none active |
+| `PUT /api/decision-model/active` | Switch with `profileId` and `model`, and/or turn the filter model on or off with `enabled` |
+| `GET /api/decision-model/models` | List selectable model IDs for the active connection or `profileId` (`catalog` for Gemini Decisions API, `provider` via `GET {baseUrl}/models` for OpenAI-compatible endpoints) |
+| `DELETE /api/decision-model/api-key` | Remove the active connection's key and return to mechanical filtering |
+| `POST /api/decision-model/test` | One explicit call with a fixed sample; optional `profileId` |
 
-The `gemini` preset targets the Gemini Decisions API (`https://generativelanguage.googleapis.com/v1beta/decisions`) using the `x-goog-api-key` header and `noul` scoring (`noul >= 0.5` triggers; its catalog is `gemini-decision-2` and `gemini-decision-1`). `openrouter`, `openai`, and other `custom` endpoints use OpenAI-compatible Chat Completions with JSON object responses. A `custom` URL pointing at the Gemini Decisions API endpoint uses the Decisions API contract. No default model is chosen; a model is required to register a key. The key is stored only in `$NEXUS_HOME/secrets/decision-model.json` (mode `0600`), is never returned, and is accepted only over a direct loopback connection or a local HTTPS proxy. The provider URL must be HTTPS or loopback HTTP, redirects are refused, and changing the endpoint requires entering the key again. No environment variable overrides these settings. Model calls are billed by the provider, at most one per run that passes the mechanical condition.
+The `gemini` preset targets the Gemini Decisions API (`https://generativelanguage.googleapis.com/v1beta/decisions`) using the `x-goog-api-key` header and `noul` scoring (`noul >= 0.5` triggers; its catalog is `gemini-decision-2` and `gemini-decision-1`). `openrouter`, `openai`, and other `custom` endpoints use OpenAI-compatible Chat Completions with JSON object responses. A `custom` URL pointing at the Gemini Decisions API endpoint uses the Decisions API contract. No default model is chosen; a model is required to register a key. Keys are stored only in `$NEXUS_HOME/secrets/decision-model.json` (mode `0600`), are never returned, and are stored or removed only over a direct loopback connection or a local HTTPS proxy. A file written by 0.1.x is read as one connection; once rewritten, a 0.1.x Host cannot read it. The provider URL must be HTTPS or loopback HTTP, redirects are refused, and changing the endpoint requires entering the key again. No environment variable overrides these settings. Model calls are billed by the provider, at most one per run that passes the mechanical condition.
 
 ## Agent/operator commands
 

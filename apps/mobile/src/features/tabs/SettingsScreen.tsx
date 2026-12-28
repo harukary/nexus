@@ -177,7 +177,6 @@ export function SettingsScreen({section="overview",hostId,deviceId,onBack}:{
       >
         <ScrollView contentContainerStyle={styles.scrollContent}>
           {section==="overview"?<>
-            <Text accessibilityRole="header" style={[styles.sectionTitle,{color:colors.fg.secondary}]}>{L("接続","Connections")}</Text>
             {settingRow("Hosts",checking?L("接続状態を確認中","Checking connections"):L(knownCount+" / "+hosts.length+" 接続済み",knownCount+" / "+hosts.length+" connected"),Monitor,()=>open("hosts"))}
             {cloudConfigured?settingRow("Nexus Connect",plusActive?L("利用中","Active"):L("アカウント・契約・通知","Account, subscription & notifications"),Cloud,()=>router.push("/connect")):null}
             <Text accessibilityRole="header" style={[styles.sectionTitle,{color:colors.fg.secondary,marginTop:24}]}>{L("環境設定","Preferences")}</Text>

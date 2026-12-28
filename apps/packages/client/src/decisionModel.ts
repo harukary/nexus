@@ -1,10 +1,24 @@
-import type {DecisionPreset} from "./types";
+import type {DecisionModelSettings,DecisionPreset,DecisionProfile} from "./types";
 
 export const DECISION_MODEL_PRESETS:ReadonlyArray<[DecisionPreset,string]>=[
   ["openrouter","OpenRouter"],["openai","OpenAI"],["gemini","Gemini"],["custom","Custom"]
 ];
 
+export function decisionPresetLabel(preset:DecisionPreset):string{
+  return DECISION_MODEL_PRESETS.find(([id])=>id===preset)?.[1]??preset;
+}
+
+export interface DecisionQuickOption {profile:DecisionProfile;model:string;active:boolean}
+
+/** Every saved model of every connection, each one switchable in a single action. */
+export function decisionQuickOptions(settings:DecisionModelSettings):DecisionQuickOption[]{
+  return (settings.profiles??[]).flatMap(profile=>profile.savedModels.map(model=>
+    ({profile,model,active:profile.id===settings.activeProfileId&&model===settings.model})));
+}
+
 const errors:Record<string,string>={
+  profile_not_found:"This connection no longer exists. Reload and try again.",
+  profile_limit_reached:"Delete a connection before adding another.",
   invalid_decision_model:"Check the model, base URL and API key format.",
   invalid_base_url:"Use an HTTPS base URL, or HTTP on loopback only.",
   base_url_required:"Enter a base URL for the custom preset.",

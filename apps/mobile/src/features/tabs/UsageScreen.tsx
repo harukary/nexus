@@ -19,7 +19,7 @@ import {providerLabel,workspaceSummary} from "../../utils/integrationStatus";
 import { canRestartHost, hostManagementKey, requestHostRestart, restartPhase } from "../../utils/hostRestart";
 import { ProviderPermissionsSheet } from "./ProviderPermissionsSheet";
 import { DecisionModelSection, decisionModelKey } from "./DecisionModelSection";
-import { HostManagementSheet } from "./HostManagementSheet";
+import { DefaultModels } from "./DefaultModels";
 import { ChevronRight } from "lucide-react-native";
 import { HostSelector } from "../../components/HostSelector";
 import { resolveHostIndex } from "../../utils/hostSelection";
@@ -46,7 +46,7 @@ export function UsageScreen() {
   const [restartSubmitting,setRestartSubmitting]=useState<Record<string,boolean>>({});
   const [pullRefreshingScope,setPullRefreshingScope]=useState<string|null>(null);
   const [tabs,setTabs]=useState<Record<string,"usage"|"management">>({});
-  const [managementTabs,setManagementTabs]=useState<Record<string,"providers"|"host"|"decision">>({});
+  const [managementTabs,setManagementTabs]=useState<Record<string,"agents"|"decision">>({});
   const [savedGroups,setSavedGroups]=useState<SavedGroupsCache>({});
   useEffect(()=>{
     let alive=true;
@@ -61,7 +61,7 @@ export function UsageScreen() {
   },[]);
   const scope=viewHost?hostKey(viewHost):"no-host";
   const tab=tabs[scope]??"usage";
-  const managementTab=managementTabs[scope]??"providers";
+  const managementTab=managementTabs[scope]??"agents";
   const refreshLock=useRef(false);
   const {locale}=useI18n();
   const L=(ja:string,en:string)=>locale==="ja"?ja:en;
@@ -70,7 +70,7 @@ export function UsageScreen() {
   const operations=useQueries({queries:hosts.map(h=>({queryKey:["provider-operations",h.profile.serverId,h.profile.deviceId],enabled:Boolean(h.client&&screenActive),queryFn:({signal})=>h.client!.listProviderOperations(signal),staleTime:5_000,refetchInterval:(query:{state:{data:ProviderOperationSummary[]|undefined}})=>screenActive?(query.state.data?.some(o=>o.state==="running")?2_500:30_000):false,retry:false}))});
   const integrations=useQuery({
     queryKey:["native-mcp-status",viewHost?.profile.serverId,viewHost?.profile.deviceId],
-    enabled:Boolean(viewHost?.client&&screenActive&&tab==="management"&&managementTab==="providers"),
+    enabled:Boolean(viewHost?.client&&screenActive&&tab==="management"&&managementTab==="agents"),
     refetchInterval:q=>appsPollInterval(q.state.data?.backends),
     queryFn:()=>viewHost!.client!.getNativeMcpStatus(),staleTime:15000,retry:false
   });
@@ -117,20 +117,14 @@ export function UsageScreen() {
         if(results.some(r=>r.status==="rejected"||r.value.isError)){
           Alert.alert(L("更新できませんでした","Refresh incomplete"),viewHost.profile.displayName+" · "+L("下に引いて再試行してください。","Pull down to try again."));
         }
-      }else if(managementTab==="providers"){
-        const results=await Promise.allSettled([management[viewIndex],operations[viewIndex],hostStatus,integrations].map(q=>q.refetch()));
-        if(results.some(r=>r.status==="rejected"||r.value.isError)){
-          Alert.alert(L("更新できませんでした","Refresh incomplete"),viewHost.profile.displayName+" · "+L("下に引いて再試行してください。","Pull down to try again."));
-        }
-      }else if(managementTab==="host"){
+      }else if(managementTab==="agents"){
+        const {serverId,deviceId}=viewHost.profile;
         const results=await Promise.allSettled([
-          hostStatus.refetch(),
-          queryClient.refetchQueries({queryKey:["host-devices",viewHost.profile.serverId,viewHost.profile.deviceId,viewHost.epoch],exact:true}),
-          queryClient.invalidateQueries({queryKey:["system-activity",viewHost.profile.serverId,viewHost.profile.deviceId]}),
-          queryClient.invalidateQueries({queryKey:["client-info",viewHost.profile.serverId,viewHost.profile.deviceId]})
+          ...[management[viewIndex],operations[viewIndex],hostStatus,integrations].map(q=>q.refetch()),
+          queryClient.refetchQueries({queryKey:["host-default-model",serverId,deviceId]},{throwOnError:true}),
+          queryClient.invalidateQueries({queryKey:["client-info",serverId,deviceId]})
         ]);
-        const statusResult=results[0];
-        if(statusResult.status==="rejected"||statusResult.value.isError||results.some(r=>r.status==="rejected")){
+        if(results.some(r=>r.status==="rejected"||r.value?.isError)){
           Alert.alert(L("更新できませんでした","Refresh incomplete"),viewHost.profile.displayName+" · "+L("下に引いて再試行してください。","Pull down to try again."));
         }
       }else{
@@ -261,17 +255,16 @@ export function UsageScreen() {
       {viewHost?<>
       <ScreenTabs compact
         tabs={[
-          {id:"providers",label:L("プロバイダー","Providers")},
-          {id:"host",label:L("ホスト","Host")},
+          {id:"agents",label:"Agents"},
           {id:"decision",label:"Decision"},
         ] as const}
         value={managementTab}
         onChange={value=>setManagementTabs(previous=>({...previous,[scope]:value}))}
       />
       <View style={{flex:1,position:"relative"}}>
-      <RetainedPane active={managementTab==="providers"}>
+      <RetainedPane active={managementTab==="agents"}>
       <ScrollView style={{flex:1}}
-        contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={pullRefreshingScope===scope+":management:providers"&&tab==="management"} onRefresh={pullRefresh} tintColor={colors.fg.secondary}/>}>
+        contentContainerStyle={styles.content} refreshControl={<RefreshControl refreshing={pullRefreshingScope===scope+":management:agents"&&tab==="management"} onRefresh={pullRefresh} tintColor={colors.fg.secondary}/>}>
       {(() => {
         const host=viewHost,index=viewIndex;
         const q=management[index],serverId=host.profile.serverId;
@@ -378,12 +371,8 @@ export function UsageScreen() {
           })}
         </View>;
       })()}
-      </ScrollView>
-      </RetainedPane>
-      <RetainedPane active={managementTab==="host"}>
-      <ScrollView style={{flex:1}}
-        contentContainerStyle={[styles.content,{paddingTop:8}]} refreshControl={<RefreshControl refreshing={pullRefreshingScope===scope+":management:host"&&tab==="management"} onRefresh={pullRefresh} tintColor={colors.fg.secondary}/>}>
-        {viewHost.client?(tab==="management"&&managementTab==="host"?<HostManagementSheet embedded key={hostKey(viewHost)} host={viewHost} onClose={()=>{}}/>:null):<Text style={{fontSize:13,color:colors.fg.secondary,paddingVertical:12}}>{L("設定から再ペアリングしてください。","Pair again in Settings.")}</Text>}
+      {viewHost.client?<DefaultModels key={scope} host={viewHost} active={tab==="management"&&managementTab==="agents"}
+        disabled={!online||restartInProgress||Boolean(hostStatus.data?.maintenanceBusy)}/>:null}
       </ScrollView>
       </RetainedPane>
       <RetainedPane active={managementTab==="decision"}>

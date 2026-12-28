@@ -270,6 +270,33 @@ export interface DecisionModelSettings {
   apiKeyHint:string|null;
   /** Why the Host switched the model off by itself. Absent on older Hosts. */
   disabledReason?:"auth_error"|null;
+  /** Saved connections. Absent on Hosts that keep only one. The fields above are the active one. */
+  activeProfileId?:string|null;
+  profiles?:DecisionProfile[];
+}
+export interface DecisionProfile {
+  id:string;
+  label:string;
+  preset:DecisionPreset;
+  baseUrl:string|null;
+  apiKeyConfigured:boolean;
+  disabledReason:"auth_error"|null;
+  savedModels:string[];
+}
+export interface DecisionProfileCreate {
+  label?:string;
+  preset:DecisionPreset;
+  baseUrl?:string|null;
+  model?:string;
+  savedModels?:string[];
+  apiKey?:string;
+}
+/** Omitted fields are kept; apiKey null removes the stored key. */
+export type DecisionProfileUpdate=Partial<Omit<DecisionProfileCreate,"apiKey">>&{apiKey?:string|null};
+export interface DecisionActiveUpdate {
+  profileId?:string;
+  model?:string;
+  enabled?:boolean;
 }
 export interface DecisionModelUpdate {
   preset:DecisionPreset;
@@ -286,6 +313,7 @@ export type DecisionModelListResult=
 export interface DecisionModelListInput {
   preset?:DecisionPreset;
   baseUrl?:string|null;
+  profileId?:string;
 }
 
 export interface ScheduledTaskSettings {

@@ -35,31 +35,108 @@ const MODELS_RESPONSE_BYTES = 2 * 1024 * 1024;
 const REASON_CHARS = 500;
 const SUMMARY_CHARS = 2000;
 
+const presetSchema = z.enum(["openrouter", "openai", "gemini", "custom"]);
+const apiKeySchema = z.string().trim().min(1).max(4096).regex(/^[\x21-\x7e]+$/);
+const baseUrlSchema = z.string().trim().max(2048).nullable();
+const modelIdSchema = z.string().trim().min(1).max(256);
+const profileIdSchema = z.string().trim().min(1).max(64);
+const labelSchema = z.string().trim().min(1).max(80);
+const savedModelsSchema = z.array(modelIdSchema).max(50);
+const PROFILE_LIMIT = 20;
+const PRESET_LABELS: Record<DecisionPreset, string> = {openrouter: "OpenRouter", openai: "OpenAI", gemini: "Gemini", custom: "Custom"};
+
 export const decisionModelUpdateSchema = z.object({
-  preset: z.enum(["openrouter", "openai", "gemini", "custom"]),
-  baseUrl: z.string().trim().max(2048).nullable().optional(),
+  preset: presetSchema,
+  baseUrl: baseUrlSchema.optional(),
   model: z.string().trim().max(256),
   enabled: z.boolean(),
-  apiKey: z.string().trim().min(1).max(4096).regex(/^[\x21-\x7e]+$/).optional()
+  apiKey: apiKeySchema.optional()
 }).strict();
 export type DecisionModelUpdate = z.infer<typeof decisionModelUpdateSchema>;
 
+export const decisionProfileCreateSchema = z.object({
+  label: labelSchema.optional(),
+  preset: presetSchema,
+  baseUrl: baseUrlSchema.optional(),
+  model: modelIdSchema.optional(),
+  savedModels: savedModelsSchema.optional(),
+  apiKey: apiKeySchema.optional()
+}).strict();
+export type DecisionProfileCreate = z.infer<typeof decisionProfileCreateSchema>;
+
+/** Omitted fields are kept; apiKey null removes the stored key. */
+export const decisionProfileUpdateSchema = decisionProfileCreateSchema.partial()
+  .extend({apiKey: apiKeySchema.nullable().optional()}).strict();
+export type DecisionProfileUpdate = z.infer<typeof decisionProfileUpdateSchema>;
+
+export const decisionActiveSchema = z.object({
+  profileId: profileIdSchema.optional(),
+  model: modelIdSchema.optional(),
+  enabled: z.boolean().optional()
+}).strict().refine(value => Object.keys(value).length > 0);
+export type DecisionActiveUpdate = z.infer<typeof decisionActiveSchema>;
+
+export const decisionTestSchema = z.object({profileId: profileIdSchema.optional()}).strict();
+
 export const decisionModelListQuerySchema = z.object({
-  preset: z.enum(["openrouter", "openai", "gemini", "custom"]).optional(),
-  baseUrl: z.string().trim().max(2048).optional()
+  preset: presetSchema.optional(),
+  baseUrl: z.string().trim().max(2048).optional(),
+  profileId: profileIdSchema.optional()
 }).strict();
 export type DecisionModelListQuery = z.infer<typeof decisionModelListQuerySchema>;
 
+const profileSchema = z.object({
+  id: z.string().min(1),
+  label: z.string(),
+  preset: presetSchema,
+  baseUrl: z.string().optional(),
+  /** The model this connection uses while it is active. */
+  model: z.string(),
+  savedModels: z.array(z.string()),
+  apiKey: z.string().min(1).optional(),
+  /** Set only when the Host switched this connection off itself. */
+  disabledReason: z.literal("auth_error").optional()
+});
+type Profile = z.infer<typeof profileSchema>;
+
 const storedSchema = z.object({
-  preset: z.enum(["openrouter", "openai", "gemini", "custom"]),
+  enabled: z.boolean(),
+  activeProfileId: z.string().nullable(),
+  profiles: z.array(profileSchema)
+});
+type Stored = z.infer<typeof storedSchema>;
+
+/** The single-connection file written up to 0.1.x, read as one profile. */
+const singleSchema = z.object({
+  preset: presetSchema,
   baseUrl: z.string().optional(),
   model: z.string(),
   enabled: z.boolean(),
   apiKey: z.string().min(1).optional(),
-  /** Set only when the Host switched the model off itself. */
   disabledReason: z.literal("auth_error").optional()
-});
-type Stored = z.infer<typeof storedSchema>;
+}).transform(({enabled, ...rest}): Stored => ({
+  // An automatic switch-off now belongs to the profile, not to the Host switch.
+  enabled: enabled || rest.disabledReason !== undefined,
+  activeProfileId: "default",
+  profiles: [{...rest, id: "default", label: PRESET_LABELS[rest.preset], savedModels: rest.model ? [rest.model] : []}]
+}));
+const fileSchema = z.union([storedSchema, singleSchema]);
+
+function emptyState(): Stored { return {enabled: true, activeProfileId: null, profiles: []}; }
+function activeProfile(state: Stored): Profile | undefined {
+  return state.profiles.find(profile => profile.id === state.activeProfileId);
+}
+function requireProfile(state: Stored, id: string | null): Profile {
+  const profile = state.profiles.find(item => item.id === id);
+  if (!profile) throw new DecisionModelConfigError("profile_not_found");
+  return profile;
+}
+function withModel(models: string[], model: string): string[] {
+  return [...new Set(model ? [...models, model] : models)];
+}
+function replaceProfile(state: Stored, next: Profile): Profile[] {
+  return state.profiles.map(profile => profile.id === next.id ? next : profile);
+}
 
 const answerSchema = z.object({
   trigger: z.boolean(),
@@ -107,6 +184,18 @@ export type DecisionModelView = {
   apiKeyConfigured: boolean;
   apiKeyHint: string | null;
   disabledReason: "auth_error" | null;
+  activeProfileId: string | null;
+  profiles: DecisionProfileView[];
+};
+
+export type DecisionProfileView = {
+  id: string;
+  label: string;
+  preset: DecisionPreset;
+  baseUrl: string | null;
+  apiKeyConfigured: boolean;
+  disabledReason: "auth_error" | null;
+  savedModels: string[];
 };
 
 export type DecisionInput = {
@@ -117,7 +206,8 @@ export type DecisionInput = {
 };
 
 export class DecisionModelConfigError extends Error {
-  constructor(readonly code: "invalid_base_url" | "base_url_required" | "model_required" | "api_key_required_for_endpoint_change") {
+  constructor(readonly code: "invalid_base_url" | "base_url_required" | "model_required" | "api_key_required_for_endpoint_change"
+    | "profile_not_found" | "profile_limit_reached") {
     super(code);
     this.name = "DecisionModelConfigError";
   }
@@ -136,7 +226,7 @@ function normalizeBaseUrl(value: string): string {
   return url.toString().replace(/\/+$/, "");
 }
 
-function effectiveBaseUrl(config: Pick<Stored, "preset" | "baseUrl">): string | null {
+function effectiveBaseUrl(config: Pick<Profile, "preset" | "baseUrl">): string | null {
   return config.baseUrl ?? DECISION_PRESETS[config.preset];
 }
 
@@ -183,61 +273,161 @@ export class DecisionModel {
     this.file = path.join(path.resolve(nexusHome), "secrets", "decision-model.json");
   }
 
+  /** The top-level fields project the active connection. Keys are never included. */
   view(): DecisionModelView {
-    const config = this.read() ?? {preset: "openrouter" as const, model: "", enabled: true};
-    const key = "apiKey" in config ? config.apiKey : undefined;
+    const state = this.read() ?? emptyState();
+    const active = activeProfile(state);
+    const preset = active?.preset ?? "openrouter";
+    const key = active?.apiKey;
     return {
-      preset: config.preset,
-      baseUrl: "baseUrl" in config ? config.baseUrl ?? null : null,
-      effectiveBaseUrl: effectiveBaseUrl(config),
-      model: config.model,
-      enabled: config.enabled,
+      preset,
+      baseUrl: active?.baseUrl ?? null,
+      effectiveBaseUrl: effectiveBaseUrl({preset, baseUrl: active?.baseUrl}),
+      model: active?.model ?? "",
+      enabled: state.enabled && !active?.disabledReason,
       apiKeyConfigured: Boolean(key),
       apiKeyHint: key ? "••••" + (key.length >= 12 ? key.slice(-4) : "") : null,
-      disabledReason: "disabledReason" in config ? config.disabledReason ?? null : null
+      disabledReason: active?.disabledReason ?? null,
+      activeProfileId: active?.id ?? null,
+      profiles: state.profiles.map(profile => ({
+        id: profile.id,
+        label: profile.label,
+        preset: profile.preset,
+        baseUrl: profile.baseUrl ?? null,
+        apiKeyConfigured: Boolean(profile.apiKey),
+        disabledReason: profile.disabledReason ?? null,
+        savedModels: profile.savedModels
+      }))
     };
   }
 
+  /** The single-connection update: writes the active profile, creating it if needed. */
   save(input: DecisionModelUpdate): DecisionModelView {
-    const current = this.read();
+    const state = this.read() ?? emptyState();
+    const current = activeProfile(state);
     const baseUrl = input.baseUrl ? normalizeBaseUrl(input.baseUrl) : undefined;
     const target = effectiveBaseUrl({preset: input.preset, baseUrl});
     if (!target) throw new DecisionModelConfigError("base_url_required");
+    const sameEndpoint = current !== undefined && effectiveBaseUrl(current) === target;
     // A stored key is only ever sent to the endpoint it was registered for.
-    if (current?.apiKey && input.apiKey === undefined && effectiveBaseUrl(current) !== target)
+    if (current?.apiKey && input.apiKey === undefined && !sameEndpoint)
       throw new DecisionModelConfigError("api_key_required_for_endpoint_change");
     const apiKey = input.apiKey ?? current?.apiKey;
     if (apiKey && !input.model) throw new DecisionModelConfigError("model_required");
     // A new key or an explicit switch-on ends an automatic switch-off.
-    const resumed = current?.disabledReason !== undefined && (input.enabled || input.apiKey !== undefined);
+    const rejected = current?.disabledReason !== undefined;
+    const resumed = rejected && (input.enabled || input.apiKey !== undefined);
     const disabledReason = resumed ? undefined : current?.disabledReason;
-    this.write({preset: input.preset, ...(baseUrl ? {baseUrl} : {}), model: input.model, enabled: resumed || input.enabled,
-      ...(apiKey ? {apiKey} : {}), ...(disabledReason ? {disabledReason} : {})});
+    const next: Profile = {
+      id: current?.id ?? randomUUID(),
+      label: current && current.label !== PRESET_LABELS[current.preset] ? current.label : PRESET_LABELS[input.preset],
+      preset: input.preset, ...(baseUrl ? {baseUrl} : {}), model: input.model,
+      savedModels: withModel(sameEndpoint ? current.savedModels : [], input.model),
+      ...(apiKey ? {apiKey} : {}), ...(disabledReason ? {disabledReason} : {})
+    };
+    this.write({
+      // While rejected the view reads "off", so an echoed false is not a choice.
+      enabled: resumed || (rejected ? state.enabled : input.enabled),
+      activeProfileId: next.id,
+      profiles: current ? replaceProfile(state, next) : [...state.profiles, next]
+    });
     return this.view();
   }
 
+  createProfile(input: DecisionProfileCreate): DecisionModelView {
+    const state = this.read() ?? emptyState();
+    if (state.profiles.length >= PROFILE_LIMIT) throw new DecisionModelConfigError("profile_limit_reached");
+    const baseUrl = input.baseUrl ? normalizeBaseUrl(input.baseUrl) : undefined;
+    if (!effectiveBaseUrl({preset: input.preset, baseUrl})) throw new DecisionModelConfigError("base_url_required");
+    const model = input.model ?? input.savedModels?.[0] ?? "";
+    const next: Profile = {
+      id: randomUUID(), label: input.label ?? PRESET_LABELS[input.preset], preset: input.preset,
+      ...(baseUrl ? {baseUrl} : {}), model, savedModels: withModel(input.savedModels ?? [], model),
+      ...(input.apiKey ? {apiKey: input.apiKey} : {})
+    };
+    this.write({...state, activeProfileId: activeProfile(state)?.id ?? next.id, profiles: [...state.profiles, next]});
+    return this.view();
+  }
+
+  updateProfile(id: string, input: DecisionProfileUpdate): DecisionModelView {
+    const state = this.read() ?? emptyState();
+    const current = requireProfile(state, id);
+    const preset = input.preset ?? current.preset;
+    // A base URL belongs to its preset, so a preset change drops the old one.
+    const baseUrl = input.baseUrl !== undefined
+      ? input.baseUrl ? normalizeBaseUrl(input.baseUrl) : undefined
+      : preset === current.preset ? current.baseUrl : undefined;
+    const target = effectiveBaseUrl({preset, baseUrl});
+    if (!target) throw new DecisionModelConfigError("base_url_required");
+    const moved = effectiveBaseUrl(current) !== target;
+    if (moved && current.apiKey && input.apiKey === undefined)
+      throw new DecisionModelConfigError("api_key_required_for_endpoint_change");
+    const apiKey = input.apiKey === undefined ? current.apiKey : input.apiKey ?? undefined;
+    // Model IDs saved for another endpoint mean nothing on the new one.
+    const saved = input.savedModels ?? (moved ? [] : current.savedModels);
+    const model = input.model ?? (saved.includes(current.model) ? current.model : saved[0] ?? "");
+    const disabledReason = input.apiKey !== undefined || moved ? undefined : current.disabledReason;
+    const resumed = current.disabledReason !== undefined && Boolean(input.apiKey) && state.activeProfileId === id;
+    const next: Profile = {
+      id, label: input.label ?? current.label, preset, ...(baseUrl ? {baseUrl} : {}), model,
+      savedModels: withModel(saved, model),
+      ...(apiKey ? {apiKey} : {}), ...(disabledReason ? {disabledReason} : {})
+    };
+    this.write({...state, enabled: resumed || state.enabled, profiles: replaceProfile(state, next)});
+    return this.view();
+  }
+
+  deleteProfile(id: string): DecisionModelView {
+    const state = this.read() ?? emptyState();
+    requireProfile(state, id);
+    // No other connection is picked for the operator: it would be billed unasked.
+    this.write({...state, activeProfileId: state.activeProfileId === id ? null : state.activeProfileId,
+      profiles: state.profiles.filter(profile => profile.id !== id)});
+    return this.view();
+  }
+
+  /** Switches the active connection and model, and/or the Host switch. */
+  setActive(input: DecisionActiveUpdate): DecisionModelView {
+    const state = this.read() ?? emptyState();
+    const current = requireProfile(state, input.profileId ?? state.activeProfileId);
+    const {disabledReason, ...rest} = current;
+    const model = input.model ?? current.model;
+    const next: Profile = {...rest, model, savedModels: withModel(current.savedModels, model),
+      ...(disabledReason && input.enabled !== true ? {disabledReason} : {})};
+    this.write({enabled: input.enabled ?? state.enabled, activeProfileId: next.id, profiles: replaceProfile(state, next)});
+    return this.view();
+  }
+
+  hasApiKey(profileId: string): boolean {
+    return Boolean(this.read()?.profiles.find(profile => profile.id === profileId)?.apiKey);
+  }
+
   deleteApiKey(): DecisionModelView {
-    const current = this.read();
-    if (current) {
-      const {apiKey: _removed, disabledReason, ...rest} = current;
+    const state = this.read();
+    const current = state && activeProfile(state);
+    if (state && current) {
       // The automatic switch-off belonged to the removed key.
-      this.write({...rest, ...(disabledReason ? {enabled: true} : {})});
+      const {apiKey: _removed, disabledReason: _reason, ...rest} = current;
+      this.write({...state, profiles: replaceProfile(state, rest)});
     }
     return this.view();
   }
 
-  /** Removes the registered key from text before it is persisted or shown. */
+  /** Removes every registered key from text before it is persisted or shown. */
   redact(value: string): string {
-    let key: string | undefined;
-    try { key = this.read()?.apiKey; } catch { return value; }
-    return key ? value.split(key).join("[redacted]") : value;
+    let state: Stored | null;
+    try { state = this.read(); } catch { return value; }
+    return (state?.profiles ?? []).reduce((text, profile) =>
+      profile.apiKey ? text.split(profile.apiKey).join("[redacted]") : text, value);
   }
 
   async decide(input: DecisionInput): Promise<DecisionOutcome> {
-    let config: Stored | null;
-    try { config = this.read(); }
+    let state: Stored | null;
+    try { state = this.read(); }
     catch { return {status: "error", code: "config_unreadable"}; }
-    if (!config?.enabled || !config.apiKey || !config.model) return {status: "unconfigured"};
+    const config = state && activeProfile(state);
+    if (!state?.enabled || !config || config.disabledReason || !config.apiKey || !config.model)
+      return {status: "unconfigured"};
     const outcome = await this.call(config, config.apiKey, input);
     if (outcome.status !== "error" || outcome.code !== "auth_failed") return outcome;
     return this.disableAfterAuthFailure(config) ? {...outcome, autoDisabled: true} : outcome;
@@ -245,21 +435,23 @@ export class DecisionModel {
 
   /** A rejected key fails every run until it changes. Only the settings that were
    * actually rejected are switched off, and only once. */
-  private disableAfterAuthFailure(rejected: Stored): boolean {
+  private disableAfterAuthFailure(rejected: Profile): boolean {
     try {
-      const current = this.read();
-      if (!current?.enabled || current.apiKey !== rejected.apiKey ||
-        effectiveBaseUrl(current) !== effectiveBaseUrl(rejected)) return false;
-      this.write({...current, enabled: false, disabledReason: "auth_error"});
+      const state = this.read();
+      const current = state && activeProfile(state);
+      if (!state?.enabled || current?.id !== rejected.id || current.disabledReason ||
+        current.apiKey !== rejected.apiKey || effectiveBaseUrl(current) !== effectiveBaseUrl(rejected)) return false;
+      this.write({...state, profiles: replaceProfile(state, {...current, disabledReason: "auth_error"})});
       return true;
     } catch { return false; }
   }
 
   /** Explicit connectivity check with a fixed sample. Ignores the enabled switch. */
-  async test(): Promise<DecisionOutcome> {
-    let config: Stored | null;
-    try { config = this.read(); }
+  async test(profileId?: string): Promise<DecisionOutcome> {
+    let state: Stored | null;
+    try { state = this.read(); }
     catch { return {status: "error", code: "config_unreadable"}; }
+    const config = profileId ? requireProfile(state ?? emptyState(), profileId) : state && activeProfile(state);
     if (!config?.apiKey || !config.model) return {status: "unconfigured"};
     return this.call(config, config.apiKey,
       {criterion: "Trigger when a new item appears.", previous: "item 1", current: "item 1\nitem 2", exitCode: 0});
@@ -268,9 +460,10 @@ export class DecisionModel {
   /** Returns selectable model IDs for the saved endpoint or an explicit preset/baseUrl.
    * Never sends a stored API key to a different endpoint. */
   async listModels(query?: DecisionModelListQuery): Promise<DecisionModelListOutcome> {
-    let config: Stored | null;
-    try { config = this.read(); }
+    let state: Stored | null;
+    try { state = this.read(); }
     catch { return {status: "error", code: "config_unreadable"}; }
+    const config = query?.profileId ? requireProfile(state ?? emptyState(), query.profileId) : state && activeProfile(state);
     let target: string | null;
     if (query?.preset !== undefined || query?.baseUrl !== undefined) {
       const preset = query.preset ?? config?.preset ?? "openrouter";
@@ -317,8 +510,9 @@ export class DecisionModel {
     }
   }
 
-  private async call(config: Stored, apiKey: string, input: DecisionInput): Promise<DecisionOutcome> {
-    const scrub = (value: string, chars: number) => value.split(apiKey).join("[redacted]").slice(0, chars);
+  private async call(config: Profile, apiKey: string, input: DecisionInput): Promise<DecisionOutcome> {
+    // Probe output may quote any registered key, not only the one in use.
+    const scrub = (value: string, chars: number) => this.redact(value.split(apiKey).join("[redacted]")).slice(0, chars);
     const observation = {
       previous: input.previous === null ? null : scrub(decisionExcerpt(input.previous), EXCERPT_BYTES),
       current: scrub(decisionExcerpt(input.current), EXCERPT_BYTES),
@@ -395,7 +589,7 @@ export class DecisionModel {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw new Error("decision_model_config_unreadable");
     }
-    try { return storedSchema.parse(JSON.parse(raw)); }
+    try { return fileSchema.parse(JSON.parse(raw)); }
     catch { throw new Error("decision_model_config_unreadable"); }
   }
 

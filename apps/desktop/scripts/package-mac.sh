@@ -21,7 +21,6 @@ case "${1:-}" in
     }
     args+=( "--osx-sign.identity=$NEXUS_MAC_SIGN_IDENTITY" "--osx-notarize.keychainProfile=$NEXUS_MAC_NOTARY_PROFILE" "--extra-resource=scripts/nexus-desktop-stable-release" )
     suffix="$version"
-    export VITE_NEXUS_RELEASE=1
     ;;
   *) echo "Usage: package-mac.sh [--release]" >&2; exit 2 ;;
 esac

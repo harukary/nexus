@@ -4,7 +4,7 @@ import {confirmForkReceipt} from "@nexus/client/threadActions";
 import {isProjectIconPath, PROJECT_ICON_MAX_BYTES} from "@nexus/client/projectIcon";
 import { randomUUID } from "node:crypto";
 import { PROJECT_CREATION_SLOT, SCHEDULE_CREATION_SLOT, type ApiMethods, type ContextScope, type ForkRequest, type PendingOperation, type WorkspaceScope } from "../shared/bridge";
-import type { DecisionFilter, ScheduledTaskSchedule, ScheduledTaskCondition, ScheduledTaskSettings } from "@nexus/client/types";
+import type { DecisionFilter, DecisionPreset, DecisionProfileUpdate, ScheduledTaskSchedule, ScheduledTaskCondition, ScheduledTaskSettings } from "@nexus/client/types";
 import type { SkillUsageAnalyticsQuery, ThreadUsageAnalyticsQuery, UsageAnalyticsQuery, UsageAnalyticsRange, UsageAnalyticsThreadSort } from "@nexus/client/usageAnalytics";
 import type { SendReceipts } from "./send-receipts";
 
@@ -175,6 +175,22 @@ function conditionBody(value:unknown):ScheduledTaskCondition|null{
     }
     default:throw new Error("Invalid condition.");
   }
+}
+function decisionPreset(value:unknown):DecisionPreset{
+  if(value!=="openrouter"&&value!=="openai"&&value!=="gemini"&&value!=="custom")throw new Error("Invalid preset.");
+  return value;
+}
+function decisionProfileBody(value:unknown):DecisionProfileUpdate{
+  const raw=object(value);keys(raw,["label","preset","baseUrl","savedModels","apiKey"]);
+  const models=raw.savedModels;
+  if(models!==undefined&&(!Array.isArray(models)||models.length>50))throw new Error("Invalid saved models.");
+  return {
+    ...(raw.label===undefined?{}:{label:text(raw.label,80)}),
+    ...(raw.preset===undefined?{}:{preset:decisionPreset(raw.preset)}),
+    ...(raw.baseUrl===undefined?{}:{baseUrl:raw.baseUrl===null||raw.baseUrl===""?null:text(raw.baseUrl,2048)}),
+    ...(models===undefined?{}:{savedModels:(models as unknown[]).map(model=>text(model,256))}),
+    ...(raw.apiKey===undefined?{}:{apiKey:raw.apiKey===null?null:text(raw.apiKey,4096)})
+  };
 }
 function decisionBody(value:unknown):DecisionFilter{
   const raw=object(value);keys(raw,["enabled","prompt"]);
@@ -648,26 +664,29 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
       return client.listTaskExecutions(before);
     },
     getDecisionModel:()=>client.getDecisionModel(),
-    updateDecisionModel:input=>{
-      const raw=object(input);keys(raw,["preset","baseUrl","model","enabled","apiKey"]);
-      if(typeof raw.enabled!=="boolean")throw new Error("Invalid enabled state.");
-      const preset=raw.preset;
-      if(preset!=="openrouter"&&preset!=="openai"&&preset!=="gemini"&&preset!=="custom")throw new Error("Invalid preset.");
-      const optional=(value:unknown,max:number)=>value===undefined||value===null||value===""?undefined:text(value,max);
-      const baseUrl=optional(raw.baseUrl,2048),apiKey=optional(raw.apiKey,4096);
-      return client.updateDecisionModel({preset,enabled:raw.enabled,model:optional(raw.model,256)??"",
-        baseUrl:baseUrl??null,...(apiKey?{apiKey}:{})});
+    createDecisionProfile:input=>{
+      const fields=decisionProfileBody(input);
+      if(!fields.preset||fields.apiKey===null)throw new Error("Invalid connection.");
+      return client.createDecisionProfile({...fields,preset:fields.preset,apiKey:fields.apiKey});
     },
-    deleteDecisionModelApiKey:()=>client.deleteDecisionModelApiKey(),
-    testDecisionModel:()=>client.testDecisionModel(),
+    updateDecisionProfile:(id,input)=>client.updateDecisionProfile(text(id,64),decisionProfileBody(input)),
+    deleteDecisionProfile:id=>client.deleteDecisionProfile(text(id,64)),
+    setActiveDecisionModel:input=>{
+      const raw=object(input);keys(raw,["profileId","model","enabled"]);
+      if(raw.enabled!==undefined&&typeof raw.enabled!=="boolean")throw new Error("Invalid enabled state.");
+      return client.setActiveDecisionModel({
+        ...(raw.profileId===undefined?{}:{profileId:text(raw.profileId,64)}),
+        ...(raw.model===undefined?{}:{model:text(raw.model,256)}),
+        ...(raw.enabled===undefined?{}:{enabled:raw.enabled})});
+    },
+    testDecisionModel:profileId=>client.testDecisionModel(profileId===undefined?undefined:text(profileId,64)),
     listDecisionModelModels:input=>{
       if(input===undefined)return client.listDecisionModelModels();
-      const raw=object(input);keys(raw,["preset","baseUrl"]);
-      const preset=raw.preset;
-      if(preset!==undefined&&preset!=="openrouter"&&preset!=="openai"&&preset!=="gemini"&&preset!=="custom")
-        throw new Error("Invalid preset.");
+      const raw=object(input);keys(raw,["preset","baseUrl","profileId"]);
+      const preset=raw.preset===undefined?undefined:decisionPreset(raw.preset);
       const baseUrl=raw.baseUrl===undefined||raw.baseUrl===null||raw.baseUrl===""?null:text(raw.baseUrl,2048);
-      return client.listDecisionModelModels({...(preset!==undefined?{preset}:{}),baseUrl});
+      return client.listDecisionModelModels({...(preset?{preset}:{}),baseUrl,
+        ...(raw.profileId===undefined?{}:{profileId:text(raw.profileId,64)})});
     },
     getProviderManagement:()=>client.getProviderManagement(),
     getProviderPermissions:kind=>client.getProviderPermissions(backend(kind)),
