@@ -54,7 +54,7 @@ function publicDefinition(job:CronJobEntry,full=false,actor:AuthActor|null=null)
   const manage=canManageDefinition(actor,job);
   full=full&&manage;
   const options=job.actionOptions??{kind:"agent" as const};
-  return {id:job.id,name:job.name,enabled:job.enabled,disabledBy:job.disabledBy??null,unansweredRuns:job.unansweredRuns,
+  return {id:job.id,name:job.name,enabled:job.enabled,disabledBy:job.disabledBy??null,
     revision:cronJobConfigVersion(job),conversationId:job.conversationId??null,
     trigger:job.eventTrigger?{kind:"event" as const,event:job.eventTrigger.event,...(job.eventTrigger.idleSeconds!==undefined?{idleSeconds:job.eventTrigger.idleSeconds}:{})}:{kind:"schedule" as const,schedule:job.schedule,deleteAfterRun:job.deleteAfterRun},
     action:options.kind==="command"?
@@ -220,7 +220,7 @@ export function registerAutomationRoutes(app:FastifyInstance,deps:{
       const {expectedRevision,...definition}=parsed.data;
       const input=await normalize(definition);
       if(!mutationAllowed(reply))return;
-      const result=runtime!.updateJob(id,input,expectedRevision,{disabledBy:input.enabled?null:"operator",resetUnansweredRuns:true});
+      const result=runtime!.updateJob(id,input,expectedRevision,{disabledBy:input.enabled?null:"operator"});
       return result.status==="updated"?publicDefinition(result.job,true,getRequestActor(request)):reply.code(result.status==="not_found"?404:409).send({error:result.status});
     }catch(error){return invalid(reply,error);}
   });
@@ -242,7 +242,7 @@ export function registerAutomationRoutes(app:FastifyInstance,deps:{
         target:job.target,message:patch.action.prompt,
         ...(job.actionOptions?{actionOptions:job.actionOptions}:{}),...(job.probe?{probe:job.probe}:{}),
         ...(condition?{condition}:{})
-      },patch.expectedRevision,{disabledBy:patch.enabled?null:"operator",resetUnansweredRuns:true});
+      },patch.expectedRevision,{disabledBy:patch.enabled?null:"operator"});
       return result.status==="updated"?publicDefinition(result.job,true,getRequestActor(request)):
         reply.code(result.status==="not_found"?404:409).send({error:result.status});
     }

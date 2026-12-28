@@ -253,7 +253,7 @@ export type CronJobTarget =
   | { kind: "new_each_run" }
   | { kind: "bot"; botId: string };
 
-export type CronJobDisabledBy = "operator" | "bot" | "unresponsive";
+export type CronJobDisabledBy = "operator" | "bot";
 
 /** Explicit root identity is resolved at registration and verified at execution. */
 export type AutomationWorkTarget = {
@@ -300,7 +300,6 @@ export type CronJobEntry = CronJobTiming & {
   lastError?: string;
   lastDurationMs?: number;
   lastProbeHash?: string;
-  unansweredRuns: number;
   disabledBy?: CronJobDisabledBy;
   createdAt: string;
   updatedAt: string;
@@ -351,7 +350,6 @@ export interface CronFinishInput {
   disable?:boolean;
   disabledBy?:CronJobDisabledBy|null;
   lastProbeHash?:string|null;
-  unansweredRuns?:number;
   remove?:boolean;
   /** The backend explicitly refused a scheduled send before submission. */
   deferBusy?:boolean;

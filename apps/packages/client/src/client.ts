@@ -197,7 +197,7 @@ function scheduledTaskSummary(def:AutomationDefinition):ScheduledTaskSummary {
     throw new NexusApiError("unavailable","Not an agent schedule");
   return {id:def.id,name:def.name,enabled:def.enabled,schedule:def.trigger.schedule,deleteAfterRun:def.trigger.deleteAfterRun,
     conversationId:def.conversationId??(def.action.target.kind==="conversation"?def.action.target.conversationId:null),
-    target:def.action.target,disabledBy:def.disabledBy??null,unansweredRuns:def.unansweredRuns??0,
+    target:def.action.target,disabledBy:def.disabledBy??null,
     conditional:Boolean(def.conditional),running:def.running,nextRunAtMs:def.nextRunAtMs,
     lastRunAtMs:def.lastRunAtMs,lastStatus:def.lastDispatchStatus,configVersion:def.revision};
 }
@@ -476,6 +476,10 @@ export class NexusApiClient {
   }
   resetBotHome(id: string): Promise<{ homeConversationId: string }> {
     return this.request("POST", this.botEndpoint(id, "/reset-home"), { body: {}, timeoutMs: 60_000 });
+  }
+  /** The person is looking at this Bot's Home; its reports count as read. */
+  markBotSeen(id: string): Promise<{ seen: true }> {
+    return this.request("POST", this.botEndpoint(id, "/seen"), { body: {} });
   }
   undoBotMemory(id: string): Promise<{ undone: true }> {
     return this.request("POST", this.botEndpoint(id, "/memory/undo"), { body: {} });

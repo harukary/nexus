@@ -535,7 +535,7 @@ export class ConversationService {
           const dismissed=this.deps.store.bots.listUndeliveredDismissals(bot.id);
           dismissedAsks=dismissed.map(ask=>ask.id);
           homeBotId=bot.id;
-          botAsks=askNotice(this.deps.store.bots.listPendingAsks(bot.id),dismissed);
+          botAsks=askNotice(this.deps.store.bots.listOpenNotices(bot.id,"ask"),dismissed);
           const target=backend??this.deps.resolveBackend?.(input.conversationId);
           if(!conversation.executionHeadSessionId||conversation.executionHeadGeneration!==conversation.generation||
               (target&&conversation.executionHeadBackend!==target)){
@@ -589,7 +589,7 @@ export class ConversationService {
           try{clearMemoryCorrectionNotice(homeMemory.contextHome,homeMemory.slug);}
           catch{/* Repeating the correction is harmless; the send is already accepted. */}
         }
-        try{for(const askId of dismissedAsks)this.deps.store.bots.markAskDelivered(homeBotId,askId);}
+        try{for(const askId of dismissedAsks)this.deps.store.bots.markNoticeDelivered(homeBotId,askId);}
         catch{/* Repeating the notice is harmless; the send is already accepted. */}
         return accepted;
       } catch (error) {

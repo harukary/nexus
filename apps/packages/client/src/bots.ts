@@ -36,11 +36,12 @@ export interface BotAutomation {
   name: string;
   enabled: boolean;
   disabledBy: AutomationDisabledBy | null;
-  unansweredRuns: number;
   revision: string;
   trigger: AutomationTrigger;
   prompt: string;
   hasProbe: boolean;
+  /** The command whose changed output wakes the Bot. Absent on older Hosts. */
+  watch?: string | null;
   condition: ScheduledTaskCondition | null;
   running: boolean;
   nextRunAtMs: number | null;
@@ -61,6 +62,23 @@ export interface BotAsk {
   createdAt: string;
 }
 
+/** A report the Bot raised that the person has not closed. */
+export interface BotNotice {
+  id: string;
+  botId: string;
+  topicKey: string;
+  text: string;
+  createdAt: string;
+}
+
+/** Nexus writes its own notices in English; the apps localize the ones they know. */
+export function botNoticeText(notice: Pick<BotNotice, "topicKey" | "text">, japanese: boolean): string {
+  if (notice.topicKey.startsWith("system:quiet:")) {
+    return japanese ? "報告が読まれていなかったため、定期実行を休んでいました。開いたので再開します。" : notice.text;
+  }
+  return notice.text;
+}
+
 export interface BotWorkThread {
   conversationId: string;
   title: string | null;
@@ -76,7 +94,9 @@ export interface BotDetail {
   workThreads: BotWorkThread[];
   automations: BotAutomation[];
   pendingAsks: BotAsk[];
-  recentDismissedAsks?: BotAsk[];
+  /** Absent on older Hosts. */
+  notices?: BotNotice[];
+  attention?: { seenAt: string; unseen: number; quiet: boolean };
   counts: BotCounts;
 }
 
@@ -213,9 +233,6 @@ export function botAutomationLiveness(
   now = Date.now()
 ): BotAutomationLiveness {
   const ago = automation.lastRunAtMs ? botAgo(new Date(automation.lastRunAtMs).toISOString(), now) : null;
-  if (!automation.enabled && automation.disabledBy === "unresponsive") {
-    return { tone: "paused", text: ago ? "Auto-paused (no reply) · " + ago : "Auto-paused (no reply)" };
-  }
   if (botPaused || !automation.enabled) {
     return { tone: "paused", text: ago ? "Paused · last run " + ago : "Paused" };
   }

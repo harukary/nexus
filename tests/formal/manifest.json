@@ -295,8 +295,8 @@
           "property": "AtMostOnce"
         }
       ],
-      "reviewedCommit": "24922adbf86d2d8b41f8bb9e1dc660b401d94bed",
-      "fingerprint": "8623648436854a11a7586b4a817ebdf24a8d97890795fd31a997e73759d1cf0d"
+      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
+      "fingerprint": "ed875324b865db086ce6e037561ee0ad25f19fc56898a300013004dd6ef52dc9"
     },
     {
       "id": "task-goal",
@@ -362,8 +362,8 @@
           "property": "NoBlockedClaim"
         }
       ],
-      "reviewedCommit": "24922adbf86d2d8b41f8bb9e1dc660b401d94bed",
-      "fingerprint": "24b156e9ffc661044b8e7d0aef8d08de391d0263aa75c7f5d406bb7dbb07ed6e"
+      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
+      "fingerprint": "d27f7a9850a17b7716a8109f52614c978b5f608f3b9264955d75016ca0609b5c"
     },
     {
       "id": "goal-continuation",
@@ -452,8 +452,8 @@
           "property": "NoRecoveryWork"
         }
       ],
-      "reviewedCommit": "24922adbf86d2d8b41f8bb9e1dc660b401d94bed",
-      "fingerprint": "20169fae2bb1d63c3ac3ea5049384d0c78fe9f770408412d2a3a6e51d086d0e0"
+      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
+      "fingerprint": "2bfaaaeafafb7f188dd4db8c82dab0f103d11ece2e57f87542588f61ed6b3d34"
     },
     {
       "id": "goal-request-claim",
@@ -734,7 +734,8 @@
         "An accepted receipt is evidence of admission, not completion. Crash recovery settles the same run, disables the definition, and skips its queued runs; it does not automatically replay the ambiguous action.",
         "One host runtime with atomic repository transactions. No fairness or schedule liveness claim.",
         "Thread execution identity is immutable. Historical context identifiers in SQLite are retained only for pre-existing ownership boundaries. Explicit closure is modeled after positive native idle (or a definitively missing known session) and no in-flight work; no external provider or filesystem guarantee is implied.",
-        "Normal finalization also prefers durable acceptance/uncertainty over the callback fallback; uncertain outcomes pause and skip queued event runs. The separate automation-settlement model covers one-shot/recurring reschedule and retained manual request identity. Exact target equality is checked before existing-Thread dispatch; target resolution and filesystem behavior are excluded."
+        "Normal finalization also prefers durable acceptance/uncertainty over the callback fallback; uncertain outcomes pause and skip queued event runs. The separate automation-settlement model covers one-shot/recurring reschedule and retained manual request identity. Exact target equality is checked before existing-Thread dispatch; target resolution and filesystem behavior are excluded.",
+        "A resting Bot's clock-only repeat is a Skip before admission. For a Bot target the run settles accepted once the wake is in the Bot inbox, with no send receipt; delivery is covered by bot-wake-admission. A crash between the inbox insert and run settlement is outside this model: recovery settles uncertain and disables the definition without replaying the run."
       ],
       "cases": [
         {
@@ -751,8 +752,8 @@
           "property": "NoRecursiveDispatch"
         }
       ],
-      "reviewedCommit": "8e4927b5f67689d4752c7e4f537eecc00f39d861",
-      "fingerprint": "edeb101834ee401f48d853eda2569b25a47cb3001ffd55dff4922f3dd7d0359d"
+      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
+      "fingerprint": "bcae26900babe2391142fbbf6f8d329855217e6b8ec346a842a33e5934ddc0a2"
     },
     {
       "id": "host-lifecycle",
@@ -872,8 +873,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "8e4927b5f67689d4752c7e4f537eecc00f39d861",
-      "fingerprint": "17fceb93d4fe388cca0c72f302ab703265bf6d8cede2c3f62f2d7939d3590ab0"
+      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
+      "fingerprint": "916d71ec76b79fefcccce689e0f6d1d5bb01e92697fded27f8756edd2ac81993"
     },
     {
       "id": "client-sync",
@@ -1210,8 +1211,8 @@
           }
         }
       ],
-      "reviewedCommit": "24922adbf86d2d8b41f8bb9e1dc660b401d94bed",
-      "fingerprint": "9dcb17083719cf1aea3dddef29531acd0843443f7cf291c7d885dd36b75045cc"
+      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
+      "fingerprint": "62c863b84325b37959b407038b0ceae4c9e926aa9ca8867450b9067dd99c27bc"
     },
     {
       "id": "worker-composition",
@@ -1356,8 +1357,8 @@
           }
         }
       ],
-      "reviewedCommit": "8e4927b5f67689d4752c7e4f537eecc00f39d861",
-      "fingerprint": "14b3f5fb17c9b82a4b006d403fc9e7a1d4791ca9c0998caf8e939b02f67575bf"
+      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
+      "fingerprint": "5a9b3686d9407a612ff50f0da01b09e646b752d29971b9c94066527f8b8316cb"
     },
     {
       "id": "legacy-context-migration",
@@ -1402,8 +1403,8 @@
           "property": "NoStrandedWait"
         }
       ],
-      "reviewedCommit": "0de744ea39b7e9b3d107db34e91019f52e906edf",
-      "fingerprint": "9961ab7c2f7d5962d7e03f729887e70208f5f69b46c849414703fe8da392c6cc"
+      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
+      "fingerprint": "5c6abc017d9e57fd24ee9c6da607aab0516df6e1a8084c8f3bd4e5c218e2187f"
     },
     {
       "id": "recovery-fork",
@@ -1479,8 +1480,8 @@
           "property": "NoClosedDispatch"
         }
       ],
-      "reviewedCommit": "24922adbf86d2d8b41f8bb9e1dc660b401d94bed",
-      "fingerprint": "59c4a3eab407fdb9a3ce58dee5e97d3d82f387075a612963677dbdd69cbdc448"
+      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
+      "fingerprint": "ca28beea545573158f9177f4f1844e391b0c77ed3b08322eb3544555047a4899"
     },
     {
       "id": "native-fork",
@@ -1656,8 +1657,8 @@
           "property": "PinMovesOnlyWithArchive"
         }
       ],
-      "reviewedCommit": "24922adbf86d2d8b41f8bb9e1dc660b401d94bed",
-      "fingerprint": "95240bc746d0a1f5bd5129f8cffd7279d4a1e5e49766efcb71bd28d681e6a0d0"
+      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
+      "fingerprint": "0f8e9c9f4d422f62011ada79cb454c48d7843d5b6e8b6f18b5368549f5915e56"
     },
     {
       "id": "listener-ownership",
@@ -1720,8 +1721,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "8e4927b5f67689d4752c7e4f537eecc00f39d861",
-      "fingerprint": "8cd74eeac90403b2dded013585b450ead369b5b3ec9af2558068d74aff9e7c02"
+      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
+      "fingerprint": "73de96fb6b5cc91c8b9f73db06c3cff511472aa224890507d095f613a69a96a3"
     },
     {
       "id": "automation-settlement",
@@ -1764,7 +1765,8 @@
       "assumptions": [
         "One fixed valid UUID and initially enabled definition. The actor/job/revision/workspace hash is represented by exact versus conflicting fingerprint; authentication and permission checks, hash cryptography, client UI persistence and history expiry are not modeled. Identical retries observe the retained run even after definition deletion. Different valid UUIDs may create distinct runs.",
         "One atomic repository transaction resolves the exact durable receipt before updating run and definition. An accepted agent receipt or recorded command Task abstracts accepted evidence; reserved/uncertain send takes priority over a failure fallback. A confirmed successful runtime callback has durable acceptance evidence. Terminal callback attempts after settlement are no-ops; concurrent writers and SQL rollback are covered by implementation tests.",
-        "Timing is abstracted as normal/error/none, not the clock calculation. Recovery passes disable=true without normal reschedule, preserving accepted history but pausing the definition even for a delete-after-run schedule. Explicit enable/edit, already disabled definitions, event FIFO and execution effects after dispatch are separate concerns."
+        "Timing is abstracted as normal/error/none, not the clock calculation. Recovery passes disable=true without normal reschedule, preserving accepted history but pausing the definition even for a delete-after-run schedule. Explicit enable/edit, already disabled definitions, event FIFO and execution effects after dispatch are separate concerns.",
+        "A Bot target whose Bot was deleted is disabled when skipped; Bot deletion also removes its definitions, so this disposition is not modeled. Skipping a resting Bot's repeat keeps a recurring definition enabled."
       ],
       "cases": [
         {
@@ -1802,8 +1804,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "8e4927b5f67689d4752c7e4f537eecc00f39d861",
-      "fingerprint": "b0370c2cee9fecab7edaf291a83f64b5bcd2595c53bba56db0c006bd9f9822ac"
+      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
+      "fingerprint": "0a95772d3e7b3daa2b06b56389829feb636c21ac1c5b1ea569785739711feadf"
     },
     {
       "id": "release-handoff",
@@ -1874,8 +1876,8 @@
           "property": "NoRollbackAfterLaunch"
         }
       ],
-      "reviewedCommit": "8e4927b5f67689d4752c7e4f537eecc00f39d861",
-      "fingerprint": "f6b9591ccc5006a349b534fc886a925a3bc7a823dd4c184bb981303c84ce1f87"
+      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
+      "fingerprint": "186c2468fafce971c7aee6e27653c553207b595cacd742331fe88bce02ce09f4"
     },
     {
       "id": "release-recovery-retention",
@@ -2206,8 +2208,8 @@
           "property": "NoCancelWithoutDelete"
         }
       ],
-      "reviewedCommit": "8e4927b5f67689d4752c7e4f537eecc00f39d861",
-      "fingerprint": "b062a7cfe4627464e663194c98193bcf31b330db06a386bf15a696284887fb40"
+      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
+      "fingerprint": "5d2414bf9dea54e2b8fbdccafaeeb2644f87d5f6dd5871e60ed652b5e1b84475"
     }
   ]
 }

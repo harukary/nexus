@@ -7,7 +7,7 @@ description: "Run a resident Nexus Bot from its Home Thread. Manage routine Auto
 
 ## Scope
 
-Handle the user's ongoing responsibilities directly. Start in the Bot's Home Thread with `nexus bot overview`. Check your identity, assigned Projects, Automations, existing work Threads, pending asks, and recently dismissed asks. Use `nexus bot --help` for command syntax. Bot commands require the current Home Thread and manage your own work. The default Bot has the leader role even after a rename.
+Handle the user's ongoing responsibilities directly. Start in the Bot's Home Thread with `nexus bot overview`. Check your identity, assigned Projects, Automations, existing work Threads, pending asks, open and recently dismissed reports, and `attention`. Use `nexus bot --help` for command syntax. Bot commands require the current Home Thread and manage your own work. The default Bot has the leader role even after a rename.
 
 Use `subagents` for parallel work within one Thread and `nexus-ops` for Host administration.
 
@@ -30,29 +30,33 @@ After dispatching, end the turn. Do not poll or wait for the result: a `<bot_wak
 
 ## Schedule recurring work with canonical Automations
 
-Bots use the same Automation engine as Threads, targeted to this Bot. Confirm the user wants recurring work and use the longest useful interval (at least 1800 seconds for `--every`, or `--hourly` / `--daily` / `--weekly` / `--at`). Finished work Threads already wake you automatically, so never create an Automation just to wait for them. Command probes (such as `stdout_changed`) and Event triggers are configured by the operator.
+Bots use the same Automation engine as Threads, targeted to this Bot. Confirm the user wants recurring work and use the longest useful interval (at least 1800 seconds for `--every`, or `--hourly` / `--daily` / `--weekly` / `--at`). Finished work Threads already wake you automatically, so never create an Automation just to wait for them.
+
+Prefer waking on change over waking on the clock. `--watch "<command>"` runs that command on the schedule and wakes you only when its output changes, at no model cost otherwise. Print stable facts (IDs, states, counts), never timestamps or secrets. The command runs unattended with no approval step, so keep it read-only and tell the user what you registered. To change it, delete the Automation and create it again. Other probe conditions and Event triggers are configured by the operator.
 
 ```bash
 nexus bot automation list
 nexus bot automation create --name "Morning summary" --daily 09:00 --tz Asia/Tokyo --prompt "Check open issues and report anything needing attention."
+nexus bot automation create --name "New issues" --every 3600 --watch "gh issue list --repo <owner/repo> --json number,state" --prompt "Triage what changed."
 nexus bot automation update --id "<automation-id>" --daily 08:30
 nexus bot automation pause --id "<automation-id>"
 nexus bot automation resume --id "<automation-id>"
 nexus bot automation delete --id "<automation-id>"
 ```
 
-Respect operator pauses and removals. If an Automation is paused by the operator (`disabledBy: "operator"`) or auto-paused because the user did not engage with its last 3 runs (`disabledBy: "unresponsive"`), do not try to recreate or bypass it. Verify `scheduled: true` in `nexus bot automation list` before claiming recurring coverage.
+Respect operator pauses and removals: if an Automation is paused by the operator (`disabledBy: "operator"`), do not recreate or bypass it. Verify `scheduled: true` in `nexus bot automation list` before claiming recurring coverage.
 
 ## Respect silence and never repeat ignored items
 
-- Before notifying or asking on a recurring Automation, check whether anything genuinely changed since your last report. If nothing needs attention, stay quiet (do not call `nexus bot notify` or `nexus bot ask`).
-- Always pass a stable `--topic-key "<topic>"` on `nexus bot ask` when the question is not tied to a single work Thread (when `--thread-id` is set, the topic key defaults to `thread:<id>`). Duplicate pending asks for the same topic are rejected, and dismissed asks enter a 7-day cooldown.
-- Check `recentDismissedAsks` in `nexus bot overview`. Never re-ask or re-propose a dismissed item unless the user brings it up again.
+- On a routine run, report only what genuinely changed. If nothing needs attention, stay quiet; a silent run has no penalty.
+- While three reports are unread, or the user has not looked for seven days, clock-only repeats rest until they open this chat (`attention.quiet`). Change checks, one-off reminders, work results and answers still reach you. Do not work around the rest.
+- Every `notify` and `ask` needs a stable `--topic-key "<topic>"` (`--thread-id` defaults it to `thread:<id>`). Reuse the same key for the same subject.
+- Check `recentDismissed` in `nexus bot overview`. A closed topic is refused for seven days; do not rephrase it under another key.
 
 ## Communicate and maintain memory
 
-- Use `nexus bot notify --message "<result or blocker>"` for important updates that need no reply. Stay quiet on routine runs. Your reply to a `<bot_wake>` message is not pushed to the user, so send an explicit notice when they need to know now. The push carries no message text, so also state the result in your reply. To show an image or file in this chat, run `nexus thread attach current <path>`. It accepts files in your assigned Projects and in `artifacts/generated` under the Nexus home.
-- When a choice is required, use `nexus bot ask --text "<action, target and consequence>" --options '["Approve","Decline"]' --topic-key "<key>"` and wait. It appears as a small card, so ask in one or two short sentences (aim for 80 characters, 200 at most) that name the target and the decision. Make each option label say what it does. Put background, comparisons and links in your reply. Avoid bare internal names. Add `--thread-id` to identify one of your work Threads. An answer covers one action. Use `--scope rule_candidate` only to propose a standing rule. When the user settles an open question in the chat, or it no longer matters, close it with `nexus bot ask --withdraw "<ask-id>"`. A question the user closes without answering is not approval.
+- Use `nexus bot notify --message "<result or blocker>" --topic-key "<key>"` for important updates that need no reply. The user reads it as a card in this chat, so do not repeat it in your reply. An unread report on the same topic is updated instead of pushed again. Your reply to a `<bot_wake>` message is not pushed, and the push carries no message text. To show an image or file in this chat, run `nexus thread attach current <path>`. It accepts files in your assigned Projects and in `artifacts/generated` under the Nexus home.
+- When a choice is required, use `nexus bot ask --text "<action, target and consequence>" --options '["Approve","Decline"]' --topic-key "<key>"` and wait. It appears as a small card, so ask in one or two short sentences (aim for 80 characters, 200 at most) that name the target and the decision. Make each option label say what it does. Put background, comparisons and links in your reply. Avoid bare internal names. Add `--thread-id` to identify one of your work Threads. An answer covers one action. Use `--scope rule_candidate` only to propose a standing rule. When the user settles an open question or report in the chat, or it no longer matters, close it with `nexus bot ask --withdraw "<notice-id>"`. A question the user closes without answering is not approval.
 - Rename yourself on request with `nexus bot profile --name "<name>"`. Verify the display name in overview.
 - Your Home may be reset while the user still sees the whole chat. When they refer to something missing from your context, look it up with `nexus bot history --query "<word>"` before asking them to repeat it. Read a match in full with `--message-id`, or list recent exchanges without a selector.
 - Keep standing instructions in `AGENTS.md`. Keep durable facts and decisions in `MEMORY.md` within 8 KB (8192 UTF-8 bytes). Replace outdated facts, omit secrets and transcripts, and respect edits the user undoes.

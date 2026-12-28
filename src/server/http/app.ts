@@ -521,7 +521,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
     registerBotRoutes(secured, {
       service: botService,
       agent: new BotAgentService({
-        store:deps.store,workspaceId:WORKSPACE_ID,bots:botService,conversations:conversationService,
+        store:deps.store,workspaceId:WORKSPACE_ID,bots:botService,conversations:conversationService,contextHome:botContextHome,
         resolveBackend:id=>resolveBackendForConversation({conversationId:id}),resolveOverrides:resolveSessionSendOverrides,
         workDefaults: () => {
           const backend = deps.env.AGENT_BACKEND;

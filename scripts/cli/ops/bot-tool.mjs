@@ -13,27 +13,29 @@ export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot dispatch --project-id <id> --title <title> --prompt <text> --backend <name> --model <model> [--request-id <id>]
   nexus bot organize --thread-id <id> --rename <title> | --archive | --resume
   nexus bot automation list
-  nexus bot automation create --name <name> --prompt <text> (--every <seconds> | --at <iso-or-ms> | --hourly <min> | --daily <HH:MM> | --weekly <0-6>@<HH:MM>) [--tz <iana>] [--delete-after-run]
+  nexus bot automation create --name <name> --prompt <text> (--every <seconds> | --at <iso-or-ms> | --hourly <min> | --daily <HH:MM> | --weekly <0-6>@<HH:MM>) [--tz <iana>] [--watch <command>] [--delete-after-run]
   nexus bot automation update --id <automation-id> [--name <name>] [--prompt <text>] [--every ... | --at ... | --hourly ... | --daily ... | --weekly ...] [--tz <iana>] [--delete-after-run]
   nexus bot automation pause|resume|delete --id <automation-id>
-  nexus bot notify --message <text> [--request-id <id>]
-  nexus bot ask --text <text> --options <json-array> [--thread-id <id>] [--topic-key <key>] [--scope once|rule_candidate]
-  nexus bot ask --withdraw <ask-id>
+  nexus bot notify --message <text> (--topic-key <key> | --thread-id <id>) [--request-id <id>]
+  nexus bot ask --text <text> --options <json-array> (--topic-key <key> | --thread-id <id>) [--scope once|rule_candidate]
+  nexus bot ask --withdraw <notice-id>
   nexus bot profile --name <name> [--icon <icon>]
 All accept --pretty.
 Bot Automations run in this Bot's Home via the canonical Automation engine (up to 10; --every must be 1800s or more).
 history covers this Bot's chat before Home resets. Without a selector it lists recent exchanges with the user.
 ask --text is at most 200 characters and each option at most 60. Put details in your reply.
-ask --topic-key prevents duplicate pending asks and re-asking for 7 days after dismissal (defaults to thread:<id> when --thread-id is set).
-ask --withdraw closes your own open question once it is answered in the chat or no longer needed.
+notify and ask need a stable topic (--thread-id defaults it to thread:<id>). An unread report on a topic is updated in place,
+a waiting question blocks further notices on it, and a topic the user closes is refused for 7 days.
+ask --withdraw closes your own open notice once it is settled in the chat or no longer needed.
+--watch wakes you only when that command's output changes. While your reports go unread, clock-only repeats rest.
 Reuse --request-id only to retry the same input after an uncertain response.`;
 
 const allowed = {
   overview: [], history: ["query","before","message-id","limit"], models: ["backend"], create: ["name","slug","projects","agents-md","request-id"],
   dispatch: ["thread-id","project-id","title","prompt","backend","model","request-id"],
   organize: ["thread-id","rename","archive","resume"],
-  automation: ["id","name","prompt","every","at","hourly","daily","weekly","tz","delete-after-run"],
-  notify: ["message","request-id"], ask: ["text","options","thread-id","topic-key","scope","withdraw"], profile: ["name","icon"]
+  automation: ["id","name","prompt","every","at","hourly","daily","weekly","tz","watch","delete-after-run"],
+  notify: ["message","thread-id","topic-key","request-id"], ask: ["text","options","thread-id","topic-key","scope","withdraw"], profile: ["name","icon"]
 };
 const booleans = ["archive","resume","delete-after-run","pretty"];
 const invalid = message => { throw new CliInputError(message); };
@@ -114,7 +116,7 @@ export function buildBotRequest(argv) {
     body = {threadId: flags["thread-id"], ...optional("rename"), ...(archive ? {archive} : {}), ...(resume ? {resume} : {})};
   } else if (command === "automation") {
     if (!["list","create","update","pause","resume","delete"].includes(action)) invalid(usage);
-    const editFlags = ["name","prompt","every","at","hourly","daily","weekly","tz","delete-after-run"];
+    const editFlags = ["name","prompt","every","at","hourly","daily","weekly","tz","watch","delete-after-run"];
     if (!["create","update"].includes(action) && editFlags.some(key => flags[key] !== undefined))
       invalid("Only automation create and update accept definition flags");
     if (action === "list" && flags.id !== undefined) invalid("automation list accepts no --id");
@@ -123,10 +125,11 @@ export function buildBotRequest(argv) {
       need("name","prompt");
       const schedule = parseScheduleFlags(flags);
       if (!schedule) invalid("automation create requires a schedule (--every, --at, --hourly, --daily or --weekly)");
-      body = {action, name: flags.name, prompt: flags.prompt, schedule,
+      body = {action, name: flags.name, prompt: flags.prompt, schedule, ...optional("watch"),
         ...(flags["delete-after-run"] !== undefined ? {deleteAfterRun: flags["delete-after-run"] === "true"} : {})};
     } else if (action === "update") {
       need("id");
+      if (flags.watch !== undefined) invalid("--watch is set on create; delete and create the Automation to change it");
       const schedule = parseScheduleFlags(flags);
       if (flags.name === undefined && flags.prompt === undefined && !schedule && flags["delete-after-run"] === undefined)
         invalid("automation update requires at least one of --name, --prompt, schedule flags or --delete-after-run");
@@ -141,13 +144,15 @@ export function buildBotRequest(argv) {
     }
   } else if (command === "notify") {
     need("message");
-    body = {requestId: requestId(), message: flags.message};
+    if (!flags["thread-id"] && !flags["topic-key"]) invalid("bot notify requires --topic-key or --thread-id");
+    body = {requestId: requestId(), message: flags.message, ...optional("thread-id","threadId"), ...optional("topic-key","topicKey")};
   } else if (command === "ask" && flags.withdraw !== undefined) {
     need("withdraw");
     if (["text","options","thread-id","topic-key","scope"].some(key => flags[key] !== undefined)) invalid("--withdraw cannot be combined with other flags");
     return {endpoint: "/api/bots/agent/ask-withdraw", body: {askId: flags.withdraw}, pretty: flags.pretty === "true"};
   } else if (command === "ask") {
     need("text","options");
+    if (!flags["thread-id"] && !flags["topic-key"]) invalid("bot ask requires --topic-key or --thread-id");
     const options = json(flags.options, "options");
     if (!Array.isArray(options) || !options.length || options.some(item => typeof item !== "string" || !item.trim()))
       invalid("--options must be a non-empty JSON array of strings");

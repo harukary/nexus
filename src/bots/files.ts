@@ -53,7 +53,7 @@ export function initializeBotFiles(contextHome: string, bot: Pick<BotRecord, "sl
     ? `You are the resident assistant for this workspace. Handle the user's ongoing responsibilities directly.
 
 - Use the nexus-bots Skill to keep a small number of ongoing work Threads. Reuse each Thread for related follow-ups.
-- Schedule checks for agreed responsibilities. Start with a mechanical rule and report meaningful changes or blockers.
+- Schedule checks for agreed responsibilities. Prefer waking on change, stay quiet when nothing changed, and report meaningful changes or blockers.
 - Create a specialist Bot only when the user requests one or an area clearly needs its own identity, memory, or settings.`
     : "You are a persistent Nexus Bot.";
   const files = {

@@ -256,7 +256,7 @@ export type ScheduledTaskCondition =
   | {kind:"stdout_contains";value:string}
   | {kind:"stdout_regex";pattern:string;flags?:string};
 
-export type AutomationDisabledBy = "operator" | "bot" | "unresponsive";
+export type AutomationDisabledBy = "operator" | "bot";
 
 export interface ScheduledTaskSettings {
   name:string;
@@ -270,7 +270,6 @@ export interface ScheduledTaskSummary extends Omit<ScheduledTaskSettings,"messag
   conversationId:string|null;
   target:{kind:"conversation";conversationId:string}|{kind:"dedicated"}|{kind:"new_each_run"}|{kind:"bot";botId:string};
   disabledBy?:AutomationDisabledBy|null;
-  unansweredRuns?:number;
   conditional:boolean;
   running:boolean;
   nextRunAtMs:number|null;
@@ -291,7 +290,7 @@ export type AutomationWorkTarget = "source"|{projectId:string;rootId:string;work
 /** A retained manual run was queued, not necessarily started or completed. */
 export type AutomationRunReceipt = {status:"queued";runId:string};
 export type AutomationDefinition = {
-  id:string;name:string;enabled:boolean;disabledBy?:AutomationDisabledBy|null;unansweredRuns?:number;revision:string;trigger:AutomationTrigger;conversationId?:string|null;
+  id:string;name:string;enabled:boolean;disabledBy?:AutomationDisabledBy|null;revision:string;trigger:AutomationTrigger;conversationId?:string|null;
   action:({kind:"agent";target:ScheduledTask["target"]|{kind:"fork"};backend?:BackendKind|"inherit";model?:string;reasoningEffort?:string;prompt?:string;workTarget?:AutomationWorkTarget}
     |{kind:"command";shell:string;timeoutSec:number;script?:string;workTarget:AutomationWorkTarget});
   filter?:{projectIds?:string[];conversationIds?:string[];backends?:BackendKind[];origins?:string[];
@@ -353,6 +352,8 @@ export interface ScheduledRun {
   turnId:string|null;
   turnStatus:"running"|"completed"|"failed"|"interrupted"|"unknown"|null;
   turnUpdatedAt:string|null;
+  /** Bot runs only: reports and questions raised in that turn. */
+  noticeCount?:number;
   definitionAvailable:boolean;
 }
 export interface ScheduledRunPage {runs:ScheduledRun[];nextBeforeSeq:number|null;}

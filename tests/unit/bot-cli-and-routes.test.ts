@@ -147,20 +147,20 @@ describe("nexus bot routes", () => {
   it("delivers a human answer to Home", async () => {
     const h = setup();
     const bot = await h.newBot("one");
-    const { askId } = (await h.agent("ask", bot.homeConversationId!, { text: "Ship?", options: ["yes", "no"] })).body;
+    const { askId } = (await h.agent("ask", bot.homeConversationId!, { text: "Ship?", options: ["yes", "no"], topicKey: "ship" })).body;
     expect((await h.call(`/api/bots/${bot.id}/asks/${askId}/answer`, { answer: "yes" })).status).toBe(200);
     expect((await h.call(`/api/bots/${bot.id}/asks/${askId}/answer`, { answer: "no" })).body.error).toBe("bot_ask_closed");
     await h.runtime.sweep();
     expect(h.forward.mock.calls[0]![0].displayText).toContain('answer: "yes"');
-    expect(h.store.bots.getAsk(bot.id, askId)?.deliveredToHomeAt).not.toBeNull();
+    expect(h.store.bots.getNotice(bot.id, askId)?.deliveredToHomeAt).not.toBeNull();
   });
 
   it("withdraws its own ask and rejects one too long for the card", async () => {
     const h = setup();
     const home = (await h.newBot("one")).homeConversationId!;
-    expect((await h.agent("ask", home, { text: "x".repeat(201), options: ["yes"] })).status).toBe(400);
-    const { askId } = (await h.agent("ask", home, { text: "Ship?", options: ["yes"] })).body;
-    expect((await h.agent("ask-withdraw", home, { askId })).body).toEqual({ askId, state: "withdrawn" });
+    expect((await h.agent("ask", home, { text: "x".repeat(201), options: ["yes"], topicKey: "ship" })).status).toBe(400);
+    const { askId } = (await h.agent("ask", home, { text: "Ship?", options: ["yes"], topicKey: "ship" })).body;
+    expect((await h.agent("ask-withdraw", home, { askId })).body).toEqual({ noticeId: askId, kind: "ask", state: "withdrawn" });
     expect((await h.agent("ask-withdraw", home, { askId: "missing" })).status).toBe(404);
   });
 
@@ -202,12 +202,12 @@ describe("nexus bot routes", () => {
       .toMatchObject({ backend: "claude", model: "claude-sonnet-5-6" });
     expect(tool.buildBotRequest(["dispatch", "--thread-id", "t", "--prompt", "go", "--request-id", "r"]))
       .toMatchObject({ endpoint: "/api/bots/agent/dispatch", body: { threadId: "t", prompt: "go", requestId: "r" } });
-    expect(tool.buildBotRequest(["ask", "--text", "q", "--options", '["a"]']).body).toEqual({ text: "q", options: ["a"] });
+    expect(tool.buildBotRequest(["ask", "--text", "q", "--options", '["a"]', "--topic-key", "t"]).body).toEqual({ text: "q", options: ["a"], topicKey: "t" });
     expect(tool.buildBotRequest(["ask", "--withdraw", "ask_1"]))
       .toMatchObject({ endpoint: "/api/bots/agent/ask-withdraw", body: { askId: "ask_1" } });
     expect(() => tool.buildBotRequest(["ask", "--withdraw", "ask_1", "--text", "q"])).toThrow();
-    expect(() => tool.buildBotRequest(["ask", "--text", "q".repeat(201), "--options", '["a"]'])).toThrow("200 characters");
-    expect(() => tool.buildBotRequest(["ask", "--text", "q", "--options", JSON.stringify(["a".repeat(61)])])).toThrow("60 characters");
+    expect(() => tool.buildBotRequest(["ask", "--text", "q".repeat(201), "--options", '["a"]', "--topic-key", "t"])).toThrow("200 characters");
+    expect(() => tool.buildBotRequest(["ask", "--text", "q", "--options", JSON.stringify(["a".repeat(61)]), "--topic-key", "t"])).toThrow("60 characters");
     expect(() => tool.buildBotRequest(["organize", "--thread-id", "t"])).toThrow();
   });
 });

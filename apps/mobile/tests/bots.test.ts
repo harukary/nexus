@@ -140,7 +140,7 @@ describe("Bot presentation", () => {
     const item = { enabled: true, disabledBy: null, lastRunAtMs: Date.parse("2026-01-01T00:00:00Z"), lastStatus: "ok" as const, lastError: null };
     expect(automationStatus(item, false, true, now).text).toBe("✓ 12分前に実行");
     expect(automationStatus(item, true, true, now).text).toContain("一時停止中");
-    expect(automationStatus({ ...item, enabled: false, disabledBy: "unresponsive" }, false, true, now).text).toContain("自動停止");
+    expect(automationStatus({ ...item, enabled: false, disabledBy: "operator" }, false, true, now).text).not.toContain("✓");
     expect(automationStatus({ ...item, lastStatus: "error", lastError: "failed" }, false, true, now).text).toContain("エラー");
     expect(automationStatus(item, false, false, now)).toEqual(botAutomationLiveness(item, false, now));
   });
@@ -170,7 +170,6 @@ describe("Bot presentation", () => {
     expect(botAutomationLiveness(item, false, now)).toEqual({ tone: "ok", text: "✓ Ran 5m ago" });
     expect(botAutomationLiveness({ ...item, lastStatus: "skipped" }, false, now)).toEqual({ tone: "ok", text: "✓ Ran 5m ago · skipped" });
     expect(botAutomationLiveness({ ...item, lastStatus: "error", lastError: "boom" }, false, now).tone).toBe("error");
-    expect(botAutomationLiveness({ ...item, enabled: false, disabledBy: "unresponsive" }, false, now)).toEqual({ tone: "paused", text: "Auto-paused (no reply) · 5m ago" });
     expect(botAutomationLiveness({ ...item, enabled: false }, false, now).tone).toBe("paused");
     expect(botAutomationLiveness(item, true, now).tone).toBe("paused");
     expect(botAutomationLiveness({ enabled: true, disabledBy: null, lastRunAtMs: null, lastStatus: null, lastError: null }, false, now).tone).toBe("idle");

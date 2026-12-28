@@ -52,9 +52,6 @@ export function automationStatus(automation: Parameters<typeof botAutomationLive
   const status = botAutomationLiveness(automation, paused, now);
   if (!japanese) return status;
   const ago = automation.lastRunAtMs ? workTime(new Date(automation.lastRunAtMs).toISOString(), true, now) : null;
-  if (!automation.enabled && automation.disabledBy === "unresponsive") {
-    return { ...status, text: ago ? "応答なしのため自動停止 · " + ago : "応答なしのため自動停止" };
-  }
   switch (status.tone) {
     case "idle": return { ...status, text: "まだ実行していません" };
     case "paused": return { ...status, text: ago ? "一時停止中 · 前回 " + ago : "一時停止中" };

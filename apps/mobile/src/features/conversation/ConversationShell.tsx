@@ -145,7 +145,12 @@ export function ConversationShell({
   focus?: "interaction" | "latest";
   onBack?: () => void;
   /** The tab supplies both safe areas. Keep the Thread header for file navigation. */
-  embedded?: { header: React.ReactNode; aboveComposer?: (timeline: readonly TimelineEntry[]) => React.ReactNode };
+  embedded?: {
+    header: React.ReactNode;
+    canvasOverlay?: React.ReactNode;
+    timelineTopInset?: number;
+    aboveComposer?: (timeline: readonly TimelineEntry[]) => React.ReactNode;
+  };
   onOpenConversation: (id: string, anchorMessageId?: number, replace?: boolean) => void;
 }) {
   const { apiClient, activeProfile } = useAuth();
@@ -250,6 +255,11 @@ export function ConversationShell({
       .filter((turn) => turn.status === "completed" || turn.status === "failed" || turn.status === "interrupted")
       .map((turn) => turn.updatedAt),
   ]);
+  // Looking at a Bot's Home marks its reports as read. An older Host rejects this, which changes nothing.
+  const botHomeId=snapshot?.conversation.botRole==="home"?snapshot.conversation.botId??null:null;
+  useEffect(()=>{
+    if(apiClient&&screenActive&&botHomeId)void apiClient.markBotSeen(botHomeId).catch(()=>undefined);
+  },[apiClient,screenActive,botHomeId,readBoundaryMs]);
   const unreadQuery = useQuery({
     queryKey: [...cloudQueryScope, "unread"],
     enabled: Boolean(cloudClient && plusActive && screenActive),
@@ -648,6 +658,7 @@ export function ConversationShell({
   const dirtyCount = gitStatusQuery.data?.files.length ?? 0;
   const maxContentWidth = width >= 768 ? 760 : undefined;
   const showChat = activeTab === "chat" || (activeTab==="files"?!hasFileScope:!projectId);
+  const embeddedTopInset = showChat ? (embedded?.timelineTopInset ?? 0) : 0;
   const composerArtifacts = draft.artifactIds.map((id) => ({
     id,
     name: artifactNameMap[id] ?? `artifact ${id.slice(0, 8)}`,
@@ -979,7 +990,7 @@ export function ConversationShell({
           {/* Timeline overlays stay inside the viewport, above fixed status bars. */}
           <View style={{flex:1,position:"relative"}}>
           {timelineWindow===null?(
-            <View style={{flex:1,alignItems:"center",gap:12,paddingVertical:48}}>
+            <View style={{flex:1,alignItems:"center",gap:12,paddingVertical:48,paddingTop:48+embeddedTopInset}}>
               {(openingError||snapshotQuery.isError&&!snapshot)?<>
                 <Text style={{color:colors.fg.secondary}}>{t("loadFailed")}</Text>
                 <Pressable accessibilityRole="button" onPress={()=>{
@@ -1023,15 +1034,17 @@ export function ConversationShell({
             scrollEventThrottle={32}
             contentContainerStyle={[
               styles.timelineContent,
+              embeddedTopInset > 0 ? { paddingTop: 16 + embeddedTopInset } : null,
               maxContentWidth ? { maxWidth: maxContentWidth, alignSelf: "center", width: "100%" } : null
             ]}
           />}
 
-          {loadingHistory?<View pointerEvents="none" style={{position:"absolute",left:0,right:0,alignItems:"center",...(loadingHistory==="older"?{top:8}:{bottom:8})}}>
+          {loadingHistory?<View pointerEvents="none" style={{position:"absolute",left:0,right:0,alignItems:"center",...(loadingHistory==="older"?{top:embeddedTopInset+8}:{bottom:8})}}>
             <View style={{backgroundColor:colors.bg.raised,borderRadius:radius.pill,padding:8}}>
               <ActivityIndicator size="small" color={colors.fg.secondary}/>
             </View>
           </View>:null}
+          {showChat ? embedded?.canvasOverlay : null}
           {/* Scroll-to-bottom FAB when reading history */}
           {timelineWindow!==null&&!atBottom ? (
             <Pressable

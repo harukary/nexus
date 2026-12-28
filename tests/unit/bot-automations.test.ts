@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildBotRequest } from "../../scripts/cli/ops/bot-tool.mjs";
 import { BotAgentService, MAX_BOT_AUTOMATIONS, MIN_BOT_EVERY_SEC } from "../../src/bots/agent-service.js";
 import { EventBus } from "../../src/core/event-bus.js";
-import { CronRuntime, MAX_UNANSWERED_BOT_AUTOMATION_RUNS } from "../../src/runtime/cron-runtime.js";
+import { CronRuntime } from "../../src/runtime/cron-runtime.js";
+import { projectCronRun } from "../../src/runtime/cron-run-view.js";
 import { setRequestActor } from "../../src/server/http/device-auth.js";
 import { registerAutomationRoutes } from "../../src/server/http/routes/automation-routes.js";
 import { registerBotRoutes } from "../../src/server/http/routes/bot-routes.js";
@@ -27,7 +28,8 @@ function setup(probeStdout: () => { exitCode: number; stdout: string; stderr: st
   });
   cron.setBotWakeKick(kickWakes);
   const agent = new BotAgentService({
-    store: harness.store, workspaceId: ws, bots: harness.bots, conversations: harness.conversations, automations: cron
+    store: harness.store, workspaceId: ws, bots: harness.bots, conversations: harness.conversations,
+    contextHome: harness.contextHome, automations: cron
   });
   const tickNow = async () => {
     await (cron as unknown as { tick: () => Promise<void> }).tick();
@@ -38,7 +40,7 @@ function setup(probeStdout: () => { exitCode: number; stdout: string; stderr: st
   return { ...harness, bot, cron, agent, probeRun, kickWakes, tickNow, makeDue };
 }
 
-describe("Unified Bot Automations, probe diff, unresponsive auto-pause, ask cooldown, and stalled work wakes", () => {
+describe("Unified Bot Automations, probe diff, resting while unread, notices, and stalled work wakes", () => {
   it("delivers scheduled Bot-targeted Automations through bot_wakes, survives Home reset, and prevents event loops", async () => {
     const h = setup();
     const job = h.cron.createJob({
@@ -121,13 +123,12 @@ describe("Unified Bot Automations, probe diff, unresponsive auto-pause, ask cool
     const firstHash = h.store.getCronJob(job.id)!.lastProbeHash;
     expect(firstHash).toBeTruthy();
 
-    // Run 2: whitespace-identical stdout -> skipped with zero new wake and unansweredRuns unchanged.
+    // Run 2: whitespace-identical stdout -> skipped with zero new wake.
     output = "  status: green  ";
     h.makeDue(job.id);
     await h.tickNow();
     expect(h.store.bots.listWakes(h.bot.id, "pending")).toHaveLength(1);
     expect(h.store.getCronJob(job.id)!.lastStatus).toBe("skipped");
-    expect(h.store.getCronJob(job.id)!.unansweredRuns).toBe(1);
 
     // Pause and run testJobProbe with new stdout: reports matched=true without mutating stored hash.
     output = "status: red";
@@ -144,79 +145,119 @@ describe("Unified Bot Automations, probe diff, unresponsive auto-pause, ask cool
     expect(h.store.getCronJob(job.id)!.lastProbeHash).not.toBe(firstHash);
   });
 
-  it("auto-pauses Bot Automation after 3 unresponsive runs without running probe, and resets when operator engages", async () => {
-    const h = setup();
-    const job = h.cron.createJob({
-      name: "Daily nudge", enabled: true,
-      schedule: { kind: "every", everySec: 3600 }, deleteAfterRun: false,
-      target: { kind: "bot", botId: h.bot.id },
-      probe: { kind: "command", command: "echo ping" },
-      condition: { kind: "always" },
-      message: "Send update.", actionOptions: { kind: "agent" }
+  it("never counts silent runs, and rests only clock-only repeats while reports go unread", async () => {
+    let output = "a";
+    const h = setup(() => ({ exitCode: 0, stdout: output, stderr: "" }));
+    const every = (name: string, extra: object = {}) => h.cron.createJob({
+      name, enabled: true, schedule: { kind: "every", everySec: 3600 }, deleteAfterRun: false,
+      target: { kind: "bot", botId: h.bot.id }, message: name, actionOptions: { kind: "agent" }, ...extra
     });
+    const clock = every("patrol");
+    const watched = every("watched", { probe: { kind: "command", command: "echo" }, condition: { kind: "stdout_changed" } });
+    const woken = () => h.store.bots.listWakes(h.bot.id).length;
+    const run = async (jobId: string) => { h.makeDue(jobId); await h.tickNow(); };
 
-    for (let i = 1; i <= MAX_UNANSWERED_BOT_AUTOMATION_RUNS; i++) {
-      h.makeDue(job.id);
-      await h.tickNow();
-      expect(h.store.getCronJob(job.id)!.unansweredRuns).toBe(i);
-    }
-    expect(h.probeRun).toHaveBeenCalledTimes(3);
+    // Any number of runs nobody reacted to leaves the Automation running.
+    for (let i = 0; i < 5; i++) await run(clock.id);
+    expect(woken()).toBe(5);
+    expect(h.store.getCronJob(clock.id)).toMatchObject({ enabled: true });
 
-    // 4th due trigger: auto-pauses with zero probe and zero wake.
-    h.makeDue(job.id);
-    await h.tickNow();
-    expect(h.probeRun).toHaveBeenCalledTimes(3);
-    expect(h.store.bots.listWakes(h.bot.id, "pending")).toHaveLength(3);
-    expect(h.store.getCronJob(job.id)).toMatchObject({
-      enabled: false,
-      disabledBy: "unresponsive",
-      lastStatus: "skipped",
-      lastError: "bot_unresponsive_paused"
-    });
-    // Bot CLI cannot override an unresponsive auto-pause.
-    expect(() => h.agent.automation(h.bot, { action: "resume", automationId: job.id }))
-      .toThrow("bot_automation_unresponsive_paused");
+    const report = (topicKey: string, requestId = topicKey) => h.agent.notify(h.bot, { message: topicKey, topicKey, requestId });
+    for (const topic of ["one", "two", "three"]) report(topic);
+    expect(h.store.bots.attention(h.bot.id)).toMatchObject({ unseen: 3, quiet: true });
 
-    // Operator re-enables -> resets unansweredRuns to 0 and clears disabledBy.
-    const reenabled = h.cron.setJobEnabled(job.id, true, h.bots.detail(h.bot.id).automations[0]!.revision);
-    expect(reenabled.status).toBe("updated");
-    const afterReenable = h.store.getCronJob(job.id)!;
-    expect(afterReenable).toMatchObject({ enabled: true, unansweredRuns: 0 });
-    expect(afterReenable.disabledBy).toBeUndefined();
+    await run(clock.id);
+    await run(clock.id);
+    expect(woken()).toBe(5);
+    expect(h.store.getCronJob(clock.id)).toMatchObject({ enabled: true, lastStatus: "skipped", lastError: "bot_quiet" });
+    // Said once per silent period, and it does not count against the Bot.
+    expect(h.store.bots.listOpenNotices(h.bot.id, "notify").filter(n => n.topicKey.startsWith("system:quiet:"))).toHaveLength(1);
+    expect(h.store.bots.attention(h.bot.id).unseen).toBe(3);
 
-    // Run 3 times again, then operator replies on Home -> 4th run proceeds instead of auto-pausing!
-    for (let i = 0; i < MAX_UNANSWERED_BOT_AUTOMATION_RUNS; i++) {
-      h.makeDue(job.id);
-      await h.tickNow();
-    }
-    await new Promise(resolve => setTimeout(resolve, 15));
-    await h.send(h.bot.homeConversationId!, "operator-reply-1");
-    h.complete(h.bot.homeConversationId!);
+    // A change still wakes the Bot while it rests.
+    output = "b";
+    await run(watched.id);
+    expect(woken()).toBe(6);
 
-    h.makeDue(job.id);
-    await h.tickNow();
-    expect(h.store.getCronJob(job.id)).toMatchObject({ enabled: true, unansweredRuns: 1 });
+    // Looking at the Home is all it takes to resume.
+    await new Promise(resolve => setTimeout(resolve, 5));
+    h.bots.markSeen(h.bot.id);
+    expect(h.store.bots.attention(h.bot.id)).toMatchObject({ unseen: 0, quiet: false });
+    await run(clock.id);
+    expect(woken()).toBe(7);
   });
 
-  it("prevents duplicate pending asks and enforces 7-day dismiss cooldown by topicKey", () => {
+  it("rests after seven days without a look, until the person writes to the Home", async () => {
     const h = setup();
-    const first = h.agent.ask(h.bot, { text: "Deploy release?", options: ["Yes", "No"], topicKey: "release:v2", scope: "once" });
-    expect(first.topicKey).toBe("release:v2");
+    h.store.migrate(`UPDATE bots SET seen_at=datetime('now','-8 days'),created_at=datetime('now','-9 days') WHERE id='${h.bot.id}'`);
+    expect(h.store.bots.attention(h.bot.id).quiet).toBe(true);
+    await h.send(h.bot.homeConversationId!, "back");
+    expect(h.store.bots.attention(h.bot.id).quiet).toBe(false);
+  });
 
-    // Duplicate while pending -> rejected.
-    expect(() => h.agent.ask(h.bot, { text: "Deploy release again?", options: ["Yes"], topicKey: "release:v2", scope: "once" }))
-      .toThrow("bot_ask_duplicate");
+  it("keeps one open notice per topic and refuses a closed one for seven days", () => {
+    const h = setup();
+    const notify = (message: string, requestId: string) => h.agent.notify(h.bot, { message, topicKey: "release:v2", requestId });
+    const ask = (text: string) => h.agent.ask(h.bot, { text, options: ["Yes"], topicKey: "release:v2", scope: "once" });
 
-    // Dismissing triggers 7-day cooldown and appears in overview.recentDismissedAsks.
-    h.bots.dismissAsk(h.bot.id, first.askId);
-    expect(() => h.agent.ask(h.bot, { text: "Still want deploy?", options: ["Yes"], topicKey: "release:v2", scope: "once" }))
-      .toThrow("bot_ask_dismissed_cooldown");
-    expect(h.agent.overview(h.bot).recentDismissedAsks).toMatchObject([{ id: first.askId, topicKey: "release:v2" }]);
+    const first = notify("build ready", "n1");
+    expect(notify("build ready", "n1")).toMatchObject({ noticeId: first.noticeId, pushed: false });
+    expect(notify("build ready, tests green", "n2")).toMatchObject({ noticeId: first.noticeId, pushed: false });
+    expect(h.store.bots.listOpenNotices(h.bot.id, "notify")).toMatchObject([{ text: "build ready, tests green" }]);
 
-    // Withdrawing an ask (not operator dismissal) allows asking again on the same topicKey.
+    // A question replaces the report, then blocks further notices on the topic.
+    const asked = ask("Deploy release?");
+    expect(h.store.bots.listOpenNotices(h.bot.id, "notify")).toEqual([]);
+    expect(() => notify("still waiting", "n3")).toThrow("bot_topic_waiting");
+    expect(() => ask("Deploy release again?")).toThrow("bot_topic_waiting");
+
+    h.bots.dismissNotice(h.bot.id, asked.askId);
+    expect(() => notify("again", "n4")).toThrow("bot_topic_dismissed");
+    expect(() => ask("Still want deploy?")).toThrow("bot_topic_dismissed");
+    expect(h.agent.overview(h.bot).recentDismissed).toMatchObject([{ id: asked.askId, topicKey: "release:v2" }]);
+
+    // The Bot withdrawing its own notice closes no topic.
     const second = h.agent.ask(h.bot, { text: "Check logs?", options: ["Yes"], topicKey: "logs:check", scope: "once" });
-    h.agent.withdrawAsk(h.bot, second.askId);
-    expect(h.agent.ask(h.bot, { text: "Check logs now?", options: ["Yes"], topicKey: "logs:check", scope: "once" }).state).toBe("pending");
+    h.agent.withdraw(h.bot, second.askId);
+    expect(h.agent.ask(h.bot, { text: "Check logs now?", options: ["Yes"], topicKey: "logs:check", scope: "once" }).state).toBe("open");
+    expect(() => h.agent.notify(h.bot, { message: "no topic", requestId: "n5" })).toThrow("bot_topic_required");
+  });
+
+  it("lets the Bot register a change watch and nothing else", async () => {
+    let output = "1";
+    const h = setup(() => ({ exitCode: 0, stdout: output, stderr: "" }));
+    const request = buildBotRequest(["automation", "create", "--name", "Issues", "--every", "3600", "--watch", "gh issue list", "--prompt", "Triage"]);
+    expect(request.body).toMatchObject({ watch: "gh issue list" });
+    expect(() => buildBotRequest(["automation", "update", "--id", "x", "--watch", "ls"])).toThrow("--watch is set on create");
+    const { automation } = h.agent.automation(h.bot, {
+      action: "create", name: "Issues", schedule: { kind: "every", everySec: 3600 }, prompt: "Triage", watch: "gh issue list"
+    }) as { automation: { id: string; watch: string; condition: { kind: string } } };
+    expect(automation).toMatchObject({ watch: "gh issue list", condition: { kind: "stdout_changed" } });
+    for (let i = 0; i < 3; i++) { h.makeDue(automation.id); await h.tickNow(); }
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(1);
+    output = "2";
+    h.makeDue(automation.id);
+    await h.tickNow();
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(2);
+  });
+
+  it("follows a Bot run through the inbox to the Home turn and what it reported", async () => {
+    const h = setup();
+    const job = h.cron.createJob({
+      name: "Patrol", enabled: true, schedule: { kind: "every", everySec: 3600 }, deleteAfterRun: false,
+      target: { kind: "bot", botId: h.bot.id }, message: "Look around.", actionOptions: { kind: "agent" }
+    });
+    const view = () => projectCronRun(h.store, h.store.listCronRuns({ workspaceId: ws, jobId: job.id, limit: 1 })[0]!);
+    h.makeDue(job.id);
+    await h.tickNow();
+    expect(view()).toMatchObject({ state: "queued", turnStatus: null, conversationId: null });
+
+    await h.runtime.sweep();
+    const home = h.bot.homeConversationId!;
+    expect(view()).toMatchObject({ state: "accepted", turnStatus: "running", conversationId: home, noticeCount: 0 });
+    h.agent.notify(h.bot, { message: "found one", topicKey: "patrol", requestId: "p1" });
+    h.complete(home);
+    expect(view()).toMatchObject({ turnStatus: "completed", actionStatus: "completed", noticeCount: 1 });
   });
 
   it("enqueues a one-shot work_stalled wake when a work thread turn runs over 3 hours", async () => {
@@ -291,6 +332,9 @@ describe("Unified Bot Automations, probe diff, unresponsive auto-pause, ask cool
     });
     registerBotRoutes(app, { service: h.bots, agent: h.agent, notifyChanged: () => undefined, kickWakes: () => undefined });
     cleanups.push(() => app.close());
+
+    expect((await app.inject({ method: "POST", url: `/api/bots/${h.bot.id}/seen` })).json()).toEqual({ seen: true });
+    expect((await app.inject({ method: "POST", url: "/api/bots/missing/seen" })).statusCode).toBe(404);
 
     const created = await app.inject({
       method: "POST", url: "/api/automation/definitions",

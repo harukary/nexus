@@ -98,14 +98,14 @@ describe("Bot asks in the Home chat", () => {
     const h = setup();
     await h.turn("t1");
     expect(h.lastMessage()).not.toContain("<bot_asks>");
-    const { askId } = h.agent.ask(h.bot, { text: "Ship?", options: ["yes"], scope: "once" });
+    const { askId } = h.agent.ask(h.bot, { text: "Ship?", options: ["yes"], topicKey: "ship", scope: "once" });
     await h.turn("t2");
     expect(h.lastMessage()).toContain(`- ${askId}: "Ship?"`);
     expect(h.lastMessage()).toContain("nexus bot ask --withdraw");
     expect(h.forward.mock.calls.at(-1)![0].displayText).toBe("t2");
 
-    expect(h.agent.withdrawAsk(h.bot, askId)).toEqual({ askId, state: "withdrawn" });
-    expect(h.agent.withdrawAsk(h.bot, askId).state).toBe("withdrawn");
+    expect(h.agent.withdraw(h.bot, askId)).toEqual({ noticeId: askId, kind: "ask", state: "withdrawn" });
+    expect(h.agent.withdraw(h.bot, askId).state).toBe("withdrawn");
     expect((await h.call("GET", "/api/bots/needs-you")).body.totalCount).toBe(0);
     expect((await h.call("POST", `/api/bots/${h.bot.id}/asks/${askId}/dismiss`)).body.error).toBe("bot_ask_closed");
     await h.turn("t3");
@@ -114,11 +114,11 @@ describe("Bot asks in the Home chat", () => {
 
   it("tells the Bot once that a dismissed ask was not approved, without starting a turn", async () => {
     const h = setup();
-    const { askId } = h.agent.ask(h.bot, { text: "Publish?", options: ["yes"], scope: "once" });
+    const { askId } = h.agent.ask(h.bot, { text: "Publish?", options: ["yes"], topicKey: "ship", scope: "once" });
     const dismiss = () => h.call("POST", `/api/bots/${h.bot.id}/asks/${askId}/dismiss`);
     expect(await dismiss()).toEqual({ status: 200, body: { ask: { id: askId, state: "dismissed" } } });
     expect((await dismiss()).status).toBe(200);
-    expect(() => h.agent.withdrawAsk(h.bot, askId)).toThrow("bot_ask_closed");
+    expect(() => h.agent.withdraw(h.bot, askId)).toThrow("bot_ask_closed");
     expect((await h.call("GET", "/api/bots/needs-you")).body.totalCount).toBe(0);
     await h.runtime.sweep();
     expect(h.forward).not.toHaveBeenCalled();
@@ -134,8 +134,8 @@ describe("Bot asks in the Home chat", () => {
 
   it("keeps asks of another Bot out of reach", () => {
     const h = setup();
-    const { askId } = h.agent.ask(h.createBot("two"), { text: "Ship?", options: ["yes"], scope: "once" });
-    expect(() => h.agent.withdrawAsk(h.bot, askId)).toThrow("bot_ask_not_found");
+    const { askId } = h.agent.ask(h.createBot("two"), { text: "Ship?", options: ["yes"], topicKey: "ship", scope: "once" });
+    expect(() => h.agent.withdraw(h.bot, askId)).toThrow("bot_ask_not_found");
   });
 });
 
@@ -145,7 +145,7 @@ describe("Bot needs-you feed", () => {
     const other = h.createBot("two");
     expect((await h.call("GET", "/api/bots/needs-you")).body).toEqual({ items: [], totalCount: 0 });
 
-    h.agent.ask(h.bot, { text: "Ship?", options: ["yes", "no"], scope: "once" });
+    h.agent.ask(h.bot, { text: "Ship?", options: ["yes", "no"], topicKey: "feed", scope: "once" });
 
     const { threadId } = await h.agent.dispatch(other, { projectId: "p", title: "stream", prompt: "work", requestId: "d1" });
     const session = "native-" + threadId;

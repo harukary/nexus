@@ -3,9 +3,9 @@ import { useRouter } from "expo-router";
 import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, Check, ChevronDown, ChevronRight, ChevronUp, CircleAlert, Menu, Pause, Play, Plus, X } from "lucide-react-native";
+import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Pause, Play, Plus, X } from "lucide-react-native";
 import {
-  BOT_NEEDS_YOU_LABELS, botNeedsYouText, orderBots, selectedBot,
+  BOT_NEEDS_YOU_LABELS, botNeedsYouText, botNoticeText, orderBots, selectedBot,
   type BotDetail, type BotNeedsYouItem, type BotSummary, type BotWorkRow
 } from "@nexus/client/bots";
 import { NexusApiError } from "@nexus/client/client";
@@ -204,7 +204,25 @@ function MemoryUndo({ host, detail, onClose }: { host: HostConnection; detail: B
   </View>;
 }
 
-/** Above the composer: the next question, then the latest memory edit. Writing a message sets both aside. */
+/** The newest report the person has not written past. Closing it also closes the topic for a week. */
+function NoticeCard({ host, notice }: { host: HostConnection; notice: NonNullable<BotDetail["notices"]>[number] }) {
+  const { theme: { colors } } = useTheme();
+  const L = useL();
+  const { locale } = useI18n();
+  const { busy, run } = useBotAction(host.profile.serverId);
+  return <View style={[styles.card, styles.ask, { backgroundColor: colors.bg.raised, borderColor: colors.border.default }]}>
+    <View style={styles.askHeader}>
+      <View style={styles.askToggle}><Text style={[styles.caption, { color: colors.fg.secondary }]}>{L("報告", "Report")}</Text></View>
+      <Pressable accessibilityRole="button" accessibilityLabel={L("この話題を閉じる", "Close this topic")} disabled={busy || !host.client}
+        onPress={() => void run(() => host.client!.dismissBotAsk(notice.botId, notice.id))} style={styles.target}>
+        <X size={18} color={colors.fg.secondary} />
+      </Pressable>
+    </View>
+    <AskText text={botNoticeText(notice, locale === "ja")} />
+  </View>;
+}
+
+/** Above the composer: the next question or report, then the latest memory edit. Writing a message sets them aside. */
 function ComposerNotices({ host, asks, detail, homeId, timeline }: {
   host: HostConnection; asks: BotAskItem[]; detail?: BotDetail; homeId: string; timeline: readonly TimelineEntry[];
 }) {
@@ -220,7 +238,9 @@ function ComposerNotices({ host, asks, detail, homeId, timeline }: {
   const ask = nextAsk(asks, personInputAt);
   const undo = detail?.memoryUndo;
   const showMemory = Boolean(undo?.canUndo && !isSetAside(undo.changedAt, personInputAt) && closedMemory !== undo.changedAt);
-  if (!ask && !showMemory) return null;
+  // A question takes the space first; reports wait behind it.
+  const notice = ask ? undefined : detail?.notices?.filter(item => !isSetAside(item.createdAt, personInputAt)).at(-1);
+  if (!ask && !notice && !showMemory) return null;
   const chosen = ask && toggled?.askId === ask.id && toggled.at === personInputAt ? toggled.open : undefined;
   // While typing, options would leave no room for the chat. An ask without options needs the keyboard itself.
   const open = ask && (chosen ?? !isSetAside(ask.createdAt, personInputAt)) && !(keyboardVisible && ask.options.length);
@@ -237,6 +257,7 @@ function ComposerNotices({ host, asks, detail, homeId, timeline }: {
           <Text numberOfLines={1} style={{ flex: 1, color: colors.fg.primary, fontSize: 13 }}>{ask.text.trim().split("\n")[0]}</Text>
           <ChevronUp size={16} color={colors.fg.secondary} />
         </Pressable> : null}
+    {notice ? <NoticeCard key={notice.id} host={host} notice={notice} /> : null}
     {showMemory ? <MemoryUndo host={host} detail={detail!} onClose={() => setClosedMemory(undo!.changedAt)} /> : null}
   </View>;
 }
@@ -423,63 +444,296 @@ function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detai
   </ScrollView>;
 }
 
-function BotDetailSheet({ host, bot, detail, error, retry, onClose, onOpen, onDeleted }: {
-  host: HostConnection; bot: BotSummary; detail?: BotDetail; error: boolean; retry: () => void;
-  onClose: () => void; onOpen: Open; onDeleted: () => void;
+type SheetState = { view: "detail"; botId: string } | { view: "bots" } | { view: "needs" };
+
+const BOT_FAB_INSET = 48;
+
+function InlineCountBadge({ count }: { count: number }) {
+  const { theme: { colors } } = useTheme();
+  return <View style={[styles.fabCount, { backgroundColor: colors.status.attentionBg }]}>
+    <CircleAlert size={12} color={colors.status.attention} />
+    <Text maxFontSizeMultiplier={1.2} style={{ color: colors.status.attention, fontWeight: "700", fontSize: 12 }}>{count > 99 ? "99+" : count}</Text>
+  </View>;
+}
+
+function BotFab({ bot, total, onPress }: { bot: BotSummary | null; total: number; onPress: () => void }) {
+  const { theme: { colors } } = useTheme();
+  const L = useL();
+  const baseLabel = bot ? bot.name + ", " + statusLabel(bot, L) : "Bots";
+  const label = total > 0 ? `${baseLabel}, ${L(`要対応 ${total}件`, `${total} needs attention`)}` : baseLabel;
+  return (
+    <View pointerEvents="box-none" style={styles.fabOverlay}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityHint={bot ? L("Botの詳細と切替を開く", "Open Bot details and switcher") : L("Bot一覧とホスト切替を開く", "Open Bots and host switcher")}
+        onPress={onPress}
+        style={({ pressed }) => [styles.fabTarget, { opacity: pressed ? 0.85 : 1 }]}
+      >
+        <View style={[styles.fabPill, { backgroundColor: colors.bg.raised, borderColor: colors.border.default }]}>
+          {bot ? <StatusDot bot={bot} /> : <Bot size={15} color={colors.fg.primary} />}
+          <Text numberOfLines={1} style={{ flexShrink: 1, fontWeight: "600", color: colors.fg.primary, fontSize: 15 }}>
+            {bot ? bot.name : "Bots"}
+          </Text>
+          {total > 0 ? <InlineCountBadge count={total} /> : null}
+          <ChevronDown size={15} color={colors.fg.secondary} />
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+
+function BotDetailView({
+  host,
+  baseBot,
+  total,
+  active,
+  onBack,
+  onClose,
+  onOpen,
+  onDeleted
+}: {
+  host: HostConnection;
+  baseBot: BotSummary;
+  total: number;
+  active: boolean;
+  onBack: () => void;
+  onClose: () => void;
+  onOpen: Open;
+  onDeleted: (deletedId: string) => void;
+}) {
+  const { theme: { colors } } = useTheme();
+  const L = useL();
+  const [segment, setSegment] = useState<Segment>("work");
+  const { busy, run } = useBotAction(host.profile.serverId);
+  const detailQuery = useQuery({
+    queryKey: [...botKey(host), "detail", baseBot.id],
+    enabled: Boolean(host.client && active),
+    queryFn: ({ signal }) => host.client!.getBot(baseBot.id, signal),
+    refetchInterval: active ? 15_000 : false
+  });
+  const detail = detailQuery.data?.bot.id === baseBot.id ? detailQuery.data : undefined;
+  const bot = detail && detail.bot.revision >= baseBot.revision
+    ? { ...detail.bot, counts: detail.counts } : baseBot;
+  const paused = !!bot.pausedAt;
+  const ToggleIcon = paused ? Play : Pause;
+  return <>
+    <View style={[styles.sheetHeader, { borderBottomColor: colors.border.subtle }]}>
+      <Pressable accessibilityRole="button" accessibilityLabel={L("Bots一覧に戻る", "Back to Bots list")} onPress={onBack} style={styles.backBtn}>
+        <ChevronLeft size={19} color={colors.accent.text} />
+        <Text style={{ color: colors.accent.text, fontSize: 15, fontWeight: "600" }}>Bots</Text>
+        {total > 0 ? <View style={[styles.inlineDot, { backgroundColor: colors.status.attention }]} /> : null}
+      </Pressable>
+      <View style={styles.headerActions}>
+        <Pressable accessibilityRole="button" disabled={busy || !host.client}
+          onPress={() => void run(() => paused ? host.client!.resumeBot(bot.id) : host.client!.pauseBot(bot.id))}
+          style={[styles.target, { opacity: busy ? 0.5 : 1 }]}>
+          <View style={[styles.pill, { backgroundColor: colors.bg.subtle }]}>
+            <ToggleIcon size={14} color={colors.fg.primary} />
+            <Text style={{ color: colors.fg.primary, fontWeight: "600" }}>{paused ? L("再開", "Resume") : L("一時停止", "Pause")}</Text>
+          </View>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel={L("閉じる", "Close")} style={styles.target} onPress={onClose}>
+          <X size={20} color={colors.fg.secondary} />
+        </Pressable>
+      </View>
+    </View>
+    <View style={[styles.row, { paddingHorizontal: 20, paddingVertical: 12, gap: 14 }]}>
+      <View style={[styles.avatar, { backgroundColor: colors.accent.soft }]}>
+        <Bot size={26} color={colors.accent.text} />
+      </View>
+      <View style={{ flex: 1, gap: 4 }}>
+        <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: 20, fontWeight: "600", color: colors.fg.primary }}>{bot.name}</Text>
+        <View style={styles.row}>
+          <StatusDot bot={bot} />
+          <Text numberOfLines={1} style={{ flex: 1, color: colors.fg.secondary }}>{statusLabel(bot, L)} · {host.profile.displayName}</Text>
+        </View>
+      </View>
+    </View>
+    <View style={[styles.segments, { backgroundColor: colors.bg.subtle }]}>
+      {(["work", "setup"] as const).map(id => (
+        <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: segment === id }}
+          onPress={() => setSegment(id)} style={[styles.segment, segment === id && { backgroundColor: colors.bg.canvas }]}>
+          <Text style={{ fontWeight: "600", color: segment === id ? colors.fg.primary : colors.fg.secondary }}>
+            {id === "work" ? "Work" : "Setup"}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
+    {detailQuery.isError ? <View style={styles.body}><Button label={L("最新の状態を取得できません · 再試行", "Unable to refresh · Retry")} onPress={() => void detailQuery.refetch()} /></View> : null}
+    {detail ? segment === "work" ? <WorkSegment host={host} detail={detail} onOpen={onOpen} />
+      : <SetupSegment host={host} detail={detail} onDeleted={() => onDeleted(bot.id)} />
+      : !detailQuery.isError ? <ActivityIndicator style={styles.body} color={colors.accent.text} /> : null}
+  </>;
+}
+
+function BotMenuSheet({
+  sheet,
+  hosts,
+  host,
+  serverId,
+  bots,
+  activeBot,
+  leader,
+  total,
+  counts,
+  needsFor,
+  active,
+  unavailable,
+  setHostId,
+  onNavigate,
+  onSelectBot,
+  onCreate,
+  onOpen,
+  onClose,
+  onDeleted
+}: {
+  sheet: SheetState;
+  hosts: HostConnection[];
+  host: HostConnection;
+  serverId: string;
+  bots: BotSummary[];
+  activeBot: BotSummary | null;
+  leader: BotSummary | undefined;
+  total: number;
+  counts: Map<string, number>;
+  needsFor: (item: HostConnection) => { totalCount: number; items: BotNeedsYouItem[] } | undefined;
+  active: boolean;
+  unavailable: React.ReactNode;
+  setHostId: (id: string) => void;
+  onNavigate: (next: SheetState) => void;
+  onSelectBot: (id: string) => void;
+  onCreate: () => void;
+  onOpen: Open;
+  onClose: () => void;
+  onDeleted: (deletedId: string) => void;
 }) {
   const { theme: { colors, radius } } = useTheme();
   const insets = useSafeAreaInsets();
   const L = useL();
-  const [segment, setSegment] = useState<Segment>("work");
-  const { busy, run } = useBotAction(host.profile.serverId);
-  const paused = !!bot.pausedAt;
-  const ToggleIcon = paused ? Play : Pause;
-  return <Modal visible transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
+  const listScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  useEffect(() => {
+    if (sheet.view === "bots") listScrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [sheet.view, serverId]);
+  const onRequestClose = () => {
+    if (sheet.view === "needs") onNavigate({ view: "bots" });
+    else onClose();
+  };
+  const inspectedBot = sheet.view === "detail"
+    ? (bots.find(item => item.id === sheet.botId) ?? (activeBot?.id === sheet.botId ? activeBot : null))
+    : null;
+  return <Modal visible transparent animationType="slide" statusBarTranslucent onRequestClose={onRequestClose}>
     <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: colors.bg.scrim, paddingTop: insets.top }}>
       <Pressable accessibilityLabel={L("閉じる", "Close")} style={StyleSheet.absoluteFill} onPress={onClose} />
       <View accessibilityViewIsModal style={{
         height: "84%", paddingBottom: Math.max(12, insets.bottom), borderTopLeftRadius: radius.sheet,
         borderTopRightRadius: radius.sheet, backgroundColor: colors.bg.raised
       }}>
-        <View style={[styles.bar, { justifyContent: "space-between" }]}>
-          <Pressable accessibilityRole="button" accessibilityLabel={L("閉じる", "Close")} style={styles.target} onPress={onClose}>
-            <X size={21} color={colors.fg.primary} />
-          </Pressable>
-          <Pressable accessibilityRole="button" disabled={busy || !host.client}
-            onPress={() => void run(() => paused ? host.client!.resumeBot(bot.id) : host.client!.pauseBot(bot.id))}
-            style={[styles.target, { opacity: busy ? 0.5 : 1 }]}>
-            <View style={[styles.pill, { backgroundColor: colors.bg.subtle }]}>
-              <ToggleIcon size={14} color={colors.fg.primary} />
-              <Text style={{ color: colors.fg.primary, fontWeight: "600" }}>{paused ? L("再開", "Resume") : L("一時停止", "Pause")}</Text>
+        <View style={styles.grabberWrap}>
+          <View style={[styles.grabber, { backgroundColor: colors.border.default }]} />
+        </View>
+        {sheet.view === "detail" && inspectedBot ? (
+          <BotDetailView
+            key={JSON.stringify([serverId, inspectedBot.id])}
+            host={host}
+            baseBot={inspectedBot.id === activeBot?.id ? activeBot : inspectedBot}
+            total={total}
+            active={active}
+            onBack={() => onNavigate({ view: "bots" })}
+            onClose={onClose}
+            onOpen={onOpen}
+            onDeleted={onDeleted}
+          />
+        ) : sheet.view === "needs" ? (
+          <>
+            <View style={[styles.sheetHeader, { borderBottomColor: colors.border.subtle }]}>
+              <Pressable accessibilityRole="button" accessibilityLabel={L("Bots一覧に戻る", "Back to Bots list")}
+                onPress={() => onNavigate({ view: "bots" })} style={styles.backBtn}>
+                <ChevronLeft size={19} color={colors.accent.text} />
+                <Text style={{ color: colors.accent.text, fontSize: 15, fontWeight: "600" }}>Bots</Text>
+              </Pressable>
+              <Text accessibilityRole="header" style={[styles.sheetTitle, { color: colors.fg.primary }]}>Needs you</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={L("閉じる", "Close")} style={styles.target} onPress={onClose}>
+                <X size={20} color={colors.fg.secondary} />
+              </Pressable>
             </View>
-          </Pressable>
-        </View>
-        <View style={[styles.row, { paddingHorizontal: 20, paddingVertical: 12, gap: 14 }]}>
-          <View style={[styles.avatar, { backgroundColor: colors.accent.soft }]}>
-            <Bot size={26} color={colors.accent.text} />
-          </View>
-          <View style={{ flex: 1, gap: 4 }}>
-            <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: 20, fontWeight: "600", color: colors.fg.primary }}>{bot.name}</Text>
-            <View style={styles.row}>
-              <StatusDot bot={bot} />
-              <Text numberOfLines={1} style={{ flex: 1, color: colors.fg.secondary }}>{statusLabel(bot, L)} · {host.profile.displayName}</Text>
+            <ScrollView contentContainerStyle={styles.sheetScroll}>
+              {hosts.map(item => {
+                const items = needsFor(item)?.items;
+                return items?.length ? <NeedsGroup key={item.profile.serverId} host={item} items={items} onOpen={onOpen} /> : null;
+              })}
+              {total === 0 ? <Text style={{ color: colors.fg.secondary }}>{L("要対応の項目はありません", "Nothing needs your attention")}</Text> : null}
+            </ScrollView>
+          </>
+        ) : (
+          <>
+            <View style={[styles.sheetHeader, { borderBottomColor: colors.border.subtle }]}>
+              <Text accessibilityRole="header" style={[styles.sheetTitle, { color: colors.fg.primary, paddingLeft: 8 }]}>Bots</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={L("閉じる", "Close")} style={styles.target} onPress={onClose}>
+                <X size={20} color={colors.fg.secondary} />
+              </Pressable>
             </View>
-          </View>
-        </View>
-        <View style={[styles.segments, { backgroundColor: colors.bg.subtle }]}>
-          {(["work", "setup"] as const).map(id => (
-            <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: segment === id }}
-              onPress={() => setSegment(id)} style={[styles.segment, segment === id && { backgroundColor: colors.bg.canvas }]}>
-              <Text style={{ fontWeight: "600", color: segment === id ? colors.fg.primary : colors.fg.secondary }}>
-                {id === "work" ? "Work" : "Setup"}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-        {error ? <View style={styles.body}><Button label={L("最新の状態を取得できません · 再試行", "Unable to refresh · Retry")} onPress={retry} /></View> : null}
-        {detail ? segment === "work" ? <WorkSegment host={host} detail={detail} onOpen={onOpen} />
-          : <SetupSegment host={host} detail={detail} onDeleted={onDeleted} />
-          : !error ? <ActivityIndicator style={styles.body} color={colors.accent.text} /> : null}
+            {total > 0 ? (
+              <Pressable accessibilityRole="button" accessibilityLabel={L(`要対応 ${total}件`, `Needs you ${total}`)}
+                onPress={() => onNavigate({ view: "needs" })}
+                style={({ pressed }) => [styles.needsBanner, { backgroundColor: colors.status.attentionBg, opacity: pressed ? 0.85 : 1 }]}>
+                <CircleAlert size={16} color={colors.status.attention} />
+                <Text style={{ color: colors.status.attention, fontWeight: "700", fontSize: 14 }}>
+                  {L(`要対応 ${total}件`, `Needs you · ${total}`)}
+                </Text>
+                <View style={{ flex: 1 }} />
+                <Text style={{ color: colors.status.attention, fontSize: 12, fontWeight: "600" }}>
+                  {hosts.length > 1 ? L("全ホスト横断", "All hosts") : L("確認する", "View")}
+                </Text>
+                <ChevronRight size={15} color={colors.status.attention} />
+              </Pressable>
+            ) : null}
+            {hosts.length > 1 ? (
+              <View style={styles.hostTabsWrap}>
+                <ScreenTabs compact value={serverId} onChange={setHostId}
+                  tabs={hosts.map(item => ({ id: item.profile.serverId, label: item.profile.displayName, count: needsFor(item)?.totalCount || undefined }))} />
+              </View>
+            ) : null}
+            <ScrollView ref={listScrollRef} contentContainerStyle={styles.botListContent}>
+              {!bots.length ? unavailable : bots.map(item => {
+                const current = item.id === activeBot?.id;
+                const row = current ? activeBot : item;
+                const count = counts.get(item.id) ?? 0;
+                return <View key={item.id} style={[styles.botRow, { backgroundColor: current ? colors.accent.soft : "transparent" }]}>
+                  <Pressable accessibilityRole="button" accessibilityState={{ selected: current }}
+                    onPress={() => onSelectBot(item.id)}
+                    style={({ pressed }) => [styles.botRowMain, { opacity: pressed ? 0.72 : 1 }]}>
+                    <StatusDot bot={row} />
+                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                      <View style={styles.row}>
+                        <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.fg.primary, fontWeight: "600", fontSize: 15 }}>{row.name}</Text>
+                        {current ? <Check size={15} color={colors.accent.text} /> : null}
+                        {count > 0 ? <CountBadge count={count} /> : null}
+                      </View>
+                      <Text numberOfLines={1} style={{ color: colors.fg.secondary, fontSize: 12 }}>
+                        {statusLabel(row, L)}{row.isLeader ? " · Leader" : ""}
+                      </Text>
+                    </View>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel={L(`${row.name} の詳細`, `${row.name} details`)}
+                    onPress={() => onNavigate({ view: "detail", botId: item.id })}
+                    hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
+                    style={({ pressed }) => [styles.detailPill, { backgroundColor: colors.bg.raised, borderColor: colors.border.default, opacity: pressed ? 0.75 : 1 }]}>
+                    <Text style={{ color: colors.fg.primary, fontSize: 12, fontWeight: "600" }}>{L("詳細", "Details")}</Text>
+                    <ChevronRight size={14} color={colors.fg.secondary} />
+                  </Pressable>
+                </View>;
+              })}
+            </ScrollView>
+            <View style={[styles.sheetFooter, { borderTopColor: colors.border.subtle }]}>
+              <Pressable accessibilityRole="button" disabled={!leader?.homeConversationId} onPress={onCreate}
+                style={[styles.create, { backgroundColor: colors.accent.solid, opacity: leader?.homeConversationId ? 1 : 0.5 }]}>
+                <Plus size={18} color={colors.fg.onAccent} />
+                <Text style={{ fontWeight: "600", color: colors.fg.onAccent }}>{L("新しい Bot を作る", "Create a new Bot")}</Text>
+              </Pressable>
+            </View>
+          </>
+        )}
       </View>
     </View>
   </Modal>;
@@ -503,48 +757,10 @@ function CountBadge({ count }: { count: number }) {
   </View>;
 }
 
-type Sheet = "switcher" | "detail" | "needs";
-
-function BotBar({ bot, total, open }: { bot: BotSummary | null; total: number; open: (sheet: Sheet) => void }) {
-  const { theme: { colors } } = useTheme();
-  const L = useL();
-  return (
-    <View style={{ backgroundColor: colors.bg.chrome }}>
-      <TabHeader />
-      <View style={[styles.bar, { backgroundColor: colors.bg.chrome }]}>
-        <View style={{ width: 68, alignItems: "flex-start" }}>
-          <Pressable accessibilityRole="button" accessibilityLabel={L("Botとホストを切り替え", "Switch Bot and host")}
-            onPress={() => open("switcher")} style={styles.target}>
-            <View style={[styles.circle, { backgroundColor: colors.bg.canvas }]}>
-              <Menu size={18} color={colors.fg.primary} />
-              {total > 0 ? <View style={[styles.badgeDot, { backgroundColor: colors.accent.solid, borderColor: colors.bg.chrome }]} /> : null}
-            </View>
-          </Pressable>
-        </View>
-        <View style={{ flex: 1, alignItems: "center" }}>
-          {bot ? <Pressable accessibilityRole="button" accessibilityLabel={bot.name + ", " + statusLabel(bot, L)}
-            accessibilityHint={L("Botの詳細を開く", "Open Bot details")} onPress={() => open("detail")} style={styles.target}>
-            <View style={[styles.pill, { backgroundColor: colors.bg.canvas }]}>
-              <StatusDot bot={bot} />
-              <Text numberOfLines={1} style={{ flexShrink: 1, fontWeight: "600", color: colors.fg.primary, fontSize: 15 }}>{bot.name}</Text>
-              <ChevronDown size={15} color={colors.fg.secondary} />
-            </View>
-          </Pressable> : null}
-        </View>
-        <View style={{ width: 68, alignItems: "flex-end" }}>
-          {total > 0 ? <Pressable accessibilityRole="button" accessibilityLabel={"Needs you " + total} style={styles.target} onPress={() => open("needs")}>
-            <CountBadge count={total} />
-          </Pressable> : null}
-        </View>
-      </View>
-    </View>
-  );
-}
-
 export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: {
   onSelectConversation: Open; routeServerId?: string; routeBotId?: string;
 }) {
-  const { theme: { colors } } = useTheme();
+  const { theme: { colors, radius } } = useTheme();
   const { locale } = useI18n();
   const L = useL();
   const active = useScreenActive();
@@ -555,7 +771,7 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
   const hosts = needsYou.hosts.filter(host => host.client);
   const [hostId, setHostId] = useState<string | null>(null);
   const [selection, setSelection] = useState<Record<string, string>>({});
-  const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [sheet, setSheet] = useState<SheetState | null>(null);
   const routeHost = routeBotId && routeServerId ? hosts.find(item => item.profile.serverId === routeServerId) : undefined;
   const host = routeHost ?? hosts.find(item => item.profile.serverId === (hostId ?? activeProfile?.serverId)) ?? hosts[0];
   const serverId = host?.profile.serverId ?? "";
@@ -616,7 +832,12 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
       Alert.alert(L("作成依頼を用意できませんでした", "Could not prepare the request"), failureText(error, L));
     }
   };
-  const header = <BotBar bot={bot} total={needsYou.totalCount} open={next => { Keyboard.dismiss(); setSheet(next); }} />;
+  const header = <TabHeader />;
+  const openMenu = () => {
+    Keyboard.dismiss();
+    setSheet(bot ? { view: "detail", botId: bot.id } : { view: "bots" });
+  };
+  const fab = <BotFab bot={bot} total={needsYou.totalCount} onPress={openMenu} />;
   const unsupported = list.error instanceof NexusApiError && list.error.kind === "not_found";
   const unavailable = <View style={styles.body}>
     {list.isLoading ? <ActivityIndicator color={colors.accent.text} /> : <>
@@ -629,61 +850,93 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
 
   return <>
     {homeId ? <HostScope serverId={serverId}>
-      <ConversationShell key={homeId} conversationId={homeId} embedded={{ header, aboveComposer: timeline =>
-        <ComposerNotices key={homeId} host={host} asks={asks} detail={detail.data} homeId={homeId} timeline={timeline} /> }}
+      <ConversationShell key={homeId} conversationId={homeId} embedded={{
+        header,
+        canvasOverlay: fab,
+        timelineTopInset: BOT_FAB_INSET,
+        aboveComposer: timeline =>
+          <ComposerNotices key={homeId} host={host} asks={asks} detail={detail.data} homeId={homeId} timeline={timeline} />
+      }}
         onOpenConversation={(conversationId, anchorMessageId) => openThread({ serverId, conversationId, anchorMessageId })} />
-    </HostScope> : <>{header}{unavailable}</>}
+    </HostScope> : <View style={{ flex: 1, backgroundColor: colors.bg.chrome }}>
+      {header}
+      <View style={[styles.canvas, { backgroundColor: colors.bg.canvas, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet }]}>
+        {fab}
+        <View style={{ paddingTop: BOT_FAB_INSET }}>
+          {unavailable}
+        </View>
+      </View>
+    </View>}
 
-    {sheet === "detail" && bot ? <BotDetailSheet key={JSON.stringify([serverId, bot.id])} host={host} bot={bot} detail={detail.data}
-      error={detail.isError} retry={() => void detail.refetch()} onOpen={openThread} onClose={close} onDeleted={() => select(leader?.id ?? "")} /> : null}
-
-    {sheet === "needs" ? <BottomSheetModal visible title="Needs you" onClose={close}>
-      {hosts.map(item => {
-        const items = needsFor(item)?.items;
-        return items?.length ? <NeedsGroup key={item.profile.serverId} host={item} items={items} onOpen={openThread} /> : null;
-      })}
-      {needsYou.totalCount === 0 ? <Text style={{ color: colors.fg.secondary }}>{L("要対応の項目はありません", "Nothing needs your attention")}</Text> : null}
-    </BottomSheetModal> : null}
-
-    {sheet === "switcher" ? <BottomSheetModal visible title={L("Botを切り替え", "Switch Bot")} onClose={close} scrollResetKey={serverId}
-      fixedTop={hosts.length > 1 ? <ScreenTabs compact value={serverId} onChange={setHostId}
-        tabs={hosts.map(item => ({ id: item.profile.serverId, label: item.profile.displayName, count: needsFor(item)?.totalCount || undefined }))} /> : null}
-      footer={<Pressable accessibilityRole="button" disabled={!leader?.homeConversationId} onPress={() => void create()}
-        style={[styles.create, { backgroundColor: colors.accent.solid, opacity: leader?.homeConversationId ? 1 : 0.5 }]}>
-        <Plus size={18} color={colors.fg.onAccent} />
-        <Text style={{ fontWeight: "600", color: colors.fg.onAccent }}>{L("新しい Bot を作る", "Create a new Bot")}</Text>
-      </Pressable>}>
-      {!bots.length ? unavailable : bots.map(item => {
-        const current = item.id === bot?.id;
-        const row = current ? bot : item;
-        const count = counts.get(item.id) ?? 0;
-        return <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: current }} onPress={() => select(item.id)}
-          style={({ pressed }) => [styles.botRow, { backgroundColor: pressed ? colors.bg.pressed : current ? colors.accent.soft : "transparent" }]}>
-          <StatusDot bot={row} />
-          <View style={{ flex: 1, gap: 3 }}>
-            <Text numberOfLines={1} style={{ color: colors.fg.primary, fontWeight: "600", fontSize: 15 }}>{row.name}</Text>
-            <Text style={{ color: colors.fg.secondary, fontSize: 12 }}>{statusLabel(row, L)}</Text>
-          </View>
-          {count > 0 ? <CountBadge count={count} /> : null}
-          {current ? <Check size={18} color={colors.accent.text} /> : null}
-        </Pressable>;
-      })}
-    </BottomSheetModal> : null}
+    {sheet ? <BotMenuSheet
+      sheet={sheet}
+      hosts={hosts}
+      host={host}
+      serverId={serverId}
+      bots={bots}
+      activeBot={bot}
+      leader={leader}
+      total={needsYou.totalCount}
+      counts={counts}
+      needsFor={needsFor}
+      active={active}
+      unavailable={unavailable}
+      setHostId={setHostId}
+      onNavigate={setSheet}
+      onSelectBot={select}
+      onCreate={() => void create()}
+      onOpen={openThread}
+      onClose={close}
+      onDeleted={deletedId => {
+        if (deletedId === bot?.id) select(leader?.id ?? "");
+        else setSheet({ view: "bots" });
+      }}
+    /> : null}
   </>;
 }
 
 const styles = StyleSheet.create({
-  bar: { minHeight: 48, flexDirection: "row", alignItems: "center", paddingHorizontal: 10 },
+  canvas: { flex: 1, overflow: "hidden" },
+  fabOverlay: { position: "absolute", top: 6, left: 0, right: 0, alignItems: "center", zIndex: 10 },
+  fabTarget: { minWidth: 44, minHeight: 44, maxWidth: "84%", alignItems: "center", justifyContent: "center" },
+  fabPill: {
+    flexDirection: "row",
+    gap: 7,
+    borderRadius: 20,
+    minHeight: 36,
+    paddingHorizontal: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 8,
+    elevation: 4
+  },
+  fabCount: { flexDirection: "row", alignItems: "center", gap: 3, borderRadius: 12, paddingHorizontal: 6, paddingVertical: 2 },
+  grabberWrap: { alignItems: "center", paddingTop: 8, paddingBottom: 2 },
+  grabber: { width: 36, height: 4, borderRadius: 2 },
+  sheetHeader: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, borderBottomWidth: StyleSheet.hairlineWidth },
+  sheetTitle: { fontSize: 17, fontWeight: "700" },
+  backBtn: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 6 },
+  headerActions: { flexDirection: "row", alignItems: "center" },
+  inlineDot: { width: 7, height: 7, borderRadius: 4, marginLeft: 3 },
+  needsBanner: { marginHorizontal: 14, marginTop: 12, marginBottom: 4, minHeight: 44, borderRadius: 12, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 8 },
+  hostTabsWrap: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 2 },
+  botListContent: { paddingHorizontal: 10, paddingVertical: 8, gap: 4 },
+  sheetScroll: { padding: 16, gap: 12 },
+  sheetFooter: { paddingHorizontal: 14, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth },
   target: { minWidth: 44, minHeight: 44, maxWidth: "100%", alignItems: "center", justifyContent: "center" },
-  circle: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
   pill: { flexDirection: "row", gap: 6, borderRadius: 20, minHeight: 34, paddingHorizontal: 13, alignItems: "center", justifyContent: "center" },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  badgeDot: { position: "absolute", right: 0, top: 0, width: 11, height: 11, borderWidth: 2, borderRadius: 6 },
   segments: { flexDirection: "row", marginHorizontal: 16, marginVertical: 8, padding: 3, borderRadius: 16 },
   segment: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: 44, borderRadius: 13 },
   avatar: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center" },
   row: { flexDirection: "row", alignItems: "center", gap: 8 },
-  botRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: 14, minHeight: 60, gap: 12, borderRadius: 16 },
+  botRow: { flexDirection: "row", alignItems: "center", paddingLeft: 12, paddingRight: 8, minHeight: 60, gap: 8, borderRadius: 16 },
+  botRowMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, minHeight: 56, paddingVertical: 6 },
+  detailPill: { minHeight: 36, paddingLeft: 11, paddingRight: 7, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, flexDirection: "row", alignItems: "center", gap: 2 },
   create: { flexDirection: "row", gap: 6, minHeight: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
   inline: { paddingHorizontal: 12, paddingTop: 6, gap: 4 },
   ask: { paddingTop: 0, paddingRight: 0, gap: 8 },

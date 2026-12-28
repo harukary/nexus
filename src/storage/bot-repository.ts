@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { BackendKind } from "../backends/port.js";
 import type {
-  BotAskRecord, BotAskScope, BotRecord, BotStatus, BotWakeRecord, BotWakeState
+  BotAttention, BotNoticeKind, BotNoticeRecord, BotNoticeScope, BotRecord, BotStatus, BotWakeRecord, BotWakeState
 } from "../bots/types.js";
 import { recoveryRequiredSql } from "./conversation-work.js";
 
@@ -11,9 +12,16 @@ const BOT_COLUMNS = `id,workspace_id AS workspaceId,slug,name,icon,is_leader AS 
   created_at AS createdAt,updated_at AS updatedAt`;
 const WAKE_COLUMNS = `id,bot_id AS botId,reason,source_key AS sourceKey,payload_json AS payloadJson,batch_id AS batchId,
   batch_prompt AS batchPrompt,state,send_request_id AS sendRequestId,created_at AS createdAt,updated_at AS updatedAt`;
-const ASK_COLUMNS = `id,bot_id AS botId,thread_id AS threadId,topic_key AS topicKey,text,options_json AS optionsJson,scope,answer_json AS answerJson,
-  answered_at AS answeredAt,delivered_to_home_at AS deliveredToHomeAt,expires_at AS expiresAt,state,
+const NOTICE_COLUMNS = `id,bot_id AS botId,kind,topic_key AS topicKey,thread_id AS threadId,text,options_json AS optionsJson,scope,
+  turn_id AS turnId,answer_json AS answerJson,answered_at AS answeredAt,delivered_to_home_at AS deliveredToHomeAt,state,
   created_at AS createdAt,updated_at AS updatedAt`;
+/** Millisecond UTC, so a notice raised right after a look still counts as unseen. */
+const NOW = "strftime('%Y-%m-%d %H:%M:%f','now')";
+/** Notices Nexus raises itself. They never count against the Bot or reach its prompt. */
+const SYSTEM_TOPIC = "system:";
+/** Unread notices, or days without a look, after which clock-only work rests. */
+export const QUIET_UNSEEN_NOTICES = 3;
+export const QUIET_IDLE_DAYS = 7;
 
 function mapBot(row: Record<string, unknown>): BotRecord {
   const { homeSeedJson, projectIdsJson, isLeader, ...rest } = row;
@@ -82,9 +90,21 @@ interface NeedsYouThreadRow {
 export interface BotNeedsYouRows {
   approvals: Array<NeedsYouThreadRow & { requestKey: string; method: string }>;
   questions: Array<NeedsYouThreadRow & { requestId: string; promptsJson: string }>;
-  asks: Array<BotAskRecord & { botName: string }>;
+  asks: Array<BotNoticeRecord & { botName: string }>;
   uncertainWakes: Array<{ botId: string; botName: string; batchId: string; threadId: string | null; createdAt: string }>;
   recoveryThreads: NeedsYouThreadRow[];
+}
+
+export interface BotRunDelivery {
+  state: "queued" | "dispatching" | "accepted" | "uncertain" | "skipped";
+  actorId: string;
+  requestId: string | null;
+  conversationId: string | null;
+  generation: number | null;
+  backendKind: BackendKind | null;
+  backendSessionId: string | null;
+  turnId: string | null;
+  noticeCount: number;
 }
 
 /** Bot state only. Thread creation, tagging and Home replacement stay with the conversation repository. */
@@ -149,17 +169,27 @@ export class BotRepository {
     return added;
   }
 
-  /** Whether the operator sent a message on any Home of this Bot or resolved an ask since sinceMs. */
-  hasHumanActivitySince(workspaceId: string, botId: string, sinceMs: number): boolean {
-    return Boolean(this.db.prepare(`SELECT 1 FROM conversation_inputs i
-      JOIN conversations c ON c.workspace_id=i.workspace_id AND c.conversation_id=i.conversation_id
-      WHERE i.workspace_id=@workspaceId AND c.bot_id=@botId AND c.bot_role='home' AND i.origin='human'
-        AND julianday(i.created_at) > julianday(datetime(@sinceSec,'unixepoch'))
-      UNION ALL
-      SELECT 1 FROM bot_asks k
-      WHERE k.bot_id=@botId AND k.state IN ('answered','dismissed')
-        AND julianday(k.updated_at) > julianday(datetime(@sinceSec,'unixepoch'))
-      LIMIT 1`).get({ workspaceId, botId, sinceSec: sinceMs / 1000 }));
+  /** Where an Automation run went after the inbox: waiting, or the Home turn that took it. */
+  runDelivery(workspaceId: string, runId: string): BotRunDelivery | null {
+    const row = this.db.prepare(`SELECT w.state AS wakeState,w.bot_id AS botId,w.send_request_id AS requestId,
+        r.conversation_id AS conversationId,r.backend_kind AS backendKind,r.backend_session_id AS backendSessionId,r.turn_id AS turnId,
+        (SELECT t.generation FROM conversation_turns t WHERE t.workspace_id=r.workspace_id AND t.conversation_id=r.conversation_id
+          AND t.backend_kind=r.backend_kind AND t.backend_session_id=r.backend_session_id AND t.turn_id=r.turn_id) AS generation,
+        (SELECT COUNT(*) FROM bot_notices n WHERE n.bot_id=w.bot_id AND n.turn_id=r.turn_id) AS noticeCount
+      FROM bot_wakes w JOIN bots b ON b.id=w.bot_id AND b.workspace_id=@workspaceId
+      LEFT JOIN conversation_send_requests r ON r.workspace_id=b.workspace_id AND r.actor_id='bot-wake:'||w.bot_id
+        AND r.request_id=w.send_request_id
+      WHERE w.source_key=@sourceKey`).get({ workspaceId, sourceKey: "automation:" + runId }) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    const states: Record<BotWakeState, BotRunDelivery["state"]> = {
+      pending: "queued", claimed: "queued", dispatching: "dispatching", accepted: "accepted",
+      uncertain: "uncertain", cancelled: "skipped"
+    };
+    const { wakeState, botId, ...rest } = row;
+    return {
+      ...(rest as unknown as Omit<BotRunDelivery, "state" | "actorId" | "noticeCount">),
+      state: states[wakeState as BotWakeState], actorId: botWakeActor(String(botId)), noticeCount: Number(row.noticeCount)
+    };
   }
 
   /** With a turn id, only what that turn replied. */
@@ -246,8 +276,9 @@ export class BotRepository {
       FROM ${threads}
       JOIN conversation_question_progress q ON q.workspace_id=bc.workspace_id AND q.conversation_id=bc.conversation_id AND q.generation=bc.generation
       WHERE ${activeBot} AND q.status='open' ORDER BY q.created_at,q.request_id`).all(params);
-    const asks = this.db.prepare(`SELECT ${ASK_COLUMNS.split(",").map(column => "k." + column.trim()).join(",")},b.name AS botName
-      FROM bots b JOIN bot_asks k ON k.bot_id=b.id WHERE ${activeBot} AND k.state='pending' ORDER BY k.created_at,k.id`).all(params);
+    const asks = this.db.prepare(`SELECT ${NOTICE_COLUMNS.split(",").map(column => "k." + column.trim()).join(",")},b.name AS botName
+      FROM bots b JOIN bot_notices k ON k.bot_id=b.id WHERE ${activeBot} AND k.kind='ask' AND k.state='open'
+      ORDER BY k.created_at,k.id`).all(params);
     // An uncertain wake is never retried, so it stops counting once its Home is replaced or closed.
     const uncertainWakes = this.db.prepare(`SELECT b.id AS botId,b.name AS botName,w.batch_id AS batchId,
         r.conversation_id AS threadId,MIN(w.updated_at) AS createdAt
@@ -297,8 +328,40 @@ export class BotRepository {
     this.db.prepare("UPDATE bot_wakes SET state='cancelled',updated_at=CURRENT_TIMESTAMP WHERE bot_id=? AND state='pending'").run(botId);
   }
 
-  cancelPendingAsks(botId: string): void {
-    this.db.prepare("UPDATE bot_asks SET state='cancelled',updated_at=CURRENT_TIMESTAMP WHERE bot_id=? AND state='pending'").run(botId);
+  cancelOpenNotices(botId: string): void {
+    this.db.prepare(`UPDATE bot_notices SET state='cancelled',updated_at=${NOW} WHERE bot_id=? AND state='open'`).run(botId);
+  }
+
+  /** The person opened the Home, or answered or closed a notice. Leaves `revision`
+   * alone: looking at a Bot must not invalidate a claimed wake or an open edit. */
+  markSeen(workspaceId: string, botId: string): void {
+    this.db.prepare(`UPDATE bots SET seen_at=${NOW} WHERE workspace_id=? AND id=?`).run(workspaceId, botId);
+  }
+
+  /** Derived on every read, so opening the Home ends the rest without a resume step. */
+  attention(botId: string): BotAttention {
+    const row = this.db.prepare(`WITH seen AS (
+        SELECT max(julianday(COALESCE(b.seen_at,b.created_at)),
+          COALESCE((SELECT max(julianday(i.created_at)) FROM conversation_inputs i
+            JOIN conversations c ON c.workspace_id=i.workspace_id AND c.conversation_id=i.conversation_id
+            WHERE i.workspace_id=b.workspace_id AND c.bot_id=b.id AND c.bot_role='home' AND i.origin='human'),0)) AS at
+        FROM bots b WHERE b.id=@botId)
+      SELECT strftime('%Y-%m-%dT%H:%M:%fZ',seen.at) AS seenAt,julianday('now')-seen.at AS idleDays,
+        (SELECT COUNT(*) FROM bot_notices n WHERE n.bot_id=@botId AND n.state='open' AND julianday(n.created_at)>seen.at
+          AND n.topic_key NOT LIKE '${SYSTEM_TOPIC}%') AS unseen FROM seen`)
+      .get({ botId }) as { seenAt: string; idleDays: number; unseen: number };
+    const unseen = Number(row.unseen);
+    return { seenAt: row.seenAt, unseen, quiet: unseen >= QUIET_UNSEEN_NOTICES || Number(row.idleDays) >= QUIET_IDLE_DAYS };
+  }
+
+  /** Says once per silent period that clock-only work is resting. */
+  recordQuietNotice(botId: string): void {
+    const topicKey = `${SYSTEM_TOPIC}quiet:${this.attention(botId).seenAt}`;
+    if (this.db.prepare("SELECT 1 FROM bot_notices WHERE bot_id=? AND topic_key=?").get(botId, topicKey)) return;
+    this.createNotice({
+      id: "notice_" + randomUUID(), botId, kind: "notify", topicKey,
+      text: "Scheduled work rested because this chat was not being read. It resumes now that you opened it."
+    });
   }
 
   /** Cloud Push accepts a fixed set of event types, so an explicit Bot notice is
@@ -373,7 +436,7 @@ export class BotRepository {
     const row = this.db.prepare(`SELECT
       (SELECT COUNT(*) FROM conversations WHERE workspace_id=@workspaceId AND bot_id=@botId AND bot_role='work' AND archived_at IS NULL) AS workThreads,
       (SELECT COUNT(*) FROM cron_jobs WHERE workspace_id=@workspaceId AND bot_id=@botId) AS automations,
-      (SELECT COUNT(*) FROM bot_asks WHERE bot_id=@botId AND state='pending') AS pendingAsks,
+      (SELECT COUNT(*) FROM bot_notices WHERE bot_id=@botId AND kind='ask' AND state='open') AS pendingAsks,
       (SELECT COUNT(*) FROM bot_wakes WHERE bot_id=@botId AND state='pending') AS pendingWakes`)
       .get({ workspaceId, botId }) as Record<string, number>;
     return {
@@ -413,64 +476,71 @@ export class BotRepository {
       .run(input.to, input.batchId ?? null, input.batchPrompt ?? null, input.sendRequestId ?? null, input.id, input.from).changes === 1;
   }
 
-  createAsk(input: {
-    id: string; botId: string; text: string; scope: BotAskScope; threadId?: string | null;
-    topicKey?: string | null; optionsJson?: string | null; expiresAt?: string | null;
-  }): BotAskRecord {
-    this.db.prepare("INSERT INTO bot_asks(id,bot_id,thread_id,topic_key,text,options_json,scope,expires_at) VALUES(?,?,?,?,?,?,?,?)")
-      .run(input.id, input.botId, input.threadId ?? null, input.topicKey ?? null, input.text, input.optionsJson ?? null, input.scope, input.expiresAt ?? null);
-    // A wake turn is not pushed, so the question itself has to reach the operator.
+  /** The push carries no text; a wake reply is not pushed, so this is what reaches the person. */
+  createNotice(input: {
+    id: string; botId: string; kind: BotNoticeKind; topicKey: string; text: string;
+    threadId?: string | null; optionsJson?: string | null; scope?: BotNoticeScope; turnId?: string | null;
+  }): { notice: BotNoticeRecord; pushed: boolean } {
+    this.db.prepare(`INSERT INTO bot_notices(id,bot_id,kind,topic_key,thread_id,text,options_json,scope,turn_id,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,${NOW},${NOW})`)
+      .run(input.id, input.botId, input.kind, input.topicKey, input.threadId ?? null, input.text,
+        input.optionsJson ?? null, input.scope ?? "once", input.turnId ?? null);
     const home = this.db.prepare("SELECT home_conversation_id AS id FROM bots WHERE id=?").get(input.botId) as { id: string | null } | undefined;
-    if (home?.id) this.enqueueNotification(JSON.stringify(["bot-ask", input.id]), home.id, "question.requested");
-    return this.getAsk(input.botId, input.id)!;
+    const pushed = home?.id ? this.enqueueNotification(JSON.stringify(["bot-notice", input.id]), home.id,
+      input.kind === "ask" ? "question.requested" : "turn.completed") : false;
+    return { notice: this.getNotice(input.botId, input.id)!, pushed };
   }
 
-  hasPendingAskForTopic(botId: string, topicKey: string): boolean {
-    return Boolean(this.db.prepare("SELECT 1 FROM bot_asks WHERE bot_id=? AND topic_key=? AND state='pending' LIMIT 1")
-      .get(botId, topicKey));
+  updateNoticeText(botId: string, id: string, text: string, turnId: string | null): void {
+    this.db.prepare(`UPDATE bot_notices SET text=?,turn_id=COALESCE(?,turn_id),updated_at=${NOW} WHERE bot_id=? AND id=? AND state='open'`)
+      .run(text, turnId, botId, id);
   }
 
-  hasRecentDismissedAskForTopic(botId: string, topicKey: string, days = 7): boolean {
-    return Boolean(this.db.prepare(`SELECT 1 FROM bot_asks WHERE bot_id=? AND topic_key=? AND state='dismissed'
+  listOpenTopicNotices(botId: string, topicKey: string): BotNoticeRecord[] {
+    return this.db.prepare(`SELECT ${NOTICE_COLUMNS} FROM bot_notices WHERE bot_id=? AND topic_key=? AND state='open' ORDER BY created_at,id`)
+      .all(botId, topicKey) as unknown as BotNoticeRecord[];
+  }
+
+  isTopicDismissed(botId: string, topicKey: string, days: number): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM bot_notices WHERE bot_id=? AND topic_key=? AND state='dismissed'
       AND datetime(updated_at) > datetime('now',?) LIMIT 1`).get(botId, topicKey, `-${days} days`));
   }
 
-  listRecentDismissedAsks(botId: string, days = 7, limit = 10): BotAskRecord[] {
-    return this.db.prepare(`SELECT ${ASK_COLUMNS} FROM bot_asks WHERE bot_id=? AND state='dismissed'
-      AND datetime(updated_at) > datetime('now',?) ORDER BY updated_at DESC,id DESC LIMIT ?`)
-      .all(botId, `-${days} days`, limit) as unknown as BotAskRecord[];
+  listRecentDismissed(botId: string, days: number, limit = 10): BotNoticeRecord[] {
+    return this.db.prepare(`SELECT ${NOTICE_COLUMNS} FROM bot_notices WHERE bot_id=? AND state='dismissed'
+      AND topic_key NOT LIKE '${SYSTEM_TOPIC}%' AND datetime(updated_at) > datetime('now',?) ORDER BY updated_at DESC,id DESC LIMIT ?`)
+      .all(botId, `-${days} days`, limit) as unknown as BotNoticeRecord[];
   }
 
-  getAsk(botId: string, id: string): BotAskRecord | null {
-    return (this.db.prepare(`SELECT ${ASK_COLUMNS} FROM bot_asks WHERE bot_id=? AND id=?`).get(botId, id) as BotAskRecord | undefined) ?? null;
+  getNotice(botId: string, id: string): BotNoticeRecord | null {
+    return (this.db.prepare(`SELECT ${NOTICE_COLUMNS} FROM bot_notices WHERE bot_id=? AND id=?`).get(botId, id) as BotNoticeRecord | undefined) ?? null;
   }
 
-  listPendingAsks(botId: string): BotAskRecord[] {
-    return this.db.prepare(`SELECT ${ASK_COLUMNS} FROM bot_asks WHERE bot_id=? AND state='pending' ORDER BY created_at,id`)
-      .all(botId) as unknown as BotAskRecord[];
+  listOpenNotices(botId: string, kind: BotNoticeKind): BotNoticeRecord[] {
+    return this.db.prepare(`SELECT ${NOTICE_COLUMNS} FROM bot_notices WHERE bot_id=? AND kind=? AND state='open' ORDER BY created_at,id`)
+      .all(botId, kind) as unknown as BotNoticeRecord[];
   }
 
   answerAsk(input: { botId: string; id: string; answerJson: string }): boolean {
-    return this.db.prepare(`UPDATE bot_asks SET state='answered',answer_json=?,
-      answered_at=strftime('%Y-%m-%d %H:%M:%f','now'),updated_at=strftime('%Y-%m-%d %H:%M:%f','now')
-      WHERE bot_id=? AND id=? AND state='pending'`).run(input.answerJson, input.botId, input.id).changes === 1;
+    return this.db.prepare(`UPDATE bot_notices SET state='answered',answer_json=?,answered_at=${NOW},updated_at=${NOW}
+      WHERE bot_id=? AND id=? AND kind='ask' AND state='open'`).run(input.answerJson, input.botId, input.id).changes === 1;
   }
 
-  /** Closes an unanswered ask: the Bot withdraws it, the operator dismisses it. */
-  closeAsk(botId: string, id: string, state: "withdrawn" | "dismissed"): boolean {
-    return this.db.prepare("UPDATE bot_asks SET state=?,updated_at=strftime('%Y-%m-%d %H:%M:%f','now') WHERE bot_id=? AND id=? AND state='pending'")
+  /** Closes an open notice: the Bot withdraws it, the person dismisses it. */
+  closeNotice(botId: string, id: string, state: "withdrawn" | "dismissed"): boolean {
+    return this.db.prepare(`UPDATE bot_notices SET state=?,updated_at=${NOW} WHERE bot_id=? AND id=? AND state='open'`)
       .run(state, botId, id).changes === 1;
   }
 
   /** Dismissals start no turn, so they wait here for the next Home input. */
-  listUndeliveredDismissals(botId: string): BotAskRecord[] {
-    return this.db.prepare(`SELECT ${ASK_COLUMNS} FROM bot_asks
-      WHERE bot_id=? AND state='dismissed' AND delivered_to_home_at IS NULL ORDER BY created_at,id`)
-      .all(botId) as unknown as BotAskRecord[];
+  listUndeliveredDismissals(botId: string): BotNoticeRecord[] {
+    return this.db.prepare(`SELECT ${NOTICE_COLUMNS} FROM bot_notices
+      WHERE bot_id=? AND state='dismissed' AND delivered_to_home_at IS NULL AND topic_key NOT LIKE '${SYSTEM_TOPIC}%'
+      ORDER BY created_at,id`).all(botId) as unknown as BotNoticeRecord[];
   }
 
-  markAskDelivered(botId: string, id: string): boolean {
-    return this.db.prepare(`UPDATE bot_asks SET delivered_to_home_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP
+  markNoticeDelivered(botId: string, id: string): boolean {
+    return this.db.prepare(`UPDATE bot_notices SET delivered_to_home_at=${NOW},updated_at=${NOW}
       WHERE bot_id=? AND id=? AND state IN('answered','dismissed') AND delivered_to_home_at IS NULL`).run(botId, id).changes === 1;
   }
 }

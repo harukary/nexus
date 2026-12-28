@@ -6,7 +6,7 @@ import { cronJobConfigVersion } from "../runtime/automation-definition.js";
 import { assertBotFileSize, initializeBotFiles, readBotFile, writeBotFile } from "./files.js";
 import { settleMemoryTurn, undoableMemoryChange, undoMemoryChange } from "./memory-undo.js";
 import { botHomeDir, ensureBotHomeDir } from "./paths.js";
-import type { BotAskRecord, BotAskScope, BotHomeSeed, BotRecord } from "./types.js";
+import type { BotHomeSeed, BotNoticeRecord, BotNoticeScope, BotRecord } from "./types.js";
 
 interface NeedsYouBase {
   id: string;
@@ -19,7 +19,7 @@ type NeedsYouThread = NeedsYouBase & { threadId: string; threadRole: "home" | "w
 export type BotNeedsYouItem =
   | (NeedsYouThread & { kind: "approval"; method: string })
   | (NeedsYouThread & { kind: "question"; prompts: unknown[] })
-  | (NeedsYouBase & { kind: "bot_ask"; threadId: string | null; text: string; options: string[]; scope: BotAskScope })
+  | (NeedsYouBase & { kind: "bot_ask"; threadId: string | null; text: string; options: string[]; scope: BotNoticeScope })
   | (NeedsYouBase & { kind: "uncertain"; source: "wake" | "thread"; threadId: string | null });
 
 export interface BotPatch {
@@ -60,13 +60,13 @@ export function projectBotAutomation(job: CronJobEntry) {
     name: job.name,
     enabled: job.enabled,
     disabledBy: job.disabledBy ?? null,
-    unansweredRuns: job.unansweredRuns,
     revision: cronJobConfigVersion(job),
     trigger: job.eventTrigger
       ? { kind: "event" as const, event: job.eventTrigger.event, ...(job.eventTrigger.idleSeconds !== undefined ? { idleSeconds: job.eventTrigger.idleSeconds } : {}) }
       : { kind: "schedule" as const, schedule: job.schedule, deleteAfterRun: job.deleteAfterRun },
     prompt: job.message,
     hasProbe: Boolean(job.probe),
+    watch: job.probe?.command ?? null,
     condition: job.condition ?? null,
     running: job.running,
     nextRunAtMs: job.nextRunAtMs ?? null,
@@ -190,7 +190,7 @@ export class BotService {
     store.bots.transaction(() => {
       if (bot.status !== "deleted") store.bots.updateBot({ workspaceId, id: botId, status: "deleted", paused: true });
       store.bots.cancelPendingWakes(botId);
-      store.bots.cancelPendingAsks(botId);
+      store.bots.cancelOpenNotices(botId);
     });
     const stopped = await this.interruptWork(botId);
     const archiveFailed: string[] = [];
@@ -209,37 +209,46 @@ export class BotService {
   }
 
   /** Operator answer. The wake that carries it to Home commits with it. */
-  answerAsk(botId: string, askId: string, answer: string): BotAskRecord {
+  answerAsk(botId: string, askId: string, answer: string): BotNoticeRecord {
     this.require(botId);
-    const { store } = this.deps;
+    const { store, workspaceId } = this.deps;
     const answerJson = JSON.stringify(answer);
     return store.bots.transaction(() => {
-      const ask = store.bots.getAsk(botId, askId);
-      if (!ask) throw new Error("bot_ask_not_found");
+      const ask = store.bots.getNotice(botId, askId);
+      if (ask?.kind !== "ask") throw new Error("bot_ask_not_found");
+      store.bots.markSeen(workspaceId, botId);
       if (ask.state === "answered" && ask.answerJson === answerJson) return ask;
-      if (ask.state !== "pending" || !store.bots.answerAsk({ botId, id: askId, answerJson })) throw new Error("bot_ask_closed");
+      if (ask.state !== "open" || !store.bots.answerAsk({ botId, id: askId, answerJson })) throw new Error("bot_ask_closed");
       store.bots.enqueueWake({
         id: "wake_" + randomUUID(), botId, reason: "ask_answered", sourceKey: "ask:" + askId,
         payloadJson: JSON.stringify({ askId, threadId: ask.threadId, text: ask.text, answer })
       });
-      return store.bots.getAsk(botId, askId)!;
+      return store.bots.getNotice(botId, askId)!;
     });
   }
 
-  /** Operator closes an ask without answering. The next Home input tells the Bot; no turn starts for it. */
-  dismissAsk(botId: string, askId: string): BotAskRecord {
+  /** The person closes a notice without answering. The next Home input tells the Bot; no turn starts for it. */
+  dismissNotice(botId: string, noticeId: string): BotNoticeRecord {
     this.require(botId);
-    return this.closeAsk(botId, askId, "dismissed");
+    const notice = this.closeNotice(botId, noticeId, "dismissed");
+    this.deps.store.bots.markSeen(this.deps.workspaceId, botId);
+    return notice;
   }
 
-  /** Repeating the same close is a no-op; an ask closed any other way is a conflict. */
-  closeAsk(botId: string, askId: string, state: "withdrawn" | "dismissed"): BotAskRecord {
+  /** The person opened this Bot's Home. */
+  markSeen(botId: string): void {
+    this.require(botId);
+    this.deps.store.bots.markSeen(this.deps.workspaceId, botId);
+  }
+
+  /** Repeating the same close is a no-op; a notice closed any other way is a conflict. */
+  closeNotice(botId: string, noticeId: string, state: "withdrawn" | "dismissed"): BotNoticeRecord {
     const { bots } = this.deps.store;
-    const closed = bots.closeAsk(botId, askId, state);
-    const ask = bots.getAsk(botId, askId);
-    if (!ask) throw new Error("bot_ask_not_found");
-    if (!closed && ask.state !== state) throw new Error("bot_ask_closed");
-    return ask;
+    const closed = bots.closeNotice(botId, noticeId, state);
+    const notice = bots.getNotice(botId, noticeId);
+    if (!notice) throw new Error("bot_ask_not_found");
+    if (!closed && notice.state !== state) throw new Error("bot_ask_closed");
+    return notice;
   }
 
   list() {
@@ -308,8 +317,9 @@ export class BotService {
       memoryMd: readBotFile(contextHome, bot.slug, "MEMORY.md"),
       workThreads: this.listWorkThreads(bot.id),
       automations: store.listCronJobsForBot(workspaceId, bot.id).map(projectBotAutomation),
-      pendingAsks: store.bots.listPendingAsks(bot.id),
-      recentDismissedAsks: store.bots.listRecentDismissedAsks(bot.id, 7, 10),
+      pendingAsks: store.bots.listOpenNotices(bot.id, "ask"),
+      notices: store.bots.listOpenNotices(bot.id, "notify"),
+      attention: store.bots.attention(bot.id),
       counts: store.bots.summaryCounts(workspaceId, bot.id)
     };
   }
@@ -358,8 +368,8 @@ export class BotService {
     const lines = [
       ...this.listWorkThreads(bot.id).slice(0, 10).map(thread => `Work thread: ${thread.title ?? thread.conversationId}`),
       ...store.listCronJobsForBot(workspaceId, bot.id).map(job =>
-        `Automation: ${job.name} (${job.enabled ? (job.lastStatus ?? "ready") : job.disabledBy === "unresponsive" ? "paused: unresponsive" : "paused"})`),
-      ...store.bots.listPendingAsks(bot.id).map(ask => `Pending ask: ${ask.text.slice(0, 200)}`)
+        `Automation: ${job.name} (${job.enabled ? (job.lastStatus ?? "ready") : "paused"})`),
+      ...store.bots.listOpenNotices(bot.id, "ask").map(ask => `Pending ask: ${ask.text.slice(0, 200)}`)
     ];
     return lines.join("\n") || "No work threads, checks or pending asks.";
   }

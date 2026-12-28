@@ -1,9 +1,9 @@
-import type { BotAskRecord } from "./types.js";
+import type { BotNoticeRecord } from "./types.js";
 
 /** Prompt text about asks whose state the Home conversation does not show. */
-export function askNotice(pending: readonly BotAskRecord[], dismissed: readonly BotAskRecord[]): string {
+export function askNotice(pending: readonly BotNoticeRecord[], dismissed: readonly BotNoticeRecord[]): string {
   if (!pending.length && !dismissed.length) return "";
-  const line = (ask: BotAskRecord) => `- ${ask.id}: ${JSON.stringify(ask.text.slice(0, 200))}`;
+  const line = (ask: BotNoticeRecord) => `- ${ask.id}: ${JSON.stringify(ask.text.slice(0, 200))}`;
   return [
     "<bot_asks>",
     ...(dismissed.length ? [

@@ -92,10 +92,9 @@ export function automationStatus(def:AutomationDefinition,schedulingEnabled:bool
 export function scheduledRunStatus(run:ScheduledRun):string{
   if(run.state==="accepted"){
     if(run.actionKind==="command")return run.taskStatus?({queued:"Queued",running:"Running",succeeded:"Completed",failed:"Command failed",interrupted:"Interrupted"})[run.taskStatus]:"Accepted · task unconfirmed";
-    if(run.targetKind==="bot")return "Accepted";
     switch(run.turnStatus){
       case "running":return "Running";
-      case "completed":return "Completed";
+      case "completed":return run.noticeCount===undefined?"Completed":run.noticeCount?"Completed · reported":"Completed · nothing to report";
       case "failed":return "Turn failed";
       case "interrupted":return "Turn interrupted";
       default:return "Accepted · turn unconfirmed";

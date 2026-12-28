@@ -218,7 +218,7 @@ export class BotWakeRuntime {
         if (wake.state !== "claimed" && wake.state !== "dispatching") continue;
         store.bots.transitionWake({ id: wake.id, from: wake.state, to, sendRequestId: sendRequestId(batchId) });
         if (to === "accepted" && wake.reason === "ask_answered" && wake.payloadJson) {
-          store.bots.markAskDelivered(botId, (JSON.parse(wake.payloadJson) as { askId: string }).askId);
+          store.bots.markNoticeDelivered(botId, (JSON.parse(wake.payloadJson) as { askId: string }).askId);
         }
       }
     });

@@ -201,7 +201,7 @@ describe("Bot notifications", () => {
 
     h.enqueue("b");
     await h.runtime.sweep();
-    h.agent.notify(h.store.bots.getBot(ws, h.bot.id)!, "down", "n1");
+    h.agent.notify(h.store.bots.getBot(ws, h.bot.id)!, { message: "down", topicKey: "health", requestId: "n1" });
     h.complete(h.home);
     expect(drain(h)).toEqual([["turn.completed", "worker"]]);
   });
@@ -211,7 +211,7 @@ describe("Bot notifications", () => {
     enroll(h);
     h.enqueue("a");
     await h.runtime.sweep();
-    h.agent.ask(h.store.bots.getBot(ws, h.bot.id)!, { text: "Restart?", options: ["Yes", "No"], scope: "once" });
+    h.agent.ask(h.store.bots.getBot(ws, h.bot.id)!, { text: "Restart?", options: ["Yes", "No"], topicKey: "restart", scope: "once" });
     h.complete(h.home);
     expect(drain(h)).toEqual([["question.requested", "worker"]]);
   });
@@ -241,7 +241,7 @@ describe("Bot notifications", () => {
     const h = setup();
     enroll(h);
     h.agent.profile(h.store.bots.getBot(ws, h.bot.id)!, { name: "Nex" });
-    h.agent.notify(h.store.bots.getBot(ws, h.bot.id)!, "hello", "n1");
+    h.agent.notify(h.store.bots.getBot(ws, h.bot.id)!, { message: "hello", topicKey: "hello", requestId: "n1" });
     expect(drain(h)).toEqual([["turn.completed", "Nex"]]);
   });
 });

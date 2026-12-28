@@ -125,13 +125,12 @@ export class CronRepository {
     }, "countCronJobsForConversation");
   }
 
-  updateCronJob(input:CronDefinitionInput&{id:string;nextRunAtMs?:number;disabledBy?:CronJobDisabledBy|null;resetUnansweredRuns?:boolean}): boolean {
+  updateCronJob(input:CronDefinitionInput&{id:string;nextRunAtMs?:number;disabledBy?:CronJobDisabledBy|null}): boolean {
     return this.transaction(() => {
       const before=this.getCronJob(input.id);
       const probeChanged = Boolean(before && JSON.stringify(before.probe ?? null) !== JSON.stringify(input.probe ?? null));
       const setDisabledBy = input.enabled || input.disabledBy !== undefined;
       const nextDisabledBy = input.enabled ? null : (input.disabledBy ?? null);
-      const resetUnanswered = input.enabled || Boolean(input.resetUnansweredRuns);
       const result = this.db
         .prepare(
           `UPDATE cron_jobs
@@ -148,7 +147,6 @@ export class CronRepository {
                delete_after_run = @deleteAfterRun,
                next_run_at_ms = @nextRunAtMs,
                last_probe_hash = CASE WHEN @clearProbeHash = 1 THEN NULL ELSE last_probe_hash END,
-               unanswered_runs = CASE WHEN @resetUnanswered = 1 THEN 0 ELSE unanswered_runs END,
                disabled_by = CASE WHEN @setDisabledBy = 1 THEN @disabledBy ELSE disabled_by END,
                updated_at = CURRENT_TIMESTAMP
            WHERE id = @id
@@ -169,7 +167,6 @@ export class CronRepository {
           deleteAfterRun: input.deleteAfterRun ? 1 : 0,
           nextRunAtMs: input.nextRunAtMs ?? null,
           clearProbeHash: probeChanged ? 1 : 0,
-          resetUnanswered: resetUnanswered ? 1 : 0,
           setDisabledBy: setDisabledBy ? 1 : 0,
           disabledBy: nextDisabledBy
         });
@@ -518,13 +515,11 @@ export class CronRepository {
       this.db.prepare(`UPDATE cron_jobs SET running=0,enabled=CASE WHEN ? THEN 0 ELSE enabled END,next_run_at_ms=?,
         last_run_at_ms=?,last_status=?,last_error=?,last_duration_ms=?,
         last_probe_hash=CASE WHEN ? THEN ? ELSE last_probe_hash END,
-        unanswered_runs=CASE WHEN ? THEN ? ELSE unanswered_runs END,
         disabled_by=CASE WHEN ? THEN ? ELSE disabled_by END,
         updated_at=CURRENT_TIMESTAMP WHERE id=? AND running=1`)
         .run(disable?1:0,nextRunAtMs,input.finishedAtMs,lastStatus,
           outcome==="accepted"?null:input.error??reason,Math.max(0,input.finishedAtMs-run.startedAtMs),
           input.lastProbeHash!==undefined?1:0,input.lastProbeHash??null,
-          input.unansweredRuns!==undefined?1:0,input.unansweredRuns??0,
           input.disabledBy!==undefined?1:0,input.disabledBy??null,
           run.jobId);
     if(result.changes!==1)throw new Error("cron_run_claim_lost");
@@ -587,7 +582,6 @@ export class CronRepository {
                    last_error AS lastError,
                    last_duration_ms AS lastDurationMs,
                    last_probe_hash AS lastProbeHash,
-                   unanswered_runs AS unansweredRuns,
                    disabled_by AS disabledBy,
                    created_at AS createdAt,
                    updated_at AS updatedAt
@@ -608,7 +602,6 @@ export class CronRepository {
       message: String(row.message),
       deleteAfterRun: Number(row.deleteAfterRun) === 1,
       running: Number(row.running) === 1,
-      unansweredRuns: Number(row.unansweredRuns ?? 0),
       createdAt: String(row.createdAt),
       updatedAt: String(row.updatedAt)
     };

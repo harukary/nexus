@@ -1,7 +1,15 @@
 export type BotStatus = "provisioning" | "active" | "deleted";
 export type BotRole = "home" | "work";
 export type BotWakeState = "pending" | "claimed" | "dispatching" | "accepted" | "uncertain" | "cancelled";
-export type BotAskScope = "once" | "rule_candidate";
+export type BotNoticeKind = "notify" | "ask";
+export type BotNoticeScope = "once" | "rule_candidate";
+
+/** When the person last looked, and whether clock-only scheduled work is resting. */
+export interface BotAttention {
+  seenAt: string;
+  unseen: number;
+  quiet: boolean;
+}
 
 export interface BotHomeSeed {
   previousConversationId: string;
@@ -43,19 +51,21 @@ export interface BotWakeRecord {
   updatedAt: string;
 }
 
-export interface BotAskRecord {
+/** Something a Bot told the person: a notification, or a question with options. */
+export interface BotNoticeRecord {
   id: string;
   botId: string;
+  kind: BotNoticeKind;
+  topicKey: string;
   threadId: string | null;
-  topicKey: string | null;
   text: string;
   optionsJson: string | null;
-  scope: BotAskScope;
+  scope: BotNoticeScope;
+  turnId: string | null;
   answerJson: string | null;
   answeredAt: string | null;
   deliveredToHomeAt: string | null;
-  expiresAt: string | null;
-  state: string;
+  state: "open" | "answered" | "dismissed" | "withdrawn" | "cancelled";
   createdAt: string;
   updatedAt: string;
 }

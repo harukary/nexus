@@ -2,7 +2,7 @@ import {useRef,useState} from "react";
 import {useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
 import {CircleAlert,Plus,X} from "lucide-react";
 import {
-  BOT_NEEDS_YOU_LABELS,botAgo,botAutomationLiveness,botCreationPrompt,botNeedsYouText,botWorkRows,orderBots,selectedBot,
+  BOT_NEEDS_YOU_LABELS,botAgo,botAutomationLiveness,botCreationPrompt,botNeedsYouText,botNoticeText,botWorkRows,orderBots,selectedBot,
   type BotAutomation,type BotDetail,type BotNeedsYouItem,type BotSummary,type BotWorkRow
 } from "@nexus/client/bots";
 import { scheduleLabel } from "@nexus/client/scheduledTasks";
@@ -90,6 +90,17 @@ function MemoryUndo({host,detail,closable=false}:{host:HostStatus;detail:BotDeta
     {closable&&<button className="icon-button" aria-label="Close" title="Close" onClick={()=>{localStorage.setItem(key,changedAt);setSeen(changedAt);}}><X size={15}/></button>}
     {action.error&&<span className="error" role="alert">{action.error}</span>}
   </div>;
+}
+
+/** What the Bot reported. Closing one also keeps it from raising that topic again for a week. */
+function Notices({host,detail}:{host:HostStatus;detail:BotDetail}){
+  const action=useBotAction(host);
+  if(!detail.notices?.length)return null;
+  return <>{detail.notices.map(notice=><article className="ui-card bots-card" key={notice.id}>
+    <header><strong>Report · {botAgo(notice.createdAt)}</strong>
+      <button className="icon-button" aria-label="Close this topic" title="Close this topic" disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"dismissBotAsk",detail.bot.id,notice.id)))}><X size={15}/></button></header>
+    <p>{botNoticeText(notice,false)}</p>
+  </article>)}{action.error&&<p className="error" role="alert">{action.error}</p>}</>;
 }
 
 function Work({host,detail,openThread}:{host:HostStatus;detail:BotDetail;openThread:OpenThread}){
@@ -222,7 +233,7 @@ function BotPane({host,botId,openThread,deleted}:{host:HostStatus;botId:string;o
       {data?.bot.pausedAt&&<p className="meta">Paused</p>}
       {data&&detail.isError&&<p className="error">Unconfirmed · showing last known</p>}
       {!data?detail.isError?<p className="error">Bot unavailable. <button onClick={()=>void detail.refetch()}>Retry</button></p>:<p className="meta">Loading Bot…</p>:
-        segment==="chat"?<><MemoryUndo host={host} detail={data} closable/>{homeId?<button className="primary" onClick={()=>openThread(host,homeId)}>Open chat</button>:<p className="meta">The Bot chat is not ready yet.</p>}</>:
+        segment==="chat"?<><Notices host={host} detail={data}/><MemoryUndo host={host} detail={data} closable/>{homeId?<button className="primary" onClick={()=>openThread(host,homeId)}>Open chat</button>:<p className="meta">The Bot chat is not ready yet.</p>}</>:
         segment==="work"?<Work host={host} detail={data} openThread={openThread}/>:
         <Setup host={host} detail={data} deleted={deleted}/>}
     </div>

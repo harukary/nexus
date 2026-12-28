@@ -43,7 +43,7 @@ export function createBotHarness() {
       cancelTask
     }
   });
-  const agent = new BotAgentService({ store, workspaceId: ws, bots, conversations });
+  const agent = new BotAgentService({ store, workspaceId: ws, bots, conversations, contextHome });
   const createRuntime = () => new BotWakeRuntime({ store, workspaceId: ws, conversations });
   const runtime = createRuntime();
 

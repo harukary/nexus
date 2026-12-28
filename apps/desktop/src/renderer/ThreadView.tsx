@@ -22,6 +22,7 @@ import { BACKEND_LABELS } from "@nexus/client/types";
 import { unwrap, type HostStatus, type PendingOperation, type ForkRequest } from "../shared/bridge";
 import { ThreadDetails, ThreadSettings, type ThreadRowAction, type ThreadDetailsAction } from "./ThreadSettings";
 import { threadKey,useThreadSync } from "./useThreadSync";
+import {useBotHomeSeen} from "./useBotHomeSeen";
 import {sendReceiptDisposition} from "@nexus/client/client";
 import { hasInput, InputReferences, ReferencePicker, ComposerTextInput } from "./ComposerInput";
 import { MessageArtifacts } from "./MessageArtifacts";
@@ -176,6 +177,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
   const {snapshot,timeline,timelineKey,following:nearBottom,streamState,refresh,readSnapshot}=useThreadSync(host,threadId,jump?.messageId);
   const allowed=streamState!=="revoked"&&retainsData(snapshot.error)&&retainsData(timeline.error);
   const data=allowed?snapshot.data:undefined,page=allowed?timeline.data:undefined,activeTurn=currentRunningTurn(data),running=!!activeTurn;
+  useBotHomeSeen(serverId,data?.conversation.botRole==="home"?data.conversation.botId??null:null,data?.turns.at(-1)?.updatedAt??"");
   const offlineFloor=useRef<number|null>(null);
   if(host.state!=="connected")offlineFloor.current=Math.max(offlineFloor.current??0,snapshot.dataUpdatedAt);
   const writeReady=host.state==="connected"&&allowed&&snapshot.isSuccess&&(offlineFloor.current===null||snapshot.dataUpdatedAt>offlineFloor.current);

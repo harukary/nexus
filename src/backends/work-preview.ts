@@ -1,4 +1,5 @@
 import { getNestedRecord, pickString } from "../core/payload.js";
+import { skillAccesses, type SkillAccess } from "../core/skill-access.js";
 
 /** User-facing preview only. Never retain complete native arguments or result objects. */
 export interface ToolPreview {
@@ -7,6 +8,8 @@ export interface ToolPreview {
   target?: string;
   result?: string;
   withheld?: true;
+  /** Loaded Skill names survive redaction: protected home paths would otherwise hide every read. */
+  skills?: SkillAccess[];
 }
 
 const WITHHELD = "Sensitive details omitted";
@@ -113,15 +116,18 @@ export function makeToolPreview(input: {
 }): ToolPreview {
   const prior = input.prior ?? {};
   const toolName = name(input.name) ?? prior.name;
-  if (prior.withheld) return { ...(toolName ? {name:toolName} : {}), withheld:true };
+  const loaded = skillAccesses(toolName, input.args);
+  const skills = loaded.length ? loaded : prior.skills;
+  const kept = skills ? {skills} : {};
+  if (prior.withheld) return { ...(toolName ? {name:toolName} : {}), ...kept, withheld:true };
   const title = text(input.title, MAX_TITLE, true) ?? prior.title;
   const target = targets(input.args, input.locations) ?? prior.target;
   const output = input.allowResult ? resultText(input.content) : undefined;
   const result = output === WITHHELD ? WITHHELD : input.allowResult
     ? text([Number.isSafeInteger(input.exitCode) ? "Exit code: " + input.exitCode : undefined, output].filter(Boolean).join("\n"), MAX_RESULT) ?? prior.result
     : undefined;
-  if ([title, target, result].includes(WITHHELD)) return { ...(toolName ? {name:toolName} : {}), withheld:true };
-  return { ...(toolName ? {name:toolName} : {}), ...(title ? {title} : {}), ...(target ? {target} : {}), ...(result ? {result} : {}) };
+  if ([title, target, result].includes(WITHHELD)) return { ...(toolName ? {name:toolName} : {}), ...kept, withheld:true };
+  return { ...(toolName ? {name:toolName} : {}), ...(title ? {title} : {}), ...(target ? {target} : {}), ...(result ? {result} : {}), ...kept };
 }
 
 /** Revalidate retained diagnostic data at the replay boundary. */
@@ -132,8 +138,15 @@ export function readToolPreview(value: unknown): ToolPreview {
   const title = text(item.title, MAX_TITLE, true);
   const target = text(item.target, MAX_TARGET);
   const result = text(item.result, MAX_RESULT);
-  if (item.withheld === true || [title, target, result].includes(WITHHELD)) return { ...(toolName ? {name:toolName} : {}), withheld:true };
-  return { ...(toolName ? {name:toolName} : {}), ...(title ? {title} : {}), ...(target ? {target} : {}), ...(result ? {result} : {}) };
+  const skills = Array.isArray(item.skills) ? item.skills.slice(0, 16).flatMap(value => {
+    const skill = record(value);
+    const skillName = name(skill?.name);
+    const reference = typeof skill?.reference === "string" && /^references\/[\w./-]{1,200}$/.test(skill.reference) ? skill.reference : undefined;
+    return skillName ? [{name:skillName, ...(reference ? {reference} : {})}] : [];
+  }) : [];
+  const kept = skills.length ? {skills} : {};
+  if (item.withheld === true || [title, target, result].includes(WITHHELD)) return { ...(toolName ? {name:toolName} : {}), ...kept, withheld:true };
+  return { ...(toolName ? {name:toolName} : {}), ...(title ? {title} : {}), ...(target ? {target} : {}), ...(result ? {result} : {}), ...kept };
 }
 
 export function formatWorkPreview(fallback: string, status: string, preview: ToolPreview): string {

@@ -189,13 +189,34 @@ describe("storage migrations", () => {
       `);
       store.applyMigrations(TEST_MIGRATIONS);
       expect(store.getCronJob("legacy-bot")).toBeNull();
-      expect(store.getCronJob("keep-thread")).toMatchObject({ enabled: true, message: "Run check", unansweredRuns: 0 });
+      expect(store.getCronJob("keep-thread")).toMatchObject({ enabled: true, message: "Run check" });
       store.addCronJob({
         id: "new-bot-job", workspaceId: "default", name: "Bot Daily", enabled: true,
         schedule: { kind: "every", everySec: 3600 }, deleteAfterRun: false,
         target: { kind: "bot", botId: "bot_1" }, message: "Summarize.", actionOptions: { kind: "agent" }
       });
       expect(store.listCronJobsForBot("default", "bot_1")).toMatchObject([{ id: "new-bot-job", target: { kind: "bot", botId: "bot_1" } }]);
+    } finally { store.close(); }
+  });
+
+  it("migrates 053_bot_notices by carrying asks over and releasing the unanswered-run counter", () => {
+    const store = new SqliteStore(":memory:");
+    try {
+      store.applyMigrations(TEST_MIGRATIONS.filter(m => m.name < "053_"));
+      store.migrate(`
+        INSERT INTO bots(id,workspace_id,slug,name,is_leader,status) VALUES('bot_1','default','leader','Nex',1,'active');
+        INSERT INTO bot_asks(id,bot_id,text,options_json,scope,state,topic_key) VALUES
+          ('open','bot_1','Ship?','["yes"]','once','pending','release'),
+          ('old','bot_1','Publish?','["yes"]','once','dismissed',NULL);
+        INSERT INTO cron_jobs(id,name,enabled,trigger_json,workspace_id,target_kind,bot_id,message,delete_after_run,running,unanswered_runs,disabled_by,created_at,updated_at)
+        VALUES('quiet','Patrol',0,'{"kind":"schedule","schedule":{"kind":"every","everySec":3600}}','default','bot','bot_1','Look',0,0,3,'unresponsive',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+      `);
+      store.applyMigrations(TEST_MIGRATIONS);
+      expect(store.bots.listOpenNotices("bot_1", "ask")).toMatchObject([{ id: "open", topicKey: "release", text: "Ship?" }]);
+      expect(store.bots.getNotice("bot_1", "old")).toMatchObject({ kind: "ask", state: "dismissed", topicKey: "old" });
+      expect(store.getCronJob("quiet")).toMatchObject({ enabled: false, disabledBy: "operator" });
+      // Existing Bots count as just looked at, so nothing rests merely because of the upgrade.
+      expect(store.bots.attention("bot_1")).toMatchObject({ unseen: 0, quiet: false });
     } finally { store.close(); }
   });
 

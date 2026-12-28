@@ -27,14 +27,14 @@ const STATUS: Record<string, number> = {
   bot_caller_forbidden: 403, bot_leader_required: 403, bot_project_not_allowed: 403, bot_leader_undeletable: 409,
   bot_thread_not_found: 404, bot_automation_not_found: 404, bot_message_not_found: 404, bot_ask_not_found: 404,
   bot_deleted: 409, bot_slug_conflict: 409, bot_limit_reached: 409, bot_paused: 409, bot_ask_closed: 409,
-  bot_ask_duplicate: 409, bot_ask_dismissed_cooldown: 409,
+  bot_topic_waiting: 409, bot_topic_dismissed: 409, bot_topic_required: 400,
   bot_thread_busy: 409, bot_dispatch_limit: 429, bot_concurrency_limit: 429,
   bot_thread_repeated_failure: 409, bot_approval_declined: 409,
   client_request_id_conflict: 409, conversation_archived: 409, conversation_recovery_required: 409,
   conversation_execution_closed: 409, conversation_attr_revision_conflict: 409, host_maintenance_in_progress: 503,
   bot_automation_interval_too_short: 400, bot_automation_invalid: 400, bot_automation_invalid_action: 400,
   scheduled_time_must_be_future: 400, bot_automation_limit: 409, bot_automation_operator_paused: 409,
-  bot_automation_unresponsive_paused: 409, bot_automation_running: 409, automation_unavailable: 503
+  bot_automation_running: 409, automation_unavailable: 503
 };
 
 /** What the agent should do instead of retrying. */
@@ -46,9 +46,9 @@ const HINTS: Record<string, string> = {
   bot_concurrency_limit: "Too many Bot work threads are running. Wait for one to finish.",
   bot_automation_interval_too_short: "Bot Automations run at most every 30 minutes (--every 1800 or more).",
   bot_automation_operator_paused: "The operator paused this Automation. Do not recreate or resume it; wait for the operator or use `nexus bot ask`.",
-  bot_automation_unresponsive_paused: "This Automation was auto-paused because the operator did not engage with its last 3 runs. Do not resume it automatically.",
-  bot_ask_duplicate: "An open ask with this topicKey already exists. Wait for the operator or withdraw the existing ask first.",
-  bot_ask_dismissed_cooldown: "The operator dismissed an ask with this topicKey within the last 7 days. Do not ask again unless the operator brings it up."
+  bot_topic_waiting: "A question about this topic is still waiting. Wait for the person, or withdraw it first.",
+  bot_topic_dismissed: "The person closed this topic within the last 7 days. Do not raise it again unless they bring it up.",
+  bot_topic_required: "Pass a stable --topic-key, or --thread-id for one of your work threads."
 };
 
 const id = z.string().min(1).max(128);
@@ -79,7 +79,7 @@ const automationSchema = z.discriminatedUnion("action", [
   z.object({
     ...caller, action: z.literal("create"), name: z.string().trim().min(1).max(200),
     schedule: cronScheduleSchema, prompt: z.string().trim().min(1).max(100_000),
-    deleteAfterRun: z.boolean().optional()
+    deleteAfterRun: z.boolean().optional(), watch: z.string().trim().min(1).max(4000).optional()
   }).strict(),
   z.object({
     ...caller, action: z.literal("update"), automationId: id,
@@ -92,11 +92,12 @@ const automationSchema = z.discriminatedUnion("action", [
   z.object({ ...caller, action: z.literal("resume"), automationId: id }).strict(),
   z.object({ ...caller, action: z.literal("delete"), automationId: id }).strict()
 ]).refine(body => body.action !== "update" || body.name !== undefined || body.schedule !== undefined || body.prompt !== undefined || body.deleteAfterRun !== undefined, "at least one field to update");
-const notifySchema = z.object({ ...caller, requestId, message: z.string().trim().min(1).max(2000) }).strict();
+const topic = { threadId: id.optional(), topicKey: z.string().trim().min(1).max(128).optional() };
+const notifySchema = z.object({ ...caller, ...topic, requestId, message: z.string().trim().min(1).max(2000) }).strict();
 const askSchema = z.object({
   // Short enough for the card above the composer. Details belong in the chat.
-  ...caller, text: z.string().trim().min(1).max(200), options: z.array(z.string().trim().min(1).max(60)).min(1).max(10),
-  threadId: id.optional(), topicKey: z.string().trim().min(1).max(128).optional(), scope: z.enum(["once", "rule_candidate"]).default("once")
+  ...caller, ...topic, text: z.string().trim().min(1).max(200), options: z.array(z.string().trim().min(1).max(60)).min(1).max(10),
+  scope: z.enum(["once", "rule_candidate"]).default("once")
 }).strict();
 const withdrawSchema = z.object({ ...caller, askId: id }).strict();
 const profileSchema = z.object({ ...caller, name: z.string().trim().min(1).max(80), icon: z.string().trim().min(1).max(64).optional() }).strict();
@@ -149,9 +150,10 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
     deps.agent.organize(bot, defined(body)));
   agentRoute("/api/bots/agent/automation", automationSchema, (bot, { conversationId: _caller, ...body }) =>
     deps.agent.automation(bot, defined(body) as BotAutomationInput));
-  agentRoute("/api/bots/agent/notify", notifySchema, (bot, body) => deps.agent.notify(bot, body.message, body.requestId), false);
+  agentRoute("/api/bots/agent/notify", notifySchema, (bot, { conversationId: _caller, ...body }) =>
+    deps.agent.notify(bot, defined(body)));
   agentRoute("/api/bots/agent/ask", askSchema, (bot, { conversationId: _caller, ...body }) => deps.agent.ask(bot, defined(body)));
-  agentRoute("/api/bots/agent/ask-withdraw", withdrawSchema, (bot, body) => deps.agent.withdrawAsk(bot, body.askId));
+  agentRoute("/api/bots/agent/ask-withdraw", withdrawSchema, (bot, body) => deps.agent.withdraw(bot, body.askId));
   agentRoute("/api/bots/agent/profile", profileSchema, (bot, { conversationId: _caller, ...body }) =>
     deps.agent.profile(bot, defined(body)));
 
@@ -189,9 +191,17 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
   secured.post("/api/bots/:id/asks/:askId/dismiss", async (request, reply) => {
     const { id, askId } = askParams.parse(request.params);
     return respond(reply, () => {
-      const ask = deps.service.dismissAsk(id, askId);
+      const ask = deps.service.dismissNotice(id, askId);
       return { ask: { id: ask.id, state: ask.state } };
     });
+  });
+
+  secured.post("/api/bots/:id/seen", async (request, reply) => {
+    const { id } = params.parse(request.params);
+    try {
+      deps.service.markSeen(id);
+      return { seen: true };
+    } catch (error) { return sendError(reply, error); }
   });
 
   secured.get("/api/bots", async (_request, reply) => {

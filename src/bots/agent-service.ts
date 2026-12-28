@@ -7,7 +7,8 @@ import type { CronRuntime } from "../runtime/cron-runtime.js";
 import { botDispatchActor } from "../storage/bot-repository.js";
 import type { CronJobSchedule, SqliteStore } from "../storage/sqlite.js";
 import { projectBotAutomation, utcTime, type BotService } from "./service.js";
-import type { BotAskScope, BotRecord } from "./types.js";
+import { botHomeDir } from "./paths.js";
+import type { BotNoticeKind, BotNoticeRecord, BotNoticeScope, BotRecord } from "./types.js";
 
 export const MAX_DAILY_DISPATCHES = 15;
 export const MAX_RUNNING_WORK_THREADS = 3;
@@ -16,7 +17,8 @@ const REPLY_CHARS = 600;
 const HISTORY_FULL_CHARS = 20_000;
 export const MAX_BOT_AUTOMATIONS = 10;
 export const MIN_BOT_EVERY_SEC = 1800;
-export const ASK_DISMISS_COOLDOWN_DAYS = 7;
+export const DISMISS_COOLDOWN_DAYS = 7;
+const WATCH_TIMEOUT_SECONDS = 60;
 
 export interface BotDispatchInput {
   threadId?: string;
@@ -30,7 +32,7 @@ export interface BotDispatchInput {
 
 export type BotAutomationInput =
   | { action: "list" }
-  | { action: "create"; name: string; schedule: CronJobSchedule; prompt: string; deleteAfterRun?: boolean }
+  | { action: "create"; name: string; schedule: CronJobSchedule; prompt: string; deleteAfterRun?: boolean; watch?: string }
   | { action: "update"; automationId: string; name?: string; schedule?: CronJobSchedule; prompt?: string; deleteAfterRun?: boolean }
   | { action: "pause" | "resume" | "delete"; automationId: string };
 
@@ -41,6 +43,7 @@ export class BotAgentService {
     workspaceId: string;
     bots: BotService;
     conversations: ConversationService;
+    contextHome: string;
     workDefaults?: () => { backend: BackendKind; model: string | null; configuredBackends: BackendKind[] };
     resolveBackend?: (conversationId: string) => BackendKind;
     resolveOverrides?: (conversationId: string) => SessionTurnOverrides | undefined;
@@ -76,11 +79,15 @@ export class BotAgentService {
       })),
       otherRunningThreads: store.bots.listOtherRunningThreads(workspaceId, bot.id, projectIds),
       automations: store.listCronJobsForBot(workspaceId, bot.id).map(projectBotAutomation),
-      pendingAsks: store.bots.listPendingAsks(bot.id).map(ask => ({
-        id: ask.id, topicKey: ask.topicKey, text: ask.text, threadId: ask.threadId, createdAt: ask.createdAt
+      attention: store.bots.attention(bot.id),
+      pendingAsks: store.bots.listOpenNotices(bot.id, "ask").map(ask => ({
+        id: ask.id, topicKey: ask.topicKey, text: ask.text, threadId: ask.threadId, createdAt: utcTime(ask.createdAt)
       })),
-      recentDismissedAsks: store.bots.listRecentDismissedAsks(bot.id, ASK_DISMISS_COOLDOWN_DAYS, 10).map(ask => ({
-        id: ask.id, topicKey: ask.topicKey, threadId: ask.threadId, text: ask.text, dismissedAt: utcTime(ask.updatedAt)
+      openNotices: store.bots.listOpenNotices(bot.id, "notify").map(notice => ({
+        id: notice.id, topicKey: notice.topicKey, text: notice.text, createdAt: utcTime(notice.createdAt)
+      })),
+      recentDismissed: store.bots.listRecentDismissed(bot.id, DISMISS_COOLDOWN_DAYS).map(notice => ({
+        id: notice.id, topicKey: notice.topicKey, threadId: notice.threadId, text: notice.text, dismissedAt: utcTime(notice.updatedAt)
       })),
       limits: {
         dailyWakesRemaining: Math.max(0, bot.dailyWakeLimit - store.bots.countWakeBatchesToday(bot.id)),
@@ -193,8 +200,8 @@ export class BotAgentService {
     return { threadId: updated.conversationId, title: updated.title, archived: Boolean(updated.archivedAt) };
   }
 
-  /** Manage this Bot's own canonical Automations (schedule + prompt only; probes/events stay operator-only).
-   * Operator pauses and unresponsive auto-pauses cannot be overridden by the Bot. */
+  /** Manage this Bot's own canonical Automations: a schedule, a prompt and an optional change check set at
+   * creation. Other probes and Event triggers stay operator-only, and the Bot cannot override operator pauses. */
   automation(bot: BotRecord, input: BotAutomationInput) {
     const { store, workspaceId } = this.deps;
     const scheduled = this.deps.automations?.schedulingEnabled ?? false;
@@ -209,6 +216,14 @@ export class BotAgentService {
       validateSchedule(input.schedule);
       if (store.listCronJobsForBot(workspaceId, bot.id).length >= MAX_BOT_AUTOMATIONS) throw new Error("bot_automation_limit");
       const job = this.automations().createJob({
+        // The only condition a Bot may register: wake when a command's output changes.
+        ...(input.watch !== undefined ? {
+          probe: {
+            kind: "command" as const, command: input.watch, cwd: botHomeDir(this.deps.contextHome, bot.slug),
+            timeoutSec: WATCH_TIMEOUT_SECONDS
+          },
+          condition: { kind: "stdout_changed" as const }
+        } : {}),
         name: input.name,
         enabled: true,
         schedule: input.schedule,
@@ -225,7 +240,6 @@ export class BotAgentService {
       throw new Error("bot_automation_not_found");
     }
     const operatorPaused = !existing.enabled && existing.disabledBy === "operator";
-    const unresponsivePaused = !existing.enabled && existing.disabledBy === "unresponsive";
 
     if (input.action === "delete") {
       if (operatorPaused) throw new Error("bot_automation_operator_paused");
@@ -240,10 +254,9 @@ export class BotAgentService {
     }
     if (input.action === "resume") {
       if (operatorPaused) throw new Error("bot_automation_operator_paused");
-      if (unresponsivePaused) throw new Error("bot_automation_unresponsive_paused");
       if (existing.enabled) return { automation: projectBotAutomation(existing), scheduled };
       if (existing.schedule?.kind === "at" && existing.schedule.atMs <= Date.now()) throw new Error("scheduled_time_must_be_future");
-      const res = this.automations().updateJob(existing.id, { ...existing, enabled: true }, undefined, { disabledBy: null, resetUnansweredRuns: true });
+      const res = this.automations().updateJob(existing.id, { ...existing, enabled: true }, undefined, { disabledBy: null });
       if (res.status !== "updated") throw new Error("bot_automation_running");
       return { automation: projectBotAutomation(res.job), scheduled };
     }
@@ -276,31 +289,63 @@ export class BotAgentService {
     return this.deps.automations;
   }
 
-  notify(bot: BotRecord, message: string, requestId: string) {
-    const queued = this.deps.store.bots.enqueueNotification(
-      JSON.stringify(["bot-notify", bot.id, requestId]), bot.homeConversationId!);
-    return { queued, message };
-  }
-
-  ask(bot: BotRecord, input: { text: string; options: string[]; threadId?: string; topicKey?: string; scope: BotAskScope }) {
-    if (input.threadId) this.requireWorkThread(bot, input.threadId);
-    const topicKey = input.topicKey?.trim() || (input.threadId ? `thread:${input.threadId}` : null);
-    if (topicKey) {
-      if (this.deps.store.bots.hasPendingAskForTopic(bot.id, topicKey)) throw new Error("bot_ask_duplicate");
-      if (this.deps.store.bots.hasRecentDismissedAskForTopic(bot.id, topicKey, ASK_DISMISS_COOLDOWN_DAYS)) {
-        throw new Error("bot_ask_dismissed_cooldown");
+  /** One open notice per topic: an unread one is updated in place instead of pushed again. */
+  notify(bot: BotRecord, input: { message: string; requestId: string; topicKey?: string; threadId?: string }) {
+    const { store } = this.deps;
+    const topicKey = this.topicFor(bot, input);
+    const id = "notice_" + createHash("sha256").update(JSON.stringify([bot.id, input.requestId])).digest("hex").slice(0, 32);
+    if (store.bots.getNotice(bot.id, id)) return { noticeId: id, topicKey, pushed: false };
+    const open = this.assertTopicOpenForNotice(bot, topicKey);
+    const turnId = this.homeTurnId(bot);
+    const { seenAt } = store.bots.attention(bot.id);
+    for (const notice of open) {
+      if (Date.parse(utcTime(notice.createdAt)) > Date.parse(seenAt)) {
+        store.bots.updateNoticeText(bot.id, notice.id, input.message, turnId);
+        return { noticeId: notice.id, topicKey, pushed: false };
       }
+      store.bots.closeNotice(bot.id, notice.id, "withdrawn");
     }
-    const ask = this.deps.store.bots.createAsk({
-      id: "ask_" + randomUUID(), botId: bot.id, text: input.text, scope: input.scope,
-      threadId: input.threadId ?? null, topicKey, optionsJson: JSON.stringify(input.options)
+    const created = store.bots.createNotice({
+      id, botId: bot.id, kind: "notify", topicKey, text: input.message, threadId: input.threadId ?? null, turnId
     });
-    return { askId: ask.id, state: ask.state, ...(topicKey ? { topicKey } : {}) };
+    return { noticeId: id, topicKey, pushed: created.pushed };
   }
 
-  withdrawAsk(bot: BotRecord, askId: string) {
-    const ask = this.deps.bots.closeAsk(bot.id, askId, "withdrawn");
-    return { askId: ask.id, state: ask.state };
+  ask(bot: BotRecord, input: { text: string; options: string[]; threadId?: string; topicKey?: string; scope: BotNoticeScope }) {
+    const { store } = this.deps;
+    const topicKey = this.topicFor(bot, input);
+    // A question replaces whatever was only reported about the same topic.
+    for (const notice of this.assertTopicOpenForNotice(bot, topicKey)) store.bots.closeNotice(bot.id, notice.id, "withdrawn");
+    const { notice } = store.bots.createNotice({
+      id: "ask_" + randomUUID(), botId: bot.id, kind: "ask", topicKey, text: input.text, scope: input.scope,
+      threadId: input.threadId ?? null, optionsJson: JSON.stringify(input.options), turnId: this.homeTurnId(bot)
+    });
+    return { askId: notice.id, state: notice.state, topicKey };
+  }
+
+  withdraw(bot: BotRecord, noticeId: string) {
+    const notice = this.deps.bots.closeNotice(bot.id, noticeId, "withdrawn");
+    return { noticeId: notice.id, kind: notice.kind satisfies BotNoticeKind, state: notice.state };
+  }
+
+  private topicFor(bot: BotRecord, input: { topicKey?: string; threadId?: string }): string {
+    if (input.threadId) this.requireWorkThread(bot, input.threadId);
+    const topicKey = input.topicKey?.trim() || (input.threadId ? `thread:${input.threadId}` : "");
+    if (!topicKey || topicKey.startsWith("system:")) throw new Error("bot_topic_required");
+    return topicKey;
+  }
+
+  /** Refuses a topic the person closed, or one already waiting for them. Returns its open reports. */
+  private assertTopicOpenForNotice(bot: BotRecord, topicKey: string): BotNoticeRecord[] {
+    const { store } = this.deps;
+    if (store.bots.isTopicDismissed(bot.id, topicKey, DISMISS_COOLDOWN_DAYS)) throw new Error("bot_topic_dismissed");
+    const open = store.bots.listOpenTopicNotices(bot.id, topicKey);
+    if (open.some(notice => notice.kind === "ask")) throw new Error("bot_topic_waiting");
+    return open;
+  }
+
+  private homeTurnId(bot: BotRecord): string | null {
+    return this.deps.store.bots.runningTurnIds(this.deps.workspaceId, bot.homeConversationId!)[0] ?? null;
   }
 
   profile(bot: BotRecord, input: { name: string; icon?: string }) {
