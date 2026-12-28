@@ -52,6 +52,10 @@ The conversation screen's `snapshot?view=timeline` and `sync?after=<seq>&view=ti
 
 A Bot's current Home also shows the messages of the Homes it replaced, so resetting a Home does not empty the visible chat. Only `timeline`, `timeline/work`, `search`, and `input-target` read across them, and no marker shows where a reset happened. Messages from a replaced Home have `inContext: false`: the current session received only the reset summary, not those messages. The summary quotes the last six inputs a person sent with their replies, plus the two latest replies; automated inputs are left out. The Bot reads anything older with `nexus bot history`, which uses the same scope. A replaced Home stays an archived Thread; opened directly it shows only its own messages, and deleting it removes them from the Bot's chat.
 
+The Host also replaces an oversized Home by itself, with the same summary. It does so only immediately before it starts a `<bot_wake>` turn, when the latest measured turn of the current Home peaked at 120,000 context tokens or more. A message from a person never replaces the Home, so the Thread ID a client is sending to does not change under that send. The Home is left in place when the context is unmeasured, a turn or send is in progress, the Thread lock is held, queued input, an open request, a goal or an unreported task is bound to it, the Bot is paused, or a person opened it or wrote to it within the last 15 minutes. A new Home must finish one turn before it can be replaced, and a Home the Host created must finish two. Each replacement is recorded as a `bot.home_auto_reset` system event; no notification is pushed. A send that still names a replaced Home fails with `conversation_archived`.
+
+Message text can link a Thread on the same Host with `[label](nexus://thread/<conversationId>)`, or one message with `?message=<messageId>`. Desktop and Mobile open these links inside the app. Other `nexus://` URLs are not links.
+
 The host CLI reads the same messages and finalized bodies from SQLite.
 
 ```sh
