@@ -42,7 +42,7 @@ export function buildTaskRequest(argv){
       ...(process.env.NEXUS_EXECUTION_ID?{parentTaskId:process.env.NEXUS_EXECUTION_ID}:{})
     }};
   }
-  const {positional,flags}=parseArgs(args);
+  const {positional,flags}=parseArgs(args,{booleans:["pretty","full"]});
   const [id]=positional;
   const pretty=flags.pretty==="true";
   const allowed=new Set(["pretty"]);

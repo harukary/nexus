@@ -102,7 +102,9 @@ function resolveGatewayPort(dotenv) {
   return firstNonEmpty(last, "18889");
 }
 
-export function parseArgs(argv) {
+export function parseArgs(argv, options = {}) {
+  const booleanFlags = new Set(options.booleans ?? []);
+  const multiFlags = new Set(options.multiple ?? []);
   const positional = [];
   const flags = {};
 
@@ -126,16 +128,31 @@ export function parseArgs(argv) {
     } else {
       key = raw;
       const next = argv[i + 1];
-      if (next && !next.startsWith("--")) {
+      if (booleanFlags.has(key)) {
+        if (next === "true" || next === "false") {
+          value = next;
+          i += 1;
+        } else {
+          value = "true";
+        }
+      } else if (next !== undefined && !next.startsWith("--")) {
         value = next;
         i += 1;
       } else {
-        value = "true";
+        value = multiFlags.has(key) ? undefined : "true";
       }
     }
 
     if (!key) {
       fail(`Invalid flag: ${token}`,2);
+    }
+    if (multiFlags.has(key)) {
+      if (Object.hasOwn(flags, key)) {
+        flags[key].push(value);
+      } else {
+        flags[key] = [value];
+      }
+      continue;
     }
     if (Object.hasOwn(flags, key)) {
       fail(`Duplicate flag: --${key}`,2);

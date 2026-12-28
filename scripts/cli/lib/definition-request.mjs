@@ -31,7 +31,7 @@ function readSaveBody(){
 export function buildDefinitionRequest(kind,action,argv){
   if(!["prompts","subagents"].includes(kind)||!["list","show","save","delete"].includes(action))
     throw new CliInputError("Invalid definition operation");
-  const {positional,flags}=parseArgs(argv);
+  const {positional,flags}=parseArgs(argv,{booleans:["pretty","stdin","confirm"]});
   const list=action==="list",mutation=action==="save"||action==="delete";
   if(positional.length!==(list?0:1)||!list&&!positional[0]?.trim())throw new CliInputError("Specify exactly one definition name");
   const allowed=["scope","projectId","rootId","pretty",...(action==="save"?["stdin"]:action==="delete"?["expected-revision","confirm"]:[])];

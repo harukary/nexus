@@ -17,7 +17,7 @@ Inspect and approve exact source, enable individual supported backends, then pub
 async function main() {
   const [action, ...args] = process.argv.slice(2);
   if (!action || ["help", "--help", "-h"].includes(action)) { console.log(usage); return; }
-  const { positional, flags } = parseArgs(args);
+  const { positional, flags } = parseArgs(args, { booleans: ["pretty", "confirm"] });
   if(["access-list","access-approve","access-revoke"].includes(action)){
     const list=action==="access-list";
     if(positional.length!==(list?0:1)||Object.keys(flags).some(key=>key!=="pretty"&&(list||key!=="confirm"))||

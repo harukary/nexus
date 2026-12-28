@@ -16,7 +16,7 @@ async function main(){
   if(!command||["help","--help","-h"].includes(command)){console.log(usage);return;}
   let request;
   if(command==="shared"){
-    const {positional,flags}=parseArgs(args);
+    const {positional,flags}=parseArgs(args,{booleans:["pretty"]});
     if(positional.length||Object.keys(flags).some(key=>key!=="pretty")||
        flags.pretty!==undefined&&!["true","false"].includes(flags.pretty))throw new CliInputError(usage);
     request={method:"GET",endpoint:"/api/context/shared",pretty:flags.pretty==="true"};

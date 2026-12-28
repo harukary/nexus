@@ -3,7 +3,7 @@ import {pathToFileURL} from "node:url";
 import {buildGatewayEnv,loadNexusDotenv,parseArgs,requestJson,CliInputError} from "../lib/cli-common.mjs";
 
 export function buildHostRequest(argv){
-  const {positional,flags}=parseArgs(argv);
+  const {positional,flags}=parseArgs(argv,{booleans:["pretty","confirm","force"]});
   const [action,id]=positional;
   const options={status:[],devices:[],events:["limit","source","event-type","from","to"],revoke:["confirm"],power:["input-json"],"check-update":[],update:["current","target","confirm"],restart:["force"]};
   if(!Object.hasOwn(options,action)||positional.length!==(action==="revoke"?2:1)||
