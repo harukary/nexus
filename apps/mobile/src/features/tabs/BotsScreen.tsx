@@ -26,7 +26,8 @@ import { ConversationShell } from "../conversation/ConversationShell";
 import { scheduleLabel } from "@nexus/client/scheduledTasks";
 import { ScheduledTasksSheet } from "./ScheduledTasksSheet";
 import {
-  assignedWorkRows, automationStatus, botAttention, creationDraft, isSetAside, lastPersonInputAt, nextAsk, workTime, type BotAskItem
+  assignedWorkRows, automationStatus, botAttention, creationDraft, initialBotSheetView, isSetAside, lastPersonInputAt, nextAsk, workTime,
+  type BotAskItem
 } from "./botPresentation";
 
 type Segment = "work" | "setup";
@@ -451,7 +452,7 @@ const BOT_FAB_INSET = 48;
 
 function InlineCountBadge({ count }: { count: number }) {
   const { theme: { colors } } = useTheme();
-  return <View style={[styles.fabCount, { backgroundColor: colors.status.attentionBg }]}>
+  return <View style={[styles.countBadge, { backgroundColor: colors.status.attentionBg }]}>
     <CircleAlert size={12} color={colors.status.attention} />
     <Text maxFontSizeMultiplier={1.2} style={{ color: colors.status.attention, fontWeight: "700", fontSize: 12 }}>{count > 99 ? "99+" : count}</Text>
   </View>;
@@ -709,7 +710,7 @@ function BotMenuSheet({
                       <View style={styles.row}>
                         <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.fg.primary, fontWeight: "600", fontSize: 15 }}>{row.name}</Text>
                         {current ? <Check size={15} color={colors.accent.text} /> : null}
-                        {count > 0 ? <CountBadge count={count} /> : null}
+                        {count > 0 ? <InlineCountBadge count={count} /> : null}
                       </View>
                       <Text numberOfLines={1} style={{ color: colors.fg.secondary, fontSize: 12 }}>
                         {statusLabel(row, L)}{row.isLeader ? " · Leader" : ""}
@@ -748,14 +749,6 @@ function StatusDot({ bot }: { bot: BotSummary }) {
   const { theme: { colors } } = useTheme();
   const color = bot.pausedAt ? colors.status.attention : bot.status === "active" ? colors.status.success : colors.fg.muted;
   return <View style={[styles.dot, { backgroundColor: color }]} />;
-}
-
-function CountBadge({ count }: { count: number }) {
-  const { theme: { colors } } = useTheme();
-  return <View style={[styles.pill, { backgroundColor: colors.status.attentionBg, paddingHorizontal: 9, gap: 4 }]}>
-    <CircleAlert size={15} color={colors.status.attention} />
-    <Text maxFontSizeMultiplier={1.2} style={{ color: colors.status.attention, fontWeight: "700", fontSize: 13 }}>{count > 99 ? "99+" : count}</Text>
-  </View>;
 }
 
 export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: {
@@ -836,7 +829,7 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
   const header = <TabHeader />;
   const openMenu = () => {
     Keyboard.dismiss();
-    setSheet(bot ? { view: "detail", botId: bot.id } : { view: "bots" });
+    setSheet(initialBotSheetView(bot?.id, bots.length, hosts.length));
   };
   const fab = <BotFab bot={bot} total={needsYou.totalCount} onPress={openMenu} />;
   const unsupported = list.error instanceof NexusApiError && list.error.kind === "not_found";
@@ -915,7 +908,7 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 4
   },
-  fabCount: { flexDirection: "row", alignItems: "center", gap: 3, borderRadius: 12, paddingHorizontal: 6, paddingVertical: 2 },
+  countBadge: { flexDirection: "row", alignItems: "center", gap: 3, borderRadius: 12, paddingHorizontal: 6, paddingVertical: 2 },
   grabberWrap: { alignItems: "center", paddingTop: 8, paddingBottom: 2 },
   grabber: { width: 36, height: 4, borderRadius: 2 },
   sheetHeader: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, borderBottomWidth: StyleSheet.hairlineWidth },

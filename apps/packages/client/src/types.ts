@@ -268,6 +268,8 @@ export interface DecisionModelSettings {
   enabled:boolean;
   apiKeyConfigured:boolean;
   apiKeyHint:string|null;
+  /** Why the Host switched the model off by itself. Absent on older Hosts. */
+  disabledReason?:"auth_error"|null;
 }
 export interface DecisionModelUpdate {
   preset:DecisionPreset;

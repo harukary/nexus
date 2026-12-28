@@ -65,8 +65,8 @@ export function ScheduledRunsSheet({client,serverId,deviceId,hostName,jobId,init
       cron_run_interrupted:L("実行処理が中断されました。自動再送しません。","The run was interrupted and will not be replayed automatically."),
       cron_dispatch_failed:L("AIへの送信に失敗しました。","Dispatch failed."),
       cron_preparation_failed:L("実行準備に失敗しました。","Preparation failed."),
-      decision_filtered:L("Decision filter が起動不要と判定しました。","The Decision filter judged that no run is needed."),
-      decision_error:L("Decision Model の呼び出しに失敗したため起動していません。","Nothing was started because the Decision Model call failed.")
+      decision_filtered:"The Decision filter judged that no run is needed.",
+      decision_error:"Nothing was started because the Decision Model call failed."
     } as Record<string,string>)[code]??code;
   };
   const statusColor=(value:ScheduledRun)=>scheduledRunActive(value)?colors.status.running:

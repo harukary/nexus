@@ -6,6 +6,7 @@ import { conditionLabel, deviceTimeZone, fromScheduleForm, toCondition, toSchedu
 import { SCHEDULE_CREATION_SLOT, unwrap, type HostStatus } from "../shared/bridge";
 import { Modal } from "./Modal";
 import { useDecisionModel } from "./DecisionModel";
+import { DECISION_MODEL_AUTH_OFF_MESSAGE, DECISION_PROMPT_TEMPLATES, insertDecisionTemplate } from "@nexus/client/decisionModel";
 
 const schedules:Array<[ScheduledTaskSchedule["kind"],string]>=[["at","Once"],["every","Every N seconds"],["hourly","Hourly"],["interval","Aligned interval"],["daily","Daily"],["weekly","Weekly"]];
 const conditions:Array<[ScheduledTaskCondition["kind"],string]>=[["command_success","Exit code 0"],["command_exit_code","Exit code"],["stdout_contains","Output contains"],["stdout_regex","Output matches"],["stdout_changed","Output changed"],["always","Always"]];
@@ -132,9 +133,11 @@ export function ScheduledTaskDialog({host,job,thread,bot,close}:Props){
       <button className="secondary" disabled={!canMutate||job.enabled} onClick={test}>Test saved trigger</button></div>}
     {job?.probe?<div className="inspector-record"><strong>Decision filter</strong>
       <label className="option"><input type="checkbox" checked={decisionEnabled} disabled={busy||blocked} onChange={e=>setDecisionEnabled(e.target.checked)}/>Ask the Decision Model before starting</label>
-      {decisionEnabled&&<><label className="field">Start only when<textarea aria-label="Decision prompt" rows={4} maxLength={4000} value={decisionPrompt} disabled={busy||blocked} onChange={e=>setDecisionPrompt(e.target.value)} placeholder="Which changes are worth waking the agent for?"/></label>
+      {decisionEnabled&&<><label className="field">Template<select aria-label="Decision prompt template" value="" disabled={busy||blocked} onChange={e=>{const template=DECISION_PROMPT_TEMPLATES.find(item=>item.id===e.target.value);if(template)setDecisionPrompt(current=>insertDecisionTemplate(current,template.prompt));}}>
+          <option value="">Insert a template…</option>{DECISION_PROMPT_TEMPLATES.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+        <label className="field">Start only when<textarea aria-label="Decision prompt" rows={4} maxLength={4000} value={decisionPrompt} disabled={busy||blocked} onChange={e=>setDecisionPrompt(e.target.value)} placeholder="Which changes are worth waking the agent for?"/></label>
         {decisionModel.data&&!decisionModel.data.apiKeyConfigured&&<p className="ui-banner" role="status">No API key registered: this task runs on the mechanical condition only. Register one under Providers.</p>}
-        {decisionModel.data?.apiKeyConfigured&&!decisionModel.data.enabled&&<p className="ui-banner" role="status">The Decision Model is off: only the mechanical condition applies.</p>}
+        {decisionModel.data?.apiKeyConfigured&&!decisionModel.data.enabled&&<p className="ui-banner" role="status">{decisionModel.data.disabledReason==="auth_error"?DECISION_MODEL_AUTH_OFF_MESSAGE:"The Decision Model is off: only the mechanical condition applies."}</p>}
         {decisionModel.isError&&<p className="error">Decision Model status unavailable.</p>}</>}
     </div>:<p className="meta">The Decision filter needs a trigger command registered through the host CLI.</p>}
     {notice&&<p role="status">{notice}</p>}{error&&<p className="error" role="alert">{error}</p>}

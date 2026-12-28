@@ -1,12 +1,11 @@
-import React, {useRef,useState} from "react";
+import React, {useEffect,useRef,useState} from "react";
 import {ActivityIndicator,Alert,Pressable,StyleSheet,Text,TextInput,View} from "react-native";
 import {useQuery,useQueryClient} from "@tanstack/react-query";
 import type {NexusApiClient} from "@nexus/client/client";
 import type {DecisionModelSettings,DecisionPreset} from "@nexus/client/types";
-import {decisionModelErrorLabel,DECISION_MODEL_PRESETS} from "@nexus/client/decisionModel";
+import {decisionModelErrorLabel,DECISION_MODEL_AUTH_OFF_MESSAGE,DECISION_MODEL_PRESETS} from "@nexus/client/decisionModel";
 import {ASCII_INPUT_PROPS} from "../../components/keyboard";
 import {ThemedSwitch} from "../../components/ThemedSwitch";
-import {useI18n} from "../../i18n/I18nProvider";
 import {useTheme} from "../../theme";
 
 export const decisionModelKey=(serverId:string,deviceId:string)=>["decision-model",serverId,deviceId] as const;
@@ -17,14 +16,12 @@ export function useDecisionModel(client:NexusApiClient,serverId:string,deviceId:
 type Props={client:NexusApiClient;serverId:string;deviceId:string};
 export function DecisionModelSection(props:Props){
   const {theme:{colors,radius}}=useTheme();
-  const {locale}=useI18n();
-  const L=(ja:string,en:string)=>locale==="ja"?ja:en;
   const query=useDecisionModel(props.client,props.serverId,props.deviceId);
   return <View style={[styles.card,{backgroundColor:colors.bg.subtle,borderColor:colors.border.subtle,borderRadius:radius.md}]}>
     <Text accessibilityRole="header" style={{fontSize:15,fontWeight:"700",color:colors.fg.primary}}>Decision Model</Text>
     {query.isLoading?<ActivityIndicator color={colors.fg.secondary}/>:null}
     {query.isError?<Pressable accessibilityRole="button" onPress={()=>void query.refetch()} style={styles.action}>
-      <Text style={{color:colors.fg.secondary,fontSize:13}}>{L("取得できません。ホストが未対応の場合は更新してください。タップで再試行。","Unavailable. Update the host if it predates this setting. Tap to retry.")}</Text>
+      <Text style={{color:colors.fg.secondary,fontSize:13}}>Unavailable. Update the host if it predates this setting. Tap to retry.</Text>
     </Pressable>:null}
     {query.data?<Form {...props} saved={query.data}/>:null}
   </View>;
@@ -32,8 +29,6 @@ export function DecisionModelSection(props:Props){
 
 function Form({client,serverId,deviceId,saved}:Props&{saved:DecisionModelSettings}){
   const {theme:{colors,radius}}=useTheme();
-  const {locale}=useI18n();
-  const L=(ja:string,en:string)=>locale==="ja"?ja:en;
   const qc=useQueryClient();
   const [preset,setPreset]=useState<DecisionPreset>(saved.preset);
   const [baseUrl,setBaseUrl]=useState(saved.baseUrl??""),[model,setModel]=useState(saved.model),[enabled,setEnabled]=useState(saved.enabled);
@@ -43,6 +38,8 @@ function Form({client,serverId,deviceId,saved}:Props&{saved:DecisionModelSetting
   // Remounting the uncontrolled input clears what was typed.
   const [keyVersion,setKeyVersion]=useState(0);
   const dirty=preset!==saved.preset||baseUrl.trim()!==(saved.baseUrl??"")||model.trim()!==saved.model||enabled!==saved.enabled;
+  // The Host can switch the model off or back on; a stale switch must not undo that.
+  useEffect(()=>setEnabled(saved.enabled),[saved.enabled]);
   const run=async(work:()=>Promise<string>)=>{
     if(lock.current)return;
     lock.current=true;setBusy(true);setError("");setNotice("");
@@ -56,21 +53,21 @@ function Form({client,serverId,deviceId,saved}:Props&{saved:DecisionModelSetting
     apiKey.current="";setKeyVersion(version=>version+1);
     qc.setQueryData(decisionModelKey(serverId,deviceId),next);
     setBaseUrl(next.baseUrl??"");
-    return L("保存しました。","Saved.");
+    return "Saved.";
   });
-  const remove=()=>Alert.alert(L("APIキーを削除しますか？","Delete API key?"),L("Automation は機械判定のみで動作します。","Automations fall back to mechanical checks only."),[
-    {text:L("キャンセル","Cancel"),style:"cancel"},
-    {text:L("削除","Delete"),style:"destructive",onPress:()=>void run(async()=>{
+  const remove=()=>Alert.alert("Delete API key?","Automations fall back to mechanical checks only.",[
+    {text:"Cancel",style:"cancel"},
+    {text:"Delete",style:"destructive",onPress:()=>void run(async()=>{
       qc.setQueryData(decisionModelKey(serverId,deviceId),await client.deleteDecisionModelApiKey());
-      return L("APIキーを削除しました。","API key deleted.");
+      return "API key deleted.";
     })}
   ]);
-  const test=()=>Alert.alert(L("接続テスト","Test connection"),L("プロバイダーを1回呼び出します。料金がかかる場合があります。","Makes one call that your provider may bill."),[
-    {text:L("キャンセル","Cancel"),style:"cancel"},
-    {text:L("実行","Test"),onPress:()=>void run(async()=>{
+  const test=()=>Alert.alert("Test connection","Makes one call that your provider may bill.",[
+    {text:"Cancel",style:"cancel"},
+    {text:"Test",onPress:()=>void run(async()=>{
       const result=await client.testDecisionModel();
       if(!result.ok)throw new Error(result.error);
-      return L("接続できました。","Connected.");
+      return "Connected.";
     })}
   ]);
   const input=[styles.input,{color:colors.fg.primary,borderColor:colors.border.default,borderRadius:radius.sm}];
@@ -79,21 +76,22 @@ function Form({client,serverId,deviceId,saved}:Props&{saved:DecisionModelSetting
     style={[styles.action,{borderColor:danger?colors.status.danger:colors.border.default,borderRadius:radius.sm,opacity:busy||disabled?0.45:1}]}>
     <Text style={{fontWeight:"600",color:danger?colors.status.danger:colors.fg.primary}}>{title}</Text></Pressable>;
   return <View style={{gap:10}}>
-    {!saved.apiKeyConfigured?<Text style={{fontSize:13,color:colors.status.attention}}>{L("API キー未登録：機械判定のみで動作します","No API key: mechanical checks only")}</Text>:null}
+    {saved.disabledReason==="auth_error"?<Text accessibilityRole="alert" style={{fontSize:13,fontWeight:"600",color:colors.status.danger}}>{DECISION_MODEL_AUTH_OFF_MESSAGE}</Text>:null}
+    {!saved.apiKeyConfigured?<Text style={{fontSize:13,color:colors.status.attention}}>No API key: mechanical checks only</Text>:null}
     <View style={styles.row}>{DECISION_MODEL_PRESETS.map(([id,title])=><Pressable key={id} disabled={busy} accessibilityRole="button" accessibilityState={{selected:id===preset}} onPress={()=>setPreset(id)}
       style={[styles.action,{borderColor:id===preset?colors.accent.text:colors.border.subtle,backgroundColor:id===preset?colors.accent.soft:"transparent",borderRadius:radius.sm}]}>
       <Text style={{fontSize:13,color:id===preset?colors.accent.text:colors.fg.secondary}}>{title}</Text></Pressable>)}</View>
-    {label(L("モデル","Model"))}
-    <TextInput accessibilityLabel={L("モデル","Model")} value={model} onChangeText={setModel} editable={!busy} maxLength={256} {...ASCII_INPUT_PROPS} placeholder={L("プロバイダーのモデル ID","Model ID from your provider")} placeholderTextColor={colors.fg.muted} style={input}/>
-    {label(preset==="custom"?"Base URL":L("Base URL（任意）","Base URL (optional)"))}
+    {label("Model")}
+    <TextInput accessibilityLabel="Model" value={model} onChangeText={setModel} editable={!busy} maxLength={256} {...ASCII_INPUT_PROPS} placeholder="Model ID from your provider" placeholderTextColor={colors.fg.muted} style={input}/>
+    {label(preset==="custom"?"Base URL":"Base URL (optional)")}
     <TextInput accessibilityLabel="Base URL" value={baseUrl} onChangeText={setBaseUrl} editable={!busy} maxLength={2048} {...ASCII_INPUT_PROPS} placeholder={preset===saved.preset&&saved.effectiveBaseUrl?saved.effectiveBaseUrl:"https://…/v1"} placeholderTextColor={colors.fg.muted} style={input}/>
     {label("API key"+(saved.apiKeyHint?" ("+saved.apiKeyHint+")":""))}
-    <TextInput key={keyVersion} accessibilityLabel="API key" onChangeText={value=>{apiKey.current=value;}} editable={!busy} secureTextEntry maxLength={4096} {...ASCII_INPUT_PROPS} placeholder={saved.apiKeyConfigured?L("置き換える場合に入力","Enter to replace"):L("入力して登録","Enter to register")} placeholderTextColor={colors.fg.muted} style={input}/>
-    <View style={styles.switchRow}><Text style={{flex:1,color:colors.fg.primary}}>{L("Decision filter に使う","Use for Decision filters")}</Text><ThemedSwitch accessibilityLabel={L("Decision filter に使う","Use for Decision filters")} disabled={busy} value={enabled} onValueChange={setEnabled}/></View>
+    <TextInput key={keyVersion} accessibilityLabel="API key" onChangeText={value=>{apiKey.current=value;}} editable={!busy} secureTextEntry maxLength={4096} {...ASCII_INPUT_PROPS} placeholder={saved.apiKeyConfigured?"Enter to replace":"Enter to register"} placeholderTextColor={colors.fg.muted} style={input}/>
+    <View style={styles.switchRow}><Text style={{flex:1,color:colors.fg.primary}}>Use for Decision filters</Text><ThemedSwitch accessibilityLabel="Use for Decision filters" disabled={busy} value={enabled} onValueChange={setEnabled}/></View>
     <View style={styles.row}>
-      {button(L("保存","Save"),save)}
-      {button(L("接続テスト","Test connection"),test,dirty||!saved.apiKeyConfigured)}
-      {saved.apiKeyConfigured?button(L("キーを削除","Delete key"),remove,false,true):null}
+      {button("Save",save)}
+      {button("Test connection",test,dirty||!saved.apiKeyConfigured)}
+      {saved.apiKeyConfigured?button("Delete key",remove,false,true):null}
     </View>
     {busy?<ActivityIndicator color={colors.fg.secondary}/>:null}
     {notice?<Text style={{fontSize:13,color:colors.fg.primary}}>{notice}</Text>:null}

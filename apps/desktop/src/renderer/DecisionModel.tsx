@@ -1,7 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DecisionModelSettings, DecisionPreset } from "@nexus/client/types";
-import { decisionModelErrorLabel, DECISION_MODEL_PRESETS } from "@nexus/client/decisionModel";
+import { decisionModelErrorLabel, DECISION_MODEL_AUTH_OFF_MESSAGE, DECISION_MODEL_PRESETS } from "@nexus/client/decisionModel";
 import { unwrap, type HostStatus } from "../shared/bridge";
 
 export const decisionModelKey=(host:HostStatus)=>["host",host.serverId,host.deviceId,"decision-model"];
@@ -13,7 +13,7 @@ export function DecisionModelCard({host}:{host:HostStatus}){
   const query=useDecisionModel(host);
   return <section className="ui-card" aria-label="Decision Model">
     <div className="ui-card-header"><div className="ui-card-header-main"><h3>Decision Model</h3>
-      {query.data&&<span className={"ui-badge "+(query.data.apiKeyConfigured&&query.data.enabled?"is-success":"")}>{!query.data.apiKeyConfigured?"No API key":query.data.enabled?"Active":"Off"}</span>}
+      {query.data&&<span className={"ui-badge "+(query.data.apiKeyConfigured&&query.data.enabled?"is-success":"")}>{query.data.disabledReason==="auth_error"?"Off · API key rejected":!query.data.apiKeyConfigured?"No API key":query.data.enabled?"Active":"Off"}</span>}
     </div></div>
     <div className="ui-card-body">
       {query.isLoading&&<p className="meta">Loading…</p>}
@@ -32,6 +32,8 @@ function DecisionModelForm({host,saved}:{host:HostStatus;saved:DecisionModelSett
   const keyInput=useRef<HTMLInputElement>(null),lock=useRef(false);
   const secure=host.origin.startsWith("https://")||/^http:\/\/(127\.0\.0\.1|localhost)(:|$)/.test(host.origin);
   const dirty=preset!==saved.preset||baseUrl.trim()!==(saved.baseUrl??"")||model.trim()!==saved.model||enabled!==saved.enabled;
+  // The Host can switch the model off or back on; a stale checkbox must not undo that.
+  useEffect(()=>setEnabled(saved.enabled),[saved.enabled]);
   const run=async(work:()=>Promise<string>)=>{
     if(lock.current)return;
     lock.current=true;setBusy(true);setError("");setNotice("");
@@ -58,6 +60,7 @@ function DecisionModelForm({host,saved}:{host:HostStatus;saved:DecisionModelSett
   });
   return <>
     <p className="meta">Judges whether a probe change is worth starting an Automation that has the Decision filter on.</p>
+    {saved.disabledReason==="auth_error"&&<p className="error" role="alert">{DECISION_MODEL_AUTH_OFF_MESSAGE}</p>}
     {!saved.apiKeyConfigured&&<p className="ui-banner" role="status">No API key registered: Automations run on mechanical checks only.</p>}
     <div className="form-grid">
       <label className="field">Preset<select aria-label="Decision Model preset" value={preset} disabled={busy} onChange={e=>setPreset(e.target.value as DecisionPreset)}>{DECISION_MODEL_PRESETS.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></label>

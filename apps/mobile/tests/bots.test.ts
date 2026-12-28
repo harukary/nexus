@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildTimeline } from "@nexus/client/timeline";
 import { NexusApiClient } from "@nexus/client/client";
 import { botAutomationLiveness, botNeedsYouText, botWorkRows, orderBots, selectedBot } from "@nexus/client/bots";
-import { assignedWorkRows, automationStatus, botAttention, creationDraft, isSetAside, lastPersonInputAt, nextAsk } from "../src/features/tabs/botPresentation";
+import { assignedWorkRows, automationStatus, botAttention, creationDraft, initialBotSheetView, isSetAside, lastPersonInputAt, nextAsk } from "../src/features/tabs/botPresentation";
 import type { ConversationSummary, TimelineBlock } from "@nexus/client/types";
 
 function client(body: unknown) {
@@ -173,5 +173,20 @@ describe("Bot presentation", () => {
     expect(botAutomationLiveness({ ...item, enabled: false }, false, now).tone).toBe("paused");
     expect(botAutomationLiveness(item, true, now).tone).toBe("paused");
     expect(botAutomationLiveness({ enabled: true, disabledBy: null, lastRunAtMs: null, lastStatus: null, lastError: null }, false, now).tone).toBe("idle");
+  });
+});
+
+describe("initialBotSheetView", () => {
+  it("opens the details when there is nothing to switch to", () => {
+    expect(initialBotSheetView("b", 1, 1)).toEqual({ view: "detail", botId: "b" });
+  });
+
+  it("opens the list when another Bot or Host can be chosen", () => {
+    expect(initialBotSheetView("b", 2, 1)).toEqual({ view: "bots" });
+    expect(initialBotSheetView("b", 1, 2)).toEqual({ view: "bots" });
+  });
+
+  it("opens the list when there is no Bot", () => {
+    expect(initialBotSheetView(undefined, 0, 1)).toEqual({ view: "bots" });
   });
 });

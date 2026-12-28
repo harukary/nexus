@@ -13,6 +13,11 @@ export function assignedWorkRows(threads: BotWorkThread[], summaries: Conversati
   });
 }
 
+/** The list comes first when there is another Bot or Host to switch to. */
+export function initialBotSheetView(botId: string | undefined, botCount: number, hostCount: number) {
+  return botId && botCount <= 1 && hostCount <= 1 ? { view: "detail" as const, botId } : { view: "bots" as const };
+}
+
 /** Items are already scoped to one host. Bot IDs can repeat across hosts. */
 export function botAttention(items: readonly BotNeedsYouItem[], botId: string) {
   const counts = new Map<string, number>();

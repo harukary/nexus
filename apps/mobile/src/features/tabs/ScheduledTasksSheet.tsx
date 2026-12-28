@@ -12,6 +12,7 @@ import { ASCII_INPUT_PROPS } from "../../components/keyboard";
 import { useTheme } from "../../theme";
 import { useI18n } from "../../i18n/I18nProvider";
 import { useDecisionModel } from "./DecisionModelSection";
+import { DECISION_MODEL_AUTH_OFF_MESSAGE, DECISION_PROMPT_TEMPLATES, insertDecisionTemplate } from "@nexus/client/decisionModel";
 import { conversationDisplayName } from "../../utils/conversationName";
 import { conditionLabel, deviceTimeZone, fromScheduleForm, scheduleLabel, toCondition, toScheduleForm, WEEKDAYS } from "../../utils/scheduledTasks";
 
@@ -181,7 +182,7 @@ function TaskEditor({client,serverId,deviceId,conversation,bot,job,pickingTarget
     try{input=buildSettings();nextCondition=condition();}
     catch(e){setError(failure(e));return;}
     if(!saved&&!target&&!conversation&&!bot){setError("Select or create a conversation.");return;}
-    if(saved?.probe&&decisionEnabled&&!decisionPrompt.trim()){setError(L("Decision filter の判定条件を入力してください。","Enter what the Decision filter should look for."));return;}
+    if(saved?.probe&&decisionEnabled&&!decisionPrompt.trim()){setError("Enter what the Decision filter should look for.");return;}
     setBusy(true);
     try{
       if(saved){
@@ -333,12 +334,15 @@ function TaskEditor({client,serverId,deviceId,conversation,bot,job,pickingTarget
     {saved?.probe?<View style={{gap:8}}>
       <View style={styles.switchRow}><Text style={{flex:1,color:colors.fg.primary,fontWeight:"600"}}>Decision filter</Text><ThemedSwitch accessibilityLabel="Decision filter" disabled={busy} value={decisionEnabled} onValueChange={setDecisionEnabled}/></View>
       {decisionEnabled?<>
-        {field(L("起動する条件","Start only when"),decisionPrompt,setDecisionPrompt,{multiline:true,placeholder:L("どんな変化ならエージェントを起こすか","Which changes are worth waking the agent for?")})}
-        {decisionModel.data&&!decisionModel.data.apiKeyConfigured?<Text style={{fontSize:12,color:colors.status.attention}}>{L("API キー未登録：機械判定のみで動作します","No API key: mechanical checks only")}</Text>:null}
-        {decisionModel.data?.apiKeyConfigured&&!decisionModel.data.enabled?<Text style={{fontSize:12,color:colors.status.attention}}>{L("Decision Model がオフのため機械判定のみで動作します","Decision Model is off: mechanical checks only")}</Text>:null}
-        {decisionModel.isError?<Text style={{fontSize:12,color:colors.status.danger}}>{L("Decision Model の状態を確認できません。","Decision Model status unavailable.")}</Text>:null}
+        {label("Insert a template")}
+        <View style={{flexDirection:"row",flexWrap:"wrap",gap:8}}>{DECISION_PROMPT_TEMPLATES.map(item=><Pressable key={item.id} accessibilityRole="button" accessibilityLabel={"Insert template: "+item.label} disabled={busy} onPress={()=>setDecisionPrompt(current=>insertDecisionTemplate(current,item.prompt))}
+          style={{minHeight:44,justifyContent:"center",paddingHorizontal:12,borderWidth:1,borderColor:colors.border.default,borderRadius:radius.sm,opacity:busy?0.45:1}}><Text style={{fontSize:13,color:colors.fg.primary}}>{item.label}</Text></Pressable>)}</View>
+        {field("Start only when",decisionPrompt,setDecisionPrompt,{multiline:true,placeholder:"Which changes are worth waking the agent for?"})}
+        {decisionModel.data&&!decisionModel.data.apiKeyConfigured?<Text style={{fontSize:12,color:colors.status.attention}}>No API key: mechanical checks only</Text>:null}
+        {decisionModel.data?.apiKeyConfigured&&!decisionModel.data.enabled?<Text style={{fontSize:12,color:colors.status.attention}}>{decisionModel.data.disabledReason==="auth_error"?DECISION_MODEL_AUTH_OFF_MESSAGE:"Decision Model is off: mechanical checks only"}</Text>:null}
+        {decisionModel.isError?<Text style={{fontSize:12,color:colors.status.danger}}>Decision Model status unavailable.</Text>:null}
       </>:null}
-    </View>:<Text style={{fontSize:12,color:colors.fg.secondary}}>{L("Decision filter は、ホスト CLI でトリガーコマンドを登録した Automation で使えます。","The Decision filter needs a trigger command registered through the host CLI.")}</Text>}
+    </View>:<Text style={{fontSize:12,color:colors.fg.secondary}}>The Decision filter needs a trigger command registered through the host CLI.</Text>}
     {testResult?<Text style={{color:colors.fg.primary,fontSize:13}}>{testResult}</Text>:null}
     {!saved?<View style={styles.switchRow}><Text style={{flex:1,color:colors.fg.primary,fontWeight:"600"}}>Enabled</Text><ThemedSwitch accessibilityLabel="Enabled" disabled={busy} value={enabled} onValueChange={setEnabled}/></View>:null}
     {configChanged?<Text style={{color:colors.status.attention,fontSize:13}}>Settings changed elsewhere. Close and reopen this task.</Text>:null}
