@@ -52,7 +52,7 @@ const sampleBot = {
   revision: 1,
   createdAt: "2026-12-27T00:00:00Z",
   updatedAt: "2026-12-27T00:00:00Z",
-  counts: { workThreads: 1, checks: 2, pendingAsks: 0, pendingWakes: 0 }
+  counts: { workThreads: 1, automations: 2, pendingAsks: 0, pendingWakes: 0 }
 } as BotSummary;
 
 describe("notificationSeverity & action filter", () => {

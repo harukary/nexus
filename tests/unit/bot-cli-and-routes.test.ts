@@ -13,7 +13,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 function setup() {
   const harness = createBotHarness();
   const app = Fastify();
-  registerBotRoutes(app, { service: harness.bots, agent: harness.agent, checks: { run: async () => ({ status: "gone" }) },
+  registerBotRoutes(app, { service: harness.bots, agent: harness.agent,
     notifyChanged: () => undefined, kickWakes: () => undefined });
   cleanups.push(async () => { await app.close(); harness.close(); });
   const leader = harness.bots.ensureLeaderBot();

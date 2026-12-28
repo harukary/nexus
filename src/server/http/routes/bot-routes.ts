@@ -1,10 +1,10 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
-import type { BotAgentService, BotScheduleInput } from "../../../bots/agent-service.js";
-import type { BotCheckRunner } from "../../../bots/check-runner.js";
+import type { BotAgentService, BotAutomationInput } from "../../../bots/agent-service.js";
 import type { BotService } from "../../../bots/service.js";
 import type { BotRecord } from "../../../bots/types.js";
 import { WorkTargetError } from "../../../projects/worktrees.js";
+import { cronScheduleSchema } from "../../../runtime/automation-contract.js";
 
 const params = z.object({ id: z.string().min(1).max(128) });
 const patchSchema = z.object({
@@ -25,14 +25,16 @@ const STATUS: Record<string, number> = {
   conversation_has_pending_work: 409, conversation_has_linked_schedule: 409,
   invalid_bot_request: 400, invalid_bot_slug: 400,
   bot_caller_forbidden: 403, bot_leader_required: 403, bot_project_not_allowed: 403, bot_leader_undeletable: 409,
-  bot_thread_not_found: 404, bot_check_not_found: 404, bot_message_not_found: 404, bot_ask_not_found: 404,
+  bot_thread_not_found: 404, bot_automation_not_found: 404, bot_message_not_found: 404, bot_ask_not_found: 404,
   bot_deleted: 409, bot_slug_conflict: 409, bot_limit_reached: 409, bot_paused: 409, bot_ask_closed: 409,
+  bot_ask_duplicate: 409, bot_ask_dismissed_cooldown: 409,
   bot_thread_busy: 409, bot_dispatch_limit: 429, bot_concurrency_limit: 429,
   bot_thread_repeated_failure: 409, bot_approval_declined: 409,
   client_request_id_conflict: 409, conversation_archived: 409, conversation_recovery_required: 409,
   conversation_execution_closed: 409, conversation_attr_revision_conflict: 409, host_maintenance_in_progress: 503,
-  bot_rule_invalid: 400, bot_schedule_interval_too_short: 400, bot_schedule_limit: 409, bot_schedule_user_paused: 409,
-  bot_schedule_running: 409, automation_unavailable: 503, bot_event_target_not_found: 404, bot_event_payload_too_large: 413
+  bot_automation_interval_too_short: 400, bot_automation_invalid: 400, bot_automation_invalid_action: 400,
+  scheduled_time_must_be_future: 400, bot_automation_limit: 409, bot_automation_operator_paused: 409,
+  bot_automation_unresponsive_paused: 409, bot_automation_running: 409, automation_unavailable: 503
 };
 
 /** What the agent should do instead of retrying. */
@@ -42,16 +44,12 @@ const HINTS: Record<string, string> = {
   bot_paused: "This Bot is paused. Wait for the operator to resume it.",
   bot_dispatch_limit: "The daily dispatch limit is reached.",
   bot_concurrency_limit: "Too many Bot work threads are running. Wait for one to finish.",
-  bot_schedule_interval_too_short: "Schedules run at most every 30 minutes (--every 1800 or more).",
-  bot_schedule_user_paused: "The operator paused or removed this schedule. Do not recreate it; use `nexus bot ask`."
+  bot_automation_interval_too_short: "Bot Automations run at most every 30 minutes (--every 1800 or more).",
+  bot_automation_operator_paused: "The operator paused this Automation. Do not recreate or resume it; wait for the operator or use `nexus bot ask`.",
+  bot_automation_unresponsive_paused: "This Automation was auto-paused because the operator did not engage with its last 3 runs. Do not resume it automatically.",
+  bot_ask_duplicate: "An open ask with this topicKey already exists. Wait for the operator or withdraw the existing ask first.",
+  bot_ask_dismissed_cooldown: "The operator dismissed an ask with this topicKey within the last 7 days. Do not ask again unless the operator brings it up."
 };
-
-const MAX_EVENT_PAYLOAD_BYTES = 64 * 1024;
-const eventSchema = z.object({
-  sourceKey: z.string().trim().min(1).max(200),
-  payload: z.union([z.string(), z.record(z.string(), z.unknown()), z.array(z.unknown())]),
-  checkId: z.string().min(1).max(128).optional()
-}).strict();
 
 const id = z.string().min(1).max(128);
 const requestId = z.string().trim().min(1).max(128);
@@ -76,21 +74,29 @@ const organizeSchema = z.object({
   ...caller, threadId: id, rename: z.string().trim().min(1).max(200).optional(),
   archive: z.literal(true).optional(), resume: z.literal(true).optional()
 }).strict().refine(body => [body.rename, body.archive, body.resume].filter(value => value !== undefined).length === 1, "one operation");
-const scheduleSchema = z.discriminatedUnion("action", [
+const automationSchema = z.discriminatedUnion("action", [
   z.object({ ...caller, action: z.literal("list") }).strict(),
   z.object({
-    ...caller, action: z.literal("upsert"), checkId: id.optional(), name: z.string().trim().min(1).max(80),
-    everySec: z.number().int().min(60).max(31_536_000).optional(), rule: z.record(z.string(), z.unknown()).optional(),
-    decisionRules: z.string().max(8192).optional()
+    ...caller, action: z.literal("create"), name: z.string().trim().min(1).max(200),
+    schedule: cronScheduleSchema, prompt: z.string().trim().min(1).max(100_000),
+    deleteAfterRun: z.boolean().optional()
   }).strict(),
-  z.object({ ...caller, action: z.literal("pause"), checkId: id }).strict(),
-  z.object({ ...caller, action: z.literal("delete"), checkId: id }).strict()
-]);
+  z.object({
+    ...caller, action: z.literal("update"), automationId: id,
+    name: z.string().trim().min(1).max(200).optional(),
+    schedule: cronScheduleSchema.optional(),
+    prompt: z.string().trim().min(1).max(100_000).optional(),
+    deleteAfterRun: z.boolean().optional()
+  }).strict(),
+  z.object({ ...caller, action: z.literal("pause"), automationId: id }).strict(),
+  z.object({ ...caller, action: z.literal("resume"), automationId: id }).strict(),
+  z.object({ ...caller, action: z.literal("delete"), automationId: id }).strict()
+]).refine(body => body.action !== "update" || body.name !== undefined || body.schedule !== undefined || body.prompt !== undefined || body.deleteAfterRun !== undefined, "at least one field to update");
 const notifySchema = z.object({ ...caller, requestId, message: z.string().trim().min(1).max(2000) }).strict();
 const askSchema = z.object({
   // Short enough for the card above the composer. Details belong in the chat.
   ...caller, text: z.string().trim().min(1).max(200), options: z.array(z.string().trim().min(1).max(60)).min(1).max(10),
-  threadId: id.optional(), scope: z.enum(["once", "rule_candidate"]).default("once")
+  threadId: id.optional(), topicKey: z.string().trim().min(1).max(128).optional(), scope: z.enum(["once", "rule_candidate"]).default("once")
 }).strict();
 const withdrawSchema = z.object({ ...caller, askId: id }).strict();
 const profileSchema = z.object({ ...caller, name: z.string().trim().min(1).max(80), icon: z.string().trim().min(1).max(64).optional() }).strict();
@@ -111,7 +117,7 @@ function sendError(reply: FastifyReply, error: unknown) {
 }
 
 export function registerBotRoutes(secured: FastifyInstance, deps: {
-  service: BotService; agent: BotAgentService; checks: Pick<BotCheckRunner, "run">;
+  service: BotService; agent: BotAgentService;
   notifyChanged: () => void; kickWakes: () => void;
 }): void {
   const respond = async (reply: FastifyReply, operation: () => unknown, changed = true) => {
@@ -141,33 +147,13 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
     deps.agent.dispatch(bot, defined(body)));
   agentRoute("/api/bots/agent/organize", organizeSchema, (bot, { conversationId: _caller, ...body }) =>
     deps.agent.organize(bot, defined(body)));
-  agentRoute("/api/bots/agent/schedule", scheduleSchema, (bot, { conversationId: _caller, ...body }) =>
-    deps.agent.schedule(bot, defined(body) as BotScheduleInput));
+  agentRoute("/api/bots/agent/automation", automationSchema, (bot, { conversationId: _caller, ...body }) =>
+    deps.agent.automation(bot, defined(body) as BotAutomationInput));
   agentRoute("/api/bots/agent/notify", notifySchema, (bot, body) => deps.agent.notify(bot, body.message, body.requestId), false);
   agentRoute("/api/bots/agent/ask", askSchema, (bot, { conversationId: _caller, ...body }) => deps.agent.ask(bot, defined(body)));
   agentRoute("/api/bots/agent/ask-withdraw", withdrawSchema, (bot, body) => deps.agent.withdrawAsk(bot, body.askId));
   agentRoute("/api/bots/agent/profile", profileSchema, (bot, { conversationId: _caller, ...body }) =>
     deps.agent.profile(bot, defined(body)));
-
-  /** Host-only event ingest. The same source key is safe to send again. */
-  secured.post("/api/bots/:id/events", { bodyLimit: 512 * 1024 }, async (request, reply) => {
-    const { id } = params.parse(request.params);
-    const parsed = eventSchema.safeParse(request.body);
-    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
-    const { payload, sourceKey, checkId } = parsed.data;
-    const text = typeof payload === "string" ? payload : JSON.stringify(payload);
-    return respond(reply, async () => {
-      if (Buffer.byteLength(text) > MAX_EVENT_PAYLOAD_BYTES) throw new Error("bot_event_payload_too_large");
-      const exitCode = typeof payload === "object" && "exitCode" in payload ? payload.exitCode : undefined;
-      const result = await deps.checks.run({
-        botId: id, ...(checkId ? { checkId } : {}), sourceKey: "event:" + sourceKey, reason: "event",
-        observation: { text, ...(typeof exitCode === "number" ? { exitCode } : {}) }
-      });
-      if (result.status === "gone") throw new Error("bot_event_target_not_found");
-      if (result.status === "paused") throw new Error("bot_paused");
-      return result;
-    }, false);
-  });
 
   secured.post("/api/bots/:id/pause", async (request, reply) => {
     const { id } = params.parse(request.params);

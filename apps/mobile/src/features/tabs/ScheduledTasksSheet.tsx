@@ -17,16 +17,18 @@ const scheduleOptions: Array<[ScheduledTaskSchedule["kind"],string]>=[
   ["at","Once"],["every","Every N seconds"],["hourly","Hourly"],["interval","Aligned interval"],["daily","Daily"],["weekly","Weekly"]
 ];
 const conditionOptions: Array<[ScheduledTaskCondition["kind"],string]>=[
-  ["command_success","Exit code 0"],["command_exit_code","Exit code"],["stdout_contains","Output contains"],["stdout_regex","Output matches"],["always","Always"]
+  ["command_success","Exit code 0"],["command_exit_code","Exit code"],["stdout_contains","Output contains"],["stdout_regex","Output matches"],["stdout_changed","Output changed"],["always","Always"]
 ];
 type Mode={kind:"list"}|{kind:"create"}|{kind:"edit";id:string};
 type ConversationRef={id:string;title:string};
+type BotRef={id:string;name:string};
 type TargetSelection=({kind:"existing"}&ConversationRef)|{kind:"new";projectId:string;projectName:string};
 type Props={
   client:NexusApiClient;
   serverId:string;
   deviceId:string;
   conversation?:ConversationRef;
+  bot?:BotRef;
   initialJobId?:string;
   startCreate?:boolean;
   allowCreate?:boolean;
@@ -41,15 +43,15 @@ function failure(error:unknown):string {
   if(message.includes("probe_failed"))return "The trigger failed or exceeded the test timeout. No agent was started.";
   return message;
 }
-export function ScheduledTasksSheet({client,serverId,deviceId,conversation,initialJobId,startCreate,allowCreate=true,onClose,onOpenRunHistory}:Props) {
+export function ScheduledTasksSheet({client,serverId,deviceId,conversation,bot,initialJobId,startCreate,allowCreate=true,onClose,onOpenRunHistory}:Props) {
   const {theme}=useTheme();
   const {colors}=theme;
   const queryClient=useQueryClient();
   const [mode,setMode]=useState<Mode>(initialJobId?{kind:"edit",id:initialJobId}:startCreate?{kind:"create"}:{kind:"list"});
   const [pickingTarget,setPickingTarget]=useState(false);
   const list=useQuery({
-    queryKey:["scheduled-tasks",serverId,deviceId,conversation?.id??"all"],
-    queryFn:()=>client.listScheduledTasks(conversation?.id),
+    queryKey:["scheduled-tasks",serverId,deviceId,conversation?.id??(bot?`bot:${bot.id}`:"all")],
+    queryFn:()=>client.listScheduledTasks(bot?{botId:bot.id}:conversation?.id),
     enabled:mode.kind==="list",
     refetchInterval:5_000
   });
@@ -67,6 +69,8 @@ export function ScheduledTasksSheet({client,serverId,deviceId,conversation,initi
       queryClient.invalidateQueries({queryKey:["scheduled-task",serverId]}),
       queryClient.invalidateQueries({queryKey:["system-activity",serverId]}),
       queryClient.invalidateQueries({queryKey:["automations",serverId]}),
+      queryClient.invalidateQueries({queryKey:["bots",serverId]}),
+      queryClient.invalidateQueries({queryKey:["bot",serverId]}),
       queryClient.invalidateQueries({queryKey:["conversations",serverId]}),
       queryClient.invalidateQueries({queryKey:["snapshot",serverId]})
     ]);
@@ -90,13 +94,13 @@ export function ScheduledTasksSheet({client,serverId,deviceId,conversation,initi
       {!pickingTarget&&!initialJobId&&!startCreate?<Pressable accessibilityRole="button" onPress={back} style={{flexDirection:"row",alignItems:"center",gap:6,minHeight:36}}><ArrowLeft size={16} color={colors.accent.text}/><Text style={{color:colors.accent.text}}>Scheduled Tasks</Text></Pressable>:null}
       {editing&&detail.isError?<Pressable onPress={()=>void detail.refetch()}><Text style={{color:colors.status.danger}}>Could not load task. Tap to retry.</Text></Pressable>:null}
       {editing&&!job&&!detail.isError?<ActivityIndicator color={colors.fg.secondary}/>:null}
-      {mode.kind==="create"||job?<TaskEditor key={job?.id??"new"} client={client} serverId={serverId} deviceId={deviceId} conversation={conversation} job={job} pickingTarget={pickingTarget} onPickingTarget={setPickingTarget} onOpenRunHistory={job&&onOpenRunHistory?()=>onOpenRunHistory(job.id):undefined} onChanged={refresh} onDone={initialJobId||startCreate?onClose:back}/>:null}
+      {mode.kind==="create"||job?<TaskEditor key={job?.id??"new"} client={client} serverId={serverId} deviceId={deviceId} conversation={conversation} bot={bot} job={job} pickingTarget={pickingTarget} onPickingTarget={setPickingTarget} onOpenRunHistory={job&&onOpenRunHistory?()=>onOpenRunHistory(job.id):undefined} onChanged={refresh} onDone={initialJobId||startCreate?onClose:back}/>:null}
     </>}
   </BottomSheetModal>;
 }
 
-function TaskEditor({client,serverId,deviceId,conversation,job,pickingTarget,onPickingTarget,onOpenRunHistory,onChanged,onDone}:{
-  client:NexusApiClient;serverId:string;deviceId:string;conversation?:ConversationRef;job?:ScheduledTask;
+function TaskEditor({client,serverId,deviceId,conversation,bot,job,pickingTarget,onPickingTarget,onOpenRunHistory,onChanged,onDone}:{
+  client:NexusApiClient;serverId:string;deviceId:string;conversation?:ConversationRef;bot?:BotRef;job?:ScheduledTask;
   pickingTarget:boolean;onPickingTarget:(value:boolean)=>void;onOpenRunHistory?:()=>void;onChanged:()=>Promise<void>;onDone:()=>void;
 }) {
   const {theme}=useTheme();
@@ -124,7 +128,7 @@ function TaskEditor({client,serverId,deviceId,conversation,job,pickingTarget,onP
   const runtime=job??saved;
   const running=Boolean(runtime?.running);
   const configChanged=Boolean(job&&saved&&job.configVersion!==saved.configVersion);
-  const canChooseTarget=!saved&&!conversation;
+  const canChooseTarget=!saved&&!conversation&&!bot;
   const projects=useQuery({queryKey:["projects",serverId,deviceId],queryFn:()=>client.listProjects(),enabled:canChooseTarget&&pickingTarget&&targetMode==="new"});
   const available=useQuery({
     queryKey:["scheduled-task-targets",serverId,deviceId,search.trim()],
@@ -168,11 +172,14 @@ function TaskEditor({client,serverId,deviceId,conversation,job,pickingTarget,onP
     let input:ScheduledTaskSettings;let nextCondition:ScheduledTaskCondition|null;
     try{input=buildSettings();nextCondition=condition();}
     catch(e){setError(failure(e));return;}
-    if(!saved&&!target&&!conversation){setError("Select or create a conversation.");return;}
+    if(!saved&&!target&&!conversation&&!bot){setError("Select or create a conversation.");return;}
     setBusy(true);
     try{
       if(saved){
         const result=await client.updateScheduledTask(saved.id,{...input,expectedConfigVersion:saved.configVersion,...(saved.probe?{condition:nextCondition}:{})});
+        setSaved(result);
+      } else if (bot) {
+        const result=await client.createScheduledTask({...input,botId:bot.id});
         setSaved(result);
       } else {
         let id=conversation?.id??(target?.kind==="existing"?target.id:undefined);
@@ -234,7 +241,7 @@ function TaskEditor({client,serverId,deviceId,conversation,job,pickingTarget,onP
     onPickingTarget(false);
   };
   const selectedConversation=(item:ConversationSummary)=>selectTarget({kind:"existing",id:item.conversationId,title:conversationDisplayName(item,"Untitled")});
-  const targetTitle=conversation?.title??(target?.kind==="existing"?target.title:target?.kind==="new"?"New conversation · "+target.projectName:undefined)??(linked.data?conversationDisplayName(linked.data,"Untitled"):saved?.target.kind==="dedicated"?"Dedicated conversation":saved?.target.kind==="new_each_run"?"New conversation each run":saved?.conversationId);
+  const targetTitle=bot?`Bot · ${bot.name}`:conversation?.title??(target?.kind==="existing"?target.title:target?.kind==="new"?"New conversation · "+target.projectName:undefined)??(linked.data?conversationDisplayName(linked.data,"Untitled"):saved?.target.kind==="bot"?"Bot":saved?.target.kind==="dedicated"?"Dedicated conversation":saved?.target.kind==="new_each_run"?"New conversation each run":saved?.conversationId);
   if(pickingTarget&&canChooseTarget)return <View style={{gap:12}}>
     {choices([["existing","Existing"],["new","New conversation"]],targetMode,setTargetMode)}
     {targetMode==="existing"?<>

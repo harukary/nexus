@@ -1,5 +1,5 @@
 /** Nexus Bots: Host API shapes and the small projections Mobile and Desktop share. */
-import type { ConversationSummary } from "./types";
+import type { AutomationDisabledBy, AutomationTrigger, ConversationSummary, ScheduledTaskCondition } from "./types";
 
 /** `active` lists ordinary Threads, `bots` lists Bot-owned Threads, `all` lists both. */
 export type BotFilter = "active" | "bots" | "all";
@@ -24,31 +24,36 @@ export interface Bot {
 
 export interface BotCounts {
   workThreads: number;
-  checks: number;
+  automations: number;
   pendingAsks: number;
   pendingWakes: number;
 }
 
 export type BotSummary = Bot & { counts: BotCounts };
 
-export interface BotCheck {
+export interface BotAutomation {
   id: string;
-  botId: string;
-  automationId: string | null;
   name: string;
-  mechanicalRuleJson: string | null;
-  decisionRules: string | null;
-  lastObservationText: string | null;
-  lastCheckedAt: string | null;
-  lastStatus: string | null;
-  createdAt: string;
-  updatedAt: string;
+  enabled: boolean;
+  disabledBy: AutomationDisabledBy | null;
+  unansweredRuns: number;
+  revision: string;
+  trigger: AutomationTrigger;
+  prompt: string;
+  hasProbe: boolean;
+  condition: ScheduledTaskCondition | null;
+  running: boolean;
+  nextRunAtMs: number | null;
+  lastRunAtMs: number | null;
+  lastStatus: "ok" | "error" | "skipped" | null;
+  lastError: string | null;
 }
 
 export interface BotAsk {
   id: string;
   botId: string;
   threadId: string | null;
+  topicKey?: string | null;
   text: string;
   optionsJson: string | null;
   scope: "once" | "rule_candidate";
@@ -69,8 +74,9 @@ export interface BotDetail {
   /** The latest MEMORY.md edit by the Bot, while it can still be undone. Absent on older Hosts. */
   memoryUndo?: { canUndo: boolean; changedAt: string; afterHash: string } | null;
   workThreads: BotWorkThread[];
-  checks: BotCheck[];
+  automations: BotAutomation[];
   pendingAsks: BotAsk[];
+  recentDismissedAsks?: BotAsk[];
   counts: BotCounts;
 }
 
@@ -196,30 +202,31 @@ export function botAgo(value: string, now = Date.now()): string {
   return Math.floor(minutes / 1440) + "d ago";
 }
 
-export interface BotCheckLiveness {
+export interface BotAutomationLiveness {
   tone: "ok" | "error" | "paused" | "idle";
   text: string;
 }
 
-const CHECK_OUTCOMES: Record<string, string> = { ok_unchanged: "no issues", triggered: "change handled" };
-
-/** The Bot keeps its own schedule pause inside the rule JSON. */
-function pausedByBot(ruleJson: string | null | undefined): boolean {
-  try { return ruleJson ? (JSON.parse(ruleJson) as { botPaused?: unknown }).botPaused === true : false; } catch { return false; }
-}
-
-export function botCheckLiveness(
-  check: Pick<BotCheck, "lastStatus" | "lastCheckedAt"> & { mechanicalRuleJson?: string | null },
+export function botAutomationLiveness(
+  automation: Pick<BotAutomation, "enabled" | "disabledBy" | "lastStatus" | "lastRunAtMs" | "lastError">,
   botPaused: boolean,
   now = Date.now()
-): BotCheckLiveness {
-  const ago = check.lastCheckedAt ? botAgo(check.lastCheckedAt, now) : null;
-  if (botPaused || pausedByBot(check.mechanicalRuleJson)) return { tone: "paused", text: ago ? "Paused · last checked " + ago : "Paused" };
-  if (!ago) return { tone: "idle", text: "Not checked yet" };
-  const status = check.lastStatus ?? "unknown";
-  const outcome = CHECK_OUTCOMES[status];
-  // Anything that is not a known success is shown as a failure.
-  return outcome ? { tone: "ok", text: "✓ Checked " + ago + " · " + outcome } : { tone: "error", text: "✕ " + status + " · " + ago };
+): BotAutomationLiveness {
+  const ago = automation.lastRunAtMs ? botAgo(new Date(automation.lastRunAtMs).toISOString(), now) : null;
+  if (!automation.enabled && automation.disabledBy === "unresponsive") {
+    return { tone: "paused", text: ago ? "Auto-paused (no reply) · " + ago : "Auto-paused (no reply)" };
+  }
+  if (botPaused || !automation.enabled) {
+    return { tone: "paused", text: ago ? "Paused · last run " + ago : "Paused" };
+  }
+  if (!ago) return { tone: "idle", text: "Not run yet" };
+  if (automation.lastStatus === "error") {
+    return { tone: "error", text: "✕ " + (automation.lastError ?? "error") + " · " + ago };
+  }
+  if (automation.lastStatus === "skipped") {
+    return { tone: "ok", text: "✓ Ran " + ago + " · skipped" };
+  }
+  return { tone: "ok", text: "✓ Ran " + ago };
 }
 
 /** Sent to the Leader Bot, which creates specialist Bots itself. */

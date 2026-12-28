@@ -92,6 +92,7 @@ export function automationStatus(def:AutomationDefinition,schedulingEnabled:bool
 export function scheduledRunStatus(run:ScheduledRun):string{
   if(run.state==="accepted"){
     if(run.actionKind==="command")return run.taskStatus?({queued:"Queued",running:"Running",succeeded:"Completed",failed:"Command failed",interrupted:"Interrupted"})[run.taskStatus]:"Accepted · task unconfirmed";
+    if(run.targetKind==="bot")return "Accepted";
     switch(run.turnStatus){
       case "running":return "Running";
       case "completed":return "Completed";
@@ -110,5 +111,5 @@ export function automationActionLabel(def:AutomationDefinition):string{
 export function automationTargetLabel(def:AutomationDefinition):string{
   const action=def.action;
   if(action.kind==="command")return action.workTarget==="source"?"Source project":"Registered work target";
-  return {conversation:"Existing Thread",dedicated:"Dedicated Thread",new_each_run:"New Thread per run",fork:"Fork source Thread"}[action.target.kind];
+  return {conversation:"Existing Thread",dedicated:"Dedicated Thread",new_each_run:"New Thread per run",fork:"Fork source Thread",bot:"Bot"}[action.target.kind];
 }

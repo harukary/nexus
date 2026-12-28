@@ -84,7 +84,10 @@ describe("bot storage and Home", () => {
     const leader = bots.ensureLeaderBot();
     const previous = leader.homeConversationId!;
     await bots.update(leader.id, { memoryMd: "remember" });
-    store.bots.upsertCheck({ id: "c1", botId: leader.id, name: "inbox" });
+    store.addCronJob({ id: "bot-job", workspaceId: ws, name: "inbox", enabled: true,
+      schedule: { kind: "every", everySec: 1800 },
+      target: { kind: "bot", botId: leader.id }, message: "check inbox", deleteAfterRun: false,
+      actionOptions: { kind: "agent" } });
     store.addCronJob({ id: "job", workspaceId: ws, name: "wake", enabled: true,
       schedule: { kind: "every", everySec: 900 },
       target: { kind: "conversation", conversationId: previous }, message: "wake", deleteAfterRun: false });
@@ -96,7 +99,7 @@ describe("bot storage and Home", () => {
     expect(next.conversationId).not.toBe(previous);
     expect(store.bots.getBot(ws, leader.id)?.homeConversationId).toBe(next.conversationId);
     expect(store.conversations.get(ws, previous)?.archivedAt).not.toBeNull();
-    expect(bots.detail(leader.id)).toMatchObject({ memoryMd: "remember", checks: [{ id: "c1" }] });
+    expect(bots.detail(leader.id)).toMatchObject({ memoryMd: "remember", automations: [{ id: "bot-job", name: "inbox" }] });
     expect(store.countCronJobsForConversation(ws, next.conversationId)).toBe(1);
     expect(conversations.resolveConversationWorkTarget(next.conversationId)?.workingDir).toContain("leader");
   });

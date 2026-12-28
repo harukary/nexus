@@ -23,8 +23,10 @@ import { useBotNeedsYou } from "./botQueries";
 import { TabHeader } from "./TabHeader";
 import { botKey } from "./botQueryKeys";
 import { ConversationShell } from "../conversation/ConversationShell";
+import { scheduleLabel } from "@nexus/client/scheduledTasks";
+import { ScheduledTasksSheet } from "./ScheduledTasksSheet";
 import {
-  assignedWorkRows, botAttention, checkStatus, creationDraft, isSetAside, lastPersonInputAt, nextAsk, workTime, type BotAskItem
+  assignedWorkRows, automationStatus, botAttention, creationDraft, isSetAside, lastPersonInputAt, nextAsk, workTime, type BotAskItem
 } from "./botPresentation";
 
 type Segment = "work" | "setup";
@@ -244,8 +246,9 @@ function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: B
   const L = useL();
   const active = useScreenActive();
   const [expanded, setExpanded] = useState(true);
+  const [automationSheet, setAutomationSheet] = useState<{ kind: "create" } | { kind: "edit"; id: string } | null>(null);
   const { locale } = useI18n();
-  const hasSchedule = detail.checks.some(check => !!check.automationId);
+  const hasSchedule = detail.automations.some(item => item.trigger.kind === "schedule");
   const activity = useQuery({
     queryKey: ["system-activity", host.profile.serverId, host.profile.deviceId],
     enabled: Boolean(host.client && active && hasSchedule),
@@ -265,31 +268,55 @@ function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: B
   const line = (row: BotWorkRow) => <Line key={row.conversationId} title={row.title ?? L("無題", "Untitled")}
     sub={[states[row.state], row.projectName, workTime(row.updatedAt, locale === "ja")].filter(Boolean).join(" · ")}
     onPress={() => onOpen({ serverId: host.profile.serverId, conversationId: row.conversationId })} />;
-  return <ScrollView>
-    <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
-      style={[styles.line, { borderBottomColor: colors.border.subtle }]}>
-      <Text style={{ flex: 1, fontWeight: "600", color: colors.fg.primary }}>
-        {L(`予定・監視（${detail.checks.length}件）`, `Schedules and checks (${detail.checks.length})`)}
-      </Text>
-      {expanded ? <ChevronDown size={18} color={colors.fg.secondary} /> : <ChevronRight size={18} color={colors.fg.secondary} />}
-    </Pressable>
-    {hasSchedule && activity.data?.cronEnabled === false ?
-      <Text style={{ color: colors.status.attention, paddingVertical: 8 }}>
-        {L("このホストでは定期実行がオフです。予定の時刻にチェックは実行されません。", "Automatic scheduling is off on this host. Scheduled checks will not run.")}
-      </Text> : null}
-    {expanded ? detail.checks.map(check => {
-      const liveness = checkStatus(check, !!detail.bot.pausedAt, locale === "ja");
-      const tone = liveness.tone === "error" ? colors.status.danger : liveness.tone === "paused" ? colors.status.attention : colors.fg.secondary;
-      return <View key={check.id} style={{ paddingHorizontal: 16, paddingVertical: 10, gap: 4 }}>
-        <Text style={{ color: colors.fg.primary, fontSize: 15 }}>{check.name}</Text>
-        <Text style={{ color: tone, fontSize: 13 }}>{liveness.text}</Text>
-      </View>;
-    }) : null}
-    {expanded && !detail.checks.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("予定・監視はありません", "No schedules or checks")}</Text> : null}
-    <Section title={L("担当スレッド", "Assigned threads")} />
-    {rows.map(line)}
-    {!detail.workThreads.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("担当スレッドはありません", "No assigned threads")}</Text> : null}
-  </ScrollView>;
+  return <>
+    <ScrollView>
+      <View style={[styles.line, { borderBottomColor: colors.border.subtle }]}>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
+          style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Text style={{ flex: 1, fontWeight: "600", color: colors.fg.primary }}>
+            {L(`Automation（${detail.automations.length}件）`, `Automations (${detail.automations.length})`)}
+          </Text>
+          {expanded ? <ChevronDown size={18} color={colors.fg.secondary} /> : <ChevronRight size={18} color={colors.fg.secondary} />}
+        </Pressable>
+        {host.client ? <Pressable accessibilityRole="button" accessibilityLabel={L("Automationを追加", "New automation")}
+          onPress={() => setAutomationSheet({ kind: "create" })} style={{ paddingLeft: 12, paddingVertical: 4 }}>
+          <Plus size={18} color={colors.accent.text} />
+        </Pressable> : null}
+      </View>
+      {hasSchedule && activity.data?.cronEnabled === false ?
+        <Text style={{ color: colors.status.attention, paddingVertical: 8 }}>
+          {L("このホストでは定期実行がオフです。予定の時刻に実行されません。", "Automatic scheduling is off on this host. Scheduled automations will not run.")}
+        </Text> : null}
+      {expanded ? detail.automations.map(item => {
+        const liveness = automationStatus(item, !!detail.bot.pausedAt, locale === "ja");
+        const tone = liveness.tone === "error" ? colors.status.danger : liveness.tone === "paused" ? colors.status.attention : colors.fg.secondary;
+        const timing = item.trigger.kind === "schedule" ? scheduleLabel(item.trigger.schedule) : `Event · ${item.trigger.event}`;
+        const editable = item.trigger.kind === "schedule" && Boolean(host.client);
+        return <Pressable key={item.id} disabled={!editable} accessibilityRole={editable ? "button" : undefined}
+          onPress={() => { if (editable) setAutomationSheet({ kind: "edit", id: item.id }); }}
+          style={{ paddingHorizontal: 16, paddingVertical: 10, gap: 4, flexDirection: "row", alignItems: "center" }}>
+          <View style={{ flex: 1, gap: 3 }}>
+            <Text style={{ color: colors.fg.primary, fontSize: 15 }}>{item.name}</Text>
+            <Text style={{ color: tone, fontSize: 13 }}>{timing} · {liveness.text}</Text>
+          </View>
+          {editable ? <ChevronRight size={16} color={colors.fg.muted} /> : null}
+        </Pressable>;
+      }) : null}
+      {expanded && !detail.automations.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("Automationはありません", "No automations")}</Text> : null}
+      <Section title={L("担当スレッド", "Assigned threads")} />
+      {rows.map(line)}
+      {!detail.workThreads.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("担当スレッドはありません", "No assigned threads")}</Text> : null}
+    </ScrollView>
+    {automationSheet && host.client ? <ScheduledTasksSheet
+      client={host.client}
+      serverId={host.profile.serverId}
+      deviceId={host.profile.deviceId}
+      bot={{ id: detail.bot.id, name: detail.bot.name }}
+      startCreate={automationSheet.kind === "create"}
+      initialJobId={automationSheet.kind === "edit" ? automationSheet.id : undefined}
+      onClose={() => setAutomationSheet(null)}
+    /> : null}
+  </>;
 }
 
 type FileField = "agentsMd" | "memoryMd";

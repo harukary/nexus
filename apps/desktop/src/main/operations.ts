@@ -106,7 +106,7 @@ function conditionBody(value:unknown):ScheduledTaskCondition|null{
   if(value===null)return null;
   const raw=object(value);
   switch(raw.kind){
-    case "always":case "command_success":keys(raw,["kind"]);return {kind:raw.kind};
+    case "always":case "command_success":case "stdout_changed":keys(raw,["kind"]);return {kind:raw.kind};
     case "command_exit_code":
       keys(raw,["kind","exitCode"]);
       if(typeof raw.exitCode!=="number"||!Number.isSafeInteger(raw.exitCode)||raw.exitCode<-2147483648||raw.exitCode>2147483647)throw new Error("Invalid exit code.");
@@ -643,13 +643,22 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
     },
     getScheduledTask:id=>client.getScheduledTask(text(id)),
     createScheduledTask:input=>{
-      const raw=object(input);keys(raw,["name","message","schedule","enabled","deleteAfterRun","conversationId"]);
-      const payload={...taskSettings(raw),conversationId:text(raw.conversationId)},record=operation("schedule-creation",randomUUID());
+      const raw=object(input);keys(raw,["name","message","schedule","enabled","deleteAfterRun","conversationId","botId"]);
+      const hasBot=raw.botId!==undefined;
+      const hasConv=raw.conversationId!==undefined;
+      if(hasBot===hasConv)throw new Error("Specify either conversationId or botId.");
+      const payload=hasBot
+        ? {...taskSettings(raw),botId:text(raw.botId)}
+        : {...taskSettings(raw),conversationId:text(raw.conversationId)};
+      const record=operation("schedule-creation",randomUUID());
       // The server create endpoint has no idempotency key. Retain an unresolved
       // marker across restart instead of automatically resubmitting it.
       return runRequest(SCHEDULE_CREATION_SLOT,record,payload,false,async()=>{
         const result=await client.createScheduledTask(payload);
-        if(!result.id||result.conversationId!==payload.conversationId)throw new NexusApiError("uncertain","Invalid schedule response");
+        const matches="botId" in payload
+          ? result.target.kind==="bot"&&result.target.botId===payload.botId
+          : result.conversationId===payload.conversationId;
+        if(!result.id||!matches)throw new NexusApiError("uncertain","Invalid schedule response");
         await receipts.finish(serverId,SCHEDULE_CREATION_SLOT,record);
         return result;
       });
@@ -674,7 +683,15 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
     getTaskExecution:id=>client.getTaskExecution(text(id)),
     getTaskExecutionLogs:id=>client.getTaskExecutionLogs(text(id),200),
     cancelTaskExecution:id=>client.cancelTaskExecution(text(id)),
-    listScheduledTasks:id=>client.listScheduledTasks(id===undefined?undefined:text(id)),
+    listScheduledTasks:target=>{
+      if(target===undefined)return client.listScheduledTasks();
+      if(typeof target==="string")return client.listScheduledTasks(text(target));
+      const raw=object(target);keys(raw,["conversationId","botId"]);
+      return client.listScheduledTasks({
+        ...(raw.conversationId!==undefined?{conversationId:text(raw.conversationId)}:{}),
+        ...(raw.botId!==undefined?{botId:text(raw.botId)}:{})
+      });
+    },
     goalAction:(id,action,objective)=>{
       if(!["start","pause","resume","cancel"].includes(action))throw new Error("Invalid goal action.");
       return client.goalAction({conversationId:text(id),action,...(objective===undefined?{}:{objective:text(objective,200_000)})});

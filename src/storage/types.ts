@@ -239,6 +239,9 @@ export type CronJobCondition =
       kind: "stdout_regex";
       pattern: string;
       flags?: string;
+    }
+  | {
+      kind: "stdout_changed";
     };
 
 export type CronJobTarget =
@@ -247,7 +250,10 @@ export type CronJobTarget =
       conversationId: string;
     }
   | { kind: "dedicated" }
-  | { kind: "new_each_run" };
+  | { kind: "new_each_run" }
+  | { kind: "bot"; botId: string };
+
+export type CronJobDisabledBy = "operator" | "bot" | "unresponsive";
 
 /** Explicit root identity is resolved at registration and verified at execution. */
 export type AutomationWorkTarget = {
@@ -256,9 +262,7 @@ export type AutomationWorkTarget = {
 export type AutomationTargetSelection = AutomationWorkTarget | {workTarget:"source";checkoutRoot?:never};
 export type AutomationActionOptions =
   | ({kind:"agent";backend?:BackendKind|"inherit";model?:string;reasoningEffort?:import("../backends/contract.js").SessionTurnOverrides["reasoningEffort"]|"inherit";sourceContext?:"fork"}&Partial<AutomationTargetSelection>)
-  | ({kind:"command";shell:"/bin/sh"|"/bin/bash";timeoutSec:number}&AutomationTargetSelection)
-  /** Evaluates a Nexus Bot check; it has no Thread or work target of its own. */
-  | {kind:"bot";botId:string;checkId?:string;workTarget?:never};
+  | ({kind:"command";shell:"/bin/sh"|"/bin/bash";timeoutSec:number}&AutomationTargetSelection);
 
 export const AUTOMATION_EVENTS=["thread.created","input.accepted","turn.started","turn.completed","turn.failed","turn.interrupted","thread.idle","task.completed"] as const;
 export type AutomationEventType=typeof AUTOMATION_EVENTS[number];
@@ -295,6 +299,9 @@ export type CronJobEntry = CronJobTiming & {
   lastStatus?: "ok" | "error" | "skipped";
   lastError?: string;
   lastDurationMs?: number;
+  lastProbeHash?: string;
+  unansweredRuns: number;
+  disabledBy?: CronJobDisabledBy;
   createdAt: string;
   updatedAt: string;
 }
@@ -310,7 +317,7 @@ export interface CronRunEntry {
   workspaceId:string;
   jobId:string;
   taskId?:string|null;
-  actionKind?:"agent"|"command"|"bot";
+  actionKind?:"agent"|"command";
   definitionRevision?:string|null;
   triggerIdentity?:string|null;
   triggerKind?:"schedule"|"event";
@@ -342,6 +349,9 @@ export interface CronFinishInput {
   error?:string;
   nextRunAtMs?:number;
   disable?:boolean;
+  disabledBy?:CronJobDisabledBy|null;
+  lastProbeHash?:string|null;
+  unansweredRuns?:number;
   remove?:boolean;
   /** The backend explicitly refused a scheduled send before submission. */
   deferBusy?:boolean;

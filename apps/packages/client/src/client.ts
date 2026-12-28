@@ -197,7 +197,8 @@ function scheduledTaskSummary(def:AutomationDefinition):ScheduledTaskSummary {
     throw new NexusApiError("unavailable","Not an agent schedule");
   return {id:def.id,name:def.name,enabled:def.enabled,schedule:def.trigger.schedule,deleteAfterRun:def.trigger.deleteAfterRun,
     conversationId:def.conversationId??(def.action.target.kind==="conversation"?def.action.target.conversationId:null),
-    target:def.action.target,conditional:Boolean(def.conditional),running:def.running,nextRunAtMs:def.nextRunAtMs,
+    target:def.action.target,disabledBy:def.disabledBy??null,unansweredRuns:def.unansweredRuns??0,
+    conditional:Boolean(def.conditional),running:def.running,nextRunAtMs:def.nextRunAtMs,
     lastRunAtMs:def.lastRunAtMs,lastStatus:def.lastDispatchStatus,configVersion:def.revision};
 }
 function scheduledTaskDetail(def:AutomationDefinition):ScheduledTask {
@@ -749,19 +750,23 @@ export class NexusApiClient {
   testAutomation(id:string,expectedRevision:string):Promise<{status:"tested";matched:boolean;exitCode:number}> {
     return this.request("POST","/api/automation/definitions/"+encodeURIComponent(id)+"/test",{body:{expectedRevision},timeoutMs:70_000});
   }
-  async listScheduledTasks(conversationId?:string):Promise<ScheduledTaskSummary[]> {
-    const query=new URLSearchParams({kind:"schedule",action:"agent",...(conversationId?{conversationId}:{})});
+  async listScheduledTasks(target?:string|{conversationId?:string;botId?:string}):Promise<ScheduledTaskSummary[]> {
+    const filter=typeof target==="string"?{conversationId:target}:(target??{});
+    const query=new URLSearchParams({kind:"schedule",action:"agent",...(filter.conversationId?{conversationId:filter.conversationId}:{}),...(filter.botId?{botId:filter.botId}:{})});
     const definitions=await this.request<AutomationDefinition[]>("GET","/api/automation/definitions?"+query);
     return definitions.map(scheduledTaskSummary);
   }
   async getScheduledTask(id:string):Promise<ScheduledTask> {
     return scheduledTaskDetail(await this.getAutomation(id));
   }
-  async createScheduledTask(input:ScheduledTaskSettings&{conversationId:string}):Promise<ScheduledTask> {
-    const {name,enabled,schedule,message,deleteAfterRun,conversationId}=input;
+  async createScheduledTask(input:ScheduledTaskSettings&({conversationId:string;botId?:never}|{botId:string;conversationId?:never})):Promise<ScheduledTask> {
+    const {name,enabled,schedule,message,deleteAfterRun}=input;
+    const target="botId" in input && input.botId
+      ? {kind:"bot" as const,botId:input.botId}
+      : {kind:"conversation" as const,conversationId:input.conversationId!};
     const definition=await this.request<AutomationDefinition>("POST","/api/automation/definitions",{body:{
       name,enabled,trigger:{kind:"schedule",schedule,deleteAfterRun},
-      action:{kind:"agent",target:{kind:"conversation",conversationId},prompt:message}
+      action:{kind:"agent",target,prompt:message}
     }});
     return scheduledTaskDetail(definition);
   }

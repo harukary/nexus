@@ -11,7 +11,8 @@ import {AUTOMATION_EVENTS,type CronJobTiming,type AutomationEventTrigger,type Au
 export const cronJobTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("conversation"), conversationId: z.string().trim().min(1) }).strict(),
   z.object({ kind: z.literal("dedicated") }).strict(),
-  z.object({ kind: z.literal("new_each_run") }).strict()
+  z.object({ kind: z.literal("new_each_run") }).strict(),
+  z.object({ kind: z.literal("bot"), botId: z.string().trim().min(1).max(128) }).strict()
 ]);
 
 export const cronJobProbeSchema = z.object({
@@ -35,6 +36,9 @@ export const cronJobConditionSchema = z.union([
   z.object({
     kind: z.literal("stdout_contains"),
     value: z.string()
+  }),
+  z.object({
+    kind: z.literal("stdout_changed")
   }),
   z.object({
     kind: z.literal("stdout_regex"),
@@ -71,7 +75,7 @@ export function normalizeCronCondition(
   if (!condition) {
     return undefined;
   }
-  if (condition.kind === "always" || condition.kind === "command_success") {
+  if (condition.kind === "always" || condition.kind === "command_success" || condition.kind === "stdout_changed") {
     return condition;
   }
   if (condition.kind === "command_exit_code") {
@@ -189,8 +193,7 @@ export const commandOptionsSchema=z.object({
   kind:z.literal("command"),shell:z.enum(["/bin/sh","/bin/bash"]),timeoutSec:z.number().int().min(1).max(86400),checkoutRoot:z.string().min(1).optional(),
   workTarget:automationTargetSchema
 }).strict();
-export const botOptionsSchema=z.object({kind:z.literal("bot"),botId:z.string().min(1).max(128),checkId:z.string().min(1).max(128).optional()}).strict();
-export const automationActionOptionsSchema=z.union([agentOptionsSchema,commandOptionsSchema.refine(value=>Boolean(value.workTarget!=="source")===Boolean(value.checkoutRoot),"incomplete work target"),botOptionsSchema]);
+export const automationActionOptionsSchema=z.union([agentOptionsSchema,commandOptionsSchema.refine(value=>Boolean(value.workTarget!=="source")===Boolean(value.checkoutRoot),"incomplete work target")]);
 
 type AgentOptions=Extract<AutomationActionOptions,{kind:"agent"}>;
 type ConcreteAgentOptions={kind:"agent";backend?:import("../backends/contract.js").BackendKind;model?:string;reasoningEffort?:z.infer<typeof effortSchema>};

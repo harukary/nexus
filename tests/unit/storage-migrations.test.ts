@@ -155,11 +155,13 @@ describe("storage migrations", () => {
     const store=new SqliteStore(":memory:");
     try {
       store.applyMigrations(TEST_MIGRATIONS.filter(m=>m.name<"030_"));
-      const target={kind:"conversation" as const,conversationId:"system:global-context-review"};
-      store.addCronJob({id:"retired",name:"global-context-review-daily",workspaceId:"default",enabled:true,
-        schedule:{kind:"daily",hour:4,minute:0,timeZone:"Asia/Tokyo"},target,message:"retired",deleteAfterRun:false});
-      store.addCronJob({id:"ordinary",name:"global-context-review-daily",workspaceId:"default",enabled:true,
-        schedule:{kind:"daily",hour:4,minute:0,timeZone:"Asia/Tokyo"},target:{kind:"conversation",conversationId:"ordinary"},message:"keep",deleteAfterRun:false});
+      const trigger='{"kind":"schedule","schedule":{"kind":"daily","hour":4,"minute":0,"timeZone":"Asia/Tokyo"}}';
+      store.migrate(`
+        INSERT INTO cron_jobs(id,name,enabled,trigger_json,workspace_id,conversation_id,target_kind,message,delete_after_run,running,created_at,updated_at)
+        VALUES
+          ('retired','global-context-review-daily',1,'${trigger}','default','system:global-context-review','conversation','retired',0,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+          ('ordinary','global-context-review-daily',1,'${trigger}','default','ordinary','conversation','keep',0,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+      `);
       store.recordConversationInput({workspaceId:"default",conversationId:"ordinary",inputKey:"human:one",origin:"human",backendKind:"codex",backendSessionId:"session",turnId:"turn"});
       const before=store.getLatestHumanConversationInput("default","ordinary");
       store.migrate(`INSERT INTO cron_runs(id,workspace_id,job_id,job_name,mode,target_kind,started_at_ms,state,request_key,conversation_id)
@@ -170,6 +172,31 @@ describe("storage migrations", () => {
       expect(store.getLatestHumanConversationInput("default","ordinary")).toBe(before);
       expect(store.getCronRun("default","retired-run")).toMatchObject({state:"uncertain",reasonCode:"automation_retired"});
     } finally {store.close();}
+  });
+
+  it("migrates 050_bot_automations by dropping legacy bot check tables and legacy bot-action jobs while preserving triggers", () => {
+    const store = new SqliteStore(":memory:");
+    try {
+      store.applyMigrations(TEST_MIGRATIONS.filter(m => m.name < "050_"));
+      const trigger = '{"kind":"schedule","schedule":{"kind":"every","everySec":3600}}';
+      store.migrate(`
+        INSERT INTO bots(id,workspace_id,slug,name,is_leader,status) VALUES('bot_1','default','leader','Nex',1,'active');
+        INSERT INTO bot_checks(id,bot_id,name) VALUES('chk_1','bot_1','legacy check');
+        INSERT INTO cron_jobs(id,name,enabled,trigger_json,workspace_id,conversation_id,target_kind,message,delete_after_run,running,action_options_json,created_at,updated_at)
+        VALUES
+          ('legacy-bot','Legacy Bot Check',1,'${trigger}','default',NULL,'new_each_run','Bot check',0,0,'{"kind":"bot","botId":"bot_1","checkId":"chk_1"}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+          ('keep-thread','Keep Thread Job',1,'${trigger}','default','conv_1','conversation','Run check',0,0,'{"kind":"agent"}',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+      `);
+      store.applyMigrations(TEST_MIGRATIONS);
+      expect(store.getCronJob("legacy-bot")).toBeNull();
+      expect(store.getCronJob("keep-thread")).toMatchObject({ enabled: true, message: "Run check", unansweredRuns: 0 });
+      store.addCronJob({
+        id: "new-bot-job", workspaceId: "default", name: "Bot Daily", enabled: true,
+        schedule: { kind: "every", everySec: 3600 }, deleteAfterRun: false,
+        target: { kind: "bot", botId: "bot_1" }, message: "Summarize.", actionOptions: { kind: "agent" }
+      });
+      expect(store.listCronJobsForBot("default", "bot_1")).toMatchObject([{ id: "new-bot-job", target: { kind: "bot", botId: "bot_1" } }]);
+    } finally { store.close(); }
   });
 
   it("preserves historical approval outcomes and prevents replay of old timeout attempts", () => {

@@ -41,8 +41,6 @@ import { registerBotRoutes } from "./routes/bot-routes.js";
 import { BotService } from "../../bots/service.js";
 import { BotAgentService } from "../../bots/agent-service.js";
 import { BotWakeRuntime } from "../../bots/wake-runtime.js";
-import { BotCheckRunner } from "../../bots/check-runner.js";
-import { createBotDecisionCaller } from "../../bots/decision.js";
 import { resolveNexusContextHome } from "../../context/shared-context-policy.js";
 import { registerProviderManagementRoutes } from "./routes/provider-management-routes.js";
 import type { ProviderManagement } from "../provider-management.js";
@@ -415,15 +413,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
     onFailure:error=>logSystemEvent("bot.wake_failed","bot_wake_failed",{message:error instanceof Error?error.message:"unknown error"})
   });
 
-  const botChecks=new BotCheckRunner({
-    store:deps.store,workspaceId:WORKSPACE_ID,contextHome:botContextHome,
-    decide:createBotDecisionCaller({url:deps.env.NEXUS_BOT_DECISION_URL,model:deps.env.NEXUS_BOT_DECISION_MODEL,
-      apiKey:deps.env.NEXUS_BOT_DECISION_API_KEY}),
-    kickWakes:()=>botWakes.kick(),
-    notifyChanged:()=>deps.eventBus.publish({type:"sessions_changed",payload:{provider:"ui"}}),
-    onAlert:alert=>logSystemEvent("bot.decision_paused","bot_decision_paused",alert)
-  });
-  deps.cronRuntime?.setBotCheckRunner(botChecks);
+  deps.cronRuntime?.setBotWakeKick(()=>botWakes.kick());
 
   const runtime:HostRuntime = new HostRuntime({
     maintenance: hostMaintenance, queue: inputQueue, browser: browserMaintenance, pollTasks, bots: botWakes,
@@ -542,7 +532,6 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
         },
         ...(deps.cronRuntime?{automations:deps.cronRuntime}:{})
       }),
-      checks:botChecks,
       kickWakes:()=>botWakes.kick(),
       notifyChanged: () => deps.eventBus.publish({type:"sessions_changed",payload:{provider:"ui"}})
     });

@@ -83,6 +83,7 @@ export function conditionLabel(c:ScheduledTaskCondition|null):string {
     case "command_exit_code":return "Exit code "+c.exitCode;
     case "stdout_contains":return "Output contains "+JSON.stringify(c.value);
     case "stdout_regex":return "Output matches /"+c.pattern+"/"+(c.flags??"");
+    case "stdout_changed":return "Output changed";
     default:return "Exit code 0";
   }
 }

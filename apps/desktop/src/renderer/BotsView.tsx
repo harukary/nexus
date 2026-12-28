@@ -2,9 +2,12 @@ import {useRef,useState} from "react";
 import {useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
 import {CircleAlert,Plus,X} from "lucide-react";
 import {
-  BOT_NEEDS_YOU_LABELS,botAgo,botCheckLiveness,botCreationPrompt,botNeedsYouText,botWorkRows,orderBots,selectedBot,
-  type BotDetail,type BotNeedsYouItem,type BotSummary,type BotWorkRow
+  BOT_NEEDS_YOU_LABELS,botAgo,botAutomationLiveness,botCreationPrompt,botNeedsYouText,botWorkRows,orderBots,selectedBot,
+  type BotAutomation,type BotDetail,type BotNeedsYouItem,type BotSummary,type BotWorkRow
 } from "@nexus/client/bots";
+import { scheduleLabel } from "@nexus/client/scheduledTasks";
+import type { ScheduledTask } from "@nexus/client/types";
+import { ScheduledTaskDialog } from "./ScheduledTaskDialog";
 import {unwrap,type HostStatus} from "../shared/bridge";
 import {hostKey} from "./Navigation";
 import {Modal} from "./Modal";
@@ -91,20 +94,46 @@ function MemoryUndo({host,detail,closable=false}:{host:HostStatus;detail:BotDeta
 
 function Work({host,detail,openThread}:{host:HostStatus;detail:BotDetail;openThread:OpenThread}){
   const threads=useQuery({queryKey:[...botsKey(host),"threads"],enabled:host.state==="connected",queryFn:()=>window.nexus.call(host.serverId,"listBotThreads").then(unwrap),refetchInterval:15000});
+  const action=useBotAction(host);
+  const [editor,setEditor]=useState<{kind:"create"}|{kind:"edit";job:ScheduledTask}|null>(null);
   const rows=botWorkRows(detail.workThreads,threads.data?.conversations??[]);
   const states:Record<BotWorkRow["state"],string>={attention:"Needs attention",running:"Running",failed:"Failed",done:"Finished",unknown:"Unconfirmed"};
   const line=(row:BotWorkRow)=><button className="ui-list-row bots-row" key={row.conversationId} onClick={()=>openThread(host,row.conversationId)}>
     <span>{row.title??"Untitled"}</span><span className="ui-list-row-meta">{[states[row.state],row.projectName,botAgo(row.updatedAt)].filter(Boolean).join(" · ")}</span>
   </button>;
+  const openAutomation=(item:BotAutomation)=>{
+    if(item.trigger.kind!=="schedule")return;
+    void action.run(async()=>{
+      const job=unwrap(await window.nexus.call(host.serverId,"getScheduledTask",item.id));
+      setEditor({kind:"edit",job});
+    });
+  };
+  const toggleAutomation=(item:BotAutomation)=>{
+    void action.run(async()=>{
+      unwrap(await window.nexus.call(host.serverId,"setAutomationEnabled",item.id,!item.enabled,item.revision));
+    });
+  };
   return <>
     <h2>Active work</h2>
     <div className="ui-card">{rows.active.map(line)}{!rows.active.length&&<div className="ui-empty">No active work</div>}</div>
-    <h2>Checks and schedules</h2>
-    <div className="ui-card">{detail.checks.map(check=>{
-      const liveness=botCheckLiveness(check,Boolean(detail.bot.pausedAt));
-      return <div className="ui-list-row" key={check.id}><span>{check.name}</span><span className={liveness.tone==="error"?"error":"ui-list-row-meta"}>{liveness.text}</span></div>;
-    })}{!detail.checks.length&&<div className="ui-empty">No checks</div>}</div>
+    <div className="bots-file-header"><h2>Automations</h2><button className="secondary" disabled={action.busy||host.state!=="connected"} onClick={()=>setEditor({kind:"create"})}>New automation</button></div>
+    {action.error&&<p className="error" role="alert">{action.error}</p>}
+    <div className="ui-card">{detail.automations.map(item=>{
+      const liveness=botAutomationLiveness(item,Boolean(detail.bot.pausedAt));
+      const timing=item.trigger.kind==="schedule"?scheduleLabel(item.trigger.schedule):`Event · ${item.trigger.event}`;
+      return <div className="ui-list-row" key={item.id}>
+        <div>
+          <div>{item.name}</div>
+          <div className={liveness.tone==="error"?"error":"ui-list-row-meta"}>{timing} · {liveness.text}</div>
+        </div>
+        <div className="inline-actions">
+          <button className="secondary" disabled={action.busy||item.running} onClick={()=>toggleAutomation(item)}>{item.enabled?"Pause":"Resume"}</button>
+          {item.trigger.kind==="schedule"&&<button className="secondary" disabled={action.busy} onClick={()=>openAutomation(item)}>Edit</button>}
+        </div>
+      </div>;
+    })}{!detail.automations.length&&<div className="ui-empty">No automations</div>}</div>
     {!!rows.completed.length&&<><h2>Recently finished</h2><div className="ui-card">{rows.completed.map(line)}</div></>}
+    {editor&&<ScheduledTaskDialog host={host} job={editor.kind==="edit"?editor.job:undefined} bot={{id:detail.bot.id,name:detail.bot.name}} close={()=>setEditor(null)}/>}
   </>;
 }
 

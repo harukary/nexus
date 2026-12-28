@@ -12,17 +12,19 @@ export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot dispatch --thread-id <id> --prompt <text> [--request-id <id>]
   nexus bot dispatch --project-id <id> --title <title> --prompt <text> --backend <name> --model <model> [--request-id <id>]
   nexus bot organize --thread-id <id> --rename <title> | --archive | --resume
-  nexus bot schedule list
-  nexus bot schedule upsert --name <name> [--check-id <id>] [--every <seconds>] [--rule <json>] [--decision-rules <text>]
-  nexus bot schedule pause|delete --check-id <id>
+  nexus bot automation list
+  nexus bot automation create --name <name> --prompt <text> (--every <seconds> | --at <iso-or-ms> | --hourly <min> | --daily <HH:MM> | --weekly <0-6>@<HH:MM>) [--tz <iana>] [--delete-after-run]
+  nexus bot automation update --id <automation-id> [--name <name>] [--prompt <text>] [--every ... | --at ... | --hourly ... | --daily ... | --weekly ...] [--tz <iana>] [--delete-after-run]
+  nexus bot automation pause|resume|delete --id <automation-id>
   nexus bot notify --message <text> [--request-id <id>]
-  nexus bot ask --text <text> --options <json-array> [--thread-id <id>] [--scope once|rule_candidate]
+  nexus bot ask --text <text> --options <json-array> [--thread-id <id>] [--topic-key <key>] [--scope once|rule_candidate]
   nexus bot ask --withdraw <ask-id>
   nexus bot profile --name <name> [--icon <icon>]
-All accept --pretty. A check runs on a schedule when --every (1800 or more, up to 10 schedules) is set.
-Rules: {"kind":"changed"|"always"}, {"kind":"exit_code","expected":0}, {"kind":"contains","text":""}, {"kind":"regex","pattern":""}.
+All accept --pretty.
+Bot Automations run in this Bot's Home via the canonical Automation engine (up to 10; --every must be 1800s or more).
 history covers this Bot's chat before Home resets. Without a selector it lists recent exchanges with the user.
 ask --text is at most 200 characters and each option at most 60. Put details in your reply.
+ask --topic-key prevents duplicate pending asks and re-asking for 7 days after dismissal (defaults to thread:<id> when --thread-id is set).
 ask --withdraw closes your own open question once it is answered in the chat or no longer needed.
 Reuse --request-id only to retry the same input after an uncertain response.`;
 
@@ -30,14 +32,44 @@ const allowed = {
   overview: [], history: ["query","before","message-id","limit"], models: ["backend"], create: ["name","slug","projects","agents-md","request-id"],
   dispatch: ["thread-id","project-id","title","prompt","backend","model","request-id"],
   organize: ["thread-id","rename","archive","resume"],
-  schedule: ["check-id","name","every","rule","decision-rules"],
-  notify: ["message","request-id"], ask: ["text","options","thread-id","scope","withdraw"], profile: ["name","icon"]
+  automation: ["id","name","prompt","every","at","hourly","daily","weekly","tz","delete-after-run"],
+  notify: ["message","request-id"], ask: ["text","options","thread-id","topic-key","scope","withdraw"], profile: ["name","icon"]
 };
-const booleans = ["archive","resume","pretty"];
+const booleans = ["archive","resume","delete-after-run","pretty"];
 const invalid = message => { throw new CliInputError(message); };
 
 function json(value, name) {
   try { return JSON.parse(value); } catch { return invalid("--" + name + " must be JSON"); }
+}
+
+function parseScheduleFlags(flags) {
+  const kinds = ["every","at","hourly","daily","weekly"].filter(key => flags[key] !== undefined);
+  if (!kinds.length) return undefined;
+  if (kinds.length > 1) invalid("Choose only one of --every, --at, --hourly, --daily or --weekly");
+  const tz = flags.tz?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  if (flags.every !== undefined) {
+    if (!/^\d+$/.test(flags.every)) invalid("--every requires seconds");
+    return {kind: "every", everySec: Number(flags.every)};
+  }
+  if (flags.at !== undefined) {
+    const ms = /^\d+$/.test(flags.at) ? Number(flags.at) : Date.parse(flags.at);
+    if (!Number.isFinite(ms) || ms <= 0) invalid("--at requires an ISO timestamp or epoch milliseconds");
+    return {kind: "at", atMs: Math.trunc(ms)};
+  }
+  if (flags.hourly !== undefined) {
+    if (!/^\d+$/.test(flags.hourly) || Number(flags.hourly) > 59) invalid("--hourly requires minute 0-59");
+    return {kind: "hourly", minute: Number(flags.hourly), timeZone: tz};
+  }
+  if (flags.daily !== undefined) {
+    const match = /^(\d{1,2}):(\d{2})$/.exec(flags.daily);
+    const hour = Number(match?.[1]), minute = Number(match?.[2]);
+    if (!match || hour > 23 || minute > 59) invalid("--daily requires HH:MM (24-hour)");
+    return {kind: "daily", hour, minute, timeZone: tz};
+  }
+  const match = /^([0-6])@(\d{1,2}):(\d{2})$/.exec(flags.weekly);
+  const weekday = Number(match?.[1]), hour = Number(match?.[2]), minute = Number(match?.[3]);
+  if (!match || hour > 23 || minute > 59) invalid("--weekly requires <0-6>@HH:MM (0=Sun)");
+  return {kind: "weekly", weekday, hour, minute, timeZone: tz};
 }
 
 /** Builds the request body without the caller identity. */
@@ -45,7 +77,7 @@ export function buildBotRequest(argv) {
   const {positional, flags} = parseArgs(argv);
   const [command, action] = positional;
   if (!Object.hasOwn(allowed, command)) invalid(usage);
-  if (positional.length !== (command === "schedule" ? 2 : 1)) invalid(usage);
+  if (positional.length !== (command === "automation" ? 2 : 1)) invalid(usage);
   for (const [key, value] of Object.entries(flags)) {
     if (key !== "pretty" && !allowed[command].includes(key)) invalid("Unknown flag: --" + key);
     if (booleans.includes(key) ? !["true","false"].includes(value) : value === "true") invalid("Invalid --" + key);
@@ -80,23 +112,39 @@ export function buildBotRequest(argv) {
     const archive = flags.archive === "true", resume = flags.resume === "true";
     if ([flags.rename !== undefined, archive, resume].filter(Boolean).length !== 1) invalid("Choose one of --rename, --archive or --resume");
     body = {threadId: flags["thread-id"], ...optional("rename"), ...(archive ? {archive} : {}), ...(resume ? {resume} : {})};
-  } else if (command === "schedule") {
-    if (!["list","upsert","pause","delete"].includes(action)) invalid(usage);
-    if (action !== "upsert" && ["name","every","rule","decision-rules"].some(key => flags[key] !== undefined))
-      invalid("Only schedule upsert accepts a definition");
-    if (action === "upsert") need("name");
-    if (action === "pause" || action === "delete") need("check-id");
-    if (action === "list" && flags["check-id"] !== undefined) invalid("schedule list accepts no --check-id");
-    if (flags.every !== undefined && !/^\d+$/.test(flags.every)) invalid("--every requires seconds");
-    body = {action, ...optional("check-id","checkId"), ...optional("name"), ...optional("decision-rules","decisionRules"),
-      ...(flags.every === undefined ? {} : {everySec: Number(flags.every)}),
-      ...(flags.rule === undefined ? {} : {rule: json(flags.rule, "rule")})};
+  } else if (command === "automation") {
+    if (!["list","create","update","pause","resume","delete"].includes(action)) invalid(usage);
+    const editFlags = ["name","prompt","every","at","hourly","daily","weekly","tz","delete-after-run"];
+    if (!["create","update"].includes(action) && editFlags.some(key => flags[key] !== undefined))
+      invalid("Only automation create and update accept definition flags");
+    if (action === "list" && flags.id !== undefined) invalid("automation list accepts no --id");
+    if (action === "create") {
+      if (flags.id !== undefined) invalid("automation create accepts no --id");
+      need("name","prompt");
+      const schedule = parseScheduleFlags(flags);
+      if (!schedule) invalid("automation create requires a schedule (--every, --at, --hourly, --daily or --weekly)");
+      body = {action, name: flags.name, prompt: flags.prompt, schedule,
+        ...(flags["delete-after-run"] !== undefined ? {deleteAfterRun: flags["delete-after-run"] === "true"} : {})};
+    } else if (action === "update") {
+      need("id");
+      const schedule = parseScheduleFlags(flags);
+      if (flags.name === undefined && flags.prompt === undefined && !schedule && flags["delete-after-run"] === undefined)
+        invalid("automation update requires at least one of --name, --prompt, schedule flags or --delete-after-run");
+      body = {action, automationId: flags.id, ...optional("name"), ...optional("prompt"),
+        ...(schedule ? {schedule} : {}),
+        ...(flags["delete-after-run"] !== undefined ? {deleteAfterRun: flags["delete-after-run"] === "true"} : {})};
+    } else if (action === "pause" || action === "resume" || action === "delete") {
+      need("id");
+      body = {action, automationId: flags.id};
+    } else {
+      body = {action};
+    }
   } else if (command === "notify") {
     need("message");
     body = {requestId: requestId(), message: flags.message};
   } else if (command === "ask" && flags.withdraw !== undefined) {
     need("withdraw");
-    if (["text","options","thread-id","scope"].some(key => flags[key] !== undefined)) invalid("--withdraw cannot be combined with other flags");
+    if (["text","options","thread-id","topic-key","scope"].some(key => flags[key] !== undefined)) invalid("--withdraw cannot be combined with other flags");
     return {endpoint: "/api/bots/agent/ask-withdraw", body: {askId: flags.withdraw}, pretty: flags.pretty === "true"};
   } else if (command === "ask") {
     need("text","options");
@@ -106,7 +154,7 @@ export function buildBotRequest(argv) {
     if (flags.text.trim().length > 200) invalid("--text must be at most 200 characters. Ask in one or two short sentences and put the details in your reply");
     if (options.length > 10 || options.some(item => item.trim().length > 60)) invalid("--options takes at most 10 labels of 60 characters each");
     if (flags.scope !== undefined && !["once","rule_candidate"].includes(flags.scope)) invalid("--scope must be once or rule_candidate");
-    body = {text: flags.text, options, ...optional("thread-id","threadId"), ...optional("scope")};
+    body = {text: flags.text, options, ...optional("thread-id","threadId"), ...optional("topic-key","topicKey"), ...optional("scope")};
   } else if (command === "profile") {
     need("name");
     body = {name: flags.name, ...optional("icon")};
@@ -114,43 +162,8 @@ export function buildBotRequest(argv) {
   return {endpoint: "/api/bots/agent/" + command, body, pretty: flags.pretty === "true"};
 }
 
-export const hostUsage = `Usage:
-  nexusctl bot emit <bot-id> --source-key <key> --payload <text|json> [--check-id <id>] [--pretty]
-Reuse --source-key to retry: an evaluated event is never applied twice.`;
-
-/** Host command: the Bot is named explicitly, no Thread identity is involved. */
-export function buildBotEmitRequest(argv) {
-  const {positional, flags} = parseArgs(argv);
-  const [command, botId] = positional;
-  if (command !== "emit" || positional.length !== 2) invalid(hostUsage);
-  for (const [key, value] of Object.entries(flags)) {
-    if (!["source-key","payload","check-id","pretty"].includes(key)) invalid("Unknown flag: --" + key);
-    if (key !== "pretty" && value === "true") invalid("Invalid --" + key);
-  }
-  if (!flags["source-key"]?.trim() || !flags.payload) invalid("bot emit requires --source-key and --payload");
-  let payload = flags.payload;
-  try {
-    const parsed = JSON.parse(payload);
-    if (parsed && typeof parsed === "object") payload = parsed;
-  } catch { /* Plain text. */ }
-  return {endpoint: "/api/bots/" + encodeURIComponent(botId) + "/events", pretty: flags.pretty === "true",
-    body: {sourceKey: flags["source-key"], payload, ...(flags["check-id"] ? {checkId: flags["check-id"]} : {})}};
-}
-
-async function host(argv) {
-  if (!argv.length || argv.includes("--help") || argv[0] === "help") {
-    console.log(hostUsage);
-    return;
-  }
-  const {endpoint, body, pretty} = buildBotEmitRequest(argv);
-  const env = buildGatewayEnv(loadNexusDotenv().dotenv, {localOnly: true});
-  const result = await requestJson({method: "POST", endpoint, env, body, timeoutMs: 120_000});
-  console.log(JSON.stringify(result, null, pretty ? 2 : undefined));
-}
-
 async function main() {
   const argv = process.argv.slice(2);
-  if (argv[0] === "host") return host(argv.slice(1));
   if (!argv.length || argv.includes("--help") || argv[0] === "help") {
     console.log(usage);
     return;

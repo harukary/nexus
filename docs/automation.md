@@ -60,7 +60,9 @@ The structured event includes exact workspace, source Thread, backend session an
 
 ### Agent action
 
-Agent actions accept arbitrary multiline prompts, existing Thread targets (`kind: conversation`, `conversationId`), dedicated Threads, or `new_each_run`. Specify backend, model and supported reasoningEffort to override normal provider selection. For an Event trigger, `backend: "inherit"` selects the backend recorded in the event; `model: "inherit"` and `reasoningEffort: "inherit"` select its recorded model and effort. Inheriting model or effort requires inheriting backend. Missing or unsupported inherited settings fail explicitly rather than substituting another model. Otherwise normal provider defaults apply.
+Agent actions accept arbitrary multiline prompts, existing Thread targets (`kind: conversation`, `conversationId`), dedicated Threads, `new_each_run`, or a Nexus Bot (`kind: bot`, `botId`). A Bot target delivers the automation instruction (and any probe output or event payload as data) through the Bot's wake queue (`bot_wakes`) to its current Home Thread, preserving Home resets, Bot pause state, daily wake limits, and `origin: "system"` loop prevention. Non-manual Bot-targeted runs automatically pause (`disabledBy: "unresponsive"`) after 3 consecutive runs without operator engagement on that Bot's Home or asks. Bot targets use the Bot's own Home configuration and do not accept backend, model, reasoningEffort, or workTarget overrides.
+
+For non-Bot Thread targets, specify backend, model and supported reasoningEffort to override normal provider selection. For an Event trigger, `backend: "inherit"` selects the backend recorded in the event; `model: "inherit"` and `reasoningEffort: "inherit"` select its recorded model and effort. Inheriting model or effort requires inheriting backend. Missing or unsupported inherited settings fail explicitly rather than substituting another model. Otherwise normal provider defaults apply.
 
 For a new or dedicated Thread, optionally set `workTarget` to a registered project root and root-relative working directory. A new Thread per event-triggered run may use `workTarget: "source"` to select the event's recorded registered writable checkout. An existing Thread uses its own binding. A dedicated Thread cannot be silently moved to a different checkout. Backend configuration and native permission policy remain authoritative.
 
@@ -105,7 +107,7 @@ Discover roots with `nexusctl project worktrees` and the project API. The comman
 
 ### Conditions
 
-An optional filter can include `probe` (command, cwd, timeoutSec) and `condition` (always, command_success, command_exit_code, stdout_contains or stdout_regex). Probes execute before the action and can have side effects. A skipped condition does not launch the action. Event filters are available only for Event trigger definitions.
+An optional filter can include `probe` (command, cwd, timeoutSec) and `condition` (`always`, `command_success`, `command_exit_code`, `stdout_contains`, `stdout_regex`, or `stdout_changed`). `stdout_changed` compares the SHA-256 hash of trimmed probe stdout against the last accepted run's hash and skips with zero model cost when unchanged. Probes execute before the action and can have side effects. A skipped condition does not launch the action. Event filters are available only for Event trigger definitions.
 
 ## Agent/operator commands
 

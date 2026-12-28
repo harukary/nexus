@@ -5,18 +5,18 @@ import { BackendMessageNotSentError } from "../backends/send-error.js";
 import type { ConversationService } from "../conversations/service.js";
 import type { CronRuntime } from "../runtime/cron-runtime.js";
 import { botDispatchActor } from "../storage/bot-repository.js";
-import type { CronDefinitionInput, SqliteStore } from "../storage/sqlite.js";
-import { mechanicalRuleSchema, parseCheckRule, serializeCheckRule } from "./rules.js";
-import { utcTime, type BotService } from "./service.js";
-import type { BotAskScope, BotCheckRecord, BotRecord } from "./types.js";
+import type { CronJobSchedule, SqliteStore } from "../storage/sqlite.js";
+import { projectBotAutomation, utcTime, type BotService } from "./service.js";
+import type { BotAskScope, BotRecord } from "./types.js";
 
 export const MAX_DAILY_DISPATCHES = 15;
 export const MAX_RUNNING_WORK_THREADS = 3;
 const FAILURE_STREAK = 2;
 const REPLY_CHARS = 600;
 const HISTORY_FULL_CHARS = 20_000;
-export const MAX_SCHEDULES = 10;
-export const MIN_SCHEDULE_SEC = 1800;
+export const MAX_BOT_AUTOMATIONS = 10;
+export const MIN_BOT_EVERY_SEC = 1800;
+export const ASK_DISMISS_COOLDOWN_DAYS = 7;
 
 export interface BotDispatchInput {
   threadId?: string;
@@ -28,10 +28,11 @@ export interface BotDispatchInput {
   requestId: string;
 }
 
-export type BotScheduleInput =
+export type BotAutomationInput =
   | { action: "list" }
-  | { action: "upsert"; checkId?: string; name: string; everySec?: number; rule?: Record<string, unknown>; decisionRules?: string }
-  | { action: "pause" | "delete"; checkId: string };
+  | { action: "create"; name: string; schedule: CronJobSchedule; prompt: string; deleteAfterRun?: boolean }
+  | { action: "update"; automationId: string; name?: string; schedule?: CronJobSchedule; prompt?: string; deleteAfterRun?: boolean }
+  | { action: "pause" | "resume" | "delete"; automationId: string };
 
 /** `nexus bot` operations. The caller is always a Bot acting from its current Home. */
 export class BotAgentService {
@@ -74,8 +75,13 @@ export class BotAgentService {
         latestReply: store.bots.latestReply(workspaceId, thread.conversationId)?.slice(0, REPLY_CHARS) ?? null
       })),
       otherRunningThreads: store.bots.listOtherRunningThreads(workspaceId, bot.id, projectIds),
-      checks: store.bots.listChecks(bot.id).map(check => this.publicCheck(check)),
-      pendingAsks: store.bots.listPendingAsks(bot.id).map(ask => ({ id: ask.id, text: ask.text, threadId: ask.threadId, createdAt: ask.createdAt })),
+      automations: store.listCronJobsForBot(workspaceId, bot.id).map(projectBotAutomation),
+      pendingAsks: store.bots.listPendingAsks(bot.id).map(ask => ({
+        id: ask.id, topicKey: ask.topicKey, text: ask.text, threadId: ask.threadId, createdAt: ask.createdAt
+      })),
+      recentDismissedAsks: store.bots.listRecentDismissedAsks(bot.id, ASK_DISMISS_COOLDOWN_DAYS, 10).map(ask => ({
+        id: ask.id, topicKey: ask.topicKey, threadId: ask.threadId, text: ask.text, dismissedAt: utcTime(ask.updatedAt)
+      })),
       limits: {
         dailyWakesRemaining: Math.max(0, bot.dailyWakeLimit - store.bots.countWakeBatchesToday(bot.id)),
         dailyDispatchesRemaining: Math.max(0, MAX_DAILY_DISPATCHES - store.bots.countDispatchesToday(workspaceId, bot.id)),
@@ -187,98 +193,87 @@ export class BotAgentService {
     return { threadId: updated.conversationId, title: updated.title, archived: Boolean(updated.archivedAt) };
   }
 
-  /** A check with `everySec` owns one Automation; without it, only events evaluate it.
-   * A schedule the operator paused or removed is never re-enabled from here. */
-  schedule(bot: BotRecord, input: BotScheduleInput) {
-    const { store } = this.deps;
+  /** Manage this Bot's own canonical Automations (schedule + prompt only; probes/events stay operator-only).
+   * Operator pauses and unresponsive auto-pauses cannot be overridden by the Bot. */
+  automation(bot: BotRecord, input: BotAutomationInput) {
+    const { store, workspaceId } = this.deps;
     const scheduled = this.deps.automations?.schedulingEnabled ?? false;
-    if (input.action === "list") return { checks: store.bots.listChecks(bot.id).map(check => this.publicCheck(check)), scheduled };
-    const existing = input.checkId ? store.bots.getCheck(bot.id, input.checkId) : null;
-    if (input.checkId && !existing) throw new Error("bot_check_not_found");
-    const job = existing?.automationId ? store.getCronJob(existing.automationId) : null;
-    const current = parseCheckRule(existing?.mechanicalRuleJson ?? null);
-    const operatorPaused = Boolean(job && !job.enabled && !current.botPaused);
+    if (input.action === "list") {
+      return { automations: store.listCronJobsForBot(workspaceId, bot.id).map(projectBotAutomation), scheduled };
+    }
+    const validateSchedule = (schedule: CronJobSchedule) => {
+      if (schedule.kind === "every" && schedule.everySec < MIN_BOT_EVERY_SEC) throw new Error("bot_automation_interval_too_short");
+      if (schedule.kind === "at" && schedule.atMs <= Date.now()) throw new Error("scheduled_time_must_be_future");
+    };
+    if (input.action === "create") {
+      validateSchedule(input.schedule);
+      if (store.listCronJobsForBot(workspaceId, bot.id).length >= MAX_BOT_AUTOMATIONS) throw new Error("bot_automation_limit");
+      const job = this.automations().createJob({
+        name: input.name,
+        enabled: true,
+        schedule: input.schedule,
+        deleteAfterRun: input.deleteAfterRun ?? false,
+        target: { kind: "bot", botId: bot.id },
+        message: input.prompt,
+        actionOptions: { kind: "agent" }
+      });
+      return { automation: projectBotAutomation(job), scheduled };
+    }
+
+    const existing = store.getCronJob(input.automationId);
+    if (!existing || existing.workspaceId !== workspaceId || existing.target.kind !== "bot" || existing.target.botId !== bot.id) {
+      throw new Error("bot_automation_not_found");
+    }
+    const operatorPaused = !existing.enabled && existing.disabledBy === "operator";
+    const unresponsivePaused = !existing.enabled && existing.disabledBy === "unresponsive";
 
     if (input.action === "delete") {
-      // Deleting and recreating would undo the operator's pause.
-      if (operatorPaused) throw new Error("bot_schedule_user_paused");
-      if (job && this.automations().removeJob(job.id) !== "removed") throw new Error("bot_schedule_running");
-      if (!store.bots.deleteCheck(bot.id, input.checkId)) throw new Error("bot_check_not_found");
-      return { deleted: input.checkId, scheduled };
+      if (operatorPaused) throw new Error("bot_automation_operator_paused");
+      if (this.automations().removeJob(existing.id) !== "removed") throw new Error("bot_automation_running");
+      return { deleted: existing.id, scheduled };
     }
-
     if (input.action === "pause") {
-      if (!existing) throw new Error("bot_check_not_found");
-      if (!operatorPaused) {
-        if (job?.enabled) this.updateSchedule(job.id, { ...job, enabled: false });
-        store.bots.upsertCheck({
-          id: existing.id, botId: bot.id, name: existing.name, automationId: existing.automationId,
-          mechanicalRuleJson: serializeCheckRule(current.rule, true), decisionRules: existing.decisionRules
-        });
-      }
-      return { check: this.publicCheck(store.bots.getCheck(bot.id, existing.id)!), scheduled };
+      if (!existing.enabled) return { automation: projectBotAutomation(existing), scheduled };
+      const res = this.automations().updateJob(existing.id, { ...existing, enabled: false }, undefined, { disabledBy: "bot" });
+      if (res.status !== "updated") throw new Error("bot_automation_running");
+      return { automation: projectBotAutomation(res.job), scheduled };
     }
-
-    if (input.action !== "upsert") throw new Error("bot_schedule_invalid_action");
-
-    const parsed = input.rule ? mechanicalRuleSchema.safeParse(input.rule) : null;
-    if (parsed && !parsed.success) throw new Error("bot_rule_invalid");
-    if (input.everySec !== undefined && input.everySec < MIN_SCHEDULE_SEC) throw new Error("bot_schedule_interval_too_short");
-    const id = existing?.id ?? "check_" + randomUUID();
-    let automationId = existing?.automationId ?? null;
-    if (job) {
-      const nextSchedule = input.everySec !== undefined
-        ? { kind: "every" as const, everySec: input.everySec }
-        : job.schedule;
-      if (!nextSchedule) throw new Error("bot_schedule_invalid");
-      this.updateSchedule(job.id, {
-        name: input.name,
-        enabled: !operatorPaused,
-        schedule: nextSchedule,
-        deleteAfterRun: job.deleteAfterRun,
-        target: job.target,
-        message: job.message,
-        ...(job.probe !== undefined ? { probe: job.probe } : {}),
-        ...(job.condition !== undefined ? { condition: job.condition } : {}),
-        ...(job.actionOptions !== undefined ? { actionOptions: job.actionOptions } : {})
+    if (input.action === "resume") {
+      if (operatorPaused) throw new Error("bot_automation_operator_paused");
+      if (unresponsivePaused) throw new Error("bot_automation_unresponsive_paused");
+      if (existing.enabled) return { automation: projectBotAutomation(existing), scheduled };
+      if (existing.schedule?.kind === "at" && existing.schedule.atMs <= Date.now()) throw new Error("scheduled_time_must_be_future");
+      const res = this.automations().updateJob(existing.id, { ...existing, enabled: true }, undefined, { disabledBy: null, resetUnansweredRuns: true });
+      if (res.status !== "updated") throw new Error("bot_automation_running");
+      return { automation: projectBotAutomation(res.job), scheduled };
+    }
+    if (input.action === "update") {
+      if (operatorPaused) throw new Error("bot_automation_operator_paused");
+      if (input.schedule && existing.eventTrigger) throw new Error("bot_automation_invalid");
+      if (input.schedule) validateSchedule(input.schedule);
+      const timing = existing.eventTrigger
+        ? { eventTrigger: existing.eventTrigger }
+        : { schedule: input.schedule ?? existing.schedule! };
+      const res = this.automations().updateJob(existing.id, {
+        name: input.name ?? existing.name,
+        enabled: existing.enabled,
+        ...timing,
+        target: existing.target,
+        message: input.prompt ?? existing.message,
+        deleteAfterRun: input.deleteAfterRun ?? existing.deleteAfterRun,
+        ...(existing.probe !== undefined ? { probe: existing.probe } : {}),
+        ...(existing.condition !== undefined ? { condition: existing.condition } : {}),
+        ...(existing.actionOptions !== undefined ? { actionOptions: existing.actionOptions } : {})
       });
-    } else if (input.everySec !== undefined) {
-      // The operator removed this check's schedule.
-      if (automationId) throw new Error("bot_schedule_user_paused");
-      if (store.bots.listChecks(bot.id).filter(check => check.automationId).length >= MAX_SCHEDULES) {
-        throw new Error("bot_schedule_limit");
-      }
-      automationId = this.automations().createJob({
-        name: input.name, enabled: true, schedule: { kind: "every", everySec: input.everySec }, deleteAfterRun: false,
-        target: { kind: "new_each_run" }, message: "Bot check",
-        actionOptions: { kind: "bot", botId: bot.id, checkId: id }
-      }).id;
+      if (res.status !== "updated") throw new Error("bot_automation_running");
+      return { automation: projectBotAutomation(res.job), scheduled };
     }
-    const check = store.bots.upsertCheck({
-      id, botId: bot.id, name: input.name, automationId,
-      mechanicalRuleJson: serializeCheckRule(parsed?.data ?? current.rule, false),
-      decisionRules: input.decisionRules ?? existing?.decisionRules ?? null
-    });
-    return { check: this.publicCheck(check), scheduled };
+    throw new Error("bot_automation_invalid_action");
   }
 
   private automations() {
     if (!this.deps.automations) throw new Error("automation_unavailable");
     return this.deps.automations;
-  }
-
-  private updateSchedule(jobId: string, definition: CronDefinitionInput): void {
-    if (this.automations().updateJob(jobId, definition).status !== "updated") throw new Error("bot_schedule_running");
-  }
-
-  private publicCheck(check: BotCheckRecord) {
-    const { rule, botPaused } = parseCheckRule(check.mechanicalRuleJson);
-    const job = check.automationId ? this.deps.store.getCronJob(check.automationId) : null;
-    return {
-      id: check.id, name: check.name, everySec: job?.schedule?.kind === "every" ? job.schedule.everySec : null, rule,
-      paused: job ? !job.enabled : botPaused,
-      decisionRules: check.decisionRules, lastStatus: check.lastStatus, lastCheckedAt: check.lastCheckedAt
-    };
   }
 
   notify(bot: BotRecord, message: string, requestId: string) {
@@ -287,13 +282,20 @@ export class BotAgentService {
     return { queued, message };
   }
 
-  ask(bot: BotRecord, input: { text: string; options: string[]; threadId?: string; scope: BotAskScope }) {
+  ask(bot: BotRecord, input: { text: string; options: string[]; threadId?: string; topicKey?: string; scope: BotAskScope }) {
     if (input.threadId) this.requireWorkThread(bot, input.threadId);
+    const topicKey = input.topicKey?.trim() || (input.threadId ? `thread:${input.threadId}` : null);
+    if (topicKey) {
+      if (this.deps.store.bots.hasPendingAskForTopic(bot.id, topicKey)) throw new Error("bot_ask_duplicate");
+      if (this.deps.store.bots.hasRecentDismissedAskForTopic(bot.id, topicKey, ASK_DISMISS_COOLDOWN_DAYS)) {
+        throw new Error("bot_ask_dismissed_cooldown");
+      }
+    }
     const ask = this.deps.store.bots.createAsk({
       id: "ask_" + randomUUID(), botId: bot.id, text: input.text, scope: input.scope,
-      threadId: input.threadId ?? null, optionsJson: JSON.stringify(input.options)
+      threadId: input.threadId ?? null, topicKey, optionsJson: JSON.stringify(input.options)
     });
-    return { askId: ask.id, state: ask.state };
+    return { askId: ask.id, state: ask.state, ...(topicKey ? { topicKey } : {}) };
   }
 
   withdrawAsk(bot: BotRecord, askId: string) {

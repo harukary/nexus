@@ -29,21 +29,6 @@ export interface BotRecord {
   updatedAt: string;
 }
 
-export interface BotCheckRecord {
-  id: string;
-  botId: string;
-  automationId: string | null;
-  name: string;
-  mechanicalRuleJson: string | null;
-  decisionRules: string | null;
-  lastObservationHash: string | null;
-  lastObservationText: string | null;
-  lastCheckedAt: string | null;
-  lastStatus: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
 export interface BotWakeRecord {
   id: string;
   botId: string;
@@ -62,6 +47,7 @@ export interface BotAskRecord {
   id: string;
   botId: string;
   threadId: string | null;
+  topicKey: string | null;
   text: string;
   optionsJson: string | null;
   scope: BotAskScope;

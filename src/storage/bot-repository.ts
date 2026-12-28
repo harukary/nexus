@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type {
-  BotAskRecord, BotAskScope, BotCheckRecord, BotRecord, BotStatus, BotWakeRecord, BotWakeState
+  BotAskRecord, BotAskScope, BotRecord, BotStatus, BotWakeRecord, BotWakeState
 } from "../bots/types.js";
 import { recoveryRequiredSql } from "./conversation-work.js";
 
@@ -9,12 +9,9 @@ const BOT_COLUMNS = `id,workspace_id AS workspaceId,slug,name,icon,is_leader AS 
   create_request_id AS createRequestId,home_conversation_id AS homeConversationId,home_seed_json AS homeSeedJson,
   project_ids_json AS projectIdsJson,daily_wake_limit AS dailyWakeLimit,paused_at AS pausedAt,revision,
   created_at AS createdAt,updated_at AS updatedAt`;
-const CHECK_COLUMNS = `id,bot_id AS botId,automation_id AS automationId,name,mechanical_rule_json AS mechanicalRuleJson,
-  decision_rules AS decisionRules,last_observation_hash AS lastObservationHash,last_observation_text AS lastObservationText,
-  last_checked_at AS lastCheckedAt,last_status AS lastStatus,created_at AS createdAt,updated_at AS updatedAt`;
 const WAKE_COLUMNS = `id,bot_id AS botId,reason,source_key AS sourceKey,payload_json AS payloadJson,batch_id AS batchId,
   batch_prompt AS batchPrompt,state,send_request_id AS sendRequestId,created_at AS createdAt,updated_at AS updatedAt`;
-const ASK_COLUMNS = `id,bot_id AS botId,thread_id AS threadId,text,options_json AS optionsJson,scope,answer_json AS answerJson,
+const ASK_COLUMNS = `id,bot_id AS botId,thread_id AS threadId,topic_key AS topicKey,text,options_json AS optionsJson,scope,answer_json AS answerJson,
   answered_at AS answeredAt,delivered_to_home_at AS deliveredToHomeAt,expires_at AS expiresAt,state,
   created_at AS createdAt,updated_at AS updatedAt`;
 
@@ -125,15 +122,44 @@ export class BotRepository {
       ORDER BY c.updated_at DESC,c.conversation_id DESC`).all(workspaceId, botId) as unknown as BotWorkThread[];
   }
 
-  /** Latest work turns the Bot has not been told about: finished ones without a wake, and ones running for too long. */
-  listUnreportedWork(workspaceId: string, botId: string, runningHours: number): Array<{ conversationId: string; title: string | null; turnId: string; status: string }> {
-    return this.db.prepare(`SELECT c.conversation_id AS conversationId,c.title,t.turn_id AS turnId,t.status
-      FROM conversations c JOIN conversation_turns t ON t.rowid=(SELECT MAX(l.rowid) FROM conversation_turns l
+  /** Enqueue one-shot wakes for active Bots whose work Thread turn has been running past the threshold. */
+  recordStalledWorkWakes(workspaceId: string, runningHours = 3): number {
+    const rows = this.db.prepare(`SELECT b.id AS botId,c.conversation_id AS conversationId,c.title,t.turn_id AS turnId,t.started_at AS startedAt
+      FROM bots b
+      JOIN conversations c ON c.workspace_id=b.workspace_id AND c.bot_id=b.id AND c.bot_role='work' AND c.archived_at IS NULL
+      JOIN conversation_turns t ON t.rowid=(SELECT MAX(l.rowid) FROM conversation_turns l
         WHERE l.workspace_id=c.workspace_id AND l.conversation_id=c.conversation_id)
-      WHERE c.workspace_id=@workspaceId AND c.bot_id=@botId AND c.bot_role='work' AND c.archived_at IS NULL
-        AND CASE WHEN t.status IN ('queued','running') THEN datetime(t.started_at)<=datetime('now',@age)
-          ELSE NOT EXISTS(SELECT 1 FROM bot_wakes w WHERE w.bot_id=@botId AND w.source_key='turn:'||c.conversation_id||':'||t.turn_id) END
-      ORDER BY c.conversation_id`).all({ workspaceId, botId, age: `-${runningHours} hours` }) as never;
+      WHERE b.workspace_id=@workspaceId AND b.status='active' AND b.paused_at IS NULL
+        AND t.status IN ('queued','running') AND datetime(t.started_at)<=datetime('now',@age)
+      ORDER BY c.conversation_id`).all({ workspaceId, age: `-${runningHours} hours` }) as Array<{
+      botId: string; conversationId: string; title: string | null; turnId: string; startedAt: string;
+    }>;
+    let added = 0;
+    const insert = this.db.prepare("INSERT INTO bot_wakes(id,bot_id,reason,source_key,payload_json) VALUES(?,?,?,?,?) ON CONFLICT(bot_id,source_key) DO NOTHING");
+    for (const row of rows) {
+      const result = insert.run(
+        "wake_" + randomUUID(),
+        row.botId,
+        "work_stalled",
+        `stalled:${row.conversationId}:${row.turnId}`,
+        JSON.stringify({ conversationId: row.conversationId, title: row.title, turnId: row.turnId, startedAt: row.startedAt, runningHours })
+      );
+      if (result.changes === 1) added += 1;
+    }
+    return added;
+  }
+
+  /** Whether the operator sent a message on any Home of this Bot or resolved an ask since sinceMs. */
+  hasHumanActivitySince(workspaceId: string, botId: string, sinceMs: number): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM conversation_inputs i
+      JOIN conversations c ON c.workspace_id=i.workspace_id AND c.conversation_id=i.conversation_id
+      WHERE i.workspace_id=@workspaceId AND c.bot_id=@botId AND c.bot_role='home' AND i.origin='human'
+        AND julianday(i.created_at) > julianday(datetime(@sinceSec,'unixepoch'))
+      UNION ALL
+      SELECT 1 FROM bot_asks k
+      WHERE k.bot_id=@botId AND k.state IN ('answered','dismissed')
+        AND julianday(k.updated_at) > julianday(datetime(@sinceSec,'unixepoch'))
+      LIMIT 1`).get({ workspaceId, botId, sinceSec: sinceMs / 1000 }));
   }
 
   /** With a turn id, only what that turn replied. */
@@ -343,14 +369,19 @@ export class BotRepository {
     return bot;
   }
 
-  summaryCounts(workspaceId: string, botId: string): { workThreads: number; checks: number; pendingAsks: number; pendingWakes: number } {
+  summaryCounts(workspaceId: string, botId: string): { workThreads: number; automations: number; pendingAsks: number; pendingWakes: number } {
     const row = this.db.prepare(`SELECT
       (SELECT COUNT(*) FROM conversations WHERE workspace_id=@workspaceId AND bot_id=@botId AND bot_role='work' AND archived_at IS NULL) AS workThreads,
-      (SELECT COUNT(*) FROM bot_checks WHERE bot_id=@botId) AS checks,
+      (SELECT COUNT(*) FROM cron_jobs WHERE workspace_id=@workspaceId AND bot_id=@botId) AS automations,
       (SELECT COUNT(*) FROM bot_asks WHERE bot_id=@botId AND state='pending') AS pendingAsks,
       (SELECT COUNT(*) FROM bot_wakes WHERE bot_id=@botId AND state='pending') AS pendingWakes`)
       .get({ workspaceId, botId }) as Record<string, number>;
-    return { workThreads: Number(row.workThreads), checks: Number(row.checks), pendingAsks: Number(row.pendingAsks), pendingWakes: Number(row.pendingWakes) };
+    return {
+      workThreads: Number(row.workThreads),
+      automations: Number(row.automations),
+      pendingAsks: Number(row.pendingAsks),
+      pendingWakes: Number(row.pendingWakes)
+    };
   }
 
   /** A reserved or running input means the Thread may still be reading its Bot files. */
@@ -358,75 +389,6 @@ export class BotRepository {
     return Boolean(this.db.prepare(`SELECT 1 FROM conversation_send_requests WHERE workspace_id=@workspaceId AND conversation_id=@conversationId AND status='reserved'
       UNION ALL SELECT 1 FROM conversation_turns WHERE workspace_id=@workspaceId AND conversation_id=@conversationId AND status='running' LIMIT 1`)
       .get({ workspaceId, conversationId }));
-  }
-
-  upsertCheck(input: {
-    id: string; botId: string; name: string; automationId?: string | null;
-    mechanicalRuleJson?: string | null; decisionRules?: string | null;
-  }): BotCheckRecord {
-    const result = this.db.prepare(`INSERT INTO bot_checks(id,bot_id,automation_id,name,mechanical_rule_json,decision_rules) VALUES(?,?,?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET automation_id=excluded.automation_id,name=excluded.name,
-        mechanical_rule_json=excluded.mechanical_rule_json,decision_rules=excluded.decision_rules,updated_at=CURRENT_TIMESTAMP
-      WHERE bot_checks.bot_id=excluded.bot_id`)
-      .run(input.id, input.botId, input.automationId ?? null, input.name, input.mechanicalRuleJson ?? null, input.decisionRules ?? null);
-    if (result.changes !== 1) throw new Error("bot_check_conflict");
-    return this.getCheck(input.botId, input.id)!;
-  }
-
-  getCheck(botId: string, id: string): BotCheckRecord | null {
-    return (this.db.prepare(`SELECT ${CHECK_COLUMNS} FROM bot_checks WHERE bot_id=? AND id=?`).get(botId, id) as BotCheckRecord | undefined) ?? null;
-  }
-
-  listChecks(botId: string): BotCheckRecord[] {
-    return this.db.prepare(`SELECT ${CHECK_COLUMNS} FROM bot_checks WHERE bot_id=? ORDER BY created_at,id`).all(botId) as unknown as BotCheckRecord[];
-  }
-
-  recordCheckObservation(input: { botId: string; id: string; hash: string | null; text: string | null; status: string }): boolean {
-    return this.db.prepare(`UPDATE bot_checks SET last_observation_hash=?,last_observation_text=?,last_status=?,
-      last_checked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE bot_id=? AND id=?`)
-      .run(input.hash, input.text, input.status, input.botId, input.id).changes === 1;
-  }
-
-  getEventStatus(botId: string, sourceKey: string): string | null {
-    const row = this.db.prepare("SELECT status FROM bot_events WHERE bot_id=? AND source_key=?")
-      .get(botId, sourceKey) as { status: string } | undefined;
-    return row?.status ?? null;
-  }
-
-  recordEvent(botId: string, sourceKey: string, status: string): void {
-    this.db.prepare("INSERT INTO bot_events(bot_id,source_key,status) VALUES(?,?,?)").run(botId, sourceKey, status);
-  }
-
-  countDecisionsToday(botId: string): number {
-    const row = this.db.prepare(`SELECT COUNT(*) AS count FROM bot_decisions WHERE bot_id=? AND created_at>=${TODAY}`)
-      .get(botId) as { count: number };
-    return Number(row.count);
-  }
-
-  startDecision(botId: string): number {
-    return Number(this.db.prepare("INSERT INTO bot_decisions(bot_id) VALUES(?)").run(botId).lastInsertRowid);
-  }
-
-  finishDecision(id: number, ok: boolean): void {
-    this.db.prepare("UPDATE bot_decisions SET ok=? WHERE id=?").run(ok ? 1 : 0, id);
-  }
-
-  /** For a call that never left the Host. */
-  discardDecision(id: number): void {
-    this.db.prepare("DELETE FROM bot_decisions WHERE id=?").run(id);
-  }
-
-  /** Latest consecutive failures; cooling down for six hours after the last one. */
-  decisionFailureStreak(botId: string): { count: number; coolingDown: boolean } {
-    const rows = this.db.prepare(`SELECT ok,created_at>datetime('now','-6 hours') AS recent FROM bot_decisions
-      WHERE bot_id=? AND ok IS NOT NULL ORDER BY id DESC LIMIT 100`).all(botId) as Array<{ ok: number; recent: number }>;
-    const success = rows.findIndex(row => row.ok === 1);
-    const count = success === -1 ? rows.length : success;
-    return { count, coolingDown: count > 0 && rows[0]!.recent === 1 };
-  }
-
-  deleteCheck(botId: string, id: string): boolean {
-    return this.db.prepare("DELETE FROM bot_checks WHERE bot_id=? AND id=?").run(botId, id).changes === 1;
   }
 
   /** Idempotent per (bot, sourceKey): a repeated source keeps its original row. */
@@ -453,14 +415,30 @@ export class BotRepository {
 
   createAsk(input: {
     id: string; botId: string; text: string; scope: BotAskScope; threadId?: string | null;
-    optionsJson?: string | null; expiresAt?: string | null;
+    topicKey?: string | null; optionsJson?: string | null; expiresAt?: string | null;
   }): BotAskRecord {
-    this.db.prepare("INSERT INTO bot_asks(id,bot_id,thread_id,text,options_json,scope,expires_at) VALUES(?,?,?,?,?,?,?)")
-      .run(input.id, input.botId, input.threadId ?? null, input.text, input.optionsJson ?? null, input.scope, input.expiresAt ?? null);
+    this.db.prepare("INSERT INTO bot_asks(id,bot_id,thread_id,topic_key,text,options_json,scope,expires_at) VALUES(?,?,?,?,?,?,?,?)")
+      .run(input.id, input.botId, input.threadId ?? null, input.topicKey ?? null, input.text, input.optionsJson ?? null, input.scope, input.expiresAt ?? null);
     // A wake turn is not pushed, so the question itself has to reach the operator.
     const home = this.db.prepare("SELECT home_conversation_id AS id FROM bots WHERE id=?").get(input.botId) as { id: string | null } | undefined;
     if (home?.id) this.enqueueNotification(JSON.stringify(["bot-ask", input.id]), home.id, "question.requested");
     return this.getAsk(input.botId, input.id)!;
+  }
+
+  hasPendingAskForTopic(botId: string, topicKey: string): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM bot_asks WHERE bot_id=? AND topic_key=? AND state='pending' LIMIT 1")
+      .get(botId, topicKey));
+  }
+
+  hasRecentDismissedAskForTopic(botId: string, topicKey: string, days = 7): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM bot_asks WHERE bot_id=? AND topic_key=? AND state='dismissed'
+      AND datetime(updated_at) > datetime('now',?) LIMIT 1`).get(botId, topicKey, `-${days} days`));
+  }
+
+  listRecentDismissedAsks(botId: string, days = 7, limit = 10): BotAskRecord[] {
+    return this.db.prepare(`SELECT ${ASK_COLUMNS} FROM bot_asks WHERE bot_id=? AND state='dismissed'
+      AND datetime(updated_at) > datetime('now',?) ORDER BY updated_at DESC,id DESC LIMIT ?`)
+      .all(botId, `-${days} days`, limit) as unknown as BotAskRecord[];
   }
 
   getAsk(botId: string, id: string): BotAskRecord | null {
@@ -473,13 +451,14 @@ export class BotRepository {
   }
 
   answerAsk(input: { botId: string; id: string; answerJson: string }): boolean {
-    return this.db.prepare(`UPDATE bot_asks SET state='answered',answer_json=?,answered_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP
+    return this.db.prepare(`UPDATE bot_asks SET state='answered',answer_json=?,
+      answered_at=strftime('%Y-%m-%d %H:%M:%f','now'),updated_at=strftime('%Y-%m-%d %H:%M:%f','now')
       WHERE bot_id=? AND id=? AND state='pending'`).run(input.answerJson, input.botId, input.id).changes === 1;
   }
 
   /** Closes an unanswered ask: the Bot withdraws it, the operator dismisses it. */
   closeAsk(botId: string, id: string, state: "withdrawn" | "dismissed"): boolean {
-    return this.db.prepare("UPDATE bot_asks SET state=?,updated_at=CURRENT_TIMESTAMP WHERE bot_id=? AND id=? AND state='pending'")
+    return this.db.prepare("UPDATE bot_asks SET state=?,updated_at=strftime('%Y-%m-%d %H:%M:%f','now') WHERE bot_id=? AND id=? AND state='pending'")
       .run(state, botId, id).changes === 1;
   }
 

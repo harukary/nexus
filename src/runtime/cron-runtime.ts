@@ -9,13 +9,12 @@ import type { AgentBackendPort } from "../backends/port.js";
 import type { RuntimeConversationSender } from "../conversations/service.js";
 import type { EventBus } from "../core/event-bus.js";
 import {sameExecutionTarget} from "../projects/work-target.js";
-import type { CronJobCondition, CronJobEntry, CronJobClaim, CronJobProbe, CronDefinitionInput, SqliteStore } from "../storage/sqlite.js";
+import type { CronJobCondition, CronJobDisabledBy, CronJobEntry, CronJobClaim, CronJobProbe, CronDefinitionInput, SqliteStore } from "../storage/sqlite.js";
 import { computeNextRunAtMs, normalizeSchedule } from "./cron-schedule.js";
 import {cronJobConfigVersion} from "./automation-definition.js";
 import {validateAutomationAgent,resolveAutomationWorkTarget,resolveAutomationSourceTarget,resolveAutomationAgentSettings,needsAutomationSource} from "./automation-contract.js";
 import type {ConversationForkService} from "../conversations/fork-service.js";
 import type {TaskLauncher} from "./task-launcher.js";
-import type {BotCheckRunner} from "../bots/check-runner.js";
 import {observeThreadNativeIdle} from "../conversations/native-idle.js";
 import type {AutomationEvent} from "../storage/types.js";
 
@@ -200,7 +199,13 @@ function resolveCronCondition(job: CronJobEntry): CronJobCondition {
   return { kind: "always" };
 }
 
-function doesProbeMatch(condition: CronJobCondition, result: CronProbeResult): boolean {
+export const MAX_UNANSWERED_BOT_AUTOMATION_RUNS = 3;
+
+function hashProbeStdout(stdout: string): string {
+  return createHash("sha256").update(stdout.trim()).digest("hex");
+}
+
+function doesProbeMatch(condition: CronJobCondition, result: CronProbeResult, lastProbeHash?: string): boolean {
   if (condition.kind === "always") {
     return true;
   }
@@ -212,6 +217,9 @@ function doesProbeMatch(condition: CronJobCondition, result: CronProbeResult): b
   }
   if (condition.kind === "stdout_contains") {
     return result.stdout.includes(condition.value);
+  }
+  if (condition.kind === "stdout_changed") {
+    return hashProbeStdout(result.stdout) !== lastProbeHash;
   }
   return new RegExp(condition.pattern, condition.flags).test(result.stdout);
 }
@@ -238,8 +246,8 @@ export class CronRuntime {
   setTaskLauncher(launcher:TaskLauncher):void{this.taskLauncher=launcher;}
   private forkService?:ConversationForkService;
   setForkService(service:ConversationForkService):void{this.forkService=service;}
-  private botChecks?:Pick<BotCheckRunner,"run">;
-  setBotCheckRunner(runner:Pick<BotCheckRunner,"run">):void{this.botChecks=runner;}
+  private botWakeKick?:()=>void;
+  setBotWakeKick(kick:()=>void):void{this.botWakeKick=kick;}
 
   start(input?: { recoverStale?: boolean }): void {
     if (this.closing || this.timer) return;
@@ -323,11 +331,11 @@ export class CronRuntime {
     this.start({ recoverStale: !wasRunning });
   }
 
-  listJobs(input?: { includeDisabled?: boolean; limit?: number }): CronJobEntry[] {
+  listJobs(input?: { includeDisabled?: boolean; limit?: number; botId?: string }): CronJobEntry[] {
     return this.deps.store.listCronJobs(input);
   }
 
-  createJob(input: CronJobCreateInput): CronJobEntry {
+  createJob(input: CronJobCreateInput, options?: { disabledBy?: CronJobDisabledBy | null }): CronJobEntry {
     const id = randomUUID();
     const now = Date.now();
     const timing=input.eventTrigger?{eventTrigger:input.eventTrigger}:{schedule:normalizeSchedule(input.schedule)};
@@ -343,7 +351,8 @@ export class CronRuntime {
       ...(input.probe ? { probe: input.probe } : {}),
       ...(input.condition ? { condition: input.condition } : {}),
       message: input.message,
-      deleteAfterRun: input.deleteAfterRun
+      deleteAfterRun: input.deleteAfterRun,
+      ...(options?.disabledBy !== undefined ? { disabledBy: options.disabledBy } : {})
     } as Parameters<typeof this.deps.store.addCronJob>[0];
     if (input.enabled&&nextRunAtMs!==undefined) createPayload.nextRunAtMs=nextRunAtMs;
     this.deps.store.addCronJob(createPayload);
@@ -376,7 +385,8 @@ export class CronRuntime {
   updateJob(
     id: string,
     input: CronJobUpdateInput,
-    expectedConfigVersion?:string
+    expectedConfigVersion?:string,
+    options?: { disabledBy?: CronJobDisabledBy | null; resetUnansweredRuns?: boolean }
   ): { status: "updated"; job: CronJobEntry } | { status: CronEditFailure } {
     const inspected=this.inspectEditableJob(id,expectedConfigVersion);
     if("status" in inspected)return inspected;
@@ -395,7 +405,9 @@ export class CronRuntime {
       ...(input.probe ? { probe: input.probe } : {}),
       ...(input.condition ? { condition: input.condition } : {}),
       message: input.message,
-      deleteAfterRun: input.deleteAfterRun
+      deleteAfterRun: input.deleteAfterRun,
+      ...(options?.disabledBy !== undefined ? { disabledBy: options.disabledBy } : {}),
+      ...(options?.resetUnansweredRuns !== undefined ? { resetUnansweredRuns: options.resetUnansweredRuns } : {})
     } as Parameters<typeof this.deps.store.updateCronJob>[0];
     if (input.enabled&&nextRunAtMs!==undefined) updatePayload.nextRunAtMs=nextRunAtMs;
     const updated = this.deps.store.updateCronJob(updatePayload);
@@ -425,14 +437,24 @@ export class CronRuntime {
 
   /** An operator may pause/resume even a system-owned definition, but cannot
    * replace its instructions, schedule, target or other protected fields. */
-  setJobEnabled(id:string,enabled:boolean,expectedConfigVersion:string):
+  setJobEnabled(
+    id:string,
+    enabled:boolean,
+    expectedConfigVersion:string,
+    options?: { disabledBy?: CronJobDisabledBy | null }
+  ):
     {status:"updated";job:CronJobEntry}|{status:CronEditFailure|"scheduled_time_must_be_future"} {
     const inspected=this.inspectEditableJob(id,expectedConfigVersion);
     if("status" in inspected)return inspected;
     const job=inspected.job;
-    if(job.enabled===enabled)return {status:"updated",job};
+    if(job.enabled===enabled){
+      if(!enabled && options?.disabledBy !== undefined && job.disabledBy !== options.disabledBy){
+        return this.updateJob(id,{...job,enabled},undefined,{disabledBy:options.disabledBy});
+      }
+      return {status:"updated",job};
+    }
     if(enabled&&job.schedule?.kind==="at"&&job.schedule.atMs<=Date.now())return {status:"scheduled_time_must_be_future"};
-    return this.updateJob(id,{...job,enabled});
+    return this.updateJob(id,{...job,enabled},undefined,{disabledBy:enabled?null:(options?.disabledBy??"operator"),resetUnansweredRuns:enabled});
   }
 
   removeJob(id:string,expectedConfigVersion?:string):"removed"|CronEditFailure {
@@ -471,7 +493,7 @@ export class CronRuntime {
         probe: {...job.probe, timeoutSec: Math.min(job.probe.timeoutSec ?? 300, 60)},
         ...(this.deps.repoRoot ? {repoRoot:this.deps.repoRoot} : {})
       });
-      return {status:"tested",matched:doesProbeMatch(resolveCronCondition(job),result),exitCode:result.exitCode};
+      return {status:"tested",matched:doesProbeMatch(resolveCronCondition(job),result,job.lastProbeHash),exitCode:result.exitCode};
     } catch {
       return {status:"probe_failed"};
     } finally {
@@ -629,48 +651,95 @@ export class CronRuntime {
         return await this.observeIdleBoundary(event)===event.boundarySeq&&sourceStillValid();
       };
       if(!await sourceReady()){this.finishSkippedJob(job,"source_changed",{});return;}
+      let effectiveBotUnanswered: number | undefined;
+      if (job.target.kind === "bot") {
+        const bot = this.deps.store.bots.getBot(this.deps.workspaceId, job.target.botId);
+        if (!bot || bot.status === "deleted") {
+          this.finishSkippedJob(job, "bot_gone", { botId: job.target.botId }, { disable: true });
+          return;
+        }
+        if (bot.status !== "active" || bot.pausedAt) {
+          this.finishSkippedJob(job, "bot_paused", { botId: bot.id });
+          return;
+        }
+        effectiveBotUnanswered = mode === "manual" ? 0 : job.unansweredRuns;
+        if (effectiveBotUnanswered > 0 && job.lastRunAtMs !== undefined &&
+            this.deps.store.bots.hasHumanActivitySince(this.deps.workspaceId, bot.id, job.lastRunAtMs)) {
+          effectiveBotUnanswered = 0;
+        }
+        if (mode !== "manual" && effectiveBotUnanswered >= MAX_UNANSWERED_BOT_AUTOMATION_RUNS) {
+          this.finishSkippedJob(job, "bot_unresponsive_paused", { botId: bot.id, unansweredRuns: effectiveBotUnanswered }, {
+            disable: true, disabledBy: "unresponsive", unansweredRuns: effectiveBotUnanswered
+          });
+          return;
+        }
+      }
       let probeContext:
         | {
             probe: CronJobProbe;
             result: CronProbeResult;
           }
         | undefined;
+      let probeHash: string | undefined;
       if (job.probe?.kind === "command") {
         const result = await this.probeRunner.run({
           probe: job.probe,
           ...(this.deps.repoRoot ? { repoRoot: this.deps.repoRoot } : {})
         });
         probeContext = { probe: job.probe, result };
+        probeHash = hashProbeStdout(result.stdout);
         const condition = resolveCronCondition(job);
-        // A Bot check has its own rule, so only an explicit condition filters its probe.
-        if (!(job.actionOptions?.kind==="bot"&&!job.condition) && !doesProbeMatch(condition, result)) {
+        if (!doesProbeMatch(condition, result, job.lastProbeHash)) {
           this.finishSkippedJob(job,`condition_not_matched:${condition.kind}`,{
             condition,
             exitCode: result.exitCode
-          });
+          }, effectiveBotUnanswered !== undefined ? { unansweredRuns: effectiveBotUnanswered } : {});
           return;
         }
       }
       if(!await sourceReady()){this.finishSkippedJob(job,"source_changed",{});return;}
-      if(job.actionOptions?.kind==="bot"){
-        const {botId,checkId}=job.actionOptions;
-        if(!this.botChecks)throw new Error("automation_bot_runner_unavailable");
-        const result=await this.botChecks.run({
-          botId,...(checkId?{checkId}:{}),sourceKey:"automation:"+runId,reason:"scheduled_check",
-          ...(probeContext?{observation:{text:probeContext.result.stdout,exitCode:probeContext.result.exitCode}}:{})
-        });
-        // Decision failures are skips, so they never shorten the schedule interval.
-        if(result.status!=="triggered"){
-          this.finishSkippedJob(job,"bot_"+result.status,{},result.status==="gone");
+      if(job.target.kind==="bot"){
+        const bot = this.deps.store.bots.getBot(this.deps.workspaceId, job.target.botId);
+        if (!bot || bot.status === "deleted") {
+          this.finishSkippedJob(job, "bot_gone", { botId: job.target.botId }, { disable: true });
+          return;
+        }
+        if (bot.status !== "active" || bot.pausedAt) {
+          this.finishSkippedJob(job, "bot_paused", { botId: bot.id });
           return;
         }
         this.deps.store.beginCronBotDispatch(this.deps.workspaceId,runId);
+        this.deps.store.bots.enqueueWake({
+          id: "wake_" + randomUUID(),
+          botId: bot.id,
+          reason: "automation",
+          sourceKey: "automation:" + runId,
+          payloadJson: JSON.stringify({
+            automationId: job.id,
+            automationName: job.name,
+            mode,
+            prompt: job.message,
+            ...(probeContext ? {
+              probe: {
+                command: probeContext.probe.command,
+                exitCode: probeContext.result.exitCode,
+                stdout: trimProbeOutput(probeContext.result.stdout),
+                stderr: trimProbeOutput(probeContext.result.stderr)
+              }
+            } : {}),
+            ...(job.sourceEvent ? { event: job.sourceEvent } : {})
+          })
+        });
+        const nextUnanswered = mode === "manual" ? 0 : (effectiveBotUnanswered ?? 0) + 1;
         const finalized=this.deps.store.finishCronJob({
-          id:job.id,runId,outcome:"accepted",finishedAtMs:Date.now(),reschedule:job
+          id:job.id,runId,outcome:"accepted",finishedAtMs:Date.now(),reschedule:job,
+          unansweredRuns: nextUnanswered,
+          ...(probeHash !== undefined ? { lastProbeHash: probeHash } : {})
         });
         if(!finalized.updated)throw new Error("cron_run_claim_lost");
+        this.botWakeKick?.();
         this.deps.store.addEventLog({workspaceId:this.deps.workspaceId,source:"system",eventType:"cron.run_finished",
-          payloadJson:JSON.stringify({id:job.id,jobName:job.name,mode,runId,botId})});
+          payloadJson:JSON.stringify({id:job.id,jobName:job.name,mode,runId,botId:bot.id})});
         this.deps.eventBus.publish({type:"logs_changed",payload:{source:"system",action:"cron_run_finished"}});
         return;
       }
@@ -691,7 +760,8 @@ export class CronRuntime {
         if(!task||task.automationRunId!==runId)throw new Error("automation_task_dispatch_unconfirmed");
         const finishedAt=Date.now();
         const finalized=this.deps.store.finishCronJob({
-          id:job.id,runId,outcome:"accepted",finishedAtMs:finishedAt,reschedule:job
+          id:job.id,runId,outcome:"accepted",finishedAtMs:finishedAt,reschedule:job,
+          ...(probeHash !== undefined ? { lastProbeHash: probeHash } : {})
         });
         if(!finalized.updated)throw new Error("cron_run_claim_lost");
         const eventType=finalized.outcome==="accepted"?"cron.run_finished":"cron.run_uncertain";
@@ -766,7 +836,8 @@ export class CronRuntime {
       });
       const finishedAt = Date.now();
       const finalize = this.deps.store.finishCronJob({
-        id:job.id,runId,outcome:"accepted",finishedAtMs:finishedAt,reschedule:job
+        id:job.id,runId,outcome:"accepted",finishedAtMs:finishedAt,reschedule:job,
+        ...(probeHash !== undefined ? { lastProbeHash: probeHash } : {})
       });
       if(!finalize.updated)throw new Error("cron_run_claim_lost");
 
@@ -823,11 +894,14 @@ export class CronRuntime {
     job:CronJobClaim,
     reason:string,
     details: Record<string, unknown> = {},
-    disable = false
+    options: { disable?: boolean; disabledBy?: CronJobDisabledBy | null; unansweredRuns?: number } = {}
   ): void {
     const finishedAt = Date.now();
     const finalize = this.deps.store.finishCronJob({
-      id:job.id,runId:job.runId,outcome:"skipped",disable,
+      id:job.id,runId:job.runId,outcome:"skipped",
+      disable: Boolean(options.disable),
+      ...(options.disabledBy !== undefined ? { disabledBy: options.disabledBy } : {}),
+      ...(options.unansweredRuns !== undefined ? { unansweredRuns: options.unansweredRuns } : {}),
       finishedAtMs:finishedAt,reasonCode:reason,error:reason,reschedule:job
     });
     if (!finalize.updated) {

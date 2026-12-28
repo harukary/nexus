@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { AgentBackendPort } from "../backends/port.js";
 import type { ConversationService } from "../conversations/service.js";
-import type { SqliteStore, ConversationRecord } from "../storage/sqlite.js";
+import type { SqliteStore, ConversationRecord, CronJobEntry } from "../storage/sqlite.js";
+import { cronJobConfigVersion } from "../runtime/automation-definition.js";
 import { assertBotFileSize, initializeBotFiles, readBotFile, writeBotFile } from "./files.js";
 import { settleMemoryTurn, undoableMemoryChange, undoMemoryChange } from "./memory-undo.js";
 import { botHomeDir, ensureBotHomeDir } from "./paths.js";
@@ -51,6 +52,28 @@ export interface BotStopResult {
   interrupted: string[];
   cancelledTasks: string[];
   failed: string[];
+}
+
+export function projectBotAutomation(job: CronJobEntry) {
+  return {
+    id: job.id,
+    name: job.name,
+    enabled: job.enabled,
+    disabledBy: job.disabledBy ?? null,
+    unansweredRuns: job.unansweredRuns,
+    revision: cronJobConfigVersion(job),
+    trigger: job.eventTrigger
+      ? { kind: "event" as const, event: job.eventTrigger.event, ...(job.eventTrigger.idleSeconds !== undefined ? { idleSeconds: job.eventTrigger.idleSeconds } : {}) }
+      : { kind: "schedule" as const, schedule: job.schedule, deleteAfterRun: job.deleteAfterRun },
+    prompt: job.message,
+    hasProbe: Boolean(job.probe),
+    condition: job.condition ?? null,
+    running: job.running,
+    nextRunAtMs: job.nextRunAtMs ?? null,
+    lastRunAtMs: job.lastRunAtMs ?? null,
+    lastStatus: job.lastStatus ?? null,
+    lastError: job.lastError ?? null
+  };
 }
 
 export class BotService {
@@ -163,14 +186,11 @@ export class BotService {
     if (!bot) throw new Error("bot_not_found");
     if (bot.isLeader) throw new Error("bot_leader_undeletable");
     // Outside the transaction: removal owns one. A run in progress disables itself on its next firing.
-    for (const check of store.bots.listChecks(botId)) {
-      if (check.automationId) store.removeCronJob(check.automationId);
-    }
+    store.removeCronJobsForBot(workspaceId, botId);
     store.bots.transaction(() => {
       if (bot.status !== "deleted") store.bots.updateBot({ workspaceId, id: botId, status: "deleted", paused: true });
       store.bots.cancelPendingWakes(botId);
       store.bots.cancelPendingAsks(botId);
-      for (const check of store.bots.listChecks(botId)) store.bots.deleteCheck(botId, check.id);
     });
     const stopped = await this.interruptWork(botId);
     const archiveFailed: string[] = [];
@@ -287,8 +307,9 @@ export class BotService {
       agentsMd: readBotFile(contextHome, bot.slug, "AGENTS.md"),
       memoryMd: readBotFile(contextHome, bot.slug, "MEMORY.md"),
       workThreads: this.listWorkThreads(bot.id),
-      checks: store.bots.listChecks(bot.id),
+      automations: store.listCronJobsForBot(workspaceId, bot.id).map(projectBotAutomation),
       pendingAsks: store.bots.listPendingAsks(bot.id),
+      recentDismissedAsks: store.bots.listRecentDismissedAsks(bot.id, 7, 10),
       counts: store.bots.summaryCounts(workspaceId, bot.id)
     };
   }
@@ -333,10 +354,11 @@ export class BotService {
   }
 
   private overview(bot: BotRecord): string {
-    const { store } = this.deps;
+    const { store, workspaceId } = this.deps;
     const lines = [
       ...this.listWorkThreads(bot.id).slice(0, 10).map(thread => `Work thread: ${thread.title ?? thread.conversationId}`),
-      ...store.bots.listChecks(bot.id).map(check => `Check: ${check.name} (${check.lastStatus ?? "not run"})`),
+      ...store.listCronJobsForBot(workspaceId, bot.id).map(job =>
+        `Automation: ${job.name} (${job.enabled ? (job.lastStatus ?? "ready") : job.disabledBy === "unresponsive" ? "paused: unresponsive" : "paused"})`),
       ...store.bots.listPendingAsks(bot.id).map(ask => `Pending ask: ${ask.text.slice(0, 200)}`)
     ];
     return lines.join("\n") || "No work threads, checks or pending asks.";

@@ -16,7 +16,6 @@ import type {
   CronRunEntry,
   CronFinishInput,
   CronFinishResult,
-  CronDefinitionInput,
   EventLogEntry,
   HeartbeatSettings,
   NexusProjectEntry,
@@ -782,7 +781,7 @@ export class SqliteStore implements BackendSessionStorePort {
     return this.runtimeControl.updateHeartbeatSettings(input);
   }
 
-  addCronJob(input:CronDefinitionInput&{id:string;workspaceId:string;nextRunAtMs?:number}): void {
+  addCronJob(input:Parameters<CronRepository["addCronJob"]>[0]): void {
     this.cronJobs.addCronJob(input);
   }
 
@@ -790,20 +789,28 @@ export class SqliteStore implements BackendSessionStorePort {
     return this.cronJobs.getCronJob(id);
   }
 
-  listCronJobs(input?: { includeDisabled?: boolean; limit?: number }): CronJobEntry[] {
+  listCronJobs(input?: { includeDisabled?: boolean; limit?: number; botId?: string }): CronJobEntry[] {
     return this.cronJobs.listCronJobs(input);
+  }
+
+  listCronJobsForBot(workspaceId: string, botId: string): CronJobEntry[] {
+    return this.cronJobs.listForBot(workspaceId, botId);
   }
 
   countCronJobsForConversation(workspaceId: string, conversationId: string): number {
     return this.cronJobs.countForConversation(workspaceId, conversationId);
   }
 
-  updateCronJob(input:CronDefinitionInput&{id:string;nextRunAtMs?:number}): boolean {
+  updateCronJob(input:Parameters<CronRepository["updateCronJob"]>[0]): boolean {
     return this.cronJobs.updateCronJob(input);
   }
 
   removeCronJob(id: string): "removed" | "not_found" | "already_running" {
     return this.cronJobs.removeCronJob(id);
+  }
+
+  removeCronJobsForBot(workspaceId: string, botId: string): void {
+    this.cronJobs.removeForBot(workspaceId, botId);
   }
 
   claimDueCronJobs(nowMs:number,limit:number,workspaceId?:string):CronJobClaim[]{

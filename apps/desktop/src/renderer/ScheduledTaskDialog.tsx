@@ -7,9 +7,9 @@ import { SCHEDULE_CREATION_SLOT, unwrap, type HostStatus } from "../shared/bridg
 import { Modal } from "./Modal";
 
 const schedules:Array<[ScheduledTaskSchedule["kind"],string]>=[["at","Once"],["every","Every N seconds"],["hourly","Hourly"],["interval","Aligned interval"],["daily","Daily"],["weekly","Weekly"]];
-const conditions:Array<[ScheduledTaskCondition["kind"],string]>=[["command_success","Exit code 0"],["command_exit_code","Exit code"],["stdout_contains","Output contains"],["stdout_regex","Output matches"],["always","Always"]];
-type Props={host:HostStatus;job?:ScheduledTask;thread?:{id:string;title:string};close:()=>void};
-export function ScheduledTaskDialog({host,job,thread,close}:Props){
+const conditions:Array<[ScheduledTaskCondition["kind"],string]>=[["command_success","Exit code 0"],["command_exit_code","Exit code"],["stdout_contains","Output contains"],["stdout_regex","Output matches"],["stdout_changed","Output changed"],["always","Always"]];
+type Props={host:HostStatus;job?:ScheduledTask;thread?:{id:string;title:string};bot?:{id:string;name:string};close:()=>void};
+export function ScheduledTaskDialog({host,job,thread,bot,close}:Props){
   const qc=useQueryClient(),prefix=["host",host.serverId,host.deviceId];
   const [name,setName]=useState(job?.name??""),[message,setMessage]=useState(job?.message??"");
   const [enabled,setEnabled]=useState(job?.enabled??true),[deleteAfterRun,setDeleteAfterRun]=useState(job?.deleteAfterRun??false);
@@ -24,7 +24,7 @@ export function ScheduledTaskDialog({host,job,thread,close}:Props){
   const lock=useRef(false);
   const pending=useQuery({queryKey:[...prefix,"schedule-creation-pending"],enabled:!job,queryFn:()=>window.nexus.pendingSend(host.serverId,SCHEDULE_CREATION_SLOT).then(unwrap),staleTime:0,refetchOnMount:"always",retry:false});
   const latest=useQuery({queryKey:[...prefix,"scheduled-task",job?.id],enabled:!!job,queryFn:()=>window.nexus.call(host.serverId,"getScheduledTask",job!.id).then(unwrap),refetchInterval:5000,refetchOnMount:"always",staleTime:0,retry:false});
-  const navigation=useInfiniteQuery({queryKey:[...prefix,"schedule-targets",query.trim()],enabled:!job&&!thread,
+  const navigation=useInfiniteQuery({queryKey:[...prefix,"schedule-targets",query.trim()],enabled:!job&&!thread&&!bot,
     queryFn:({pageParam})=>window.nexus.call(host.serverId,"listNavigation",{limit:100,cursor:pageParam,q:query.trim(),archived:false}).then(unwrap),
     initialPageParam:undefined as string|undefined,getNextPageParam:p=>p.nextCursor??undefined});
   const candidates=navigation.data?.pages.flatMap(p=>p.conversations).filter(c=>!c.archivedAt&&!c.botId&&!c.conversationId.startsWith("system:"))??[];
@@ -41,6 +41,7 @@ export function ScheduledTaskDialog({host,job,thread,close}:Props){
     await qc.invalidateQueries({queryKey:[...prefix,"scheduled-tasks"]});
     await qc.invalidateQueries({queryKey:[...prefix,"automations"]});
     await qc.invalidateQueries({queryKey:[...prefix,"automation"]});
+    await qc.invalidateQueries({queryKey:[...prefix,"bots"]});
     await qc.invalidateQueries({queryKey:[...prefix,"activity"]});
     await qc.invalidateQueries({queryKey:[...prefix,"navigation"]});
     await qc.invalidateQueries({queryKey:["thread",host.serverId]});
@@ -70,6 +71,8 @@ export function ScheduledTaskDialog({host,job,thread,close}:Props){
         originalCondition?.kind==="stdout_contains"&&condition==="stdout_contains"&&value===originalCondition.value?originalCondition:
         originalCondition?.kind==="stdout_regex"&&condition==="stdout_regex"&&value===originalCondition.pattern&&flags===(originalCondition.flags??"")?originalCondition:toCondition(condition,value,flags);
       unwrap(await window.nexus.call(host.serverId,"updateScheduledTask",job.id,{...input,expectedConfigVersion:job.configVersion,...(job.probe?{condition:nextCondition}:{})}));
+    }else if(bot){
+      unwrap(await window.nexus.call(host.serverId,"createScheduledTask",{...input,botId:bot.id}));
     }else{
       if(!target)throw new Error("Select a thread first.");
       unwrap(await window.nexus.call(host.serverId,"createScheduledTask",{...input,conversationId:target}));
@@ -95,7 +98,7 @@ export function ScheduledTaskDialog({host,job,thread,close}:Props){
     {activity.data?.cronEnabled===false&&<div className="ui-banner"><Info size={15}/><span>Automatic scheduling is off on this host. A saved task will not run automatically.</span></div>}
     {connected&&stale&&job&&<p className="error">Task settings changed or are unavailable. Close and reopen to load the latest configuration.</p>}
     {field("Task name",name,setName,"Daily project review")}
-    {job?<p className="meta">Target: {job.conversationId??(job.target.kind==="dedicated"?"Dedicated thread":"New thread each run")}</p>:thread?<p className="meta">Thread: {thread.title}</p>:<>
+    {job?<p className="meta">Target: {job.conversationId??(job.target.kind==="bot"?"Bot":job.target.kind==="dedicated"?"Dedicated thread":"New thread each run")}</p>:bot?<p className="meta">Bot: {bot.name}</p>:thread?<p className="meta">Thread: {thread.title}</p>:<>
       <label className="field">Find thread<input value={query} maxLength={200} onChange={e=>setQuery(e.target.value)} disabled={busy||blocked} placeholder="Title or project"/></label>
       {target&&<p className="meta">Selected: {selectedLabel||target}</p>}
       <label className="field">Thread<select aria-label="Target thread" value={target} disabled={busy||blocked} onChange={e=>{const item=candidates.find(c=>c.conversationId===e.target.value);setTarget(e.target.value);setSelectedLabel(item?.title??item?.firstUserMessagePreview??"Untitled");}}>
@@ -122,6 +125,6 @@ export function ScheduledTaskDialog({host,job,thread,close}:Props){
       <p className="meta">{job.enabled?"Pause the task before testing.":"Tests use the saved condition: "+conditionLabel(job.condition)}</p>
       <button className="secondary" disabled={!canMutate||job.enabled} onClick={test}>Test saved trigger</button></div>}
     {notice&&<p role="status">{notice}</p>}{error&&<p className="error" role="alert">{error}</p>}
-    <div className="modal-actions">{job&&<button className="danger-button" disabled={!canMutate} onClick={remove}>Delete task</button>}<button className="secondary" disabled={busy} onClick={dismiss}>Close</button><button className="primary" disabled={!canMutate||!name.trim()||!message.trim()||!job&&!target} onClick={save}>{job?"Save task":"Create task"}</button></div>
+    <div className="modal-actions">{job&&<button className="danger-button" disabled={!canMutate} onClick={remove}>Delete task</button>}<button className="secondary" disabled={busy} onClick={dismiss}>Close</button><button className="primary" disabled={!canMutate||!name.trim()||!message.trim()||(!job&&!bot&&!target)} onClick={save}>{job?"Save task":"Create task"}</button></div>
   </Modal>;
 }

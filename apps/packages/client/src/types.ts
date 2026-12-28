@@ -251,10 +251,12 @@ export type ScheduledTaskSchedule =
   | {kind:"weekly";weekday:number;hour:number;minute:number;timeZone:string};
 
 export type ScheduledTaskCondition =
-  | {kind:"always"|"command_success"}
+  | {kind:"always"|"command_success"|"stdout_changed"}
   | {kind:"command_exit_code";exitCode:number}
   | {kind:"stdout_contains";value:string}
   | {kind:"stdout_regex";pattern:string;flags?:string};
+
+export type AutomationDisabledBy = "operator" | "bot" | "unresponsive";
 
 export interface ScheduledTaskSettings {
   name:string;
@@ -266,7 +268,9 @@ export interface ScheduledTaskSettings {
 export interface ScheduledTaskSummary extends Omit<ScheduledTaskSettings,"message"> {
   id:string;
   conversationId:string|null;
-  target:{kind:"conversation";conversationId:string}|{kind:"dedicated"}|{kind:"new_each_run"};
+  target:{kind:"conversation";conversationId:string}|{kind:"dedicated"}|{kind:"new_each_run"}|{kind:"bot";botId:string};
+  disabledBy?:AutomationDisabledBy|null;
+  unansweredRuns?:number;
   conditional:boolean;
   running:boolean;
   nextRunAtMs:number|null;
@@ -287,7 +291,7 @@ export type AutomationWorkTarget = "source"|{projectId:string;rootId:string;work
 /** A retained manual run was queued, not necessarily started or completed. */
 export type AutomationRunReceipt = {status:"queued";runId:string};
 export type AutomationDefinition = {
-  id:string;name:string;enabled:boolean;revision:string;trigger:AutomationTrigger;conversationId?:string|null;
+  id:string;name:string;enabled:boolean;disabledBy?:AutomationDisabledBy|null;unansweredRuns?:number;revision:string;trigger:AutomationTrigger;conversationId?:string|null;
   action:({kind:"agent";target:ScheduledTask["target"]|{kind:"fork"};backend?:BackendKind|"inherit";model?:string;reasoningEffort?:string;prompt?:string;workTarget?:AutomationWorkTarget}
     |{kind:"command";shell:string;timeoutSec:number;script?:string;workTarget:AutomationWorkTarget});
   filter?:{projectIds?:string[];conversationIds?:string[];backends?:BackendKind[];origins?:string[];

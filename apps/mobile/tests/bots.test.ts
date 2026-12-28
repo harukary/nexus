@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { buildTimeline } from "@nexus/client/timeline";
 import { NexusApiClient } from "@nexus/client/client";
-import { botCheckLiveness, botNeedsYouText, botWorkRows, orderBots, selectedBot } from "@nexus/client/bots";
-import { assignedWorkRows, botAttention, checkStatus, creationDraft, isSetAside, lastPersonInputAt, nextAsk } from "../src/features/tabs/botPresentation";
+import { botAutomationLiveness, botNeedsYouText, botWorkRows, orderBots, selectedBot } from "@nexus/client/bots";
+import { assignedWorkRows, automationStatus, botAttention, creationDraft, isSetAside, lastPersonInputAt, nextAsk } from "../src/features/tabs/botPresentation";
 import type { ConversationSummary, TimelineBlock } from "@nexus/client/types";
 
 function client(body: unknown) {
@@ -135,13 +135,14 @@ describe("Bot presentation", () => {
     expect(creationDraft("", false)).toMatch(/^Create a new specialist Bot/);
   });
 
-  it("localizes check outcomes without treating paused or failed checks as healthy", () => {
+  it("localizes automation outcomes without treating paused or failed runs as healthy", () => {
     const now = Date.parse("2026-01-01T00:12:00Z");
-    const check = { lastCheckedAt: "2026-01-01 00:00:00", lastStatus: "ok_unchanged" };
-    expect(checkStatus(check, false, true, now).text).toBe("✓ 12分前に確認・異常なし");
-    expect(checkStatus(check, true, true, now).text).toContain("一時停止中");
-    expect(checkStatus({ ...check, lastStatus: "failed" }, false, true, now).text).toContain("確認エラー");
-    expect(checkStatus(check, false, false, now)).toEqual(botCheckLiveness(check, false, now));
+    const item = { enabled: true, disabledBy: null, lastRunAtMs: Date.parse("2026-01-01T00:00:00Z"), lastStatus: "ok" as const, lastError: null };
+    expect(automationStatus(item, false, true, now).text).toBe("✓ 12分前に実行");
+    expect(automationStatus(item, true, true, now).text).toContain("一時停止中");
+    expect(automationStatus({ ...item, enabled: false, disabledBy: "unresponsive" }, false, true, now).text).toContain("自動停止");
+    expect(automationStatus({ ...item, lastStatus: "error", lastError: "failed" }, false, true, now).text).toContain("エラー");
+    expect(automationStatus(item, false, false, now)).toEqual(botAutomationLiveness(item, false, now));
   });
 
   it("keeps older completed assignments and their Projects in the Work sheet", () => {
@@ -163,13 +164,15 @@ describe("Bot presentation", () => {
     expect(result.active.map(item => [item.conversationId, item.state])).toEqual([["running", "running"], ["missing", "unknown"]]);
   });
 
-  it("describes check liveness from UTC timestamps", () => {
+  it("describes automation liveness from timestamps", () => {
     const now = Date.parse("2026-01-01T00:10:00Z");
-    const check = { lastCheckedAt: "2026-01-01 00:05:00", lastStatus: "ok_unchanged" };
-    expect(botCheckLiveness(check, false, now)).toEqual({ tone: "ok", text: "✓ Checked 5m ago · no issues" });
-    expect(botCheckLiveness({ ...check, lastStatus: "decision_limit" }, false, now).tone).toBe("error");
-    expect(botCheckLiveness({ ...check, mechanicalRuleJson: '{"botPaused":true}' }, false, now).tone).toBe("paused");
-    expect(botCheckLiveness(check, true, now).tone).toBe("paused");
-    expect(botCheckLiveness({ lastCheckedAt: null, lastStatus: null }, false, now).tone).toBe("idle");
+    const item = { enabled: true, disabledBy: null, lastRunAtMs: Date.parse("2026-01-01T00:05:00Z"), lastStatus: "ok" as const, lastError: null };
+    expect(botAutomationLiveness(item, false, now)).toEqual({ tone: "ok", text: "✓ Ran 5m ago" });
+    expect(botAutomationLiveness({ ...item, lastStatus: "skipped" }, false, now)).toEqual({ tone: "ok", text: "✓ Ran 5m ago · skipped" });
+    expect(botAutomationLiveness({ ...item, lastStatus: "error", lastError: "boom" }, false, now).tone).toBe("error");
+    expect(botAutomationLiveness({ ...item, enabled: false, disabledBy: "unresponsive" }, false, now)).toEqual({ tone: "paused", text: "Auto-paused (no reply) · 5m ago" });
+    expect(botAutomationLiveness({ ...item, enabled: false }, false, now).tone).toBe("paused");
+    expect(botAutomationLiveness(item, true, now).tone).toBe("paused");
+    expect(botAutomationLiveness({ enabled: true, disabledBy: null, lastRunAtMs: null, lastStatus: null, lastError: null }, false, now).tone).toBe("idle");
   });
 });

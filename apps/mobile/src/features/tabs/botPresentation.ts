@@ -1,4 +1,4 @@
-import { botAgo, botCheckLiveness, botCreationPrompt, botWorkRows, type BotNeedsYouItem, type BotWorkThread } from "@nexus/client/bots";
+import { botAgo, botAutomationLiveness, botCreationPrompt, botWorkRows, type BotNeedsYouItem, type BotWorkThread } from "@nexus/client/bots";
 import type { TimelineEntry } from "@nexus/client/timeline";
 import type { ConversationSummary } from "@nexus/client/types";
 import { parseServerTimestamp } from "@nexus/client/time";
@@ -48,14 +48,17 @@ export function workTime(value: string, japanese: boolean, now = Date.now()) {
   return japanese ? ago.replace("just now", "たった今").replace("m ago", "分前").replace("h ago", "時間前").replace("d ago", "日前") : ago;
 }
 
-export function checkStatus(check: Parameters<typeof botCheckLiveness>[0], paused: boolean, japanese: boolean, now = Date.now()) {
-  const status = botCheckLiveness(check, paused, now);
+export function automationStatus(automation: Parameters<typeof botAutomationLiveness>[0], paused: boolean, japanese: boolean, now = Date.now()) {
+  const status = botAutomationLiveness(automation, paused, now);
   if (!japanese) return status;
-  const ago = check.lastCheckedAt && workTime(check.lastCheckedAt, true, now);
+  const ago = automation.lastRunAtMs ? workTime(new Date(automation.lastRunAtMs).toISOString(), true, now) : null;
+  if (!automation.enabled && automation.disabledBy === "unresponsive") {
+    return { ...status, text: ago ? "応答なしのため自動停止 · " + ago : "応答なしのため自動停止" };
+  }
   switch (status.tone) {
-    case "idle": return { ...status, text: "まだ確認していません" };
-    case "paused": return { ...status, text: ago ? "一時停止中 · 前回の確認は" + ago : "一時停止中" };
-    case "error": return { ...status, text: "✕ 確認エラー · " + (check.lastStatus ?? "不明") + " · " + ago };
-    case "ok": return { ...status, text: "✓ " + ago + (ago === "たった今" ? "確認・" : "に確認・") + (check.lastStatus === "triggered" ? "変更に対応" : "異常なし") };
+    case "idle": return { ...status, text: "まだ実行していません" };
+    case "paused": return { ...status, text: ago ? "一時停止中 · 前回 " + ago : "一時停止中" };
+    case "error": return { ...status, text: "✕ エラー · " + (automation.lastError ?? "不明") + " · " + ago };
+    case "ok": return { ...status, text: "✓ " + ago + (automation.lastStatus === "skipped" ? " · スキップ" : "に実行") };
   }
 }

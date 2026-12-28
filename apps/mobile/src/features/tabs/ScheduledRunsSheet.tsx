@@ -80,7 +80,7 @@ export function ScheduledRunsSheet({client,serverId,deviceId,hostName,jobId,init
         {row(L("定義","Definition"),run.jobName+(run.definitionAvailable?"":L("（削除済み）"," (removed)")))}
         {row(L("状態","Status"),scheduledRunStatus(run)+(detail.isError?L(" · 最終確認時"," · last known"):""))}
         {run.reasonCode?row(L("理由","Outcome"),reason(run.reasonCode)??run.reasonCode):null}
-        {row(L("対象","Target"),run.actionKind==="command"?L("コマンド","Command"):run.targetKind==="conversation"?L("既存Thread","Existing Thread"):run.targetKind==="dedicated"?L("専用Thread","Dedicated Thread"):run.targetKind==="fork"?L("元Threadから分岐","Fork source Thread"):L("実行ごとに新規Thread","New Thread per run"))}
+        {row(L("対象","Target"),run.actionKind==="command"?L("コマンド","Command"):run.targetKind==="bot"?"Bot":run.targetKind==="conversation"?L("既存Thread","Existing Thread"):run.targetKind==="dedicated"?L("専用Thread","Dedicated Thread"):run.targetKind==="fork"?L("元Threadから分岐","Fork source Thread"):L("実行ごとに新規Thread","New Thread per run"))}
         {row(L("準備開始","Started"),date(run.startedAtMs))}
         {run.state==="accepted"?<Text style={{color:colors.fg.secondary,fontSize:12,paddingVertical:10}}>
           {run.actionKind==="command"?L("起動の受付とTaskの終了は別の状態です。","Dispatch acceptance and Task completion are separate states."):L("送信処理の終了とAIターンの完了は別の状態です。","Dispatch settlement and native turn completion are separate states.")}
