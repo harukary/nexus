@@ -7,7 +7,7 @@ import { createInterface } from "node:readline";
 
 type Host={name:string;qrPayload:string};
 
-test("closes a Bot question without answering and hides the memory notice",async()=>{
+test("closes a Bot question without answering and keeps memory undo only in Setup",async()=>{
   const shots=process.env.NEXUS_SHOTS_DIR;
   const profile=await mkdtemp(join(tmpdir(),"nexus-desktop-bots-"));
   const fixture=spawn(process.execPath,["--import","tsx",resolve("tests/fixture-daemon.mjs")],
@@ -30,11 +30,9 @@ test("closes a Bot question without answering and hides the memory notice",async
     const needs=page.getByRole("region",{name:"Needs you"}),view=page.locator(".bots-view");
     await needs.getByRole("button",{name:/Needs you · 1/}).click();
     await expect(needs.getByRole("button",{name:"Keep the old page"})).toBeVisible();
-    await expect(view.getByText("Memory was updated")).toBeVisible();
+    await expect(view.getByText("Memory was updated")).toHaveCount(0);
     if(shots)await page.screenshot({path:join(shots,"bots-open.png")});
 
-    await view.locator(".bots-undo").getByRole("button",{name:"Close",exact:true}).click();
-    await expect(view.getByText("Memory was updated")).toHaveCount(0);
     await view.getByRole("tab",{name:"Setup"}).click();
     await expect(view.getByText("Memory was updated")).toBeVisible();
     await view.getByRole("tab",{name:"Chat"}).click();

@@ -78,16 +78,12 @@ function NeedsYou({host,items,bots,openThread}:{host:HostStatus;items:BotNeedsYo
   </section>;
 }
 
-/** `closable` is for the Chat tab. Setup keeps the edit available until it can no longer be undone. */
-function MemoryUndo({host,detail,closable=false}:{host:HostStatus;detail:BotDetail;closable?:boolean}){
+/** Setup keeps the memory edit undo available until it can no longer be undone. */
+function MemoryUndo({host,detail}:{host:HostStatus;detail:BotDetail}){
   const action=useBotAction(host);
-  const key="nexus.desktop.botMemorySeen:"+host.serverId+":"+detail.bot.id;
-  const [seen,setSeen]=useState(()=>localStorage.getItem(key));
-  if(!detail.memoryUndo?.canUndo||(closable&&seen===detail.memoryUndo.changedAt))return null;
-  const changedAt=detail.memoryUndo.changedAt;
+  if(!detail.memoryUndo?.canUndo)return null;
   return <div className="ui-banner bots-undo"><span>Memory was updated</span>
     <button className="secondary" disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"undoBotMemory",detail.bot.id)))}>戻す</button>
-    {closable&&<button className="icon-button" aria-label="Close" title="Close" onClick={()=>{localStorage.setItem(key,changedAt);setSeen(changedAt);}}><X size={15}/></button>}
     {action.error&&<span className="error" role="alert">{action.error}</span>}
   </div>;
 }
@@ -234,7 +230,7 @@ function BotPane({host,botId,openThread,deleted}:{host:HostStatus;botId:string;o
       {data?.bot.pausedAt&&<p className="meta">Paused</p>}
       {data&&detail.isError&&<p className="error">Unconfirmed · showing last known</p>}
       {!data?detail.isError?<p className="error">Bot unavailable. <button onClick={()=>void detail.refetch()}>Retry</button></p>:<p className="meta">Loading Bot…</p>:
-        segment==="chat"?<><Notices host={host} detail={data}/><MemoryUndo host={host} detail={data} closable/>{homeId?<button className="primary" onClick={()=>openThread(host,homeId)}>Open chat</button>:<p className="meta">The Bot chat is not ready yet.</p>}</>:
+        segment==="chat"?<><Notices host={host} detail={data}/>{homeId?<button className="primary" onClick={()=>openThread(host,homeId)}>Open chat</button>:<p className="meta">The Bot chat is not ready yet.</p>}</>:
         segment==="work"?<Work host={host} detail={data} openThread={openThread}/>:
         <Setup host={host} detail={data} deleted={deleted}/>}
     </div>

@@ -223,7 +223,7 @@ function NoticeCard({ host, notice }: { host: HostConnection; notice: NonNullabl
   </View>;
 }
 
-/** Above the composer: the next question or report, then the latest memory edit. Writing a message sets them aside. */
+/** Above the composer: the next question or report. Writing a message sets them aside. */
 function ComposerNotices({ host, asks, detail, homeId, timeline }: {
   host: HostConnection; asks: BotAskItem[]; detail?: BotDetail; homeId: string; timeline: readonly TimelineEntry[];
 }) {
@@ -231,17 +231,14 @@ function ComposerNotices({ host, asks, detail, homeId, timeline }: {
   const L = useL();
   const keyboardVisible = useKeyboardVisible();
   const [toggled, setToggled] = useState<{ askId: string; open: boolean; at: number } | null>(null);
-  const [closedMemory, setClosedMemory] = useState("");
   // The loaded window can move to older history, so the latest input seen is kept.
   const [personInputAt, setPersonInputAt] = useState(0);
   const latest = lastPersonInputAt(timeline);
   if (latest > personInputAt) setPersonInputAt(latest);
   const ask = nextAsk(asks, personInputAt);
-  const undo = detail?.memoryUndo;
-  const showMemory = Boolean(undo?.canUndo && !isSetAside(undo.changedAt, personInputAt) && closedMemory !== undo.changedAt);
   // A question takes the space first; reports wait behind it.
   const notice = ask ? undefined : detail?.notices?.filter(item => !isSetAside(item.createdAt, personInputAt)).at(-1);
-  if (!ask && !notice && !showMemory) return null;
+  if (!ask && !notice) return null;
   const chosen = ask && toggled?.askId === ask.id && toggled.at === personInputAt ? toggled.open : undefined;
   // While typing, options would leave no room for the chat. An ask without options needs the keyboard itself.
   const open = ask && (chosen ?? !isSetAside(ask.createdAt, personInputAt)) && !(keyboardVisible && ask.options.length);
@@ -259,7 +256,6 @@ function ComposerNotices({ host, asks, detail, homeId, timeline }: {
           <ChevronUp size={16} color={colors.fg.secondary} />
         </Pressable> : null}
     {notice ? <NoticeCard key={notice.id} host={host} notice={notice} /> : null}
-    {showMemory ? <MemoryUndo host={host} detail={detail!} onClose={() => setClosedMemory(undo!.changedAt)} /> : null}
   </View>;
 }
 
