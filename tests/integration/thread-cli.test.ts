@@ -47,6 +47,10 @@ describe("Thread CLI common gateway contract",()=>{
       expect(snapshot.messages).toMatchObject([{text:"Original",phase:"final",invocations:sendBody.invocations}]);
       expect((await cli(["snapshot",id])).messages).toEqual([]);
       expect((await cli(["messages",id,"--last","1"])).messages).toMatchObject([{text:"Original"}]);
+      const summarized=await cli(["messages",id,"--last","1","--summary"]);
+      expect(summarized).not.toHaveProperty("turns");
+      expect(summarized.messages).toEqual([expect.objectContaining({direction:"inbound",phase:"final",text:"Original"})]);
+      expect(summarized.messages[0]).not.toHaveProperty("execution");
       const branch=await input("fork",id,{boundary:{kind:"latest",expectedSeq:snapshot.latestSeq},intent:{kind:"fork"},clientRequestId:"branch"});
       const childId=branch.conversation.conversationId;
       expect(childId).not.toBe(id);

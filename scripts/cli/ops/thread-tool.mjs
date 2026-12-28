@@ -16,7 +16,7 @@ const reads = {
   list: ["/api/conversations", ["limit", "cursor", "q", "projectId", "includeArchived", "include-system", "order", "full"]],
   show: ["", ["full"]],
   snapshot: ["/snapshot", ["full"]],
-  messages: ["/messages", ["limit", "before", "around","after","last"]],
+  messages: ["/messages", ["limit", "before", "around","after","last","summary"]],
   interactions: ["/interactions", []],
   "interaction-history": ["/interactions/history", ["kind", "limit", "before"]],
   branches: ["/branches", []],
@@ -54,7 +54,7 @@ export const usage = `Usage:
   nexus thread attach <id> <filePath> [--caption <text>] [--request-id <id>]
   nexus thread attach <id> --artifact-id <id> [--caption <text>] [--request-id <id>]
   nexus thread show|snapshot <id> [--full]
-  nexus thread messages <id> [--last <n>] [--after <message-id>]
+  nexus thread messages <id> [--last <n>] [--after <message-id>] [--summary]
   nexus thread <show|snapshot|messages|interactions|interaction-history|branches|settings> <id> [query flags]
   nexus thread completions <id> --kind <file|context|subagent> [--query <text>]
   nexus thread receipt <id> <clientRequestId>
@@ -76,7 +76,27 @@ export const usage = `Usage:
   --include-system includes system Threads. rename reads attrRevision once and patches the title.
   JSON results are bounded API pages. --pretty indents JSON.`;
 
-const booleanFlags=["pretty","full","include-system","stdin"];
+const booleanFlags=["pretty","full","include-system","stdin","summary"];
+
+const MESSAGE_SUMMARY_CHARS=300;
+export function summarizeMessagesResponse(result){
+  const messages=Array.isArray(result?.messages)?result.messages.map(message=>{
+    const text=typeof message?.text==="string"?message.text:"";
+    const truncated=text.length>MESSAGE_SUMMARY_CHARS;
+    const artifactCount=Array.isArray(message?.artifactIds)?message.artifactIds.length:0;
+    return {
+      messageId:message.messageId,
+      direction:message.direction,
+      ...(message.automated?{automated:message.automated}:{}),
+      phase:message.phase,
+      createdAt:message.createdAt,
+      text:truncated?text.slice(0,MESSAGE_SUMMARY_CHARS):text,
+      ...(truncated?{truncated:true}:{}),
+      ...(artifactCount>0?{artifactCount}:{})
+    };
+  }):[];
+  return {messages};
+}
 
 function identifier(value, name) {
   if (!value || !value.trim()) throw new CliInputError(name+" is required");
@@ -103,7 +123,7 @@ function requestId(body) {
 }
 
 export function buildThreadRequest(argv) {
-  const { positional, flags } = parseArgs(argv);
+  const { positional, flags } = parseArgs(argv, { booleans: booleanFlags });
   const [command, id, target] = positional;
   for(const key of booleanFlags)if(flags[key]!==undefined&&!["true","false"].includes(flags[key]))throw new CliInputError("--"+key+" expects true or false");
   if(command==="create-receipt"){
@@ -127,7 +147,7 @@ export function buildThreadRequest(argv) {
   for (const key of Object.keys(flags)) if (!allowedFlags.has(key)) throw new CliInputError("Unknown flag: --"+key);
   if (read) {
     const query = new URLSearchParams();
-    for (const key of read[1]) if (flags[key] !== undefined && !["include-system","full","last"].includes(key)) query.set(key,flags[key]);
+    for (const key of read[1]) if (flags[key] !== undefined && !["include-system","full","last","summary"].includes(key)) query.set(key,flags[key]);
     if(command==="list"&&flags["include-system"]!=="true")query.set("includeSystem","false");
     if((command==="list"||command==="show")&&flags.full!=="true")query.set("view","summary");
     if(command==="snapshot"&&flags.full!=="true")query.set("view","timeline");
@@ -141,7 +161,7 @@ export function buildThreadRequest(argv) {
     const suffix = command === "receipt" ? "/" + identifier(target,"clientRequestId") :
       command==="queue-receipt"?"/"+identifier(target,"itemId"):
       command==="queue-request"?"/"+identifier(target,"clientRequestId"):"";
-    return {method:"GET",endpoint:base+read[0]+suffix+(query.size?"?"+query:""),pretty:flags.pretty==="true"};
+    return {method:"GET",endpoint:base+read[0]+suffix+(query.size?"?"+query:""),pretty:flags.pretty==="true",...(flags.summary==="true"?{summary:true}:{})};
   }
   const structured=flags["input-json"]!==undefined||flags["json-file"]!==undefined;
   if(simpleText&&(structured||flags.stdin==="true"&&target!==undefined))throw new CliInputError("Choose one text or JSON input");
@@ -290,7 +310,7 @@ function readVerifiedAttachFile(rawPath, scope) {
 }
 
 async function runUploadCommand(argv, env) {
-  const { positional, flags } = parseArgs(argv);
+  const { positional, flags } = parseArgs(argv, { booleans: ["pretty"] });
   for (const key of Object.keys(flags)) {
     if (key !== "pretty") throw new CliInputError("Unknown flag: --" + key);
   }
@@ -328,7 +348,7 @@ async function runUploadCommand(argv, env) {
 }
 
 async function runAttachCommand(argv, env) {
-  const { positional, flags } = parseArgs(argv);
+  const { positional, flags } = parseArgs(argv, { booleans: ["pretty"] });
   const allowed = new Set(["caption", "request-id", "artifact-id", "pretty"]);
   for (const key of Object.keys(flags)) {
     if (!allowed.has(key)) throw new CliInputError("Unknown flag: --" + key);
@@ -406,7 +426,7 @@ async function main() {
   let scopePromise,scopeThread;
   const currentScope=()=>scopePromise??=resolveThreadScope({lookup:localGatewayReader(undefined,gatewayEnv),compact:true,onVerified:thread=>{scopeThread=thread;}});
   if(argv[0]==="current"){
-    const {positional,flags}=parseArgs(argv);
+    const {positional,flags}=parseArgs(argv,{booleans:["json"]});
     if(positional.length!==1||Object.keys(flags).some(key=>key!=="json")||![undefined,"true","false"].includes(flags.json))
       throw new CliInputError("Usage: nexus thread current [--json]");
     const scope=await currentScope();
@@ -436,7 +456,7 @@ async function main() {
     console.log(JSON.stringify({conversationId:renamed.conversationId,title:renamed.title,attrRevision:renamed.attrRevision}));
     return;
   }
-  const {pretty,...request}=buildThreadRequest(argv);
+  const {pretty,summary,...request}=buildThreadRequest(argv);
   const scopedMutation=["create","send","steer","enqueue","fork"].includes(argv[0])||
     (argv[0]==="edit-queue"&&request.body?.action==="edit");
   if(scopedMutation){
@@ -449,7 +469,8 @@ async function main() {
   if(request.body?.clientRequestId)console.error(JSON.stringify({requestId:request.body.clientRequestId}));
   const result=request.method==="GET"&&scopeThread&&request.endpoint==="/api/conversations/"+encodeURIComponent(scopeThread.conversationId)+"?view=summary"
     ?scopeThread:await requestJson({...request,env:gatewayEnv()});
-  console.log(JSON.stringify(result,null,pretty?2:0));
+  const output=summary?summarizeMessagesResponse(result):result;
+  console.log(JSON.stringify(output,null,pretty?2:0));
 }
 if (import.meta.url === pathToFileURL(process.argv[1]??"").href) {
   main().catch(error=>{
