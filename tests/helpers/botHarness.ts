@@ -44,7 +44,8 @@ export function createBotHarness() {
     }
   });
   const agent = new BotAgentService({ store, workspaceId: ws, bots, conversations, contextHome });
-  const createRuntime = () => new BotWakeRuntime({ store, workspaceId: ws, conversations });
+  const createRuntime = () => new BotWakeRuntime({ store, workspaceId: ws, conversations,
+    beforeWake: botId => bots.autoResetHome(botId) });
   const runtime = createRuntime();
 
   const complete = (conversationId: string, status: "completed" | "failed" | "interrupted" = "completed") => {

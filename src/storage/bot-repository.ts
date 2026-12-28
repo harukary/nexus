@@ -4,7 +4,7 @@ import type { BackendKind } from "../backends/port.js";
 import type {
   BotAttention, BotNoticeKind, BotNoticeRecord, BotNoticeScope, BotRecord, BotStatus, BotWakeRecord, BotWakeState
 } from "../bots/types.js";
-import { recoveryRequiredSql } from "./conversation-work.js";
+import { hasPendingThreadWork, recoveryRequiredSql } from "./conversation-work.js";
 
 const BOT_COLUMNS = `id,workspace_id AS workspaceId,slug,name,icon,is_leader AS isLeader,status,
   create_request_id AS createRequestId,home_conversation_id AS homeConversationId,home_seed_json AS homeSeedJson,
@@ -108,6 +108,14 @@ export interface BotRunDelivery {
 }
 
 /** Bot state only. Thread creation, tagging and Home replacement stay with the conversation repository. */
+/** When the person last looked at or wrote to a Bot's Home, as a julian day. */
+const LAST_SEEN = `WITH seen AS (
+  SELECT max(julianday(COALESCE(b.seen_at,b.created_at)),
+    COALESCE((SELECT max(julianday(i.created_at)) FROM conversation_inputs i
+      JOIN conversations c ON c.workspace_id=i.workspace_id AND c.conversation_id=i.conversation_id
+      WHERE i.workspace_id=b.workspace_id AND c.bot_id=b.id AND c.bot_role='home' AND i.origin='human'),0)) AS at
+  FROM bots b WHERE b.id=@botId)`;
+
 export class BotRepository {
   constructor(private readonly db: DatabaseSync) {}
 
@@ -193,12 +201,12 @@ export class BotRepository {
   }
 
   /** With a turn id, only what that turn replied. */
-  latestReply(workspaceId: string, conversationId: string, turnId?: string): string | null {
-    const row = this.db.prepare(`SELECT COALESCE(b.text,m.draft_text) AS text FROM conversation_messages m
+  latestReply(workspaceId: string, conversationId: string, turnId?: string): { messageId: number; text: string } | null {
+    const row = this.db.prepare(`SELECT m.id AS messageId,COALESCE(b.text,m.draft_text) AS text FROM conversation_messages m
       LEFT JOIN conversation_message_bodies b ON b.id=m.body_id
       WHERE m.workspace_id=? AND m.conversation_id=? AND m.kind='assistant' ${turnId === undefined ? "" : "AND m.turn_id=?"} ORDER BY m.id DESC LIMIT 1`)
-      .get(workspaceId, conversationId, ...(turnId === undefined ? [] : [turnId])) as { text: string } | undefined;
-    return row?.text ?? null;
+      .get(workspaceId, conversationId, ...(turnId === undefined ? [] : [turnId])) as { messageId: number; text: string | null } | undefined;
+    return row?.text != null ? { messageId: Number(row.messageId), text: row.text } : null;
   }
 
   /** Running Threads of the given Projects that do not belong to this Bot. */
@@ -340,18 +348,31 @@ export class BotRepository {
 
   /** Derived on every read, so opening the Home ends the rest without a resume step. */
   attention(botId: string): BotAttention {
-    const row = this.db.prepare(`WITH seen AS (
-        SELECT max(julianday(COALESCE(b.seen_at,b.created_at)),
-          COALESCE((SELECT max(julianday(i.created_at)) FROM conversation_inputs i
-            JOIN conversations c ON c.workspace_id=i.workspace_id AND c.conversation_id=i.conversation_id
-            WHERE i.workspace_id=b.workspace_id AND c.bot_id=b.id AND c.bot_role='home' AND i.origin='human'),0)) AS at
-        FROM bots b WHERE b.id=@botId)
+    const row = this.db.prepare(`${LAST_SEEN}
       SELECT strftime('%Y-%m-%dT%H:%M:%fZ',seen.at) AS seenAt,julianday('now')-seen.at AS idleDays,
         (SELECT COUNT(*) FROM bot_notices n WHERE n.bot_id=@botId AND n.state='open' AND julianday(n.created_at)>seen.at
           AND n.topic_key NOT LIKE '${SYSTEM_TOPIC}%') AS unseen FROM seen`)
       .get({ botId }) as { seenAt: string; idleDays: number; unseen: number };
     const unseen = Number(row.unseen);
     return { seenAt: row.seenAt, unseen, quiet: unseen >= QUIET_UNSEEN_NOTICES || Number(row.idleDays) >= QUIET_IDLE_DAYS };
+  }
+
+  /** The person opened the Home or wrote to it within the last `minutes`. */
+  isSeenWithin(botId: string, minutes: number): boolean {
+    return Boolean(this.db.prepare(`${LAST_SEEN}
+      SELECT 1 FROM seen WHERE julianday('now')-seen.at < @days`).get({ botId, days: minutes / 1440 }));
+  }
+
+  /** Queued input, open requests, goals or unreported tasks still bound to the Thread. */
+  hasPendingWork(workspaceId: string, conversationId: string): boolean {
+    return hasPendingThreadWork(this.db, workspaceId, conversationId);
+  }
+
+  /** Turns of this Thread that have finished, however they ended. */
+  countEndedTurns(workspaceId: string, conversationId: string): number {
+    return Number((this.db.prepare(`SELECT COUNT(*) AS count FROM conversation_turns
+      WHERE workspace_id=? AND conversation_id=? AND status IN ('completed','failed','interrupted')`)
+      .get(workspaceId, conversationId) as { count: number }).count);
   }
 
   /** Says once per silent period that clock-only work is resting. */

@@ -75,7 +75,7 @@ export class BotAgentService {
       workThreads: threads.slice(0, 20).map(thread => ({
         conversationId: thread.conversationId, title: thread.title, projectId: thread.projectId,
         lastTurnStatus: thread.lastTurnStatus, updatedAt: thread.updatedAt,
-        latestReply: store.bots.latestReply(workspaceId, thread.conversationId)?.slice(0, REPLY_CHARS) ?? null
+        latestReply: store.bots.latestReply(workspaceId, thread.conversationId)?.text.slice(0, REPLY_CHARS) ?? null
       })),
       otherRunningThreads: store.bots.listOtherRunningThreads(workspaceId, bot.id, projectIds),
       automations: store.listCronJobsForBot(workspaceId, bot.id).map(projectBotAutomation),

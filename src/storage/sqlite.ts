@@ -749,6 +749,10 @@ export class SqliteStore implements BackendSessionStorePort {
     return this.usageAnalytics.getThreadDetail(conversationId, query);
   }
 
+  latestPeakContext(workspaceId: string, conversationId: string): number | null {
+    return this.usageAnalytics.latestPeakContext(workspaceId, conversationId);
+  }
+
   listAntigravityBackendEvents(input: Parameters<MonitoringRepository["listStructuredBackendEvents"]>[1]): ClaudeBackendEventEntry[] {
     return this.monitoring.listStructuredBackendEvents("antigravity", input);
   }

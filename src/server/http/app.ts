@@ -411,6 +411,10 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
   });
   const botWakes:BotWakeRuntime=new BotWakeRuntime({
     store:deps.store,workspaceId:WORKSPACE_ID,conversations:conversationService,
+    beforeWake:async botId=>{
+      const reset=await botService.autoResetHome(botId);
+      if(reset)logSystemEvent("bot.home_auto_reset","bot_home_auto_reset",{botId,...reset});
+    },
     canDispatch:():boolean=>runtime.accepting&&!deps.providerManagement?.hasActiveOperations&&!deps.store.host.executionBlocked(),
     resolveBackend:id=>resolveBackendForConversation({conversationId:id}),resolveOverrides:resolveSessionSendOverrides,
     notifyChanged:()=>deps.eventBus.publish({type:"sessions_changed",payload:{provider:"ui"}}),

@@ -35,6 +35,8 @@ export class BotWakeRuntime {
     store: SqliteStore;
     workspaceId: string;
     conversations: Pick<ConversationService, "send">;
+    /** Runs when a Bot has a batch ready to claim, before it is bound to a Home. */
+    beforeWake?: (botId: string) => Promise<unknown>;
     canDispatch?: () => boolean;
     resolveBackend?: (conversationId: string) => BackendKind;
     resolveOverrides?: (conversationId: string) => SessionTurnOverrides | undefined;
@@ -71,6 +73,10 @@ export class BotWakeRuntime {
     this.deps.store.bots.recordStalledWorkWakes(this.deps.workspaceId, 3);
     await Promise.all(this.deps.store.bots.listBots(this.deps.workspaceId).map(async bot => {
       try {
+        // A failed preparation never holds back the wake: it goes to the Home as it is.
+        if (this.deps.beforeWake && this.claimable(bot.id)) {
+          await this.deps.beforeWake(bot.id).catch(error => this.deps.onFailure?.(error));
+        }
         const claimed = this.claimPendingBatch(bot.id);
         if (claimed) await this.dispatchBatch(bot.id, claimed.batchId);
       } catch (error) {
@@ -81,14 +87,11 @@ export class BotWakeRuntime {
 
   /** Fix every pending wake into one batch. Later wakes wait for the next one. */
   claimPendingBatch(botId: string): { batchId: string; prompt: string } | null {
-    const { store, workspaceId } = this.deps;
+    const { store } = this.deps;
     const claimed = store.bots.transaction(() => {
-      const bot = store.bots.getBot(workspaceId, botId);
-      if (!bot || bot.status !== "active" || bot.pausedAt || !bot.homeConversationId) return null;
-      if (store.bots.listInFlightWakes(botId).length || !this.isHomeReady(bot.homeConversationId)) return null;
-      const pending = store.bots.listWakes(botId, "pending");
-      if (!pending.length) return null;
-      if (!pending.some(wake => wake.reason === "ask_answered") && this.isDailyLimitReached(bot)) return null;
+      const ready = this.claimable(botId);
+      if (!ready) return null;
+      const { bot, home, pending } = ready;
       const batchId = "batch_" + randomUUID();
       const prompt = this.buildPrompt(pending);
       for (const wake of pending) {
@@ -96,11 +99,22 @@ export class BotWakeRuntime {
           throw new Error("bot_wake_claim_conflict");
         }
       }
-      return { batchId, prompt, claim: { botId, revision: bot.revision, homeConversationId: bot.homeConversationId } };
+      return { batchId, prompt, claim: { botId, revision: bot.revision, homeConversationId: home } };
     });
     if (!claimed) return null;
     this.claims.set(claimed.batchId, claimed.claim);
     return { batchId: claimed.batchId, prompt: claimed.prompt };
+  }
+
+  private claimable(botId: string): { bot: BotRecord; home: string; pending: BotWakeRecord[] } | null {
+    const { store, workspaceId } = this.deps;
+    const bot = store.bots.getBot(workspaceId, botId);
+    if (!bot || bot.status !== "active" || bot.pausedAt || !bot.homeConversationId) return null;
+    if (store.bots.listInFlightWakes(botId).length || !this.isHomeReady(bot.homeConversationId)) return null;
+    const pending = store.bots.listWakes(botId, "pending");
+    if (!pending.length) return null;
+    if (!pending.some(wake => wake.reason === "ask_answered") && this.isDailyLimitReached(bot)) return null;
+    return { bot, home: bot.homeConversationId, pending };
   }
 
   /** Settle claims left by a crash. Batches this process is sending are skipped. */
@@ -263,7 +277,8 @@ export class BotWakeRuntime {
         const title = store.conversations.get(workspaceId, payload.conversationId)?.title ?? "";
         const reply = store.bots.latestReply(workspaceId, payload.conversationId, String(payload.turnId));
         return `- Work thread ${payload.conversationId} ${JSON.stringify(title)}: turn ${String(payload.status)}` +
-          (reply ? `\n  reply in that turn: ${JSON.stringify(reply.slice(0, EXCERPT_CHARS))}` : "");
+          (reply ? `\n  reply in that turn: ${JSON.stringify(reply.text.slice(0, EXCERPT_CHARS))}` : "") +
+          `\n  link: nexus://thread/${payload.conversationId}` + (reply ? `?message=${reply.messageId}` : "");
       }
       return `- ${wake.reason}: ${wake.payloadJson ?? wake.sourceKey}`;
     });

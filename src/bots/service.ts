@@ -37,6 +37,15 @@ const EXCERPT_INPUTS = 6;
 const EXCERPT_REPLIES = 2;
 const EXCERPT_CHARS = 1000;
 export const MAX_ACTIVE_BOTS = 10;
+export const HOME_AUTO_RESET_PEAK_CONTEXT = 120_000;
+/** A Home the person opened or wrote to this recently is left in place. */
+export const HOME_AUTO_RESET_QUIET_MINUTES = 15;
+
+export interface BotHomeAutoReset {
+  previousConversationId: string;
+  conversationId: string;
+  peakContextUsed: number;
+}
 
 /** SQLite's UTC timestamp with an explicit zone, so an agent does not read it as local time. */
 export const utcTime = (value: string) => value.includes("T") ? value : value.replace(" ", "T") + "Z";
@@ -379,28 +388,64 @@ export class BotService {
   async resetBotHome(botId: string): Promise<ConversationRecord> {
     const previousId = this.require(botId).homeConversationId;
     if (!previousId) throw new Error("bot_home_unavailable");
-    const { store, workspaceId, contextHome, conversations } = this.deps;
-    return conversations.withThreadLock(previousId, () => {
-      const bot = this.require(botId);
-      if (bot.homeConversationId !== previousId) throw new Error("bot_revision_conflict");
-      ensureBotHomeDir(contextHome, bot.slug);
-      initializeBotFiles(contextHome, bot);
-      // Automated wakes outnumber people: keep what a person said, plus the latest replies to anything.
-      const recent = [...store.conversations.listPersonExchanges(workspaceId, previousId, EXCERPT_INPUTS),
-        ...store.conversations.listReplies(workspaceId, previousId, EXCERPT_REPLIES)];
-      const excerpts: BotHomeSeed["excerpts"] = [...new Map(recent.map(message => [message.messageId, message])).values()]
-        .sort((a, b) => a.messageId - b.messageId)
-        .map(message => ({
-          role: message.direction === "inbound" ? "user" : "assistant", at: utcTime(message.createdAt),
-          text: message.text.length > EXCERPT_CHARS ? message.text.slice(0, EXCERPT_CHARS) + "…" : message.text
-        }));
-      return store.conversations.replaceBotHome({
-        workspaceId, botId, previousId, conversationId: "conv_" + randomUUID(), title: bot.name,
-        seed: {
-          previousConversationId: previousId, createdAt: new Date().toISOString(), overview: this.overview(bot),
-          excerpts
-        }
-      });
+    return this.deps.conversations.withThreadLock(previousId, () => this.replaceHome(botId, previousId));
+  }
+
+  /** The Home's measured context when it should be replaced before the next turn, else null. */
+  private oversizedHomeContext(botId: string): number | null {
+    const { store, workspaceId } = this.deps;
+    const bot = store.bots.getBot(workspaceId, botId);
+    const homeId = bot?.status === "active" && !bot.pausedAt ? bot.homeConversationId : null;
+    if (!bot || !homeId) return null;
+    const peak = store.latestPeakContext(workspaceId, homeId);
+    if (peak === null || peak < HOME_AUTO_RESET_PEAK_CONTEXT) return null;
+    const home = store.conversations.get(workspaceId, homeId);
+    if (!home || home.archivedAt || home.executionClosedAt) return null;
+    // A new Home has run nothing. One the Host just created gets two turns, so an
+    // oversized starting context cannot replace the Home on every wake.
+    if (store.bots.countEndedTurns(workspaceId, homeId) < (bot.homeSeed?.automatic ? 2 : 1)) return null;
+    if (store.bots.isThreadExecuting(workspaceId, homeId) || store.conversations.requiresRecovery(workspaceId, homeId) ||
+        store.bots.hasPendingWork(workspaceId, homeId) || store.bots.isSeenWithin(botId, HOME_AUTO_RESET_QUIET_MINUTES)) {
+      return null;
+    }
+    return peak;
+  }
+
+  /** Called only before a Host-started turn. Never waits for the Home: a busy Home is left alone. */
+  async autoResetHome(botId: string): Promise<BotHomeAutoReset | null> {
+    const previousConversationId = this.deps.store.bots.getBot(this.deps.workspaceId, botId)?.homeConversationId;
+    if (!previousConversationId || this.oversizedHomeContext(botId) === null) return null;
+    return this.deps.conversations.tryWithThreadLock(previousConversationId, () => {
+      const peakContextUsed = this.oversizedHomeContext(botId);
+      if (peakContextUsed === null || this.require(botId).homeConversationId !== previousConversationId) return null;
+      this.settleIdleMemory(this.require(botId));
+      const home = this.replaceHome(botId, previousConversationId, true);
+      return { previousConversationId, conversationId: home.conversationId, peakContextUsed };
+    });
+  }
+
+  /** The caller holds the previous Home's Thread lock. */
+  private replaceHome(botId: string, previousId: string, automatic = false): ConversationRecord {
+    const { store, workspaceId, contextHome } = this.deps;
+    const bot = this.require(botId);
+    if (bot.homeConversationId !== previousId) throw new Error("bot_revision_conflict");
+    ensureBotHomeDir(contextHome, bot.slug);
+    initializeBotFiles(contextHome, bot);
+    // Automated wakes outnumber people: keep what a person said, plus the latest replies to anything.
+    const recent = [...store.conversations.listPersonExchanges(workspaceId, previousId, EXCERPT_INPUTS),
+      ...store.conversations.listReplies(workspaceId, previousId, EXCERPT_REPLIES)];
+    const excerpts: BotHomeSeed["excerpts"] = [...new Map(recent.map(message => [message.messageId, message])).values()]
+      .sort((a, b) => a.messageId - b.messageId)
+      .map(message => ({
+        role: message.direction === "inbound" ? "user" : "assistant", at: utcTime(message.createdAt),
+        text: message.text.length > EXCERPT_CHARS ? message.text.slice(0, EXCERPT_CHARS) + "…" : message.text
+      }));
+    return store.conversations.replaceBotHome({
+      workspaceId, botId, previousId, conversationId: "conv_" + randomUUID(), title: bot.name,
+      seed: {
+        previousConversationId: previousId, createdAt: new Date().toISOString(), overview: this.overview(bot),
+        excerpts, ...(automatic ? { automatic } : {})
+      }
     });
   }
 }

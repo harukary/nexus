@@ -16,6 +16,8 @@ export interface BotHomeSeed {
   createdAt: string;
   overview: string;
   excerpts: Array<{ role: "user" | "assistant"; text: string; at?: string }>;
+  /** Set when the Host replaced the Home because its context grew too large. */
+  automatic?: boolean;
 }
 
 export interface BotRecord {
