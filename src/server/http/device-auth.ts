@@ -150,6 +150,11 @@ const MOBILE_OPERATOR_ROUTES: ReadonlyArray<{ method: string; pattern: RegExp }>
   route("GET", "/api/claude/usage"),
   route("GET", "/api/antigravity/usage"),
   route("GET", "/api/opencode/usage"),
+  route("GET", "/api/monitoring/analytics/summary"),
+  route("GET", "/api/monitoring/analytics/bots"),
+  route("GET", "/api/monitoring/analytics/threads"),
+  route("GET", "/api/monitoring/analytics/threads/:p"),
+  route("GET", "/api/monitoring/analytics/skills"),
 
   route("GET", "/api/system/activity"),
   route("GET", "/api/system/host"),

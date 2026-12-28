@@ -1,0 +1,815 @@
+import type { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it } from "vitest";
+import { createTestStore } from "../helpers/createTestStore.js";
+import type { SqliteStore } from "../../src/storage/sqlite.js";
+import { computeWeightedTokens } from "../../src/storage/usage-analytics-repository.js";
+
+describe("UsageAnalyticsRepository", () => {
+  const stores: SqliteStore[] = [];
+
+  function openStore(): { store: SqliteStore; db: DatabaseSync } {
+    const store = createTestStore();
+    stores.push(store);
+    const db = (store as unknown as { db: DatabaseSync }).db;
+    return { store, db };
+  }
+
+  afterEach(() => {
+    while (stores.length > 0) {
+      stores.pop()?.close();
+    }
+  });
+
+  it("normalizes Claude 5m vs 1h cache writes, reasoning tokens, assistant steps, and model windows", () => {
+    const { store } = openStore();
+    store.upsertBackendSession({
+      workspaceId: "default",
+      conversationId: "conv-claude",
+      backendKind: "claude",
+      backendSessionId: "sess-claude-1"
+    });
+    store.conversations.patchAttributes({
+      workspaceId: "default",
+      conversationId: "conv-claude",
+      expectedRevision: 0,
+      title: "Claude Investigation"
+    });
+    store.recordConversationInput({
+      workspaceId: "default",
+      conversationId: "conv-claude",
+      inputKey: "in-1",
+      origin: "human",
+      backendKind: "claude",
+      backendSessionId: "sess-claude-1",
+      turnId: "turn-c1"
+    });
+
+    store.addClaudeBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-claude",
+      threadId: "sess-claude-1",
+      turnId: "turn-c1",
+      eventType: "backend.claude.assistant_usage",
+      payloadJson: JSON.stringify({
+        model: "claude-sonnet-4-6",
+        usage: {
+          input_tokens: 100,
+          cache_read_input_tokens: 20_000,
+          cache_creation_input_tokens: 5_000
+        }
+      })
+    });
+    store.addClaudeBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-claude",
+      threadId: "sess-claude-1",
+      turnId: "turn-c1",
+      eventType: "backend.claude.assistant_usage",
+      payloadJson: JSON.stringify({
+        model: "claude-sonnet-4-6",
+        usage: {
+          input_tokens: 200,
+          cache_read_input_tokens: 25_000,
+          cache_creation_input_tokens: 1_000
+        }
+      })
+    });
+    store.addClaudeBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-claude",
+      threadId: "sess-claude-1",
+      turnId: "turn-c1",
+      eventType: "backend.claude.model_windows",
+      payloadJson: JSON.stringify({
+        modelWindows: { "claude-sonnet-4-6": 200_000 }
+      })
+    });
+    store.addClaudeBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-claude",
+      threadId: "sess-claude-1",
+      turnId: "turn-c1",
+      eventType: "backend.claude.usage",
+      payloadJson: JSON.stringify({
+        usage: {
+          input_tokens: 300,
+          cache_read_input_tokens: 45_000,
+          cache_creation_input_tokens: 10_000,
+          cache_creation: {
+            ephemeral_5m_input_tokens: 6_000,
+            ephemeral_1h_input_tokens: 3_000
+          },
+          output_tokens: 1_200,
+          output_tokens_details: {
+            thinking_tokens: 400
+          }
+        }
+      })
+    });
+
+    const detail = store.getThreadUsageAnalytics("conv-claude", { range: "all" });
+    expect(detail.turns).toHaveLength(1);
+    const turn = detail.turns[0]!;
+    expect(turn).toMatchObject({
+      backend: "claude",
+      backendSessionId: "sess-claude-1",
+      turnId: "turn-c1",
+      model: "claude-sonnet-4-6",
+      inputOrigin: "human",
+      causalOrigin: "human",
+      tokenMetricsKind: "exact",
+      uncachedInputTokens: 300,
+      cacheReadTokens: 45_000,
+      cacheWriteTokens: 10_000,
+      cacheWrite5mTokens: 6_000,
+      cacheWrite1hTokens: 3_000,
+      cacheWriteOtherTokens: 1_000,
+      outputTokens: 1_200,
+      reasoningTokens: 400,
+      stepCount: 2,
+      peakContextUsed: 26_200,
+      contextWindow: 200_000,
+      sumStepContext: 25_100 + 26_200
+    });
+
+    const expectedWeighted = computeWeightedTokens({
+      uncachedInputTokens: 300,
+      cacheReadTokens: 45_000,
+      cacheWrite5mTokens: 6_000,
+      cacheWrite1hTokens: 3_000,
+      cacheWriteOtherTokens: 1_000,
+      outputTokens: 1_200
+    });
+    expect(turn.weightedTokens).toBe(expectedWeighted);
+    expect(turn.cacheHitRate).toBeCloseTo(45_000 / (300 + 45_000 + 10_000), 6);
+    expect(detail.thread?.title).toBe("Claude Investigation");
+  });
+
+  it("computes idempotent Codex cumulative deltas, handles monotonic resets, and counts tool calls", () => {
+    const { store } = openStore();
+    store.upsertBackendSession({
+      workspaceId: "default",
+      conversationId: "conv-codex",
+      backendKind: "codex",
+      backendSessionId: "thread-codex-1"
+    });
+    store.upsertMonitoringTurnDimension({
+      workspaceId: "default",
+      conversationId: "conv-codex",
+      backend: "codex",
+      threadId: "thread-codex-1",
+      turnId: "turn-1",
+      model: "gpt-5.4",
+      reasoningEffort: "high"
+    });
+
+    // Item before turn exists should NOT synthesize a phantom ledger row
+    store.addCodexBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-codex",
+      threadId: "thread-codex-1",
+      turnId: "turn-ghost",
+      eventMethod: "item/started",
+      payloadJson: JSON.stringify({ item: { type: "commandExecution" } })
+    });
+
+    // Turn 1, step 1
+    store.addCodexBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-codex",
+      threadId: "thread-codex-1",
+      turnId: "turn-1",
+      eventMethod: "thread/tokenUsage/updated",
+      payloadJson: JSON.stringify({
+        tokenUsage: {
+          total: {
+            inputTokens: 10_000,
+            cachedInputTokens: 8_000,
+            cacheWriteInputTokens: 500,
+            outputTokens: 300,
+            reasoningOutputTokens: 100
+          },
+          last: { totalTokens: 10_300 },
+          modelContextWindow: 256_000
+        }
+      })
+    });
+    // Turn 1, step 2 (cumulative increases within same turn -> overwrite delta from baseline 0)
+    const step2Payload = JSON.stringify({
+      tokenUsage: {
+        total: {
+          inputTokens: 22_000,
+          cachedInputTokens: 19_000,
+          cacheWriteInputTokens: 500,
+          outputTokens: 800,
+          reasoningOutputTokens: 250
+        },
+        last: { totalTokens: 12_500 },
+        modelContextWindow: 256_000
+      }
+    });
+    store.addCodexBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-codex",
+      threadId: "thread-codex-1",
+      turnId: "turn-1",
+      eventMethod: "thread/tokenUsage/updated",
+      payloadJson: step2Payload
+    });
+    // Exact duplicate replay of step 2 -> must remain 100% idempotent
+    store.addCodexBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-codex",
+      threadId: "thread-codex-1",
+      turnId: "turn-1",
+      eventMethod: "thread/tokenUsage/updated",
+      payloadJson: step2Payload
+    });
+    // Tool call on existing turn
+    store.addCodexBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-codex",
+      threadId: "thread-codex-1",
+      turnId: "turn-1",
+      eventMethod: "item/started",
+      payloadJson: JSON.stringify({ item: { type: "commandExecution" } })
+    });
+
+    // Turn 2: cumulative continues from Turn 1 watermark
+    store.addCodexBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-codex",
+      threadId: "thread-codex-1",
+      turnId: "turn-2",
+      eventMethod: "thread/tokenUsage/updated",
+      payloadJson: JSON.stringify({
+        tokenUsage: {
+          total: {
+            inputTokens: 35_000,
+            cachedInputTokens: 31_000,
+            cacheWriteInputTokens: 500,
+            outputTokens: 1_200,
+            reasoningOutputTokens: 350
+          },
+          last: { totalTokens: 13_400 },
+          modelContextWindow: 256_000
+        }
+      })
+    });
+
+    // Turn 3: monotonic counter reset (lower than watermark -> baseline drops to 0)
+    store.addCodexBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-codex",
+      threadId: "thread-codex-1",
+      turnId: "turn-3",
+      eventMethod: "thread/tokenUsage/updated",
+      payloadJson: JSON.stringify({
+        tokenUsage: {
+          total: {
+            inputTokens: 4_000,
+            cachedInputTokens: 1_500,
+            outputTokens: 200,
+            reasoningOutputTokens: 50
+          },
+          last: { totalTokens: 4_200 },
+          modelContextWindow: 256_000
+        }
+      })
+    });
+
+    const detail = store.getThreadUsageAnalytics("conv-codex", { range: "all" });
+    expect(detail.turns.map((t) => t.turnId)).toEqual(["turn-1", "turn-2", "turn-3"]);
+
+    // Turn 1: delta_input = 22_000, delta_cache_read = 19_000 -> uncached = 3_000
+    expect(detail.turns[0]).toMatchObject({
+      model: "gpt-5.4",
+      reasoningEffort: "high",
+      uncachedInputTokens: 3_000,
+      cacheReadTokens: 19_000,
+      cacheWriteOtherTokens: 500,
+      outputTokens: 800,
+      reasoningTokens: 250,
+      stepCount: 2,
+      peakContextUsed: 12_500,
+      sumStepContext: 10_300 + 12_500,
+      contextWindow: 256_000,
+      toolCalls: 1
+    });
+
+    // Turn 2: delta_input = 13_000, delta_cache_read = 12_000 -> uncached = 1_000
+    expect(detail.turns[1]).toMatchObject({
+      uncachedInputTokens: 1_000,
+      cacheReadTokens: 12_000,
+      cacheWriteOtherTokens: 0,
+      outputTokens: 400,
+      reasoningTokens: 100,
+      stepCount: 1,
+      peakContextUsed: 13_400
+    });
+
+    // Turn 3: reset baseline to 0 -> delta_input = 4_000, cache_read = 1_500 -> uncached = 2_500
+    expect(detail.turns[2]).toMatchObject({
+      uncachedInputTokens: 2_500,
+      cacheReadTokens: 1_500,
+      outputTokens: 200,
+      reasoningTokens: 50,
+      stepCount: 1,
+      peakContextUsed: 4_200
+    });
+  });
+
+  it("handles OpenCode step_started, step_ended-only turns, and cumulative usage replacement", () => {
+    const { store } = openStore();
+    store.upsertBackendSession({
+      workspaceId: "default",
+      conversationId: "conv-oc",
+      backendKind: "opencode",
+      backendSessionId: "oc-sess-1"
+    });
+
+    // Turn 1: only step_started + two step_ended events (no cumulative backend.opencode.usage)
+    store.addOpencodeBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-oc",
+      threadId: "oc-sess-1",
+      turnId: "turn-oc-1",
+      eventType: "backend.opencode.step_started",
+      payloadJson: JSON.stringify({
+        model: { providerID: "anthropic", id: "claude-sonnet-4-6", variant: "medium" }
+      })
+    });
+    store.addOpencodeBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-oc",
+      threadId: "oc-sess-1",
+      turnId: "turn-oc-1",
+      eventType: "backend.opencode.step_ended",
+      payloadJson: JSON.stringify({
+        tokens: { input: 500, output: 100, reasoning: 20, cache: { read: 4_000, write: 1_000 } }
+      })
+    });
+    store.addOpencodeBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-oc",
+      threadId: "oc-sess-1",
+      turnId: "turn-oc-1",
+      eventType: "backend.opencode.step_ended",
+      payloadJson: JSON.stringify({
+        tokens: { input: 300, output: 150, reasoning: 30, cache: { read: 5_000, write: 200 } }
+      })
+    });
+
+    // Turn 2: step_ended followed by authoritative cumulative backend.opencode.usage
+    store.addOpencodeBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-oc",
+      threadId: "oc-sess-1",
+      turnId: "turn-oc-2",
+      eventType: "backend.opencode.step_started",
+      payloadJson: JSON.stringify({
+        model: { id: "gpt-5" }
+      })
+    });
+    store.addOpencodeBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-oc",
+      threadId: "oc-sess-1",
+      turnId: "turn-oc-2",
+      eventType: "backend.opencode.step_ended",
+      payloadJson: JSON.stringify({
+        tokens: { input: 400, output: 80, reasoning: 0, cache: { read: 6_000, write: 300 } }
+      })
+    });
+    store.addOpencodeBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-oc",
+      threadId: "oc-sess-1",
+      turnId: "turn-oc-2",
+      eventType: "backend.opencode.usage",
+      payloadJson: JSON.stringify({
+        tokens: { input: 900, output: 220, reasoning: 15, cache: { read: 12_000, write: 500 } }
+      })
+    });
+    // Subsequent step_ended after cumulative usage must NOT double-add tokens, only context/step count
+    store.addOpencodeBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-oc",
+      threadId: "oc-sess-1",
+      turnId: "turn-oc-2",
+      eventType: "backend.opencode.step_ended",
+      payloadJson: JSON.stringify({
+        tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 7_000, write: 0 } }
+      })
+    });
+
+    const detail = store.getThreadUsageAnalytics("conv-oc", { range: "all" });
+    expect(detail.turns).toHaveLength(2);
+    expect(detail.turns[0]).toMatchObject({
+      backend: "opencode",
+      turnId: "turn-oc-1",
+      model: "anthropic/claude-sonnet-4-6",
+      reasoningEffort: "medium",
+      uncachedInputTokens: 800,
+      cacheReadTokens: 9_000,
+      cacheWriteOtherTokens: 1_200,
+      outputTokens: 250,
+      reasoningTokens: 50,
+      stepCount: 2,
+      peakContextUsed: 5_500,
+      sumStepContext: 5_500 + 5_500
+    });
+    expect(detail.turns[1]).toMatchObject({
+      backend: "opencode",
+      turnId: "turn-oc-2",
+      model: "gpt-5",
+      uncachedInputTokens: 900,
+      cacheReadTokens: 12_000,
+      cacheWriteOtherTokens: 500,
+      outputTokens: 220,
+      reasoningTokens: 15,
+      stepCount: 2,
+      peakContextUsed: 7_100,
+      sumStepContext: 6_700 + 7_100
+    });
+  });
+
+  it("preserves Antigravity context_only honesty without fabricating token metrics", () => {
+    const { store } = openStore();
+    store.upsertBackendSession({
+      workspaceId: "default",
+      conversationId: "conv-agy",
+      backendKind: "antigravity",
+      backendSessionId: "agy-sess-1"
+    });
+    store.addAntigravityBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-agy",
+      threadId: "agy-sess-1",
+      turnId: "turn-a1",
+      eventType: "backend.antigravity.usage_update",
+      payloadJson: JSON.stringify({ used: 42_000, size: 1_000_000 })
+    });
+    store.addAntigravityBackendEvent({
+      workspaceId: "default",
+      conversationId: "conv-agy",
+      threadId: "agy-sess-1",
+      turnId: "turn-a1",
+      eventType: "backend.antigravity.usage_update",
+      payloadJson: JSON.stringify({ used: 68_000, size: 1_000_000 })
+    });
+    // Malformed payload must not throw or corrupt state
+    expect(() =>
+      store.addAntigravityBackendEvent({
+        workspaceId: "default",
+        conversationId: "conv-agy",
+        threadId: "agy-sess-1",
+        turnId: "turn-a1",
+        eventType: "backend.antigravity.usage_update",
+        payloadJson: "{invalid-json"
+      })
+    ).not.toThrow();
+
+    const detail = store.getThreadUsageAnalytics("conv-agy", { range: "all" });
+    expect(detail.turns).toHaveLength(1);
+    expect(detail.turns[0]).toMatchObject({
+      backend: "antigravity",
+      tokenMetricsKind: "context_only",
+      uncachedInputTokens: null,
+      cacheReadTokens: null,
+      cacheWriteTokens: null,
+      cacheWrite5mTokens: null,
+      cacheWrite1hTokens: null,
+      cacheWriteOtherTokens: null,
+      outputTokens: null,
+      reasoningTokens: null,
+      weightedTokens: null,
+      cacheHitRate: null,
+      stepCount: 2,
+      peakContextUsed: 68_000,
+      contextWindow: 1_000_000,
+      sumStepContext: 110_000
+    });
+
+    const summary = store.getUsageAnalyticsSummary({ range: "all" });
+    expect(summary.totals).toMatchObject({
+      turns: 1,
+      exactTokenTurns: 0,
+      contextOnlyTurns: 1,
+      weightedTokens: null,
+      cacheHitRate: null,
+      stepCount: 2,
+      peakContextUsed: 68_000,
+      contextWindow: 1_000_000,
+      sumStepContext: 110_000
+    });
+  });
+
+  it("backfills pre-existing raw backend events once and stays idempotent on repeat calls", () => {
+    const { store, db } = openStore();
+    store.upsertBackendSession({
+      workspaceId: "default",
+      conversationId: "conv-hist",
+      backendKind: "claude",
+      backendSessionId: "hist-claude"
+    });
+    store.upsertBackendSession({
+      workspaceId: "default",
+      conversationId: "conv-hist-agy",
+      backendKind: "antigravity",
+      backendSessionId: "hist-agy"
+    });
+
+    // Simulate pre-migration raw backend rows inserted directly into SQLite
+    db.prepare(
+      `INSERT INTO claude_backend_events
+       (workspace_id, conversation_id, thread_id, turn_id, event_type, payload_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      "default",
+      "conv-hist",
+      "hist-claude",
+      "t-hist-1",
+      "backend.claude.assistant_usage",
+      JSON.stringify({
+        model: "claude-opus-4-6",
+        usage: { input_tokens: 500, cache_read_input_tokens: 10_000, cache_creation_input_tokens: 2_000 }
+      }),
+      "2026-04-01 10:00:00"
+    );
+    db.prepare(
+      `INSERT INTO claude_backend_events
+       (workspace_id, conversation_id, thread_id, turn_id, event_type, payload_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      "default",
+      "conv-hist",
+      "hist-claude",
+      "t-hist-1",
+      "backend.claude.usage",
+      JSON.stringify({
+        usage: {
+          input_tokens: 500,
+          cache_read_input_tokens: 10_000,
+          cache_creation_input_tokens: 2_000,
+          cache_creation: { ephemeral_5m_input_tokens: 2_000, ephemeral_1h_input_tokens: 0 },
+          output_tokens: 300
+        }
+      }),
+      "2026-04-01 10:00:05"
+    );
+    db.prepare(
+      `INSERT INTO antigravity_backend_events
+       (workspace_id, conversation_id, thread_id, turn_id, event_type, payload_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      "default",
+      "conv-hist-agy",
+      "hist-agy",
+      "t-agy-1",
+      "backend.antigravity.usage_update",
+      JSON.stringify({ used: 15_000, size: 500_000 }),
+      "2026-04-01 10:01:00"
+    );
+
+    const first = store.ensureUsageAnalyticsBackfilled();
+    expect(first).toEqual({ ran: true, processedEvents: 3 });
+
+    const second = store.ensureUsageAnalyticsBackfilled();
+    expect(second).toEqual({ ran: false, processedEvents: 0 });
+
+    const summary = store.getUsageAnalyticsSummary({ range: "all" });
+    expect(summary.totals).toMatchObject({
+      turns: 2,
+      exactTokenTurns: 1,
+      contextOnlyTurns: 1,
+      uncachedInputTokens: 500,
+      cacheReadTokens: 10_000,
+      cacheWrite5mTokens: 2_000,
+      outputTokens: 300,
+      stepCount: 2
+    });
+  });
+
+  it("splits Bot home vs work usage, counts wakes within the time window, and computes cache gap buckets & insights", () => {
+    const { store, db } = openStore();
+
+    // Create a project and a Bot with home + work threads
+    store.createProject({
+      workspaceId: "default",
+      id: "proj-alpha",
+      name: "Alpha Project",
+      primaryRoot: "/tmp/alpha"
+    });
+    const bot = store.bots.createBot({
+      id: "bot-ops",
+      workspaceId: "default",
+      slug: "ops-bot",
+      name: "Ops Bot",
+      isLeader: true,
+      status: "active"
+    });
+    store.conversations.ensure("default", "conv-bot-home");
+    store.conversations.patchAttributes({
+      workspaceId: "default",
+      conversationId: "conv-bot-home",
+      expectedRevision: 0,
+      title: "Ops Home"
+    });
+    store.conversations.assignBot("default", "conv-bot-home", { id: bot.id, role: "home" });
+    store.bindConversationProject({
+      workspaceId: "default",
+      conversationId: "conv-bot-home",
+      projectId: "proj-alpha",
+      workingDir: "/tmp/alpha"
+    });
+
+    store.conversations.ensure("default", "conv-bot-work");
+    store.conversations.patchAttributes({
+      workspaceId: "default",
+      conversationId: "conv-bot-work",
+      expectedRevision: 0,
+      title: "Ops Work"
+    });
+    store.conversations.assignBot("default", "conv-bot-work", { id: bot.id, role: "work" });
+
+    // Insert 2 wakes inside window and 1 wake outside window
+    db.prepare(
+      `INSERT INTO bot_wakes (id, bot_id, reason, source_key, state, created_at, updated_at)
+       VALUES (?, ?, 'cron', ?, 'accepted', ?, ?)`
+    ).run("w-old", bot.id, "k-old", "2026-03-01 00:00:00", "2026-03-01 00:00:00");
+    db.prepare(
+      `INSERT INTO bot_wakes (id, bot_id, reason, source_key, state, created_at, updated_at)
+       VALUES (?, ?, 'cron', ?, 'accepted', ?, ?)`
+    ).run("w-1", bot.id, "k-1", "2026-04-10 09:00:00", "2026-04-10 09:00:00");
+    db.prepare(
+      `INSERT INTO bot_wakes (id, bot_id, reason, source_key, state, created_at, updated_at)
+       VALUES (?, ?, 'turn_completed', ?, 'accepted', ?, ?)`
+    ).run("w-2", bot.id, "k-2", "2026-04-10 12:00:00", "2026-04-10 12:00:00");
+
+    // Seed 4 chronological turns in conv-bot-home covering all 4 gap buckets:
+    // t1 at 08:00 (first_turn), t2 at 08:02 (within_5m = 120s), t3 at 08:32 (5m_to_1h = 1800s), t4 at 10:32 (over_1h = 7200s)
+    const homeTurns = [
+      { id: "t1", origin: "cron" as const, at: "2026-04-10T08:00:00.000Z", uncached: 500, read: 0, cw5m: 20_000, cw1h: 0, out: 200 },
+      { id: "t2", origin: "cron" as const, at: "2026-04-10T08:02:00.000Z", uncached: 200, read: 20_000, cw5m: 5_000, cw1h: 0, out: 200 },
+      { id: "t3", origin: "cron" as const, at: "2026-04-10T08:32:00.000Z", uncached: 300, read: 10_000, cw5m: 0, cw1h: 15_000, out: 200 },
+      { id: "t4", origin: "cron" as const, at: "2026-04-10T10:32:00.000Z", uncached: 400, read: 0, cw5m: 0, cw1h: 60_000, out: 300 }
+    ];
+    for (const t of homeTurns) {
+      store.recordConversationInput({
+        workspaceId: "default",
+        conversationId: "conv-bot-home",
+        inputKey: `in-${t.id}`,
+        origin: t.origin,
+        backendKind: "claude",
+        backendSessionId: "bot-home-sess",
+        turnId: t.id
+      });
+      store.usageAnalytics.recordBackendEvent({
+        backend: "claude",
+        workspaceId: "default",
+        conversationId: "conv-bot-home",
+        threadId: "bot-home-sess",
+        turnId: t.id,
+        eventType: "backend.claude.usage",
+        createdAt: t.at,
+        payloadJson: JSON.stringify({
+          usage: {
+            input_tokens: t.uncached,
+            cache_read_input_tokens: t.read,
+            cache_creation_input_tokens: t.cw5m + t.cw1h,
+            cache_creation: {
+              ephemeral_5m_input_tokens: t.cw5m,
+              ephemeral_1h_input_tokens: t.cw1h
+            },
+            output_tokens: t.out
+          }
+        })
+      });
+    }
+
+    // Add 1 work turn on conv-bot-work
+    store.recordConversationInput({
+      workspaceId: "default",
+      conversationId: "conv-bot-work",
+      inputKey: "in-w1",
+      origin: "bot",
+      backendKind: "claude",
+      backendSessionId: "bot-work-sess",
+      turnId: "tw1"
+    });
+    store.usageAnalytics.recordBackendEvent({
+      backend: "claude",
+      workspaceId: "default",
+      conversationId: "conv-bot-work",
+      threadId: "bot-work-sess",
+      turnId: "tw1",
+      eventType: "backend.claude.usage",
+      createdAt: "2026-04-10T11:00:00.000Z",
+      payloadJson: JSON.stringify({
+        usage: {
+          input_tokens: 1_000,
+          cache_read_input_tokens: 5_000,
+          cache_creation_input_tokens: 2_000,
+          cache_creation: { ephemeral_5m_input_tokens: 2_000, ephemeral_1h_input_tokens: 0 },
+          output_tokens: 400
+        }
+      })
+    });
+
+    // Add a long-context human thread (>= 20 turns, peak >= 50% of 200k window)
+    store.conversations.ensure("default", "conv-long");
+    store.conversations.patchAttributes({
+      workspaceId: "default",
+      conversationId: "conv-long",
+      expectedRevision: 0,
+      title: "Marathon Thread"
+    });
+    for (let i = 1; i <= 20; i++) {
+      const tid = `tl-${i}`;
+      store.recordConversationInput({
+        workspaceId: "default",
+        conversationId: "conv-long",
+        inputKey: `in-${tid}`,
+        origin: "human",
+        backendKind: "codex",
+        backendSessionId: "long-sess",
+        turnId: tid
+      });
+      store.usageAnalytics.recordBackendEvent({
+        backend: "codex",
+        workspaceId: "default",
+        conversationId: "conv-long",
+        threadId: "long-sess",
+        turnId: tid,
+        eventType: "thread/tokenUsage/updated",
+        createdAt: new Date(Date.parse("2026-04-10T13:00:00.000Z") + i * 30_000).toISOString(),
+        payloadJson: JSON.stringify({
+          tokenUsage: {
+            total: {
+              inputTokens: i * 1_000,
+              cachedInputTokens: i * 900,
+              outputTokens: i * 50
+            },
+            last: { totalTokens: 100_000 + i * 1_000 },
+            modelContextWindow: 200_000
+          }
+        })
+      });
+    }
+
+    // Mark backfill complete so window queries don't re-scan empty raw tables
+    store.ensureUsageAnalyticsBackfilled();
+
+    const bots = store.listBotUsageAnalytics({
+      from: "2026-04-10T00:00:00.000Z",
+      to: "2026-04-10T23:59:59.000Z"
+    });
+    expect(bots.items).toHaveLength(1);
+    const botItem = bots.items[0]!;
+    expect(botItem).toMatchObject({
+      botId: bot.id,
+      slug: "ops-bot",
+      name: "Ops Bot",
+      isLeader: true,
+      wakeCount: 2
+    });
+    expect(botItem.home.turns).toBe(4);
+    expect(botItem.home.over1hTurns).toBe(1);
+    expect(botItem.work.turns).toBe(1);
+    expect(botItem.totals.turns).toBe(5);
+    expect(botItem.threads.map((t) => t.conversationId)).toEqual(["conv-bot-home", "conv-bot-work"]);
+
+    const summary = store.getUsageAnalyticsSummary({
+      from: "2026-04-10T00:00:00.000Z",
+      to: "2026-04-10T23:59:59.000Z"
+    });
+    const bucketMap = new Map(summary.cacheGapBuckets.map((b) => [b.bucket, b]));
+    expect(bucketMap.get("first_turn")?.turns).toBe(3); // home t1, work tw1, long tl-1
+    expect(bucketMap.get("within_5m")?.turns).toBe(20); // home t2 + 19 long turns
+    expect(bucketMap.get("5m_to_1h")?.turns).toBe(1);   // home t3
+    expect(bucketMap.get("over_1h")?.turns).toBe(1);    // home t4
+    expect(bucketMap.get("over_1h")?.cacheWriteTokens).toBe(60_000);
+
+    const insightCodes = summary.insights.map((i) => i.code);
+    expect(insightCodes).toContain("over_1h_cache_writes");
+    expect(insightCodes).toContain("low_cache_hit_bot");
+    expect(insightCodes).toContain("long_context_thread");
+    expect(insightCodes).toContain("high_auto_share");
+
+    // Verify live metadata updates (renamed title and project) show up immediately
+    store.conversations.patchAttributes({
+      workspaceId: "default",
+      conversationId: "conv-bot-home",
+      expectedRevision: 1,
+      title: "Renamed Ops Home"
+    });
+    const threads = store.listThreadUsageAnalytics({
+      from: "2026-04-10T00:00:00.000Z",
+      to: "2026-04-10T23:59:59.000Z"
+    });
+    const renamed = threads.items.find((t) => t.conversationId === "conv-bot-home");
+    expect(renamed?.title).toBe("Renamed Ops Home");
+    expect(renamed?.projectName).toBe("Alpha Project");
+  });
+});

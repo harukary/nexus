@@ -1,0 +1,2980 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { BackendKind } from "../backends/contract.js";
+import { getNestedRecord, parseJsonObject, pickNestedString, pickString } from "../core/payload.js";
+
+export type UsageAnalyticsRange = "24h" | "7d" | "30d" | "all";
+export type UsageAnalyticsThreadSort = "weighted" | "cache_write" | "cache_read" | "context_load" | "turns" | "recent";
+export type UsageTokenMetricsKind = "exact" | "context_only";
+export type UsageCacheGapBucketKey = "first_turn" | "within_5m" | "5m_to_1h" | "over_1h";
+export type UsageInsightSeverity = "info" | "warn";
+
+export interface UsageAnalyticsQuery {
+  workspaceId?: string;
+  range?: UsageAnalyticsRange;
+  from?: string;
+  to?: string;
+  backend?: BackendKind;
+  projectId?: string;
+  botId?: string;
+  origin?: string;
+}
+
+export interface ThreadUsageAnalyticsQuery extends UsageAnalyticsQuery {
+  sort?: UsageAnalyticsThreadSort;
+  limit?: number;
+}
+
+export interface UsageAnalyticsWindow {
+  range: UsageAnalyticsRange;
+  from: string | null;
+  to: string | null;
+}
+
+export interface UsageMetricsTotals {
+  turns: number;
+  exactTokenTurns: number;
+  contextOnlyTurns: number;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  cacheWrite5mTokens: number;
+  cacheWrite1hTokens: number;
+  cacheWriteOtherTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  weightedTokens: number | null;
+  cacheHitRate: number | null;
+  over1hTurns: number;
+  stepCount: number;
+  peakContextUsed: number | null;
+  contextWindow: number | null;
+  sumStepContext: number;
+  toolCalls: number;
+}
+
+export interface UsageCacheGapBucket {
+  bucket: UsageCacheGapBucketKey;
+  turns: number;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  cacheWrite5mTokens: number;
+  cacheWrite1hTokens: number;
+  outputTokens: number;
+  cacheHitRate: number | null;
+  avgCacheWritePerTurn: number | null;
+}
+
+export interface UsageBackendBreakdown {
+  backend: BackendKind;
+  totals: UsageMetricsTotals;
+}
+
+export interface UsageOriginBreakdown {
+  origin: string;
+  totals: UsageMetricsTotals;
+}
+
+export interface UsageProjectBreakdown {
+  projectId: string | null;
+  projectName: string;
+  totals: UsageMetricsTotals;
+}
+
+export interface UsageDailyPoint {
+  date: string;
+  turns: number;
+  exactTokenTurns: number;
+  contextOnlyTurns: number;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  weightedTokens: number;
+  sumStepContext: number;
+}
+
+export interface UsageAnalyticsInsight {
+  code: "over_1h_cache_writes" | "low_cache_hit_bot" | "long_context_thread" | "high_auto_share";
+  severity: UsageInsightSeverity;
+  title: string;
+  detail: string;
+  conversationId?: string;
+  botId?: string;
+}
+
+export interface UsageAnalyticsSummaryResponse {
+  generatedAt: string;
+  window: UsageAnalyticsWindow;
+  totals: UsageMetricsTotals;
+  cacheGapBuckets: UsageCacheGapBucket[];
+  byBackend: UsageBackendBreakdown[];
+  byOrigin: UsageOriginBreakdown[];
+  byProject: UsageProjectBreakdown[];
+  daily: UsageDailyPoint[];
+  insights: UsageAnalyticsInsight[];
+}
+
+export interface BotThreadUsageSummary {
+  conversationId: string;
+  title: string;
+  botRole: "home" | "work" | null;
+  backends: BackendKind[];
+  totals: UsageMetricsTotals;
+  lastActivityAt: string;
+}
+
+export interface BotUsageAnalyticsItem {
+  botId: string;
+  slug: string;
+  name: string;
+  status: string;
+  isLeader: boolean;
+  wakeCount: number;
+  totals: UsageMetricsTotals;
+  home: UsageMetricsTotals;
+  work: UsageMetricsTotals;
+  threads: BotThreadUsageSummary[];
+}
+
+export interface BotUsageAnalyticsResponse {
+  generatedAt: string;
+  window: UsageAnalyticsWindow;
+  items: BotUsageAnalyticsItem[];
+}
+
+export interface ThreadUsageAnalyticsItem {
+  conversationId: string;
+  title: string;
+  projectId: string | null;
+  projectName: string | null;
+  botId: string | null;
+  botSlug: string | null;
+  botName: string | null;
+  botRole: "home" | "work" | null;
+  backends: BackendKind[];
+  models: string[];
+  totals: UsageMetricsTotals;
+  lastActivityAt: string;
+}
+
+export interface ThreadUsageAnalyticsListResponse {
+  generatedAt: string;
+  window: UsageAnalyticsWindow;
+  sort: UsageAnalyticsThreadSort;
+  items: ThreadUsageAnalyticsItem[];
+}
+
+export interface ThreadUsageTurnItem {
+  backend: BackendKind;
+  backendSessionId: string;
+  turnId: string;
+  model: string | null;
+  reasoningEffort: string | null;
+  inputOrigin: string | null;
+  causalOrigin: string | null;
+  startedAt: string;
+  updatedAt: string;
+  prevTurnGapSec: number | null;
+  tokenMetricsKind: UsageTokenMetricsKind;
+  uncachedInputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+  cacheWrite5mTokens: number | null;
+  cacheWrite1hTokens: number | null;
+  cacheWriteOtherTokens: number | null;
+  outputTokens: number | null;
+  reasoningTokens: number | null;
+  weightedTokens: number | null;
+  cacheHitRate: number | null;
+  stepCount: number;
+  peakContextUsed: number | null;
+  contextWindow: number | null;
+  sumStepContext: number;
+  toolCalls: number;
+}
+
+export interface ThreadUsageAnalyticsDetailResponse {
+  generatedAt: string;
+  window: UsageAnalyticsWindow;
+  thread: ThreadUsageAnalyticsItem | null;
+  turns: ThreadUsageTurnItem[];
+}
+
+export interface RecordUsageBackendEventInput {
+  backend: BackendKind;
+  workspaceId: string;
+  conversationId?: string | null;
+  threadId?: string | null;
+  turnId?: string | null;
+  eventType: string;
+  payloadJson: string;
+  createdAt?: string | null;
+}
+
+interface CumulativeCounters {
+  input: number;
+  cacheRead: number;
+  cacheWrite: number;
+  output: number;
+  reasoning: number;
+}
+
+interface WatermarkRow {
+  current_turn_id: string | null;
+  baseline_input_tokens: number;
+  baseline_cache_read_tokens: number;
+  baseline_cache_write_tokens: number;
+  baseline_output_tokens: number;
+  baseline_reasoning_tokens: number;
+  latest_input_tokens: number;
+  latest_cache_read_tokens: number;
+  latest_cache_write_tokens: number;
+  latest_output_tokens: number;
+  latest_reasoning_tokens: number;
+}
+
+interface LedgerRow {
+  workspace_id: string;
+  backend_kind: BackendKind;
+  backend_session_id: string;
+  turn_id: string;
+  conversation_id: string | null;
+  project_id: string | null;
+  bot_id: string | null;
+  bot_role: "home" | "work" | null;
+  input_origin: string | null;
+  causal_origin: string | null;
+  model: string | null;
+  reasoning_effort: string | null;
+  started_at: string;
+  updated_at: string;
+  prev_turn_gap_sec: number | null;
+  token_metrics_kind: UsageTokenMetricsKind;
+  uncached_input_tokens: number | null;
+  cache_read_tokens: number | null;
+  cache_write_5m_tokens: number | null;
+  cache_write_1h_tokens: number | null;
+  cache_write_other_tokens: number | null;
+  output_tokens: number | null;
+  reasoning_tokens: number | null;
+  weighted_tokens: number | null;
+  step_count: number;
+  peak_context_used: number | null;
+  context_window: number | null;
+  sum_step_context: number;
+  tool_calls: number;
+  has_cumulative_usage: number;
+}
+
+interface JoinedLedgerRow extends LedgerRow {
+  live_title: string | null;
+  resolved_bot_id: string | null;
+  resolved_bot_role: "home" | "work" | null;
+  resolved_project_id: string | null;
+  live_project_name: string | null;
+  live_bot_slug: string | null;
+  live_bot_name: string | null;
+  live_bot_status: string | null;
+  live_bot_is_leader: number | null;
+}
+
+interface ResolvedDimensions {
+  conversationId: string | null;
+  projectId: string | null;
+  botId: string | null;
+  botRole: "home" | "work" | null;
+  inputOrigin: string | null;
+  causalOrigin: string | null;
+  model: string | null;
+  reasoningEffort: string | null;
+  contextWindow: number | null;
+}
+
+const BACKFILL_VERSION = 1;
+const GAP_BUCKET_ORDER: readonly UsageCacheGapBucketKey[] = ["first_turn", "within_5m", "5m_to_1h", "over_1h"];
+const ZERO_COUNTERS: CumulativeCounters = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0 };
+const RANGE_DURATION_MS: Record<Exclude<UsageAnalyticsRange, "all">, number> = {
+  "24h": 24 * 60 * 60 * 1000,
+  "7d": 7 * 24 * 60 * 60 * 1000,
+  "30d": 30 * 24 * 60 * 60 * 1000
+};
+
+const CODEX_TOOL_ITEM_TYPES = new Set([
+  "commandExecution",
+  "mcpToolCall",
+  "toolCall",
+  "functionCall",
+  "dynamicToolCall"
+]);
+
+function nonNegInt(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return Math.round(value);
+  }
+  return null;
+}
+
+function positiveInt(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return Math.round(value);
+  }
+  return null;
+}
+
+function parseTimestampMs(value: string | null | undefined): number | null {
+  if (!value) {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const normalized = trimmed.includes("T") ? trimmed : `${trimmed.replace(" ", "T")}Z`;
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function normalizeIsoTimestamp(value: string | null | undefined, fallbackMs = Date.now()): string {
+  const ms = parseTimestampMs(value);
+  return new Date(ms ?? fallbackMs).toISOString();
+}
+
+export function computeWeightedTokens(tokens: {
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWrite5mTokens: number;
+  cacheWrite1hTokens: number;
+  cacheWriteOtherTokens: number;
+  outputTokens: number;
+}): number {
+  return Math.round(
+    tokens.uncachedInputTokens +
+      1.25 * tokens.cacheWrite5mTokens +
+      2.0 * tokens.cacheWrite1hTokens +
+      1.25 * tokens.cacheWriteOtherTokens +
+      0.1 * tokens.cacheReadTokens +
+      5.0 * tokens.outputTokens
+  );
+}
+
+export function computeCacheHitRate(input: {
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}): number | null {
+  const denom = input.uncachedInputTokens + input.cacheReadTokens + input.cacheWriteTokens;
+  if (denom <= 0) {
+    return null;
+  }
+  return input.cacheReadTokens / denom;
+}
+
+function classifyGapBucket(gapSec: number | null): UsageCacheGapBucketKey {
+  if (gapSec === null) {
+    return "first_turn";
+  }
+  if (gapSec <= 300) {
+    return "within_5m";
+  }
+  if (gapSec <= 3600) {
+    return "5m_to_1h";
+  }
+  return "over_1h";
+}
+
+function createEmptyTotals(): UsageMetricsTotals {
+  return {
+    turns: 0,
+    exactTokenTurns: 0,
+    contextOnlyTurns: 0,
+    uncachedInputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    cacheWrite5mTokens: 0,
+    cacheWrite1hTokens: 0,
+    cacheWriteOtherTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+    weightedTokens: null,
+    cacheHitRate: null,
+    over1hTurns: 0,
+    stepCount: 0,
+    peakContextUsed: null,
+    contextWindow: null,
+    sumStepContext: 0,
+    toolCalls: 0
+  };
+}
+
+function aggregateTotals(rows: readonly LedgerRow[]): UsageMetricsTotals {
+  if (rows.length === 0) {
+    return createEmptyTotals();
+  }
+  let turns = 0;
+  let exactTokenTurns = 0;
+  let contextOnlyTurns = 0;
+  let uncachedInputTokens = 0;
+  let cacheReadTokens = 0;
+  let cacheWrite5mTokens = 0;
+  let cacheWrite1hTokens = 0;
+  let cacheWriteOtherTokens = 0;
+  let outputTokens = 0;
+  let reasoningTokens = 0;
+  let weightedSum = 0;
+  let over1hTurns = 0;
+  let stepCount = 0;
+  let peakContextUsed: number | null = null;
+  let contextWindow: number | null = null;
+  let sumStepContext = 0;
+  let toolCalls = 0;
+
+  for (const row of rows) {
+    turns += 1;
+    if (row.token_metrics_kind === "exact") {
+      exactTokenTurns += 1;
+      uncachedInputTokens += row.uncached_input_tokens ?? 0;
+      cacheReadTokens += row.cache_read_tokens ?? 0;
+      cacheWrite5mTokens += row.cache_write_5m_tokens ?? 0;
+      cacheWrite1hTokens += row.cache_write_1h_tokens ?? 0;
+      cacheWriteOtherTokens += row.cache_write_other_tokens ?? 0;
+      outputTokens += row.output_tokens ?? 0;
+      reasoningTokens += row.reasoning_tokens ?? 0;
+      weightedSum += row.weighted_tokens ?? 0;
+    } else {
+      contextOnlyTurns += 1;
+    }
+    if (row.prev_turn_gap_sec !== null && row.prev_turn_gap_sec > 3600) {
+      over1hTurns += 1;
+    }
+    stepCount += row.step_count;
+    if (row.peak_context_used !== null) {
+      peakContextUsed = peakContextUsed === null ? row.peak_context_used : Math.max(peakContextUsed, row.peak_context_used);
+    }
+    if (row.context_window !== null) {
+      contextWindow = contextWindow === null ? row.context_window : Math.max(contextWindow, row.context_window);
+    }
+    sumStepContext += row.sum_step_context;
+    toolCalls += row.tool_calls;
+  }
+
+  const cacheWriteTokens = cacheWrite5mTokens + cacheWrite1hTokens + cacheWriteOtherTokens;
+  const weightedTokens = exactTokenTurns > 0 ? weightedSum : null;
+  const cacheHitRate = exactTokenTurns > 0
+    ? computeCacheHitRate({ uncachedInputTokens, cacheReadTokens, cacheWriteTokens })
+    : null;
+
+  return {
+    turns,
+    exactTokenTurns,
+    contextOnlyTurns,
+    uncachedInputTokens,
+    cacheReadTokens,
+    cacheWriteTokens,
+    cacheWrite5mTokens,
+    cacheWrite1hTokens,
+    cacheWriteOtherTokens,
+    outputTokens,
+    reasoningTokens,
+    weightedTokens,
+    cacheHitRate,
+    over1hTurns,
+    stepCount,
+    peakContextUsed,
+    contextWindow,
+    sumStepContext,
+    toolCalls
+  };
+}
+
+function resolveOrigin(row: Pick<LedgerRow, "input_origin" | "causal_origin">): string {
+  return row.input_origin ?? row.causal_origin ?? "unknown";
+}
+
+function compareLoadDesc(a: UsageMetricsTotals, b: UsageMetricsTotals): number {
+  const aw = a.weightedTokens ?? -1;
+  const bw = b.weightedTokens ?? -1;
+  if (bw !== aw) {
+    return bw - aw;
+  }
+  if (b.sumStepContext !== a.sumStepContext) {
+    return b.sumStepContext - a.sumStepContext;
+  }
+  return b.turns - a.turns;
+}
+
+function formatCompactCount(value: number): string {
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(1)}M`;
+  }
+  if (abs >= 1_000) {
+    return `${(value / 1_000).toFixed(1)}k`;
+  }
+  return String(Math.round(value));
+}
+
+export class UsageAnalyticsRepository {
+  private readonly pendingTurnMeta = new Map<string, { model?: string; effort?: string }>();
+
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly executeWithRetry: <T>(operation: () => T, operationName?: string) => T
+  ) {}
+
+  private hasAnalyticsTables(): boolean {
+    const row = this.db
+      .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'usage_turn_ledger'")
+      .get() as { ok: number } | undefined;
+    return Boolean(row?.ok);
+  }
+
+  private rememberPendingMeta(key: string, meta: { model?: string; effort?: string }): void {
+    const existing = this.pendingTurnMeta.get(key) ?? {};
+    this.pendingTurnMeta.set(key, {
+      ...(existing.model ? { model: existing.model } : {}),
+      ...(existing.effort ? { effort: existing.effort } : {}),
+      ...(meta.model ? { model: meta.model } : {}),
+      ...(meta.effort ? { effort: meta.effort } : {})
+    });
+    if (this.pendingTurnMeta.size > 1000) {
+      const oldestKey = this.pendingTurnMeta.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.pendingTurnMeta.delete(oldestKey);
+      }
+    }
+  }
+
+  recordBackendEvent(input: RecordUsageBackendEventInput): void {
+    try {
+      if (!this.hasAnalyticsTables()) {
+        return;
+      }
+      this.recordBackendEventInternal(input);
+    } catch {
+      // Never allow malformed payloads or analytics failures to break backend event ingestion.
+    }
+  }
+
+  private recordBackendEventInternal(input: RecordUsageBackendEventInput): void {
+    const payload = parseJsonObject(input.payloadJson);
+    if (!payload) {
+      return;
+    }
+
+    const backendSessionId = this.extractSessionId(input, payload);
+    if (!backendSessionId) {
+      return;
+    }
+
+    let turnId = this.extractTurnId(input, payload);
+    if (!turnId) {
+      const wm = this.getWatermark(input.workspaceId, input.backend, backendSessionId);
+      turnId = wm?.current_turn_id ?? null;
+    }
+    if (!turnId) {
+      return;
+    }
+
+    const timestamp = normalizeIsoTimestamp(input.createdAt);
+    const pendingKey = `${input.workspaceId}:${input.backend}:${backendSessionId}:${turnId}`;
+
+    switch (input.backend) {
+      case "claude":
+        this.handleClaudeEvent(input, payload, backendSessionId, turnId, timestamp, pendingKey);
+        return;
+      case "codex":
+        this.handleCodexEvent(input, payload, backendSessionId, turnId, timestamp, pendingKey);
+        return;
+      case "opencode":
+        this.handleOpencodeEvent(input, payload, backendSessionId, turnId, timestamp, pendingKey);
+        return;
+      case "antigravity":
+        this.handleAntigravityEvent(input, payload, backendSessionId, turnId, timestamp, pendingKey);
+        return;
+    }
+  }
+
+  private extractSessionId(input: RecordUsageBackendEventInput, payload: Record<string, unknown>): string | null {
+    if (input.threadId && input.threadId.trim().length > 0) {
+      return input.threadId.trim();
+    }
+    return (
+      pickString(payload, ["threadId", "thread_id", "sessionId", "session_id", "sessionID"]) ??
+      pickNestedString(payload, "properties", ["sessionID"]) ??
+      pickNestedString(getNestedRecord(payload, "properties"), "info", ["sessionID"])
+    );
+  }
+
+  private extractTurnId(input: RecordUsageBackendEventInput, payload: Record<string, unknown>): string | null {
+    if (input.turnId && input.turnId.trim().length > 0) {
+      return input.turnId.trim();
+    }
+    return (
+      pickString(payload, ["turnId", "turn_id"]) ??
+      pickNestedString(payload, "turn", ["id"])
+    );
+  }
+
+  private handleClaudeEvent(
+    input: RecordUsageBackendEventInput,
+    payload: Record<string, unknown>,
+    backendSessionId: string,
+    turnId: string,
+    timestamp: string,
+    pendingKey: string
+  ): void {
+    if (input.eventType === "backend.claude.turn_started") {
+      const effort = pickString(payload, ["effort", "reasoningEffort"]);
+      if (effort) {
+        this.rememberPendingMeta(pendingKey, { effort });
+        this.updateExistingTurnMetadata(input.workspaceId, "claude", backendSessionId, turnId, { reasoningEffort: effort });
+      }
+      return;
+    }
+
+    if (input.eventType === "backend.claude.assistant_usage") {
+      const usage = getNestedRecord(payload, "usage");
+      const model = pickString(payload, ["model"]);
+      if (model) {
+        this.rememberPendingMeta(pendingKey, { model });
+      }
+      const inputTokens = nonNegInt(usage?.input_tokens);
+      const cacheRead = nonNegInt(usage?.cache_read_input_tokens);
+      const cacheWrite = nonNegInt(usage?.cache_creation_input_tokens);
+      const hasContext = inputTokens !== null || cacheRead !== null || cacheWrite !== null;
+      const stepContext = hasContext ? (inputTokens ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0) : null;
+
+      const existing = this.getLedgerRow(input.workspaceId, "claude", backendSessionId, turnId);
+      const dims = this.resolveDimensions({
+        workspaceId: input.workspaceId,
+        backend: "claude",
+        backendSessionId,
+        turnId,
+        conversationIdHint: input.conversationId ?? pickString(payload, ["conversationId", "conversation_id"]),
+        modelHint: model,
+        effortHint: null,
+        contextWindowHint: null,
+        pendingKey
+      });
+
+      if (!existing) {
+        const prevGapSec = this.computePrevTurnGapSec(
+          input.workspaceId,
+          dims.conversationId,
+          "claude",
+          backendSessionId,
+          turnId,
+          timestamp
+        );
+        this.insertLedgerRow({
+          workspaceId: input.workspaceId,
+          backend: "claude",
+          backendSessionId,
+          turnId,
+          dims,
+          startedAt: timestamp,
+          updatedAt: timestamp,
+          prevTurnGapSec: prevGapSec,
+          tokenMetricsKind: "exact",
+          uncachedInputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWrite5mTokens: 0,
+          cacheWrite1hTokens: 0,
+          cacheWriteOtherTokens: 0,
+          outputTokens: 0,
+          reasoningTokens: 0,
+          weightedTokens: 0,
+          stepCount: 1,
+          peakContextUsed: stepContext,
+          contextWindow: dims.contextWindow,
+          sumStepContext: stepContext ?? 0,
+          toolCalls: 0,
+          hasCumulativeUsage: 0
+        });
+      } else {
+        const nextPeak =
+          stepContext === null
+            ? existing.peak_context_used
+            : existing.peak_context_used === null
+              ? stepContext
+              : Math.max(existing.peak_context_used, stepContext);
+        const nextGap =
+          existing.prev_turn_gap_sec ??
+          this.computePrevTurnGapSec(
+            input.workspaceId,
+            dims.conversationId,
+            "claude",
+            backendSessionId,
+            turnId,
+            existing.started_at
+          );
+        this.db
+          .prepare(
+            `UPDATE usage_turn_ledger
+             SET conversation_id = COALESCE(?, conversation_id),
+                 project_id = COALESCE(?, project_id),
+                 bot_id = COALESCE(?, bot_id),
+                 bot_role = COALESCE(?, bot_role),
+                 input_origin = COALESCE(?, input_origin),
+                 causal_origin = COALESCE(?, causal_origin),
+                 model = COALESCE(?, model),
+                 reasoning_effort = COALESCE(?, reasoning_effort),
+                 context_window = COALESCE(?, context_window),
+                 prev_turn_gap_sec = COALESCE(prev_turn_gap_sec, ?),
+                 step_count = step_count + 1,
+                 peak_context_used = ?,
+                 sum_step_context = sum_step_context + ?,
+                 updated_at = CASE WHEN ? > updated_at THEN ? ELSE updated_at END
+             WHERE workspace_id = ? AND backend_kind = 'claude' AND backend_session_id = ? AND turn_id = ?`
+          )
+          .run(
+            dims.conversationId,
+            dims.projectId,
+            dims.botId,
+            dims.botRole,
+            dims.inputOrigin,
+            dims.causalOrigin,
+            model ?? dims.model,
+            dims.reasoningEffort,
+            dims.contextWindow,
+            nextGap,
+            nextPeak,
+            stepContext ?? 0,
+            timestamp,
+            timestamp,
+            input.workspaceId,
+            backendSessionId,
+            turnId
+          );
+      }
+      return;
+    }
+
+    if (input.eventType === "backend.claude.model_windows") {
+      const windows = getNestedRecord(payload, "modelWindows");
+      if (!windows) {
+        return;
+      }
+      const existing = this.getLedgerRow(input.workspaceId, "claude", backendSessionId, turnId);
+      if (!existing) {
+        return;
+      }
+      let resolvedWindow: number | null = null;
+      if (existing.model && Object.hasOwn(windows, existing.model)) {
+        resolvedWindow = positiveInt(windows[existing.model]);
+      }
+      if (resolvedWindow === null) {
+        const entries = Object.values(windows)
+          .map((value) => positiveInt(value))
+          .filter((value): value is number => value !== null);
+        if (entries.length === 1) {
+          resolvedWindow = entries[0]!;
+        }
+      }
+      if (resolvedWindow !== null) {
+        this.db
+          .prepare(
+            `UPDATE usage_turn_ledger
+             SET context_window = ?
+             WHERE workspace_id = ? AND backend_kind = 'claude' AND backend_session_id = ? AND turn_id = ?`
+          )
+          .run(resolvedWindow, input.workspaceId, backendSessionId, turnId);
+      }
+      return;
+    }
+
+    if (input.eventType === "backend.claude.usage") {
+      const usage = getNestedRecord(payload, "usage");
+      if (!usage) {
+        return;
+      }
+      const uncached = nonNegInt(usage.input_tokens) ?? 0;
+      const cacheRead = nonNegInt(usage.cache_read_input_tokens) ?? 0;
+      const cacheCreation = getNestedRecord(usage, "cache_creation");
+      const cw5m = nonNegInt(cacheCreation?.ephemeral_5m_input_tokens) ?? 0;
+      const cw1h = nonNegInt(cacheCreation?.ephemeral_1h_input_tokens) ?? 0;
+      const cwTotal = nonNegInt(usage.cache_creation_input_tokens) ?? cw5m + cw1h;
+      const cwOther = Math.max(0, cwTotal - cw5m - cw1h);
+      const output = nonNegInt(usage.output_tokens) ?? 0;
+      const outputDetails = getNestedRecord(usage, "output_tokens_details");
+      const reasoning = nonNegInt(outputDetails?.thinking_tokens) ?? 0;
+      const weighted = computeWeightedTokens({
+        uncachedInputTokens: uncached,
+        cacheReadTokens: cacheRead,
+        cacheWrite5mTokens: cw5m,
+        cacheWrite1hTokens: cw1h,
+        cacheWriteOtherTokens: cwOther,
+        outputTokens: output
+      });
+
+      const existing = this.getLedgerRow(input.workspaceId, "claude", backendSessionId, turnId);
+      const dims = this.resolveDimensions({
+        workspaceId: input.workspaceId,
+        backend: "claude",
+        backendSessionId,
+        turnId,
+        conversationIdHint: input.conversationId ?? pickString(payload, ["conversationId", "conversation_id"]),
+        modelHint: pickString(payload, ["model"]),
+        effortHint: null,
+        contextWindowHint: null,
+        pendingKey
+      });
+
+      if (!existing) {
+        const prevGapSec = this.computePrevTurnGapSec(
+          input.workspaceId,
+          dims.conversationId,
+          "claude",
+          backendSessionId,
+          turnId,
+          timestamp
+        );
+        this.insertLedgerRow({
+          workspaceId: input.workspaceId,
+          backend: "claude",
+          backendSessionId,
+          turnId,
+          dims,
+          startedAt: timestamp,
+          updatedAt: timestamp,
+          prevTurnGapSec: prevGapSec,
+          tokenMetricsKind: "exact",
+          uncachedInputTokens: uncached,
+          cacheReadTokens: cacheRead,
+          cacheWrite5mTokens: cw5m,
+          cacheWrite1hTokens: cw1h,
+          cacheWriteOtherTokens: cwOther,
+          outputTokens: output,
+          reasoningTokens: reasoning,
+          weightedTokens: weighted,
+          stepCount: 0,
+          peakContextUsed: null,
+          contextWindow: dims.contextWindow,
+          sumStepContext: 0,
+          toolCalls: 0,
+          hasCumulativeUsage: 1
+        });
+      } else {
+        const nextGap =
+          existing.prev_turn_gap_sec ??
+          this.computePrevTurnGapSec(
+            input.workspaceId,
+            dims.conversationId,
+            "claude",
+            backendSessionId,
+            turnId,
+            existing.started_at
+          );
+        this.db
+          .prepare(
+            `UPDATE usage_turn_ledger
+             SET conversation_id = COALESCE(?, conversation_id),
+                 project_id = COALESCE(?, project_id),
+                 bot_id = COALESCE(?, bot_id),
+                 bot_role = COALESCE(?, bot_role),
+                 input_origin = COALESCE(?, input_origin),
+                 causal_origin = COALESCE(?, causal_origin),
+                 model = COALESCE(?, model),
+                 reasoning_effort = COALESCE(?, reasoning_effort),
+                 context_window = COALESCE(?, context_window),
+                 prev_turn_gap_sec = COALESCE(prev_turn_gap_sec, ?),
+                 token_metrics_kind = 'exact',
+                 uncached_input_tokens = ?,
+                 cache_read_tokens = ?,
+                 cache_write_5m_tokens = ?,
+                 cache_write_1h_tokens = ?,
+                 cache_write_other_tokens = ?,
+                 output_tokens = ?,
+                 reasoning_tokens = ?,
+                 weighted_tokens = ?,
+                 has_cumulative_usage = 1,
+                 updated_at = CASE WHEN ? > updated_at THEN ? ELSE updated_at END
+             WHERE workspace_id = ? AND backend_kind = 'claude' AND backend_session_id = ? AND turn_id = ?`
+          )
+          .run(
+            dims.conversationId,
+            dims.projectId,
+            dims.botId,
+            dims.botRole,
+            dims.inputOrigin,
+            dims.causalOrigin,
+            dims.model,
+            dims.reasoningEffort,
+            dims.contextWindow,
+            nextGap,
+            uncached,
+            cacheRead,
+            cw5m,
+            cw1h,
+            cwOther,
+            output,
+            reasoning,
+            weighted,
+            timestamp,
+            timestamp,
+            input.workspaceId,
+            backendSessionId,
+            turnId
+          );
+      }
+      return;
+    }
+
+    if (input.eventType === "backend.claude.work_item") {
+      const status = pickString(payload, ["status"]) ?? pickNestedString(payload, "item", ["status"]);
+      const kind = pickString(payload, ["kind"]) ?? pickNestedString(payload, "item", ["kind"]);
+      if (kind === "tool" && status === "in_progress") {
+        this.incrementToolCallsIfTurnExists(input.workspaceId, "claude", backendSessionId, turnId);
+      }
+    }
+  }
+
+  private handleCodexEvent(
+    input: RecordUsageBackendEventInput,
+    payload: Record<string, unknown>,
+    backendSessionId: string,
+    turnId: string,
+    timestamp: string,
+    pendingKey: string
+  ): void {
+    if (input.eventType === "turn/started") {
+      const turn = getNestedRecord(payload, "turn");
+      const model = pickString(payload, ["model"]) ?? pickString(turn, ["model"]);
+      const effort = pickString(payload, ["reasoningEffort"]) ?? pickString(turn, ["reasoningEffort"]);
+      if (model || effort) {
+        this.rememberPendingMeta(pendingKey, { ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+        this.updateExistingTurnMetadata(input.workspaceId, "codex", backendSessionId, turnId, {
+          ...(model ? { model } : {}),
+          ...(effort ? { reasoningEffort: effort } : {})
+        });
+      }
+      return;
+    }
+
+    if (input.eventType === "item/started") {
+      const itemType = pickNestedString(payload, "item", ["type"]);
+      if (itemType && CODEX_TOOL_ITEM_TYPES.has(itemType)) {
+        this.incrementToolCallsIfTurnExists(input.workspaceId, "codex", backendSessionId, turnId);
+      }
+      return;
+    }
+
+    if (input.eventType !== "thread/tokenUsage/updated") {
+      return;
+    }
+
+    const tokenUsage = getNestedRecord(payload, "tokenUsage");
+    const total = getNestedRecord(tokenUsage, "total");
+    if (!total) {
+      return;
+    }
+
+    const latest: CumulativeCounters = {
+      input: nonNegInt(total.inputTokens) ?? 0,
+      cacheRead: nonNegInt(total.cachedInputTokens) ?? 0,
+      cacheWrite: nonNegInt(total.cacheWriteInputTokens) ?? 0,
+      output: nonNegInt(total.outputTokens) ?? 0,
+      reasoning: nonNegInt(total.reasoningOutputTokens) ?? 0
+    };
+
+    const { delta, isDuplicateSnapshot } = this.advanceSessionWatermark(
+      input.workspaceId,
+      "codex",
+      backendSessionId,
+      turnId,
+      latest,
+      timestamp
+    );
+
+    const uncachedInput = Math.max(0, delta.input - delta.cacheRead);
+    const cacheRead = delta.cacheRead;
+    const cacheWriteOther = delta.cacheWrite;
+    const output = delta.output;
+    const reasoning = delta.reasoning;
+    const weighted = computeWeightedTokens({
+      uncachedInputTokens: uncachedInput,
+      cacheReadTokens: cacheRead,
+      cacheWrite5mTokens: 0,
+      cacheWrite1hTokens: 0,
+      cacheWriteOtherTokens: cacheWriteOther,
+      outputTokens: output
+    });
+
+    const last = getNestedRecord(tokenUsage, "last");
+    const lastContextUsed = nonNegInt(last?.totalTokens);
+    const contextWindow = positiveInt(tokenUsage?.modelContextWindow);
+
+    const existing = this.getLedgerRow(input.workspaceId, "codex", backendSessionId, turnId);
+    const dims = this.resolveDimensions({
+      workspaceId: input.workspaceId,
+      backend: "codex",
+      backendSessionId,
+      turnId,
+      conversationIdHint: input.conversationId ?? pickString(payload, ["conversationId", "conversation_id"]),
+      modelHint: null,
+      effortHint: null,
+      contextWindowHint: contextWindow,
+      pendingKey
+    });
+
+    if (!existing) {
+      const prevGapSec = this.computePrevTurnGapSec(
+        input.workspaceId,
+        dims.conversationId,
+        "codex",
+        backendSessionId,
+        turnId,
+        timestamp
+      );
+      this.insertLedgerRow({
+        workspaceId: input.workspaceId,
+        backend: "codex",
+        backendSessionId,
+        turnId,
+        dims,
+        startedAt: timestamp,
+        updatedAt: timestamp,
+        prevTurnGapSec: prevGapSec,
+        tokenMetricsKind: "exact",
+        uncachedInputTokens: uncachedInput,
+        cacheReadTokens: cacheRead,
+        cacheWrite5mTokens: 0,
+        cacheWrite1hTokens: 0,
+        cacheWriteOtherTokens: cacheWriteOther,
+        outputTokens: output,
+        reasoningTokens: reasoning,
+        weightedTokens: weighted,
+        stepCount: 1,
+        peakContextUsed: lastContextUsed,
+        contextWindow: contextWindow ?? dims.contextWindow,
+        sumStepContext: lastContextUsed ?? 0,
+        toolCalls: 0,
+        hasCumulativeUsage: 1
+      });
+    } else {
+      const nextStepInc = isDuplicateSnapshot ? 0 : 1;
+      const nextContextAdd = isDuplicateSnapshot ? 0 : (lastContextUsed ?? 0);
+      const nextPeak =
+        lastContextUsed === null
+          ? existing.peak_context_used
+          : existing.peak_context_used === null
+            ? lastContextUsed
+            : Math.max(existing.peak_context_used, lastContextUsed);
+      const nextGap =
+        existing.prev_turn_gap_sec ??
+        this.computePrevTurnGapSec(
+          input.workspaceId,
+          dims.conversationId,
+          "codex",
+          backendSessionId,
+          turnId,
+          existing.started_at
+        );
+      this.db
+        .prepare(
+          `UPDATE usage_turn_ledger
+           SET conversation_id = COALESCE(?, conversation_id),
+               project_id = COALESCE(?, project_id),
+               bot_id = COALESCE(?, bot_id),
+               bot_role = COALESCE(?, bot_role),
+               input_origin = COALESCE(?, input_origin),
+               causal_origin = COALESCE(?, causal_origin),
+               model = COALESCE(?, model),
+               reasoning_effort = COALESCE(?, reasoning_effort),
+               context_window = COALESCE(?, context_window),
+               prev_turn_gap_sec = COALESCE(prev_turn_gap_sec, ?),
+               token_metrics_kind = 'exact',
+               uncached_input_tokens = ?,
+               cache_read_tokens = ?,
+               cache_write_5m_tokens = 0,
+               cache_write_1h_tokens = 0,
+               cache_write_other_tokens = ?,
+               output_tokens = ?,
+               reasoning_tokens = ?,
+               weighted_tokens = ?,
+               step_count = step_count + ?,
+               peak_context_used = ?,
+               sum_step_context = sum_step_context + ?,
+               has_cumulative_usage = 1,
+               updated_at = CASE WHEN ? > updated_at THEN ? ELSE updated_at END
+           WHERE workspace_id = ? AND backend_kind = 'codex' AND backend_session_id = ? AND turn_id = ?`
+        )
+        .run(
+          dims.conversationId,
+          dims.projectId,
+          dims.botId,
+          dims.botRole,
+          dims.inputOrigin,
+          dims.causalOrigin,
+          dims.model,
+          dims.reasoningEffort,
+          contextWindow ?? dims.contextWindow,
+          nextGap,
+          uncachedInput,
+          cacheRead,
+          cacheWriteOther,
+          output,
+          reasoning,
+          weighted,
+          nextStepInc,
+          nextPeak,
+          nextContextAdd,
+          timestamp,
+          timestamp,
+          input.workspaceId,
+          backendSessionId,
+          turnId
+        );
+    }
+  }
+
+  private handleOpencodeEvent(
+    input: RecordUsageBackendEventInput,
+    payload: Record<string, unknown>,
+    backendSessionId: string,
+    turnId: string,
+    timestamp: string,
+    pendingKey: string
+  ): void {
+    if (input.eventType === "backend.opencode.step_started") {
+      const modelRaw = payload.model;
+      let model: string | null = null;
+      let effort: string | null = null;
+      if (typeof modelRaw === "string" && modelRaw.trim().length > 0) {
+        model = modelRaw.trim();
+      } else {
+        const modelObj = getNestedRecord(payload, "model");
+        const provider = pickString(modelObj, ["providerID"]);
+        const id = pickString(modelObj, ["id", "modelID"]);
+        if (provider && id) {
+          model = `${provider}/${id}`;
+        } else if (id) {
+          model = id;
+        }
+        effort = pickString(modelObj, ["variant"]);
+      }
+      if (model || effort) {
+        this.rememberPendingMeta(pendingKey, { ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+        this.updateExistingTurnMetadata(input.workspaceId, "opencode", backendSessionId, turnId, {
+          ...(model ? { model } : {}),
+          ...(effort ? { reasoningEffort: effort } : {})
+        });
+      }
+      return;
+    }
+
+    if (input.eventType === "backend.opencode.model_window") {
+      const windowSize = positiveInt(payload.window);
+      if (windowSize !== null) {
+        this.db
+          .prepare(
+            `UPDATE usage_turn_ledger
+             SET context_window = ?
+             WHERE workspace_id = ? AND backend_kind = 'opencode' AND backend_session_id = ? AND turn_id = ?`
+          )
+          .run(windowSize, input.workspaceId, backendSessionId, turnId);
+      }
+      return;
+    }
+
+    if (input.eventType === "backend.opencode.usage") {
+      const tokens = getNestedRecord(payload, "tokens");
+      if (!tokens) {
+        return;
+      }
+      const cache = getNestedRecord(tokens, "cache");
+      const latest: CumulativeCounters = {
+        input: nonNegInt(tokens.input) ?? 0,
+        cacheRead: nonNegInt(cache?.read) ?? 0,
+        cacheWrite: nonNegInt(cache?.write) ?? 0,
+        output: nonNegInt(tokens.output) ?? 0,
+        reasoning: nonNegInt(tokens.reasoning) ?? 0
+      };
+
+      const { delta } = this.advanceSessionWatermark(
+        input.workspaceId,
+        "opencode",
+        backendSessionId,
+        turnId,
+        latest,
+        timestamp
+      );
+
+      const weighted = computeWeightedTokens({
+        uncachedInputTokens: delta.input,
+        cacheReadTokens: delta.cacheRead,
+        cacheWrite5mTokens: 0,
+        cacheWrite1hTokens: 0,
+        cacheWriteOtherTokens: delta.cacheWrite,
+        outputTokens: delta.output
+      });
+
+      const existing = this.getLedgerRow(input.workspaceId, "opencode", backendSessionId, turnId);
+      const dims = this.resolveDimensions({
+        workspaceId: input.workspaceId,
+        backend: "opencode",
+        backendSessionId,
+        turnId,
+        conversationIdHint: input.conversationId ?? pickString(payload, ["conversationId", "conversation_id"]),
+        modelHint: null,
+        effortHint: null,
+        contextWindowHint: null,
+        pendingKey
+      });
+
+      if (!existing) {
+        const prevGapSec = this.computePrevTurnGapSec(
+          input.workspaceId,
+          dims.conversationId,
+          "opencode",
+          backendSessionId,
+          turnId,
+          timestamp
+        );
+        this.insertLedgerRow({
+          workspaceId: input.workspaceId,
+          backend: "opencode",
+          backendSessionId,
+          turnId,
+          dims,
+          startedAt: timestamp,
+          updatedAt: timestamp,
+          prevTurnGapSec: prevGapSec,
+          tokenMetricsKind: "exact",
+          uncachedInputTokens: delta.input,
+          cacheReadTokens: delta.cacheRead,
+          cacheWrite5mTokens: 0,
+          cacheWrite1hTokens: 0,
+          cacheWriteOtherTokens: delta.cacheWrite,
+          outputTokens: delta.output,
+          reasoningTokens: delta.reasoning,
+          weightedTokens: weighted,
+          stepCount: 0,
+          peakContextUsed: null,
+          contextWindow: dims.contextWindow,
+          sumStepContext: 0,
+          toolCalls: 0,
+          hasCumulativeUsage: 1
+        });
+      } else {
+        const nextGap =
+          existing.prev_turn_gap_sec ??
+          this.computePrevTurnGapSec(
+            input.workspaceId,
+            dims.conversationId,
+            "opencode",
+            backendSessionId,
+            turnId,
+            existing.started_at
+          );
+        this.db
+          .prepare(
+            `UPDATE usage_turn_ledger
+             SET conversation_id = COALESCE(?, conversation_id),
+                 project_id = COALESCE(?, project_id),
+                 bot_id = COALESCE(?, bot_id),
+                 bot_role = COALESCE(?, bot_role),
+                 input_origin = COALESCE(?, input_origin),
+                 causal_origin = COALESCE(?, causal_origin),
+                 model = COALESCE(?, model),
+                 reasoning_effort = COALESCE(?, reasoning_effort),
+                 context_window = COALESCE(?, context_window),
+                 prev_turn_gap_sec = COALESCE(prev_turn_gap_sec, ?),
+                 token_metrics_kind = 'exact',
+                 uncached_input_tokens = ?,
+                 cache_read_tokens = ?,
+                 cache_write_5m_tokens = 0,
+                 cache_write_1h_tokens = 0,
+                 cache_write_other_tokens = ?,
+                 output_tokens = ?,
+                 reasoning_tokens = ?,
+                 weighted_tokens = ?,
+                 has_cumulative_usage = 1,
+                 updated_at = CASE WHEN ? > updated_at THEN ? ELSE updated_at END
+             WHERE workspace_id = ? AND backend_kind = 'opencode' AND backend_session_id = ? AND turn_id = ?`
+          )
+          .run(
+            dims.conversationId,
+            dims.projectId,
+            dims.botId,
+            dims.botRole,
+            dims.inputOrigin,
+            dims.causalOrigin,
+            dims.model,
+            dims.reasoningEffort,
+            dims.contextWindow,
+            nextGap,
+            delta.input,
+            delta.cacheRead,
+            delta.cacheWrite,
+            delta.output,
+            delta.reasoning,
+            weighted,
+            timestamp,
+            timestamp,
+            input.workspaceId,
+            backendSessionId,
+            turnId
+          );
+      }
+      return;
+    }
+
+    if (input.eventType === "backend.opencode.step_ended") {
+      const tokens = getNestedRecord(payload, "tokens");
+      if (!tokens) {
+        return;
+      }
+      const cache = getNestedRecord(tokens, "cache");
+      const stepInput = nonNegInt(tokens.input) ?? 0;
+      const stepCacheRead = nonNegInt(cache?.read) ?? 0;
+      const stepCacheWrite = nonNegInt(cache?.write) ?? 0;
+      const stepOutput = nonNegInt(tokens.output) ?? 0;
+      const stepReasoning = nonNegInt(tokens.reasoning) ?? 0;
+      const stepContext = stepInput + stepCacheRead + stepCacheWrite;
+
+      const existing = this.getLedgerRow(input.workspaceId, "opencode", backendSessionId, turnId);
+      const dims = this.resolveDimensions({
+        workspaceId: input.workspaceId,
+        backend: "opencode",
+        backendSessionId,
+        turnId,
+        conversationIdHint: input.conversationId ?? pickString(payload, ["conversationId", "conversation_id"]),
+        modelHint: null,
+        effortHint: null,
+        contextWindowHint: null,
+        pendingKey
+      });
+
+      if (!existing) {
+        const weighted = computeWeightedTokens({
+          uncachedInputTokens: stepInput,
+          cacheReadTokens: stepCacheRead,
+          cacheWrite5mTokens: 0,
+          cacheWrite1hTokens: 0,
+          cacheWriteOtherTokens: stepCacheWrite,
+          outputTokens: stepOutput
+        });
+        const prevGapSec = this.computePrevTurnGapSec(
+          input.workspaceId,
+          dims.conversationId,
+          "opencode",
+          backendSessionId,
+          turnId,
+          timestamp
+        );
+        this.insertLedgerRow({
+          workspaceId: input.workspaceId,
+          backend: "opencode",
+          backendSessionId,
+          turnId,
+          dims,
+          startedAt: timestamp,
+          updatedAt: timestamp,
+          prevTurnGapSec: prevGapSec,
+          tokenMetricsKind: "exact",
+          uncachedInputTokens: stepInput,
+          cacheReadTokens: stepCacheRead,
+          cacheWrite5mTokens: 0,
+          cacheWrite1hTokens: 0,
+          cacheWriteOtherTokens: stepCacheWrite,
+          outputTokens: stepOutput,
+          reasoningTokens: stepReasoning,
+          weightedTokens: weighted,
+          stepCount: 1,
+          peakContextUsed: stepContext,
+          contextWindow: dims.contextWindow,
+          sumStepContext: stepContext,
+          toolCalls: 0,
+          hasCumulativeUsage: 0
+        });
+      } else {
+        const nextPeak =
+          existing.peak_context_used === null ? stepContext : Math.max(existing.peak_context_used, stepContext);
+        const nextGap =
+          existing.prev_turn_gap_sec ??
+          this.computePrevTurnGapSec(
+            input.workspaceId,
+            dims.conversationId,
+            "opencode",
+            backendSessionId,
+            turnId,
+            existing.started_at
+          );
+        if (existing.has_cumulative_usage === 0) {
+          const nextUncached = (existing.uncached_input_tokens ?? 0) + stepInput;
+          const nextCacheRead = (existing.cache_read_tokens ?? 0) + stepCacheRead;
+          const nextCacheWriteOther = (existing.cache_write_other_tokens ?? 0) + stepCacheWrite;
+          const nextOutput = (existing.output_tokens ?? 0) + stepOutput;
+          const nextReasoning = (existing.reasoning_tokens ?? 0) + stepReasoning;
+          const nextWeighted = computeWeightedTokens({
+            uncachedInputTokens: nextUncached,
+            cacheReadTokens: nextCacheRead,
+            cacheWrite5mTokens: 0,
+            cacheWrite1hTokens: 0,
+            cacheWriteOtherTokens: nextCacheWriteOther,
+            outputTokens: nextOutput
+          });
+          this.db
+            .prepare(
+              `UPDATE usage_turn_ledger
+               SET conversation_id = COALESCE(?, conversation_id),
+                   project_id = COALESCE(?, project_id),
+                   bot_id = COALESCE(?, bot_id),
+                   bot_role = COALESCE(?, bot_role),
+                   input_origin = COALESCE(?, input_origin),
+                   causal_origin = COALESCE(?, causal_origin),
+                   model = COALESCE(?, model),
+                   reasoning_effort = COALESCE(?, reasoning_effort),
+                   context_window = COALESCE(?, context_window),
+                   prev_turn_gap_sec = COALESCE(prev_turn_gap_sec, ?),
+                   uncached_input_tokens = ?,
+                   cache_read_tokens = ?,
+                   cache_write_other_tokens = ?,
+                   output_tokens = ?,
+                   reasoning_tokens = ?,
+                   weighted_tokens = ?,
+                   step_count = step_count + 1,
+                   peak_context_used = ?,
+                   sum_step_context = sum_step_context + ?,
+                   updated_at = CASE WHEN ? > updated_at THEN ? ELSE updated_at END
+               WHERE workspace_id = ? AND backend_kind = 'opencode' AND backend_session_id = ? AND turn_id = ?`
+            )
+            .run(
+              dims.conversationId,
+              dims.projectId,
+              dims.botId,
+              dims.botRole,
+              dims.inputOrigin,
+              dims.causalOrigin,
+              dims.model,
+              dims.reasoningEffort,
+              dims.contextWindow,
+              nextGap,
+              nextUncached,
+              nextCacheRead,
+              nextCacheWriteOther,
+              nextOutput,
+              nextReasoning,
+              nextWeighted,
+              nextPeak,
+              stepContext,
+              timestamp,
+              timestamp,
+              input.workspaceId,
+              backendSessionId,
+              turnId
+            );
+        } else {
+          this.db
+            .prepare(
+              `UPDATE usage_turn_ledger
+               SET conversation_id = COALESCE(?, conversation_id),
+                   project_id = COALESCE(?, project_id),
+                   bot_id = COALESCE(?, bot_id),
+                   bot_role = COALESCE(?, bot_role),
+                   input_origin = COALESCE(?, input_origin),
+                   causal_origin = COALESCE(?, causal_origin),
+                   model = COALESCE(?, model),
+                   reasoning_effort = COALESCE(?, reasoning_effort),
+                   context_window = COALESCE(?, context_window),
+                   prev_turn_gap_sec = COALESCE(prev_turn_gap_sec, ?),
+                   step_count = step_count + 1,
+                   peak_context_used = ?,
+                   sum_step_context = sum_step_context + ?,
+                   updated_at = CASE WHEN ? > updated_at THEN ? ELSE updated_at END
+               WHERE workspace_id = ? AND backend_kind = 'opencode' AND backend_session_id = ? AND turn_id = ?`
+            )
+            .run(
+              dims.conversationId,
+              dims.projectId,
+              dims.botId,
+              dims.botRole,
+              dims.inputOrigin,
+              dims.causalOrigin,
+              dims.model,
+              dims.reasoningEffort,
+              dims.contextWindow,
+              nextGap,
+              nextPeak,
+              stepContext,
+              timestamp,
+              timestamp,
+              input.workspaceId,
+              backendSessionId,
+              turnId
+            );
+        }
+      }
+    }
+  }
+
+  private handleAntigravityEvent(
+    input: RecordUsageBackendEventInput,
+    payload: Record<string, unknown>,
+    backendSessionId: string,
+    turnId: string,
+    timestamp: string,
+    pendingKey: string
+  ): void {
+    if (input.eventType === "turn/started") {
+      const model = pickString(payload, ["model"]);
+      const effort = pickString(payload, ["reasoningEffort"]);
+      if (model || effort) {
+        this.rememberPendingMeta(pendingKey, { ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+        this.updateExistingTurnMetadata(input.workspaceId, "antigravity", backendSessionId, turnId, {
+          ...(model ? { model } : {}),
+          ...(effort ? { reasoningEffort: effort } : {})
+        });
+      }
+      return;
+    }
+
+    if (input.eventType === "backend.antigravity.tool_call") {
+      this.incrementToolCallsIfTurnExists(input.workspaceId, "antigravity", backendSessionId, turnId);
+      return;
+    }
+
+    if (input.eventType !== "backend.antigravity.usage_update") {
+      return;
+    }
+
+    const used = nonNegInt(payload.used);
+    const size = positiveInt(payload.size);
+    if (used === null && size === null) {
+      return;
+    }
+
+    const existing = this.getLedgerRow(input.workspaceId, "antigravity", backendSessionId, turnId);
+    const dims = this.resolveDimensions({
+      workspaceId: input.workspaceId,
+      backend: "antigravity",
+      backendSessionId,
+      turnId,
+      conversationIdHint: input.conversationId ?? pickString(payload, ["conversationId", "conversation_id"]),
+      modelHint: null,
+      effortHint: null,
+      contextWindowHint: size,
+      pendingKey
+    });
+
+    if (!existing) {
+      const prevGapSec = this.computePrevTurnGapSec(
+        input.workspaceId,
+        dims.conversationId,
+        "antigravity",
+        backendSessionId,
+        turnId,
+        timestamp
+      );
+      this.insertLedgerRow({
+        workspaceId: input.workspaceId,
+        backend: "antigravity",
+        backendSessionId,
+        turnId,
+        dims,
+        startedAt: timestamp,
+        updatedAt: timestamp,
+        prevTurnGapSec: prevGapSec,
+        tokenMetricsKind: "context_only",
+        uncachedInputTokens: null,
+        cacheReadTokens: null,
+        cacheWrite5mTokens: null,
+        cacheWrite1hTokens: null,
+        cacheWriteOtherTokens: null,
+        outputTokens: null,
+        reasoningTokens: null,
+        weightedTokens: null,
+        stepCount: 1,
+        peakContextUsed: used,
+        contextWindow: size ?? dims.contextWindow,
+        sumStepContext: used ?? 0,
+        toolCalls: 0,
+        hasCumulativeUsage: 0
+      });
+    } else {
+      const nextPeak =
+        used === null
+          ? existing.peak_context_used
+          : existing.peak_context_used === null
+            ? used
+            : Math.max(existing.peak_context_used, used);
+      const nextGap =
+        existing.prev_turn_gap_sec ??
+        this.computePrevTurnGapSec(
+          input.workspaceId,
+          dims.conversationId,
+          "antigravity",
+          backendSessionId,
+          turnId,
+          existing.started_at
+        );
+      this.db
+        .prepare(
+          `UPDATE usage_turn_ledger
+           SET conversation_id = COALESCE(?, conversation_id),
+               project_id = COALESCE(?, project_id),
+               bot_id = COALESCE(?, bot_id),
+               bot_role = COALESCE(?, bot_role),
+               input_origin = COALESCE(?, input_origin),
+               causal_origin = COALESCE(?, causal_origin),
+               model = COALESCE(?, model),
+               reasoning_effort = COALESCE(?, reasoning_effort),
+               context_window = COALESCE(?, context_window),
+               prev_turn_gap_sec = COALESCE(prev_turn_gap_sec, ?),
+               token_metrics_kind = 'context_only',
+               uncached_input_tokens = NULL,
+               cache_read_tokens = NULL,
+               cache_write_5m_tokens = NULL,
+               cache_write_1h_tokens = NULL,
+               cache_write_other_tokens = NULL,
+               output_tokens = NULL,
+               reasoning_tokens = NULL,
+               weighted_tokens = NULL,
+               step_count = step_count + 1,
+               peak_context_used = ?,
+               sum_step_context = sum_step_context + ?,
+               updated_at = CASE WHEN ? > updated_at THEN ? ELSE updated_at END
+           WHERE workspace_id = ? AND backend_kind = 'antigravity' AND backend_session_id = ? AND turn_id = ?`
+        )
+        .run(
+          dims.conversationId,
+          dims.projectId,
+          dims.botId,
+          dims.botRole,
+          dims.inputOrigin,
+          dims.causalOrigin,
+          dims.model,
+          dims.reasoningEffort,
+          size ?? dims.contextWindow,
+          nextGap,
+          nextPeak,
+          used ?? 0,
+          timestamp,
+          timestamp,
+          input.workspaceId,
+          backendSessionId,
+          turnId
+        );
+    }
+  }
+
+  private getWatermark(workspaceId: string, backend: BackendKind, backendSessionId: string): WatermarkRow | null {
+    const row = this.db
+      .prepare(
+        `SELECT current_turn_id,
+                baseline_input_tokens,
+                baseline_cache_read_tokens,
+                baseline_cache_write_tokens,
+                baseline_output_tokens,
+                baseline_reasoning_tokens,
+                latest_input_tokens,
+                latest_cache_read_tokens,
+                latest_cache_write_tokens,
+                latest_output_tokens,
+                latest_reasoning_tokens
+         FROM usage_session_watermarks
+         WHERE workspace_id = ? AND backend_kind = ? AND backend_session_id = ?`
+      )
+      .get(workspaceId, backend, backendSessionId) as WatermarkRow | undefined;
+    return row ?? null;
+  }
+
+  private advanceSessionWatermark(
+    workspaceId: string,
+    backend: BackendKind,
+    backendSessionId: string,
+    turnId: string,
+    latest: CumulativeCounters,
+    timestamp: string
+  ): { delta: CumulativeCounters; isDuplicateSnapshot: boolean } {
+    const existing = this.getWatermark(workspaceId, backend, backendSessionId);
+    const sameTurn = existing !== null && existing.current_turn_id === turnId;
+    const isDuplicateSnapshot =
+      sameTurn &&
+      existing.latest_input_tokens === latest.input &&
+      existing.latest_cache_read_tokens === latest.cacheRead &&
+      existing.latest_cache_write_tokens === latest.cacheWrite &&
+      existing.latest_output_tokens === latest.output &&
+      existing.latest_reasoning_tokens === latest.reasoning;
+
+    let base: CumulativeCounters;
+    if (!existing) {
+      base = { ...ZERO_COUNTERS };
+    } else if (sameTurn) {
+      base = {
+        input: existing.baseline_input_tokens,
+        cacheRead: existing.baseline_cache_read_tokens,
+        cacheWrite: existing.baseline_cache_write_tokens,
+        output: existing.baseline_output_tokens,
+        reasoning: existing.baseline_reasoning_tokens
+      };
+    } else {
+      base = {
+        input: existing.latest_input_tokens,
+        cacheRead: existing.latest_cache_read_tokens,
+        cacheWrite: existing.latest_cache_write_tokens,
+        output: existing.latest_output_tokens,
+        reasoning: existing.latest_reasoning_tokens
+      };
+    }
+
+    // Detect monotonic counter reset (for example after process restart or session reset).
+    if (
+      latest.input < base.input ||
+      latest.output < base.output ||
+      latest.cacheRead < base.cacheRead ||
+      latest.cacheWrite < base.cacheWrite ||
+      latest.reasoning < base.reasoning
+    ) {
+      base = { ...ZERO_COUNTERS };
+    }
+
+    const delta: CumulativeCounters = {
+      input: Math.max(0, latest.input - base.input),
+      cacheRead: Math.max(0, latest.cacheRead - base.cacheRead),
+      cacheWrite: Math.max(0, latest.cacheWrite - base.cacheWrite),
+      output: Math.max(0, latest.output - base.output),
+      reasoning: Math.max(0, latest.reasoning - base.reasoning)
+    };
+
+    this.db
+      .prepare(
+        `INSERT INTO usage_session_watermarks (
+           workspace_id, backend_kind, backend_session_id, current_turn_id,
+           baseline_input_tokens, baseline_cache_read_tokens, baseline_cache_write_tokens,
+           baseline_output_tokens, baseline_reasoning_tokens,
+           latest_input_tokens, latest_cache_read_tokens, latest_cache_write_tokens,
+           latest_output_tokens, latest_reasoning_tokens, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(workspace_id, backend_kind, backend_session_id)
+         DO UPDATE SET
+           current_turn_id = excluded.current_turn_id,
+           baseline_input_tokens = excluded.baseline_input_tokens,
+           baseline_cache_read_tokens = excluded.baseline_cache_read_tokens,
+           baseline_cache_write_tokens = excluded.baseline_cache_write_tokens,
+           baseline_output_tokens = excluded.baseline_output_tokens,
+           baseline_reasoning_tokens = excluded.baseline_reasoning_tokens,
+           latest_input_tokens = excluded.latest_input_tokens,
+           latest_cache_read_tokens = excluded.latest_cache_read_tokens,
+           latest_cache_write_tokens = excluded.latest_cache_write_tokens,
+           latest_output_tokens = excluded.latest_output_tokens,
+           latest_reasoning_tokens = excluded.latest_reasoning_tokens,
+           updated_at = excluded.updated_at`
+      )
+      .run(
+        workspaceId,
+        backend,
+        backendSessionId,
+        turnId,
+        base.input,
+        base.cacheRead,
+        base.cacheWrite,
+        base.output,
+        base.reasoning,
+        latest.input,
+        latest.cacheRead,
+        latest.cacheWrite,
+        latest.output,
+        latest.reasoning,
+        timestamp
+      );
+
+    return { delta, isDuplicateSnapshot };
+  }
+
+  private getLedgerRow(
+    workspaceId: string,
+    backend: BackendKind,
+    backendSessionId: string,
+    turnId: string
+  ): LedgerRow | null {
+    const row = this.db
+      .prepare(
+        `SELECT *
+         FROM usage_turn_ledger
+         WHERE workspace_id = ? AND backend_kind = ? AND backend_session_id = ? AND turn_id = ?`
+      )
+      .get(workspaceId, backend, backendSessionId, turnId) as LedgerRow | undefined;
+    return row ?? null;
+  }
+
+  private insertLedgerRow(input: {
+    workspaceId: string;
+    backend: BackendKind;
+    backendSessionId: string;
+    turnId: string;
+    dims: ResolvedDimensions;
+    startedAt: string;
+    updatedAt: string;
+    prevTurnGapSec: number | null;
+    tokenMetricsKind: UsageTokenMetricsKind;
+    uncachedInputTokens: number | null;
+    cacheReadTokens: number | null;
+    cacheWrite5mTokens: number | null;
+    cacheWrite1hTokens: number | null;
+    cacheWriteOtherTokens: number | null;
+    outputTokens: number | null;
+    reasoningTokens: number | null;
+    weightedTokens: number | null;
+    stepCount: number;
+    peakContextUsed: number | null;
+    contextWindow: number | null;
+    sumStepContext: number;
+    toolCalls: number;
+    hasCumulativeUsage: number;
+  }): void {
+    this.db
+      .prepare(
+        `INSERT INTO usage_turn_ledger (
+           workspace_id, backend_kind, backend_session_id, turn_id,
+           conversation_id, project_id, bot_id, bot_role,
+           input_origin, causal_origin, model, reasoning_effort,
+           started_at, updated_at, prev_turn_gap_sec, token_metrics_kind,
+           uncached_input_tokens, cache_read_tokens,
+           cache_write_5m_tokens, cache_write_1h_tokens, cache_write_other_tokens,
+           output_tokens, reasoning_tokens, weighted_tokens,
+           step_count, peak_context_used, context_window, sum_step_context,
+           tool_calls, has_cumulative_usage
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        input.workspaceId,
+        input.backend,
+        input.backendSessionId,
+        input.turnId,
+        input.dims.conversationId,
+        input.dims.projectId,
+        input.dims.botId,
+        input.dims.botRole,
+        input.dims.inputOrigin,
+        input.dims.causalOrigin,
+        input.dims.model,
+        input.dims.reasoningEffort,
+        input.startedAt,
+        input.updatedAt,
+        input.prevTurnGapSec,
+        input.tokenMetricsKind,
+        input.uncachedInputTokens,
+        input.cacheReadTokens,
+        input.cacheWrite5mTokens,
+        input.cacheWrite1hTokens,
+        input.cacheWriteOtherTokens,
+        input.outputTokens,
+        input.reasoningTokens,
+        input.weightedTokens,
+        input.stepCount,
+        input.peakContextUsed,
+        input.contextWindow,
+        input.sumStepContext,
+        input.toolCalls,
+        input.hasCumulativeUsage
+      );
+  }
+
+  private updateExistingTurnMetadata(
+    workspaceId: string,
+    backend: BackendKind,
+    backendSessionId: string,
+    turnId: string,
+    meta: { model?: string; reasoningEffort?: string }
+  ): void {
+    if (!meta.model && !meta.reasoningEffort) {
+      return;
+    }
+    this.db
+      .prepare(
+        `UPDATE usage_turn_ledger
+         SET model = COALESCE(?, model),
+             reasoning_effort = COALESCE(?, reasoning_effort)
+         WHERE workspace_id = ? AND backend_kind = ? AND backend_session_id = ? AND turn_id = ?`
+      )
+      .run(meta.model ?? null, meta.reasoningEffort ?? null, workspaceId, backend, backendSessionId, turnId);
+  }
+
+  private incrementToolCallsIfTurnExists(
+    workspaceId: string,
+    backend: BackendKind,
+    backendSessionId: string,
+    turnId: string
+  ): void {
+    this.db
+      .prepare(
+        `UPDATE usage_turn_ledger
+         SET tool_calls = tool_calls + 1
+         WHERE workspace_id = ? AND backend_kind = ? AND backend_session_id = ? AND turn_id = ?`
+      )
+      .run(workspaceId, backend, backendSessionId, turnId);
+  }
+
+  private computePrevTurnGapSec(
+    workspaceId: string,
+    conversationId: string | null,
+    backend: BackendKind,
+    backendSessionId: string,
+    turnId: string,
+    startedAt: string
+  ): number | null {
+    if (!conversationId) {
+      return null;
+    }
+    const prev = this.db
+      .prepare(
+        `SELECT MAX(updated_at) AS prev_at
+         FROM usage_turn_ledger
+         WHERE workspace_id = ?
+           AND conversation_id = ?
+           AND NOT (backend_kind = ? AND backend_session_id = ? AND turn_id = ?)
+           AND started_at <= ?`
+      )
+      .get(workspaceId, conversationId, backend, backendSessionId, turnId, startedAt) as
+      | { prev_at: string | null }
+      | undefined;
+    if (!prev?.prev_at) {
+      return null;
+    }
+    const currentMs = parseTimestampMs(startedAt);
+    const prevMs = parseTimestampMs(prev.prev_at);
+    if (currentMs === null || prevMs === null) {
+      return null;
+    }
+    return Math.max(0, Math.round((currentMs - prevMs) / 1000));
+  }
+
+  private resolveDimensions(input: {
+    workspaceId: string;
+    backend: BackendKind;
+    backendSessionId: string;
+    turnId: string;
+    conversationIdHint: string | null;
+    modelHint: string | null;
+    effortHint: string | null;
+    contextWindowHint: number | null;
+    pendingKey: string;
+  }): ResolvedDimensions {
+    let conversationId = input.conversationIdHint;
+    if (!conversationId) {
+      const session = this.db
+        .prepare(
+          `SELECT conversation_id AS conversationId
+           FROM conversation_backend_sessions
+           WHERE workspace_id = ? AND backend_kind = ? AND backend_session_id = ?
+           ORDER BY updated_at DESC
+           LIMIT 1`
+        )
+        .get(input.workspaceId, input.backend, input.backendSessionId) as { conversationId: string } | undefined;
+      conversationId = session?.conversationId ?? null;
+    }
+
+    let botId: string | null = null;
+    let botRole: "home" | "work" | null = null;
+    let projectId: string | null = null;
+    if (conversationId) {
+      const conv = this.db
+        .prepare(
+          `SELECT bot_id AS botId, bot_role AS botRole
+           FROM conversations
+           WHERE workspace_id = ? AND conversation_id = ?`
+        )
+        .get(input.workspaceId, conversationId) as
+        | { botId: string | null; botRole: "home" | "work" | null }
+        | undefined;
+      botId = conv?.botId ?? null;
+      botRole = conv?.botRole ?? null;
+
+      const binding = this.db
+        .prepare(
+          `SELECT project_id AS projectId
+           FROM conversation_project_bindings
+           WHERE workspace_id = ? AND conversation_id = ?`
+        )
+        .get(input.workspaceId, conversationId) as { projectId: string } | undefined;
+      projectId = binding?.projectId ?? null;
+    }
+
+    let inputOrigin: string | null = null;
+    let causalOrigin: string | null = null;
+    if (conversationId) {
+      const convInput = this.db
+        .prepare(
+          `SELECT origin, causal_origin AS causalOrigin
+           FROM conversation_inputs
+           WHERE workspace_id = ? AND conversation_id = ? AND turn_id = ?
+           ORDER BY id ASC
+           LIMIT 1`
+        )
+        .get(input.workspaceId, conversationId, input.turnId) as
+        | { origin: string | null; causalOrigin: string | null }
+        | undefined;
+      inputOrigin = convInput?.origin ?? null;
+      causalOrigin = convInput?.causalOrigin ?? convInput?.origin ?? null;
+    }
+    if (!inputOrigin) {
+      const sessionInput = this.db
+        .prepare(
+          `SELECT origin, causal_origin AS causalOrigin
+           FROM conversation_inputs
+           WHERE workspace_id = ? AND backend_kind = ? AND backend_session_id = ? AND turn_id = ?
+           ORDER BY id ASC
+           LIMIT 1`
+        )
+        .get(input.workspaceId, input.backend, input.backendSessionId, input.turnId) as
+        | { origin: string | null; causalOrigin: string | null }
+        | undefined;
+      inputOrigin = sessionInput?.origin ?? null;
+      causalOrigin = sessionInput?.causalOrigin ?? sessionInput?.origin ?? null;
+    }
+
+    const pending = this.pendingTurnMeta.get(input.pendingKey);
+    let model = input.modelHint ?? pending?.model ?? null;
+    let reasoningEffort = input.effortHint ?? pending?.effort ?? null;
+    let contextWindow = input.contextWindowHint;
+
+    if (!model || !reasoningEffort) {
+      const dim = this.db
+        .prepare(
+          `SELECT model, reasoning_effort AS reasoningEffort
+           FROM monitoring_turn_dimensions
+           WHERE workspace_id = ? AND backend_kind = ? AND thread_id = ? AND turn_id = ?
+           LIMIT 1`
+        )
+        .get(input.workspaceId, input.backend, input.backendSessionId, input.turnId) as
+        | { model: string | null; reasoningEffort: string | null }
+        | undefined;
+      model = model ?? dim?.model ?? null;
+      reasoningEffort = reasoningEffort ?? dim?.reasoningEffort ?? null;
+    }
+
+    if (!model || !reasoningEffort || contextWindow === null) {
+      const turnRow = this.db
+        .prepare(
+          `SELECT requested_model AS requestedModel,
+                  requested_effort AS requestedEffort,
+                  metadata_json AS metadataJson
+           FROM conversation_turns
+           WHERE workspace_id = ? AND backend_kind = ? AND backend_session_id = ? AND turn_id = ?
+           LIMIT 1`
+        )
+        .get(input.workspaceId, input.backend, input.backendSessionId, input.turnId) as
+        | { requestedModel: string | null; requestedEffort: string | null; metadataJson: string | null }
+        | undefined;
+      if (turnRow) {
+        const meta = typeof turnRow.metadataJson === "string" ? parseJsonObject(turnRow.metadataJson) : null;
+        model = model ?? pickString(meta, ["model", "contextModel"]) ?? turnRow.requestedModel ?? null;
+        reasoningEffort = reasoningEffort ?? pickString(meta, ["effort"]) ?? turnRow.requestedEffort ?? null;
+        contextWindow = contextWindow ?? positiveInt(meta?.contextWindowTokens);
+      }
+    }
+
+    return {
+      conversationId,
+      projectId,
+      botId,
+      botRole,
+      inputOrigin,
+      causalOrigin,
+      model,
+      reasoningEffort,
+      contextWindow
+    };
+  }
+
+  ensureBackfilled(): { ran: boolean; processedEvents: number } {
+    if (!this.hasAnalyticsTables()) {
+      return { ran: false, processedEvents: 0 };
+    }
+    const existing = this.db
+      .prepare("SELECT version FROM usage_analytics_backfill_state WHERE version = ?")
+      .get(BACKFILL_VERSION) as { version: number } | undefined;
+    if (existing) {
+      return { ran: false, processedEvents: 0 };
+    }
+
+    return this.executeWithRetry(() => {
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        const inside = this.db
+          .prepare("SELECT version FROM usage_analytics_backfill_state WHERE version = ?")
+          .get(BACKFILL_VERSION) as { version: number } | undefined;
+        if (inside) {
+          this.db.exec("COMMIT");
+          return { ran: false, processedEvents: 0 };
+        }
+
+        type BackfillEventRow = {
+          backend: BackendKind;
+          tableOrder: number;
+          id: number;
+          workspaceId: string;
+          conversationId: string | null;
+          threadId: string | null;
+          turnId: string | null;
+          eventType: string;
+          payloadJson: string;
+          createdAt: string;
+          tsMs: number;
+        };
+
+        const collected: BackfillEventRow[] = [];
+
+        const pushRows = (
+          backend: BackendKind,
+          tableOrder: number,
+          rows: Array<Record<string, unknown>>
+        ): void => {
+          for (const row of rows) {
+            const createdAt = String(row.createdAt ?? "");
+            collected.push({
+              backend,
+              tableOrder,
+              id: Number(row.id),
+              workspaceId: String(row.workspaceId),
+              conversationId: typeof row.conversationId === "string" ? row.conversationId : null,
+              threadId: typeof row.threadId === "string" ? row.threadId : null,
+              turnId: typeof row.turnId === "string" ? row.turnId : null,
+              eventType: String(row.eventType),
+              payloadJson: String(row.payloadJson),
+              createdAt,
+              tsMs: parseTimestampMs(createdAt) ?? 0
+            });
+          }
+        };
+
+        pushRows(
+          "claude",
+          0,
+          this.db
+            .prepare(
+              `SELECT id, workspace_id AS workspaceId, conversation_id AS conversationId,
+                      thread_id AS threadId, turn_id AS turnId, event_type AS eventType,
+                      payload_json AS payloadJson, created_at AS createdAt
+               FROM claude_backend_events
+               WHERE event_type IN (
+                 'backend.claude.turn_started',
+                 'backend.claude.assistant_usage',
+                 'backend.claude.model_windows',
+                 'backend.claude.usage',
+                 'backend.claude.work_item'
+               )
+               ORDER BY id ASC`
+            )
+            .all() as Array<Record<string, unknown>>
+        );
+
+        pushRows(
+          "codex",
+          1,
+          this.db
+            .prepare(
+              `SELECT id, workspace_id AS workspaceId, conversation_id AS conversationId,
+                      thread_id AS threadId, turn_id AS turnId, event_method AS eventType,
+                      payload_json AS payloadJson, created_at AS createdAt
+               FROM codex_backend_events
+               WHERE event_method IN (
+                 'turn/started',
+                 'thread/tokenUsage/updated',
+                 'item/started'
+               )
+               ORDER BY id ASC`
+            )
+            .all() as Array<Record<string, unknown>>
+        );
+
+        pushRows(
+          "opencode",
+          2,
+          this.db
+            .prepare(
+              `SELECT id, workspace_id AS workspaceId, conversation_id AS conversationId,
+                      thread_id AS threadId, turn_id AS turnId, event_type AS eventType,
+                      payload_json AS payloadJson, created_at AS createdAt
+               FROM opencode_backend_events
+               WHERE event_type IN (
+                 'backend.opencode.step_started',
+                 'backend.opencode.step_ended',
+                 'backend.opencode.usage',
+                 'backend.opencode.model_window'
+               )
+               ORDER BY id ASC`
+            )
+            .all() as Array<Record<string, unknown>>
+        );
+
+        pushRows(
+          "antigravity",
+          3,
+          this.db
+            .prepare(
+              `SELECT id, workspace_id AS workspaceId, conversation_id AS conversationId,
+                      thread_id AS threadId, turn_id AS turnId, event_type AS eventType,
+                      payload_json AS payloadJson, created_at AS createdAt
+               FROM antigravity_backend_events
+               WHERE event_type IN (
+                 'turn/started',
+                 'backend.antigravity.usage_update',
+                 'backend.antigravity.tool_call'
+               )
+               ORDER BY id ASC`
+            )
+            .all() as Array<Record<string, unknown>>
+        );
+
+        collected.sort((a, b) => {
+          if (a.tsMs !== b.tsMs) {
+            return a.tsMs - b.tsMs;
+          }
+          if (a.tableOrder !== b.tableOrder) {
+            return a.tableOrder - b.tableOrder;
+          }
+          return a.id - b.id;
+        });
+
+        for (const event of collected) {
+          this.recordBackendEvent({
+            backend: event.backend,
+            workspaceId: event.workspaceId,
+            conversationId: event.conversationId,
+            threadId: event.threadId,
+            turnId: event.turnId,
+            eventType: event.eventType,
+            payloadJson: event.payloadJson,
+            createdAt: event.createdAt
+          });
+        }
+
+        this.db
+          .prepare(
+            `INSERT INTO usage_analytics_backfill_state (version, completed_at, processed_events)
+             VALUES (?, ?, ?)`
+          )
+          .run(BACKFILL_VERSION, new Date().toISOString(), collected.length);
+
+        this.db.exec("COMMIT");
+        return { ran: true, processedEvents: collected.length };
+      } catch (error) {
+        this.db.exec("ROLLBACK");
+        throw error;
+      }
+    }, "ensureUsageAnalyticsBackfilled");
+  }
+
+  private resolveWindow(query: UsageAnalyticsQuery, nowMs = Date.now()): UsageAnalyticsWindow {
+    const range: UsageAnalyticsRange = query.range ?? "7d";
+    const explicitFrom = query.from ? normalizeIsoTimestamp(query.from, nowMs) : null;
+    const explicitTo = query.to ? normalizeIsoTimestamp(query.to, nowMs) : null;
+
+    if (explicitFrom || explicitTo) {
+      return {
+        range,
+        from: explicitFrom,
+        to: explicitTo
+      };
+    }
+
+    if (range === "all") {
+      return { range, from: null, to: null };
+    }
+
+    return {
+      range,
+      from: new Date(nowMs - RANGE_DURATION_MS[range]).toISOString(),
+      to: new Date(nowMs).toISOString()
+    };
+  }
+
+  private queryJoinedLedgerRows(
+    query: UsageAnalyticsQuery,
+    window: UsageAnalyticsWindow,
+    conversationIdFilter?: string
+  ): JoinedLedgerRow[] {
+    const workspaceId = query.workspaceId ?? "default";
+    const where: string[] = ["l.workspace_id = ?"];
+    const params: Array<string | number> = [workspaceId];
+
+    if (window.from) {
+      where.push("l.updated_at >= ?");
+      params.push(window.from);
+    }
+    if (window.to) {
+      where.push("l.updated_at <= ?");
+      params.push(window.to);
+    }
+    if (query.backend) {
+      where.push("l.backend_kind = ?");
+      params.push(query.backend);
+    }
+    if (query.projectId) {
+      where.push("COALESCE(cpb.project_id, l.project_id) = ?");
+      params.push(query.projectId);
+    }
+    if (query.botId) {
+      where.push("COALESCE(c.bot_id, l.bot_id) = ?");
+      params.push(query.botId);
+    }
+    if (query.origin) {
+      where.push("COALESCE(l.input_origin, l.causal_origin, 'unknown') = ?");
+      params.push(query.origin);
+    }
+    if (conversationIdFilter) {
+      where.push("l.conversation_id = ?");
+      params.push(conversationIdFilter);
+    }
+
+    const sql = `
+      SELECT
+        l.*,
+        c.title AS live_title,
+        COALESCE(c.bot_id, l.bot_id) AS resolved_bot_id,
+        COALESCE(c.bot_role, l.bot_role) AS resolved_bot_role,
+        COALESCE(cpb.project_id, l.project_id) AS resolved_project_id,
+        p.name AS live_project_name,
+        b.slug AS live_bot_slug,
+        b.name AS live_bot_name,
+        b.status AS live_bot_status,
+        b.is_leader AS live_bot_is_leader
+      FROM usage_turn_ledger l
+      LEFT JOIN conversations c
+        ON c.workspace_id = l.workspace_id AND c.conversation_id = l.conversation_id
+      LEFT JOIN conversation_project_bindings cpb
+        ON cpb.workspace_id = l.workspace_id AND cpb.conversation_id = l.conversation_id
+      LEFT JOIN projects p
+        ON p.workspace_id = l.workspace_id AND p.id = COALESCE(cpb.project_id, l.project_id)
+      LEFT JOIN bots b
+        ON b.workspace_id = l.workspace_id AND b.id = COALESCE(c.bot_id, l.bot_id)
+      WHERE ${where.join(" AND ")}
+      ORDER BY l.started_at ASC, l.updated_at ASC, l.turn_id ASC
+    `;
+
+    return this.db.prepare(sql).all(...params) as unknown as JoinedLedgerRow[];
+  }
+
+  private buildThreadItem(conversationId: string, rows: readonly JoinedLedgerRow[]): ThreadUsageAnalyticsItem {
+    const latest = rows[rows.length - 1]!;
+    const backends = [...new Set(rows.map((row) => row.backend_kind))].sort();
+    const models = [...new Set(rows.map((row) => row.model).filter((m): m is string => Boolean(m)))].sort();
+    let lastActivityAt = rows[0]!.updated_at;
+    for (const row of rows) {
+      if (row.updated_at > lastActivityAt) {
+        lastActivityAt = row.updated_at;
+      }
+    }
+    const title = latest.live_title && latest.live_title.trim().length > 0 ? latest.live_title : conversationId;
+    return {
+      conversationId,
+      title,
+      projectId: latest.resolved_project_id ?? null,
+      projectName: latest.live_project_name ?? null,
+      botId: latest.resolved_bot_id ?? null,
+      botSlug: latest.live_bot_slug ?? null,
+      botName: latest.live_bot_name ?? null,
+      botRole: latest.resolved_bot_role ?? null,
+      backends,
+      models,
+      totals: aggregateTotals(rows),
+      lastActivityAt
+    };
+  }
+
+  getSummary(query: UsageAnalyticsQuery = {}): UsageAnalyticsSummaryResponse {
+    this.ensureBackfilled();
+    const nowMs = Date.now();
+    const window = this.resolveWindow(query, nowMs);
+    const rows = this.queryJoinedLedgerRows(query, window);
+    const totals = aggregateTotals(rows);
+
+    // Cache gap buckets (exact turns only so cache hit rate and avg cache write stay honest).
+    const bucketRows = new Map<UsageCacheGapBucketKey, JoinedLedgerRow[]>(
+      GAP_BUCKET_ORDER.map((bucket) => [bucket, []])
+    );
+    for (const row of rows) {
+      if (row.token_metrics_kind !== "exact") {
+        continue;
+      }
+      const key = classifyGapBucket(row.prev_turn_gap_sec);
+      bucketRows.get(key)!.push(row);
+    }
+
+    const cacheGapBuckets: UsageCacheGapBucket[] = GAP_BUCKET_ORDER.map((bucket) => {
+      const items = bucketRows.get(bucket)!;
+      const agg = aggregateTotals(items);
+      return {
+        bucket,
+        turns: agg.exactTokenTurns,
+        uncachedInputTokens: agg.uncachedInputTokens,
+        cacheReadTokens: agg.cacheReadTokens,
+        cacheWriteTokens: agg.cacheWriteTokens,
+        cacheWrite5mTokens: agg.cacheWrite5mTokens,
+        cacheWrite1hTokens: agg.cacheWrite1hTokens,
+        outputTokens: agg.outputTokens,
+        cacheHitRate: agg.cacheHitRate,
+        avgCacheWritePerTurn: agg.exactTokenTurns > 0 ? Math.round(agg.cacheWriteTokens / agg.exactTokenTurns) : null
+      };
+    });
+
+    // Breakdown by backend
+    const backendGroups = new Map<BackendKind, JoinedLedgerRow[]>();
+    for (const row of rows) {
+      const list = backendGroups.get(row.backend_kind) ?? [];
+      list.push(row);
+      backendGroups.set(row.backend_kind, list);
+    }
+    const byBackend: UsageBackendBreakdown[] = [...backendGroups.entries()]
+      .map(([backend, groupRows]) => ({
+        backend,
+        totals: aggregateTotals(groupRows)
+      }))
+      .sort((a, b) => compareLoadDesc(a.totals, b.totals) || a.backend.localeCompare(b.backend));
+
+    // Breakdown by origin
+    const originGroups = new Map<string, JoinedLedgerRow[]>();
+    for (const row of rows) {
+      const origin = resolveOrigin(row);
+      const list = originGroups.get(origin) ?? [];
+      list.push(row);
+      originGroups.set(origin, list);
+    }
+    const byOrigin: UsageOriginBreakdown[] = [...originGroups.entries()]
+      .map(([origin, groupRows]) => ({
+        origin,
+        totals: aggregateTotals(groupRows)
+      }))
+      .sort((a, b) => compareLoadDesc(a.totals, b.totals) || a.origin.localeCompare(b.origin));
+
+    // Breakdown by project
+    const projectGroups = new Map<string, { projectId: string | null; projectName: string; rows: JoinedLedgerRow[] }>();
+    for (const row of rows) {
+      const key = row.resolved_project_id ?? "__unassigned__";
+      const existing = projectGroups.get(key);
+      if (existing) {
+        existing.rows.push(row);
+        if (!existing.projectName && row.live_project_name) {
+          existing.projectName = row.live_project_name;
+        }
+      } else {
+        projectGroups.set(key, {
+          projectId: row.resolved_project_id ?? null,
+          projectName: row.live_project_name ?? (row.resolved_project_id ?? "Unassigned"),
+          rows: [row]
+        });
+      }
+    }
+    const byProject: UsageProjectBreakdown[] = [...projectGroups.values()]
+      .map((group) => ({
+        projectId: group.projectId,
+        projectName: group.projectName,
+        totals: aggregateTotals(group.rows)
+      }))
+      .sort((a, b) => compareLoadDesc(a.totals, b.totals) || a.projectName.localeCompare(b.projectName));
+
+    // Daily trend points
+    const dailyGroups = new Map<string, JoinedLedgerRow[]>();
+    for (const row of rows) {
+      const date = row.updated_at.slice(0, 10);
+      const list = dailyGroups.get(date) ?? [];
+      list.push(row);
+      dailyGroups.set(date, list);
+    }
+    const daily: UsageDailyPoint[] = [...dailyGroups.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([date, dayRows]) => {
+        const agg = aggregateTotals(dayRows);
+        return {
+          date,
+          turns: agg.turns,
+          exactTokenTurns: agg.exactTokenTurns,
+          contextOnlyTurns: agg.contextOnlyTurns,
+          uncachedInputTokens: agg.uncachedInputTokens,
+          cacheReadTokens: agg.cacheReadTokens,
+          cacheWriteTokens: agg.cacheWriteTokens,
+          outputTokens: agg.outputTokens,
+          weightedTokens: agg.weightedTokens ?? 0,
+          sumStepContext: agg.sumStepContext
+        };
+      });
+
+    // Automated actionable insights
+    const insights = this.buildInsights(rows, totals, cacheGapBuckets, byOrigin);
+
+    return {
+      generatedAt: new Date(nowMs).toISOString(),
+      window,
+      totals,
+      cacheGapBuckets,
+      byBackend,
+      byOrigin,
+      byProject,
+      daily,
+      insights
+    };
+  }
+
+  private buildInsights(
+    rows: readonly JoinedLedgerRow[],
+    totals: UsageMetricsTotals,
+    cacheGapBuckets: readonly UsageCacheGapBucket[],
+    byOrigin: readonly UsageOriginBreakdown[]
+  ): UsageAnalyticsInsight[] {
+    const insights: UsageAnalyticsInsight[] = [];
+
+    // 1. over_1h_cache_writes: >1h turns account for >= 30% of cache writes and >= 50k tokens
+    const over1h = cacheGapBuckets.find((b) => b.bucket === "over_1h");
+    if (
+      over1h &&
+      totals.cacheWriteTokens > 0 &&
+      over1h.cacheWriteTokens >= 50_000 &&
+      over1h.cacheWriteTokens / totals.cacheWriteTokens >= 0.3
+    ) {
+      const pct = Math.round((over1h.cacheWriteTokens / totals.cacheWriteTokens) * 100);
+      insights.push({
+        code: "over_1h_cache_writes",
+        severity: "warn",
+        title: "Cold cache writes after >1h idle gaps",
+        detail: `${pct}% of cache writes (${formatCompactCount(over1h.cacheWriteTokens)} tokens across ${over1h.turns} turns) occurred after gaps longer than 1 hour.`
+      });
+    }
+
+    // 2. low_cache_hit_bot: Bot with >= 3 exact turns has cache hit rate < 0.85
+    const botRows = new Map<string, { name: string; rows: JoinedLedgerRow[] }>();
+    for (const row of rows) {
+      if (!row.resolved_bot_id) {
+        continue;
+      }
+      const existing = botRows.get(row.resolved_bot_id);
+      if (existing) {
+        existing.rows.push(row);
+      } else {
+        botRows.set(row.resolved_bot_id, {
+          name: row.live_bot_name ?? row.live_bot_slug ?? row.resolved_bot_id,
+          rows: [row]
+        });
+      }
+    }
+    const lowCacheBots = [...botRows.entries()]
+      .map(([botId, group]) => ({
+        botId,
+        name: group.name,
+        totals: aggregateTotals(group.rows)
+      }))
+      .filter((item) => item.totals.exactTokenTurns >= 3 && item.totals.cacheHitRate !== null && item.totals.cacheHitRate < 0.85)
+      .sort((a, b) => (a.totals.cacheHitRate ?? 1) - (b.totals.cacheHitRate ?? 1) || compareLoadDesc(a.totals, b.totals))
+      .slice(0, 3);
+
+    for (const bot of lowCacheBots) {
+      const pct = ((bot.totals.cacheHitRate ?? 0) * 100).toFixed(1);
+      insights.push({
+        code: "low_cache_hit_bot",
+        severity: "warn",
+        title: `Low cache hit rate on Bot "${bot.name}"`,
+        detail: `Cache hit rate is ${pct}% across ${bot.totals.exactTokenTurns} exact turns (${formatCompactCount(bot.totals.cacheWriteTokens)} cache write tokens).`,
+        botId: bot.botId
+      });
+    }
+
+    // 3. long_context_thread: thread has peak context >= 50% of window and >= 20 turns
+    const threadRows = new Map<string, JoinedLedgerRow[]>();
+    for (const row of rows) {
+      if (!row.conversation_id) {
+        continue;
+      }
+      const list = threadRows.get(row.conversation_id) ?? [];
+      list.push(row);
+      threadRows.set(row.conversation_id, list);
+    }
+    const longThreads = [...threadRows.entries()]
+      .map(([conversationId, groupRows]) => {
+        const item = this.buildThreadItem(conversationId, groupRows);
+        const ratio =
+          item.totals.peakContextUsed !== null && item.totals.contextWindow && item.totals.contextWindow > 0
+            ? item.totals.peakContextUsed / item.totals.contextWindow
+            : 0;
+        return { item, ratio };
+      })
+      .filter(({ item, ratio }) => item.totals.turns >= 20 && ratio >= 0.5)
+      .sort((a, b) => b.ratio - a.ratio || compareLoadDesc(a.item.totals, b.item.totals))
+      .slice(0, 3);
+
+    for (const { item, ratio } of longThreads) {
+      const pct = Math.min(100, Math.round(ratio * 100));
+      insights.push({
+        code: "long_context_thread",
+        severity: ratio >= 0.75 ? "warn" : "info",
+        title: `Long high-context thread "${item.title}"`,
+        detail: `Reached ${pct}% of context window across ${item.totals.turns} turns; consider forking or handing off.`,
+        conversationId: item.conversationId
+      });
+    }
+
+    // 4. high_auto_share: non-human origins >= 25% of weighted tokens
+    if (totals.weightedTokens !== null && totals.weightedTokens > 0) {
+      let autoWeighted = 0;
+      const autoOrigins: string[] = [];
+      for (const entry of byOrigin) {
+        if (entry.origin !== "human" && entry.origin !== "unknown" && entry.totals.weightedTokens && entry.totals.weightedTokens > 0) {
+          autoWeighted += entry.totals.weightedTokens;
+          autoOrigins.push(entry.origin);
+        }
+      }
+      const share = autoWeighted / totals.weightedTokens;
+      if (share >= 0.25) {
+        const pct = Math.round(share * 100);
+        insights.push({
+          code: "high_auto_share",
+          severity: share >= 0.5 ? "warn" : "info",
+          title: "High automated token share",
+          detail: `Non-human triggers (${autoOrigins.join(", ")}) account for ${pct}% of weighted token load (${formatCompactCount(autoWeighted)} weighted tokens).`
+        });
+      }
+    }
+
+    return insights;
+  }
+
+  listBots(query: UsageAnalyticsQuery = {}): BotUsageAnalyticsResponse {
+    this.ensureBackfilled();
+    const nowMs = Date.now();
+    const window = this.resolveWindow(query, nowMs);
+    const workspaceId = query.workspaceId ?? "default";
+    const rows = this.queryJoinedLedgerRows(query, window);
+
+    const rowsByBot = new Map<string, JoinedLedgerRow[]>();
+    for (const row of rows) {
+      if (!row.resolved_bot_id) {
+        continue;
+      }
+      const list = rowsByBot.get(row.resolved_bot_id) ?? [];
+      list.push(row);
+      rowsByBot.set(row.resolved_bot_id, list);
+    }
+
+    // Load bot metadata for this workspace
+    const botWhere: string[] = ["workspace_id = ?"];
+    const botParams: Array<string> = [workspaceId];
+    if (query.botId) {
+      botWhere.push("id = ?");
+      botParams.push(query.botId);
+    }
+    const botMetaRows = this.db
+      .prepare(
+        `SELECT id, slug, name, status, is_leader AS isLeader
+         FROM bots
+         WHERE ${botWhere.join(" AND ")}`
+      )
+      .all(...botParams) as Array<{
+      id: string;
+      slug: string;
+      name: string;
+      status: string;
+      isLeader: number;
+    }>;
+
+    const botMetaMap = new Map(botMetaRows.map((bot) => [bot.id, bot]));
+    const hasTurnLevelFilter = Boolean(query.backend || query.projectId || query.origin);
+
+    const candidateBotIds = new Set<string>();
+    for (const botId of rowsByBot.keys()) {
+      candidateBotIds.add(botId);
+    }
+    if (!hasTurnLevelFilter) {
+      for (const bot of botMetaRows) {
+        if (bot.status !== "deleted") {
+          candidateBotIds.add(bot.id);
+        }
+      }
+    }
+
+    // Query wake counts in the same time window
+    const wakeCounts = new Map<string, number>();
+    if (candidateBotIds.size > 0) {
+      const wakeWhere: string[] = [
+        `bot_id IN (${[...candidateBotIds].map(() => "?").join(", ")})`
+      ];
+      const wakeParams: Array<string> = [...candidateBotIds];
+      if (window.from) {
+        wakeWhere.push("julianday(created_at) >= julianday(?)");
+        wakeParams.push(window.from);
+      }
+      if (window.to) {
+        wakeWhere.push("julianday(created_at) <= julianday(?)");
+        wakeParams.push(window.to);
+      }
+      const wakeRows = this.db
+        .prepare(
+          `SELECT bot_id AS botId, COUNT(*) AS wakeCount
+           FROM bot_wakes
+           WHERE ${wakeWhere.join(" AND ")}
+           GROUP BY bot_id`
+        )
+        .all(...wakeParams) as Array<{ botId: string; wakeCount: number }>;
+      for (const row of wakeRows) {
+        wakeCounts.set(row.botId, Number(row.wakeCount));
+      }
+    }
+
+    const items: BotUsageAnalyticsItem[] = [...candidateBotIds].map((botId) => {
+      const meta = botMetaMap.get(botId);
+      const botLedgerRows = rowsByBot.get(botId) ?? [];
+      const homeRows = botLedgerRows.filter((row) => row.resolved_bot_role === "home");
+      const workRows = botLedgerRows.filter((row) => row.resolved_bot_role === "work");
+
+      const threadsMap = new Map<string, JoinedLedgerRow[]>();
+      for (const row of botLedgerRows) {
+        if (!row.conversation_id) {
+          continue;
+        }
+        const list = threadsMap.get(row.conversation_id) ?? [];
+        list.push(row);
+        threadsMap.set(row.conversation_id, list);
+      }
+
+      const threads: BotThreadUsageSummary[] = [...threadsMap.entries()]
+        .map(([conversationId, threadRows]) => {
+          const latest = threadRows[threadRows.length - 1]!;
+          const backends = [...new Set(threadRows.map((row) => row.backend_kind))].sort();
+          let lastActivityAt = threadRows[0]!.updated_at;
+          for (const row of threadRows) {
+            if (row.updated_at > lastActivityAt) {
+              lastActivityAt = row.updated_at;
+            }
+          }
+          const title =
+            latest.live_title && latest.live_title.trim().length > 0 ? latest.live_title : conversationId;
+          return {
+            conversationId,
+            title,
+            botRole: latest.resolved_bot_role ?? null,
+            backends,
+            totals: aggregateTotals(threadRows),
+            lastActivityAt
+          };
+        })
+        .sort(
+          (a, b) =>
+            compareLoadDesc(a.totals, b.totals) ||
+            b.lastActivityAt.localeCompare(a.lastActivityAt) ||
+            a.conversationId.localeCompare(b.conversationId)
+        );
+
+      return {
+        botId,
+        slug: meta?.slug ?? botId,
+        name: meta?.name ?? botId,
+        status: meta?.status ?? "deleted",
+        isLeader: Boolean(meta?.isLeader),
+        wakeCount: wakeCounts.get(botId) ?? 0,
+        totals: aggregateTotals(botLedgerRows),
+        home: aggregateTotals(homeRows),
+        work: aggregateTotals(workRows),
+        threads
+      };
+    });
+
+    items.sort(
+      (a, b) =>
+        compareLoadDesc(a.totals, b.totals) ||
+        b.wakeCount - a.wakeCount ||
+        a.name.localeCompare(b.name)
+    );
+
+    return {
+      generatedAt: new Date(nowMs).toISOString(),
+      window,
+      items
+    };
+  }
+
+  listThreads(query: ThreadUsageAnalyticsQuery = {}): ThreadUsageAnalyticsListResponse {
+    this.ensureBackfilled();
+    const nowMs = Date.now();
+    const window = this.resolveWindow(query, nowMs);
+    const sort: UsageAnalyticsThreadSort = query.sort ?? "weighted";
+    const limit = Math.max(1, Math.min(query.limit ?? 50, 200));
+    const rows = this.queryJoinedLedgerRows(query, window);
+
+    const byConversation = new Map<string, JoinedLedgerRow[]>();
+    for (const row of rows) {
+      if (!row.conversation_id) {
+        continue;
+      }
+      const list = byConversation.get(row.conversation_id) ?? [];
+      list.push(row);
+      byConversation.set(row.conversation_id, list);
+    }
+
+    const items = [...byConversation.entries()].map(([conversationId, groupRows]) =>
+      this.buildThreadItem(conversationId, groupRows)
+    );
+
+    items.sort((a, b) => {
+      switch (sort) {
+        case "weighted":
+          return (
+            compareLoadDesc(a.totals, b.totals) ||
+            b.lastActivityAt.localeCompare(a.lastActivityAt) ||
+            a.conversationId.localeCompare(b.conversationId)
+          );
+        case "cache_write":
+          return (
+            b.totals.cacheWriteTokens - a.totals.cacheWriteTokens ||
+            compareLoadDesc(a.totals, b.totals) ||
+            b.lastActivityAt.localeCompare(a.lastActivityAt)
+          );
+        case "cache_read":
+          return (
+            b.totals.cacheReadTokens - a.totals.cacheReadTokens ||
+            compareLoadDesc(a.totals, b.totals) ||
+            b.lastActivityAt.localeCompare(a.lastActivityAt)
+          );
+        case "context_load":
+          return (
+            b.totals.sumStepContext - a.totals.sumStepContext ||
+            (b.totals.peakContextUsed ?? -1) - (a.totals.peakContextUsed ?? -1) ||
+            compareLoadDesc(a.totals, b.totals) ||
+            b.lastActivityAt.localeCompare(a.lastActivityAt)
+          );
+        case "turns":
+          return (
+            b.totals.turns - a.totals.turns ||
+            compareLoadDesc(a.totals, b.totals) ||
+            b.lastActivityAt.localeCompare(a.lastActivityAt)
+          );
+        case "recent":
+          return (
+            b.lastActivityAt.localeCompare(a.lastActivityAt) ||
+            compareLoadDesc(a.totals, b.totals) ||
+            a.conversationId.localeCompare(b.conversationId)
+          );
+      }
+    });
+
+    return {
+      generatedAt: new Date(nowMs).toISOString(),
+      window,
+      sort,
+      items: items.slice(0, limit)
+    };
+  }
+
+  getThreadDetail(
+    conversationId: string,
+    query: UsageAnalyticsQuery = {}
+  ): ThreadUsageAnalyticsDetailResponse {
+    this.ensureBackfilled();
+    const nowMs = Date.now();
+    const window = this.resolveWindow(query, nowMs);
+    const workspaceId = query.workspaceId ?? "default";
+    const rows = this.queryJoinedLedgerRows(query, window, conversationId);
+
+    const turns: ThreadUsageTurnItem[] = rows.map((row) => {
+      const isExact = row.token_metrics_kind === "exact";
+      const uncached = isExact ? (row.uncached_input_tokens ?? 0) : null;
+      const cacheRead = isExact ? (row.cache_read_tokens ?? 0) : null;
+      const cw5m = isExact ? (row.cache_write_5m_tokens ?? 0) : null;
+      const cw1h = isExact ? (row.cache_write_1h_tokens ?? 0) : null;
+      const cwOther = isExact ? (row.cache_write_other_tokens ?? 0) : null;
+      const cacheWrite = isExact ? (cw5m! + cw1h! + cwOther!) : null;
+      const output = isExact ? (row.output_tokens ?? 0) : null;
+      const reasoning = isExact ? (row.reasoning_tokens ?? 0) : null;
+      const weighted = isExact ? (row.weighted_tokens ?? 0) : null;
+      const cacheHitRate = isExact
+        ? computeCacheHitRate({
+            uncachedInputTokens: uncached!,
+            cacheReadTokens: cacheRead!,
+            cacheWriteTokens: cacheWrite!
+          })
+        : null;
+
+      return {
+        backend: row.backend_kind,
+        backendSessionId: row.backend_session_id,
+        turnId: row.turn_id,
+        model: row.model,
+        reasoningEffort: row.reasoning_effort,
+        inputOrigin: row.input_origin,
+        causalOrigin: row.causal_origin,
+        startedAt: row.started_at,
+        updatedAt: row.updated_at,
+        prevTurnGapSec: row.prev_turn_gap_sec,
+        tokenMetricsKind: row.token_metrics_kind,
+        uncachedInputTokens: uncached,
+        cacheReadTokens: cacheRead,
+        cacheWriteTokens: cacheWrite,
+        cacheWrite5mTokens: cw5m,
+        cacheWrite1hTokens: cw1h,
+        cacheWriteOtherTokens: cwOther,
+        outputTokens: output,
+        reasoningTokens: reasoning,
+        weightedTokens: weighted,
+        cacheHitRate,
+        stepCount: row.step_count,
+        peakContextUsed: row.peak_context_used,
+        contextWindow: row.context_window,
+        sumStepContext: row.sum_step_context,
+        toolCalls: row.tool_calls
+      };
+    });
+
+    let thread: ThreadUsageAnalyticsItem | null = null;
+    if (rows.length > 0) {
+      thread = this.buildThreadItem(conversationId, rows);
+    } else {
+      const conv = this.db
+        .prepare(
+          `SELECT
+             c.conversation_id AS conversationId,
+             c.title AS title,
+             c.updated_at AS updatedAt,
+             c.bot_id AS botId,
+             c.bot_role AS botRole,
+             cpb.project_id AS projectId,
+             p.name AS projectName,
+             b.slug AS botSlug,
+             b.name AS botName
+           FROM conversations c
+           LEFT JOIN conversation_project_bindings cpb
+             ON cpb.workspace_id = c.workspace_id AND cpb.conversation_id = c.conversation_id
+           LEFT JOIN projects p
+             ON p.workspace_id = c.workspace_id AND p.id = cpb.project_id
+           LEFT JOIN bots b
+             ON b.workspace_id = c.workspace_id AND b.id = c.bot_id
+           WHERE c.workspace_id = ? AND c.conversation_id = ?`
+        )
+        .get(workspaceId, conversationId) as
+        | {
+            conversationId: string;
+            title: string | null;
+            updatedAt: string;
+            botId: string | null;
+            botRole: "home" | "work" | null;
+            projectId: string | null;
+            projectName: string | null;
+            botSlug: string | null;
+            botName: string | null;
+          }
+        | undefined;
+      if (conv) {
+        thread = {
+          conversationId: conv.conversationId,
+          title: conv.title && conv.title.trim().length > 0 ? conv.title : conv.conversationId,
+          projectId: conv.projectId ?? null,
+          projectName: conv.projectName ?? null,
+          botId: conv.botId ?? null,
+          botSlug: conv.botSlug ?? null,
+          botName: conv.botName ?? null,
+          botRole: conv.botRole ?? null,
+          backends: [],
+          models: [],
+          totals: createEmptyTotals(),
+          lastActivityAt: normalizeIsoTimestamp(conv.updatedAt, nowMs)
+        };
+      }
+    }
+
+    return {
+      generatedAt: new Date(nowMs).toISOString(),
+      window,
+      thread,
+      turns
+    };
+  }
+}

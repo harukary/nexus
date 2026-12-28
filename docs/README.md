@@ -38,6 +38,7 @@ These are the current specifications and contracts of HARUKARY Nexus. Start with
 - [Secret configuration](bitwarden-setup.md)
 - [Managed Chrome profiles](browser-profiles.md)
 - [Native runtime monitoring](monitoring-spec.md)
+- [Threads & Bots usage analytics](design/usage-analytics.md)
 - [CLI input and output contract](cli-output-contract.md)
 - [Client presentation and information hierarchy](async-ui-design.md)
 

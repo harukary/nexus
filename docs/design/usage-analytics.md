@@ -1,0 +1,93 @@
+# Threads & Bots Usage Analytics
+
+## Problem & Motivation
+
+Nexus already persists backend telemetry events (`claude_backend_events`, `codex_backend_events`, `opencode_backend_events`, `antigravity_backend_events`), conversation inputs (`conversation_inputs`), and Bot ownership (`bots`, `conversations.bot_id`, `conversations.bot_role`), yet operators currently cannot answer core token-efficiency questions:
+
+- Which **Threads**, **Bots** (`home` vs `work`), **Projects**, and **trigger origins** (`human`, `cron`, `system`, `task`, `goal`) consume the most token load?
+- Where is **KV-cache / prompt cache efficiency** degrading (for example, cold cache rewrites after 5-minute or 1-hour TTL expiry on resumed Threads or periodic Bot wakes)?
+- Which long-running Threads are accumulating high context-window load and should be forked or handed off?
+
+Existing `monitoring-repository.ts` turn summaries only extract token updates from Codex `thread/tokenUsage/updated` and drop cache breakdown fields, while `conversation_turns.metadata_json` stores only the final step (`latest_sample`) for Codex and OpenCode. Raw event scans (`GET /api/monitoring/usage`) are bounded to a recent event window and do not aggregate across Threads or Bots.
+
+## Design Principles
+
+1. **Preserve provider honesty (never fabricate missing metrics)**:
+   - Backends with exact token telemetry (`claude`, `codex`, `opencode`) record normalized exact token counts (`token_metrics_kind = 'exact'`).
+   - Backends that only emit context-window snapshots (`antigravity` `usage_update`) record `token_metrics_kind = 'context_only'` with `step_count`, `peak_context_used`, `context_window`, and `sum_step_context`. Exact token totals and weighted scores are kept `null` rather than estimated.
+2. **Normalize provider semantics at ingestion time**:
+   - **Claude (`backend.claude.usage` + `backend.claude.assistant_usage`)**: `input_tokens` is uncached input; `cache_read_input_tokens` is cache read; `cache_creation.ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens` split cache-write TTLs accurately; `output_tokens_details.thinking_tokens` provides reasoning tokens; `assistant_usage` tracks step count and peak context.
+   - **Codex (`thread/tokenUsage/updated`)**: `tokenUsage.total` is thread-cumulative and `inputTokens` **includes** `cachedInputTokens`. We compute idempotent per-turn deltas via `usage_session_watermarks` and normalize `uncached_input = max(0, delta_input - delta_cache_read)`.
+   - **OpenCode (`backend.opencode.usage` + `backend.opencode.step_ended`)**: `backend.opencode.usage` is session-cumulative (delta-tracked via `usage_session_watermarks` when present) and `step_ended` provides per-step token sums, step counts, and peak context.
+   - **Antigravity (`backend.antigravity.usage_update`)**: Each snapshot updates `step_count`, `peak_context_used`, `context_window`, and `sum_step_context`.
+3. **Single comparable load score (`weightedTokens`)**:
+   - For `exact` turns:
+     `round(uncached_input * 1.0 + cache_write_5m * 1.25 + cache_write_1h * 2.0 + cache_write_other * 1.25 + cache_read * 0.1 + output * 5.0)`
+   - This reflects relative provider token cost weight across uncached input, cache writes, cache reads, and outputs even when users operate on subscription plans.
+4. **Durable ledger + one-time backfill**:
+   - Migration `051_usage_analytics.sql` creates `usage_turn_ledger` (1 row per `(workspace_id, backend_kind, backend_session_id, turn_id)`) and `usage_session_watermarks` (cumulative baseline tracking for idempotent turn deltas).
+   - New backend events update the ledger synchronously when persisted via `SqliteStore`.
+   - Existing raw backend events are backfilled once (guarded by a `usage_analytics_backfill_state` marker) so existing installations immediately see historical analytics.
+5. **Live metadata resolution**:
+   - Queries `LEFT JOIN` current `conversations`, `conversation_project_bindings`, `projects`, and `bots` so renamed titles, re-bound projects, and Bot labels stay up to date while preserving snapshots for archived/deleted threads.
+
+## SQLite Schema (`051_usage_analytics.sql`)
+
+- `usage_turn_ledger`:
+  - Key: `(workspace_id, backend_kind, backend_session_id, turn_id)`
+  - Dimensions: `conversation_id`, `project_id`, `bot_id`, `bot_role`, `input_origin`, `causal_origin`, `model`, `reasoning_effort`, `started_at`, `updated_at`, `prev_turn_gap_sec`
+  - Metrics: `token_metrics_kind`, `uncached_input_tokens`, `cache_read_tokens`, `cache_write_5m_tokens`, `cache_write_1h_tokens`, `cache_write_other_tokens`, `output_tokens`, `reasoning_tokens`, `weighted_tokens`, `step_count`, `peak_context_used`, `context_window`, `sum_step_context`, `tool_calls`
+- `usage_session_watermarks`:
+  - Key: `(workspace_id, backend_kind, backend_session_id)`
+  - Tracks `current_turn_id`, `baseline_*`, and `latest_*` totals so repeated cumulative updates within a turn overwrite cleanly without double-counting, and monotonic resets drop baseline to `0`.
+- `usage_analytics_backfill_state`:
+  - Singleton marker (`version = 1`) recording completion of the one-time historical backfill.
+
+## HTTP API Contract
+
+All endpoints live under `/api/monitoring/analytics/*` behind the standard host authentication guard.
+
+Common query parameters:
+- `workspaceId?: string` (default `"default"`)
+- `range?: "24h" | "7d" | "30d" | "all"` (default `"7d"`)
+- `from?: string`, `to?: string` (ISO-8601 overrides)
+- `backend?: "codex" | "claude" | "opencode" | "antigravity"`
+- `projectId?: string`
+- `botId?: string`
+- `origin?: string`
+
+Endpoints:
+1. `GET /api/monitoring/analytics/summary`
+   - Overall KPIs (`totals`), cache-gap buckets (`first_turn`, `within_5m`, `5m_to_1h`, `over_1h`), breakdowns (`byBackend`, `byOrigin`, `byProject`), `daily` trend buckets, and automated `insights` (1h TTL cold-write dominance, low cache-hit Bot threads, long-context threads).
+2. `GET /api/monitoring/analytics/bots`
+   - Per-Bot summary combining `home` vs `work` breakdowns, wake counts from `bot_wakes`, cache hit rate, >1h cold-resume turns, and associated Bot threads ordered by load.
+3. `GET /api/monitoring/analytics/threads`
+   - Ranked Thread list with `sort` (`weighted` | `cache_write` | `cache_read` | `context_load` | `turns` | `recent`) and `limit` (default 50, max 200).
+4. `GET /api/monitoring/analytics/threads/:conversationId`
+   - Thread summary plus chronological per-turn breakdown (`turns[]`) showing context growth, cache hit rate, gap since previous turn, and token composition.
+5. `GET /api/monitoring/analytics/skills`
+   - Skill usage & structural efficiency analytics combining:
+     - Strict skill-read extraction (`usage_skill_events`, migration `052_usage_skill_events.sql`) from structured `Read`/`read_file` tool events across Claude, Codex, Antigravity, and OpenCode (excluding `grep`/`rg`/`audit`/reasoning noise) plus explicit `/skill` invocations (`conversation_messages.invocations_json`), backfilled once.
+     - Live filesystem catalog audit of configured shared (`common`/`user`) Skills (`mode`, `frontmatterBytes`, `bodyBytes`, `totalBytes`, `lines`, `refCount`, `refBytes`, `packageId`, `revision`).
+   - Returns `catalogTax` (total `auto` frontmatter footprint vs zero-use and rare auto skills), per-Skill items (usage counts, reference reads, structural flags), and actionable `insights` (`unused_auto_skills`, `heavy_frontmatter`, `monolithic_skill`, `unused_heavy_references`).
+
+## Shared Client, CLI, and UI Surfaces
+
+- **Shared Client (`@nexus/client/usageAnalytics` + `NexusApiClient`)**:
+  - Exports all response types, query types, and shared formatting helpers (`formatTokenCount`, `formatCacheHitRate`, `formatGapDuration`, `formatByteSize`, `contextPeakPercent`).
+  - Adds `getUsageAnalyticsSummary`, `listBotUsageAnalytics`, `listThreadUsageAnalytics`, `getThreadUsageAnalytics`, and `listSkillUsageAnalytics` to `NexusApiClient`.
+- **CLI (`nexusctl usage`)**:
+  - `nexusctl usage summary|bots|threads|thread <conversation-id>|skills` with `--range`, `--backend`, `--project`, `--bot`, `--origin`, `--scope`, `--mode`, `--unused-only`, `--sort`, `--limit`, and `--json` / `--pretty`.
+- **Desktop (`apps/desktop`)**:
+  - Dedicated top-level **Analytics** workspace tab in the sidebar (alongside `Activity`, `Bots`, and `Automation`) via `AnalyticsView.tsx` + `UsageAnalyticsPane.tsx` (`Overview` / `Bots` / `Threads` / `Skills`), with inline per-turn drilldown, `Open thread`, and one-click `auto`/`manual`/`disabled` Skill mode updates via `updateSharedSkill`.
+  - Kept strictly separate from `Settings → Providers` (`Usage` / `Management`).
+- **Mobile (`apps/mobile`)**:
+  - Replaces the redundant `2/2` host status badge in `TabHeader` with a dedicated **Analytics** dashboard icon button beside notifications, opening a standalone `/analytics` screen (`app/analytics.tsx` + `UsageAnalyticsPane.tsx`) with `Overview` / `Bots` / `Threads` / `Skills` and one-click Skill mode updates.
+  - Bottom tab bar stays at 5 slots (`Home` / `Projects` / `Bots` / `Providers` / `Settings`), and `Providers` (`UsageScreen`) stays focused solely on provider quotas and management.
+
+## Skill usage observation limits
+
+- A load is a completed `read`/`cat`-style tool item on a `skills/<name>/SKILL.md` (or `references/`) path, a `Skill` tool call, or a Codex `commandActions` read. `global/skills` source paths, searches and edits are not counted.
+- Protected home paths are redacted from tool previews, so `makeToolPreview` retains only the Skill name and reference path (`preview.skills`).
+- Events recorded before this field existed cannot recover redacted reads or Claude `Skill` calls. Older `zero_use` results are a candidate list, not proof of disuse.
+- Sessions run outside Nexus are not observed.

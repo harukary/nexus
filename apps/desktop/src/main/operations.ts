@@ -5,6 +5,7 @@ import {isProjectIconPath, PROJECT_ICON_MAX_BYTES} from "@nexus/client/projectIc
 import { randomUUID } from "node:crypto";
 import { PROJECT_CREATION_SLOT, SCHEDULE_CREATION_SLOT, type ApiMethods, type ContextScope, type ForkRequest, type PendingOperation, type WorkspaceScope } from "../shared/bridge";
 import type { ScheduledTaskSchedule, ScheduledTaskCondition, ScheduledTaskSettings } from "@nexus/client/types";
+import type { SkillUsageAnalyticsQuery, ThreadUsageAnalyticsQuery, UsageAnalyticsQuery, UsageAnalyticsRange, UsageAnalyticsThreadSort } from "@nexus/client/usageAnalytics";
 import type { SendReceipts } from "./send-receipts";
 
 const text = (value: unknown, max = 512): string => {
@@ -43,6 +44,58 @@ function relativePath(value: unknown): string {
 function backend(raw: unknown): BackendKind {
   if (raw !== "codex" && raw !== "claude" && raw !== "antigravity" && raw !== "opencode") throw new Error("Invalid provider.");
   return raw;
+}
+function usageAnalyticsRange(raw: unknown): UsageAnalyticsRange {
+  if (raw !== "24h" && raw !== "7d" && raw !== "30d" && raw !== "all") throw new Error("Invalid usage analytics range.");
+  return raw;
+}
+function usageAnalyticsSort(raw: unknown): UsageAnalyticsThreadSort {
+  if (raw !== "weighted" && raw !== "cache_write" && raw !== "cache_read" && raw !== "context_load" && raw !== "turns" && raw !== "recent") {
+    throw new Error("Invalid usage analytics sort.");
+  }
+  return raw;
+}
+function usageAnalyticsQuery(raw: unknown): UsageAnalyticsQuery | undefined {
+  if (raw === undefined) return undefined;
+  const value = object(raw);
+  keys(value, ["range", "from", "to", "backend", "projectId", "botId", "origin"]);
+  return {
+    ...(value.range !== undefined ? { range: usageAnalyticsRange(value.range) } : {}),
+    ...(value.from !== undefined ? { from: text(value.from, 64) } : {}),
+    ...(value.to !== undefined ? { to: text(value.to, 64) } : {}),
+    ...(value.backend !== undefined ? { backend: backend(value.backend) } : {}),
+    ...(value.projectId !== undefined ? { projectId: text(value.projectId, 128) } : {}),
+    ...(value.botId !== undefined ? { botId: text(value.botId, 128) } : {}),
+    ...(value.origin !== undefined ? { origin: text(value.origin, 128) } : {})
+  };
+}
+function threadUsageAnalyticsQuery(raw: unknown): ThreadUsageAnalyticsQuery | undefined {
+  if (raw === undefined) return undefined;
+  const value = object(raw);
+  keys(value, ["range", "from", "to", "backend", "projectId", "botId", "origin", "sort", "limit"]);
+  const limit = value.limit === undefined ? undefined : number(value.limit, 200);
+  if (limit !== undefined && limit < 1) throw new Error("Invalid usage analytics limit.");
+  return {
+    ...(value.range !== undefined ? { range: usageAnalyticsRange(value.range) } : {}),
+    ...(value.from !== undefined ? { from: text(value.from, 64) } : {}),
+    ...(value.to !== undefined ? { to: text(value.to, 64) } : {}),
+    ...(value.backend !== undefined ? { backend: backend(value.backend) } : {}),
+    ...(value.projectId !== undefined ? { projectId: text(value.projectId, 128) } : {}),
+    ...(value.botId !== undefined ? { botId: text(value.botId, 128) } : {}),
+    ...(value.origin !== undefined ? { origin: text(value.origin, 128) } : {}),
+    ...(value.sort !== undefined ? { sort: usageAnalyticsSort(value.sort) } : {}),
+    ...(limit !== undefined ? { limit } : {})
+  };
+}
+
+function skillUsageAnalyticsQuery(raw: unknown): SkillUsageAnalyticsQuery | undefined {
+  if (raw === undefined) return undefined;
+  const value = object(raw);
+  keys(value, ["range", "backend"]);
+  return {
+    ...(value.range !== undefined ? { range: usageAnalyticsRange(value.range) } : {}),
+    ...(value.backend !== undefined ? { backend: backend(value.backend) } : {})
+  };
 }
 
 async function threadSource(client:NexusApiClient, threadId:string, rootId:string):Promise<FileSource> {
@@ -370,6 +423,11 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
     },
     deleteConversation: (threadId, revision) => client.deleteConversation(text(threadId), number(revision)),
     getUnifiedUsage: () => client.getUnifiedUsage(),
+    getUsageAnalyticsSummary: query => client.getUsageAnalyticsSummary(usageAnalyticsQuery(query)),
+    listBotUsageAnalytics: query => client.listBotUsageAnalytics(usageAnalyticsQuery(query)),
+    listThreadUsageAnalytics: query => client.listThreadUsageAnalytics(threadUsageAnalyticsQuery(query)),
+    listSkillUsageAnalytics: query => client.listSkillUsageAnalytics(skillUsageAnalyticsQuery(query)),
+    getThreadUsageAnalytics: (conversationId, query) => client.getThreadUsageAnalytics(text(conversationId, 128), usageAnalyticsQuery(query)),
     listWorkspaceFiles:async(scope,path,includeHidden)=>client.listFiles(await workspaceSource(client,scope),relativePath(path),undefined,includeHidden===true),
     readWorkspaceBinary:async(scope,path)=>{
       const source=await workspaceSource(client,scope);

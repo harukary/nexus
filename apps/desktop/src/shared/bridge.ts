@@ -1,6 +1,7 @@
 import type { NexusApiClient } from "@nexus/client/client";
 import type { BackendKind, ClientInfo, ConversationEvent, ConversationInput, ForkBoundary, ForkIntent, ForkResponse, RegenerateCandidate, QueueEnqueueRequest, QueueMutation, TimelineCursor } from "@nexus/client/types";
 import type { SseConnectionState } from "@nexus/client/sse";
+import type { SkillUsageAnalyticsQuery, ThreadUsageAnalyticsQuery, UsageAnalyticsQuery } from "@nexus/client/usageAnalytics";
 
 export type SetupRequirement={id:"node"|"pnpm"|"agent";label:string;ok:boolean;detail:string;fix?:string;command?:string};
 export interface HostProfile {
@@ -66,6 +67,11 @@ export type ApiMethods = {
   patchConversation: (threadId: string, input: Parameters<NexusApiClient["patchConversation"]>[1]) => ReturnType<NexusApiClient["patchConversation"]>;
   deleteConversation: (threadId: string, revision: number) => ReturnType<NexusApiClient["deleteConversation"]>;
   getUnifiedUsage: () => ReturnType<NexusApiClient["getUnifiedUsage"]>;
+  getUsageAnalyticsSummary: (query?: UsageAnalyticsQuery) => ClientMethod<"getUsageAnalyticsSummary">;
+  listBotUsageAnalytics: (query?: UsageAnalyticsQuery) => ClientMethod<"listBotUsageAnalytics">;
+  listThreadUsageAnalytics: (query?: ThreadUsageAnalyticsQuery) => ClientMethod<"listThreadUsageAnalytics">;
+  listSkillUsageAnalytics: (query?: SkillUsageAnalyticsQuery) => ClientMethod<"listSkillUsageAnalytics">;
+  getThreadUsageAnalytics: (conversationId: string, query?: UsageAnalyticsQuery) => ClientMethod<"getThreadUsageAnalytics">;
   listWorkspaceFiles: (scope:WorkspaceScope,path:string,includeHidden?:boolean) => ClientMethod<"listFiles">;
   readWorkspaceBinary: (scope:WorkspaceScope,path:string) => Promise<{bytes:Uint8Array;mimeType:string;sizeBytes:number}>;
   readProjectIcon: (projectId:string,rootId:string,iconPath:string,useThumbnail?:boolean) => Promise<{bytes:Uint8Array;mimeType:string;sizeBytes:number}>;

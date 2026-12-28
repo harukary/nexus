@@ -137,7 +137,7 @@ pnpm dev
 
 | 用途 | 入口 | 例 |
 |---|---|---|
-| ホスト管理・接続・状態確認（ユーザー向け） | `nexusctl help` | `nexusctl pair`、`nexusctl goal show`、`nexusctl skills list --all` |
+| ホスト管理・接続・状態確認（ユーザー向け） | `nexusctl help` | `nexusctl pair`、`nexusctl goal show`、`nexusctl skills list --all`、`nexusctl usage summary` |
 | 作業の実行・結果確認（エージェント向け） | `nexus help` | `nexus goal get`、`nexus task list`、`nexus browser snapshot -i` |
 
 詳細は [CLI 入出力契約](docs/cli-output-contract.md) を参照してください。既存インストールの CLI リンクだけを再配置する場合:
@@ -156,6 +156,20 @@ nexus thread create --title "New thread" --request-id create-1
 nexus thread send <thread-id> "Hello" --request-id request-1
 nexus thread receipt <thread-id> request-1
 ```
+
+### 利用量分析
+
+Thread・Bot・Project・Skill・バックエンドごとのトークン負荷、キャッシュ効率、コンテキスト増加、Skill 利用状況と catalog tax を確認できます。
+
+```bash
+nexusctl usage summary --range 7d
+nexusctl usage bots --range 7d
+nexusctl usage threads --sort weighted --limit 20
+nexusctl usage thread <thread-id>
+nexusctl usage skills --range 30d
+```
+
+生の JSON を得るには `--json` または `--pretty` を指定します。詳細は [Usage Analytics 設計](docs/design/usage-analytics.md) を参照してください。
 
 ## 設定と Skills
 

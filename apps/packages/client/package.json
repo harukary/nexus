@@ -29,6 +29,7 @@
     "./artifactRef": "./src/artifactRef.ts",
     "./projectOrder": "./src/projectOrder.ts",
     "./usageCalendar": "./src/usageCalendar.ts",
+    "./usageAnalytics": "./src/usageAnalytics.ts",
     "./time": "./src/time.ts",
     "./projectIcon": "./src/projectIcon.ts",
     "./brandPaths": "./src/brandPaths.ts",

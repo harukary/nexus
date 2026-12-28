@@ -1,0 +1,319 @@
+import type { BackendKind, SharedSkillMode } from "./types";
+
+export type UsageAnalyticsRange = "24h" | "7d" | "30d" | "all";
+export type UsageAnalyticsThreadSort = "weighted" | "cache_write" | "cache_read" | "context_load" | "turns" | "recent";
+export type UsageTokenMetricsKind = "exact" | "context_only";
+export type UsageCacheGapBucketKey = "first_turn" | "within_5m" | "5m_to_1h" | "over_1h";
+export type UsageInsightSeverity = "info" | "warn";
+export type SkillAnalyticsScope = "common" | "user" | "repository" | "unlisted";
+export type SkillAnalyticsFlag = "zero_use" | "rare_use" | "heavy_frontmatter" | "monolithic" | "unused_references";
+
+export interface UsageAnalyticsQuery {
+  range?: UsageAnalyticsRange;
+  from?: string;
+  to?: string;
+  backend?: BackendKind;
+  projectId?: string;
+  botId?: string;
+  origin?: string;
+}
+
+export interface ThreadUsageAnalyticsQuery extends UsageAnalyticsQuery {
+  sort?: UsageAnalyticsThreadSort;
+  limit?: number;
+}
+
+export interface UsageAnalyticsWindow {
+  range: UsageAnalyticsRange;
+  from: string | null;
+  to: string | null;
+}
+
+export interface UsageMetricsTotals {
+  turns: number;
+  exactTokenTurns: number;
+  contextOnlyTurns: number;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  cacheWrite5mTokens: number;
+  cacheWrite1hTokens: number;
+  cacheWriteOtherTokens: number;
+  outputTokens: number;
+  reasoningTokens: number;
+  weightedTokens: number | null;
+  cacheHitRate: number | null;
+  over1hTurns: number;
+  stepCount: number;
+  peakContextUsed: number | null;
+  contextWindow: number | null;
+  sumStepContext: number;
+  toolCalls: number;
+}
+
+export interface UsageCacheGapBucket {
+  bucket: UsageCacheGapBucketKey;
+  turns: number;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  cacheWrite5mTokens: number;
+  cacheWrite1hTokens: number;
+  outputTokens: number;
+  cacheHitRate: number | null;
+  avgCacheWritePerTurn: number | null;
+}
+
+export interface UsageBackendBreakdown {
+  backend: BackendKind;
+  totals: UsageMetricsTotals;
+}
+
+export interface UsageOriginBreakdown {
+  origin: string;
+  totals: UsageMetricsTotals;
+}
+
+export interface UsageProjectBreakdown {
+  projectId: string | null;
+  projectName: string;
+  totals: UsageMetricsTotals;
+}
+
+export interface UsageDailyPoint {
+  date: string;
+  turns: number;
+  exactTokenTurns: number;
+  contextOnlyTurns: number;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  weightedTokens: number;
+  sumStepContext: number;
+}
+
+export interface UsageAnalyticsInsight {
+  code: "over_1h_cache_writes" | "low_cache_hit_bot" | "long_context_thread" | "high_auto_share";
+  severity: UsageInsightSeverity;
+  title: string;
+  detail: string;
+  conversationId?: string;
+  botId?: string;
+}
+
+export interface UsageAnalyticsSummaryResponse {
+  generatedAt: string;
+  window: UsageAnalyticsWindow;
+  totals: UsageMetricsTotals;
+  cacheGapBuckets: UsageCacheGapBucket[];
+  byBackend: UsageBackendBreakdown[];
+  byOrigin: UsageOriginBreakdown[];
+  byProject: UsageProjectBreakdown[];
+  daily: UsageDailyPoint[];
+  insights: UsageAnalyticsInsight[];
+}
+
+export interface BotThreadUsageSummary {
+  conversationId: string;
+  title: string;
+  botRole: "home" | "work" | null;
+  backends: BackendKind[];
+  totals: UsageMetricsTotals;
+  lastActivityAt: string;
+}
+
+export interface BotUsageAnalyticsItem {
+  botId: string;
+  slug: string;
+  name: string;
+  status: string;
+  isLeader: boolean;
+  wakeCount: number;
+  totals: UsageMetricsTotals;
+  home: UsageMetricsTotals;
+  work: UsageMetricsTotals;
+  threads: BotThreadUsageSummary[];
+}
+
+export interface BotUsageAnalyticsResponse {
+  generatedAt: string;
+  window: UsageAnalyticsWindow;
+  items: BotUsageAnalyticsItem[];
+}
+
+export interface ThreadUsageAnalyticsItem {
+  conversationId: string;
+  title: string;
+  projectId: string | null;
+  projectName: string | null;
+  botId: string | null;
+  botSlug: string | null;
+  botName: string | null;
+  botRole: "home" | "work" | null;
+  backends: BackendKind[];
+  models: string[];
+  totals: UsageMetricsTotals;
+  lastActivityAt: string;
+}
+
+export interface ThreadUsageAnalyticsListResponse {
+  generatedAt: string;
+  window: UsageAnalyticsWindow;
+  sort: UsageAnalyticsThreadSort;
+  items: ThreadUsageAnalyticsItem[];
+}
+
+export interface ThreadUsageTurnItem {
+  backend: BackendKind;
+  backendSessionId: string;
+  turnId: string;
+  model: string | null;
+  reasoningEffort: string | null;
+  inputOrigin: string | null;
+  causalOrigin: string | null;
+  startedAt: string;
+  updatedAt: string;
+  prevTurnGapSec: number | null;
+  tokenMetricsKind: UsageTokenMetricsKind;
+  uncachedInputTokens: number | null;
+  cacheReadTokens: number | null;
+  cacheWriteTokens: number | null;
+  cacheWrite5mTokens: number | null;
+  cacheWrite1hTokens: number | null;
+  cacheWriteOtherTokens: number | null;
+  outputTokens: number | null;
+  reasoningTokens: number | null;
+  weightedTokens: number | null;
+  cacheHitRate: number | null;
+  stepCount: number;
+  peakContextUsed: number | null;
+  contextWindow: number | null;
+  sumStepContext: number;
+  toolCalls: number;
+}
+
+export interface ThreadUsageAnalyticsDetailResponse {
+  generatedAt: string;
+  window: UsageAnalyticsWindow;
+  thread: ThreadUsageAnalyticsItem | null;
+  turns: ThreadUsageTurnItem[];
+}
+
+export interface SkillUsageAnalyticsQuery {
+  range?: UsageAnalyticsRange;
+  from?: string;
+  to?: string;
+  backend?: BackendKind;
+  scope?: SkillAnalyticsScope;
+  mode?: SharedSkillMode;
+  unusedOnly?: boolean;
+}
+
+export interface SkillReferenceUsageItem {
+  path: string;
+  readCount: number;
+  lastReadAt: string | null;
+}
+
+export interface SkillUsageAnalyticsItem {
+  name: string;
+  packageId: string | null;
+  scope: SkillAnalyticsScope;
+  mode: SharedSkillMode | null;
+  mutable: boolean;
+  readCount: number;
+  explicitCount: number;
+  conversationCount: number;
+  referenceReadCount: number;
+  lastUsedAt: string | null;
+  backends: BackendKind[];
+  frontmatterBytes: number | null;
+  bodyBytes: number | null;
+  totalBytes: number | null;
+  lines: number | null;
+  refCount: number;
+  refBytes: number;
+  topReferences: SkillReferenceUsageItem[];
+  flags: SkillAnalyticsFlag[];
+}
+
+export interface SkillCatalogTaxSummary {
+  totalSkills: number;
+  autoSkillCount: number;
+  manualSkillCount: number;
+  disabledSkillCount: number;
+  totalAutoFrontmatterBytes: number;
+  activeAutoCount: number;
+  activeAutoFrontmatterBytes: number;
+  rareAutoCount: number;
+  rareAutoFrontmatterBytes: number;
+  zeroUseAutoCount: number;
+  zeroUseAutoFrontmatterBytes: number;
+  monolithicSkillCount: number;
+  heavyFrontmatterCount: number;
+}
+
+export interface SkillUsageInsight {
+  code: "unused_auto_skills" | "heavy_frontmatter" | "monolithic_skill" | "unused_heavy_references";
+  severity: UsageInsightSeverity;
+  title: string;
+  detail: string;
+  skillName?: string;
+}
+
+export interface SkillUsageAnalyticsResponse {
+  generatedAt: string;
+  window: UsageAnalyticsWindow;
+  catalogRevision: string | null;
+  catalogTax: SkillCatalogTaxSummary;
+  items: SkillUsageAnalyticsItem[];
+  insights: SkillUsageInsight[];
+}
+
+export function formatByteSize(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return "—";
+  if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(1)} MB`;
+  if (bytes >= 10_000) return `${(bytes / 1_000).toFixed(0)} KB`;
+  if (bytes >= 1_000) return `${(bytes / 1_000).toFixed(1)} KB`;
+  return `${Math.round(bytes)} B`;
+}
+
+export function computeCacheHitRate(input: {
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}): number | null {
+  const denom = input.uncachedInputTokens + input.cacheReadTokens + input.cacheWriteTokens;
+  if (denom <= 0) return null;
+  return input.cacheReadTokens / denom;
+}
+
+export function formatTokenCount(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(2)}B`;
+  if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(value >= 100_000_000 ? 0 : 1)}M`;
+  if (abs >= 10_000) return `${(value / 1_000).toFixed(0)}k`;
+  if (abs >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
+  return String(Math.round(value));
+}
+
+export function formatCacheHitRate(rate: number | null | undefined): string {
+  if (rate === null || rate === undefined || !Number.isFinite(rate)) return "—";
+  return `${(rate * 100).toFixed(1)}%`;
+}
+
+export function formatGapDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return "—";
+  if (seconds < 60) return `${Math.round(seconds)}s`;
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
+  const hours = seconds / 3600;
+  if (hours < 24) return `${hours.toFixed(hours >= 10 ? 0 : 1)}h`;
+  return `${(hours / 24).toFixed(1)}d`;
+}
+
+export function contextPeakPercent(peak: number | null | undefined, windowSize: number | null | undefined): number | null {
+  if (!peak || !windowSize || windowSize <= 0) return null;
+  return Math.min(100, Math.round((peak / windowSize) * 100));
+}

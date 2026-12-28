@@ -17,7 +17,8 @@ export type TabTarget =
   | { kind: "file"; serverId: string; deviceId: string; scope: FileTabScope; path: string }
   /** Cross-host list; it belongs to no single host. */
   | { kind: "activity"; serverId: ""; deviceId: "" }
-  | { kind: "bots"; serverId: ""; deviceId: "" };
+  | { kind: "bots"; serverId: ""; deviceId: "" }
+  | { kind: "analytics"; serverId: ""; deviceId: "" };
 
 export type FileTabScope = Extract<WorkspaceScope, { kind: "thread" | "project" }>;
 
@@ -65,7 +66,7 @@ export function emptyLayout(): WorkspaceLayout {
 }
 
 export function tabTargetKey(target: TabTarget): string {
-  if (target.kind === "activity" || target.kind === "bots") return JSON.stringify([target.kind]);
+  if (target.kind === "activity" || target.kind === "bots" || target.kind === "analytics") return JSON.stringify([target.kind]);
   if (target.kind === "file") return JSON.stringify(["file", target.serverId, target.deviceId, target.scope.kind, target.scope.kind === "thread" ? target.scope.threadId : target.scope.projectId, target.scope.rootId, target.path]);
   return target.kind === "thread"
     ? JSON.stringify(["thread", target.serverId, target.deviceId, target.threadId])
@@ -93,7 +94,7 @@ export function isValidTarget(raw: unknown): raw is TabTarget {
   if (!raw || typeof raw !== "object") return false;
   const r = raw as Record<string, unknown>;
   if (typeof r.serverId !== "string" || typeof r.deviceId !== "string") return false;
-  if (r.kind === "activity") return true;
+  if (r.kind === "activity" || r.kind === "analytics") return true;
   if (r.kind === "bots") return botsEnabled;
   if (r.kind === "file") {
     const scope = r.scope as Record<string, unknown> | undefined;
@@ -173,7 +174,7 @@ export function openTabInLayout(
   let nextActivePaneId: PaneId = layout.activePaneId;
 
   // Activity, Bots and each file exist once per window: go to them wherever they are.
-  if (!options?.move && (target.kind === "activity" || target.kind === "bots" || target.kind === "file")) {
+  if (!options?.move && (target.kind === "activity" || target.kind === "bots" || target.kind === "analytics" || target.kind === "file")) {
     const owner = panes.find(p => p.tabs.some(t => tabTargetKey(t.target) === targetKey));
     if (owner) {
       const found = owner.tabs.find(t => tabTargetKey(t.target) === targetKey)!;
@@ -267,7 +268,7 @@ export function closeTabInLayout(layout: WorkspaceLayout, paneId: PaneId, tabId:
 }
 
 export function closeTabsByHost(layout: WorkspaceLayout, hosts: HostKey[]): WorkspaceLayout {
-  const isValidHost = (target: TabTarget) => target.kind === "activity" || target.kind === "bots" || hosts.some(h => h.serverId === target.serverId && h.deviceId === target.deviceId);
+  const isValidHost = (target: TabTarget) => target.kind === "activity" || target.kind === "bots" || target.kind === "analytics" || hosts.some(h => h.serverId === target.serverId && h.deviceId === target.deviceId);
   const kept: WorkspacePane[] = [];
   for (const pane of layout.panes) {
     const tabs = pane.tabs.filter(t => isValidHost(t.target));

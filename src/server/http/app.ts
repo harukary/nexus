@@ -65,6 +65,7 @@ import type { HeartbeatRuntime } from "../../runtime/heartbeat-runtime.js";
 import {registerAutomationRoutes} from "./routes/automation-routes.js";
 import { registerCoreSettingsRoutes } from "./routes/core-settings-routes.js";
 import { registerMonitoringRoutes } from "./routes/monitoring-routes.js";
+import { registerUsageAnalyticsRoutes } from "./routes/usage-analytics-routes.js";
 import { registerLogRoutes } from "./routes/log-routes.js";
 import { registerUsageRoutes } from "./routes/usage-routes.js";
 import { registerPromptRoutes } from "./routes/codex-prompt-routes.js";
@@ -78,7 +79,7 @@ import {taskDelegationMode} from "../../runtime/task-delegation.js";
 import { registerCodexControlRoutes } from "./routes/codex-control-routes.js";
 import { registerSystemRestartRoutes } from "./routes/system-restart-routes.js";
 import { registerSystemActivityRoutes } from "./routes/system-activity-routes.js";
-import { registerSharedContextManagementRoutes } from "./routes/shared-context-management-routes.js";
+import { loadSharedSkillCatalog, registerSharedContextManagementRoutes } from "./routes/shared-context-management-routes.js";
 import type { NativeMcpLoginService } from "../../context/native-mcp-login.js";
 import type { McpGatewayOAuthService } from "../../context/mcp-gateway-oauth.js";
 import { registerMcpGatewayRelayRoute } from "./routes/mcp-gateway-relay.js";
@@ -628,6 +629,16 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
 
     registerMonitoringRoutes(secured, {
       store: deps.store
+    });
+
+    registerUsageAnalyticsRoutes(secured, {
+      store: deps.store,
+      loadSkillCatalog: () => loadSharedSkillCatalog({
+        nexusHome: deps.env.NEXUS_HOME,
+        commonRoot: path.join(deps.repoRoot, "global"),
+        userRoot: sharedContextSync.userSourceRoot,
+        codexHome: resolvedCodexHome
+      })
     });
 
     registerContextRoutes(secured, {

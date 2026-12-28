@@ -41,6 +41,7 @@ import {NativeMcpLoginError,type NativeMcpLoginService} from "../../../context/n
 import {McpGatewayOAuthError,type McpGatewayOAuthService} from "../../../context/mcp-gateway-oauth.js";
 import type { EventBus } from "../../../core/event-bus.js";
 import type { SqliteStore } from "../../../storage/sqlite.js";
+import type { SkillCatalog } from "../../../context/skill-usage-analytics.js";
 
 const skillUpdateSchema = z.object({
   expectedRevision: z.string().regex(/^[a-f0-9]{64}$/),
@@ -79,6 +80,26 @@ function skillRevision(config: ReturnType<typeof nexusConfigSchema.parse>, items
     items: items.map(item=>[item.packageId,item.name,item.problem,config.skills.overrides[item.name]??null,item.installed??null]),
     features: config.features,
   });
+}
+
+/** Read-only view for usage analytics; the revision matches the one Skill mode updates expect. */
+export function loadSharedSkillCatalog(deps: { nexusHome: string; commonRoot: string; userRoot: string; codexHome: string }): SkillCatalog {
+  const config = loadNexusConfig({ nexusHome: deps.nexusHome }).config ?? nexusConfigSchema.parse({});
+  const items = listSharedSkillPackages(deps).map(skill => ({
+    ...skill,
+    installed: skill.origin === "user" && skill.sourcePath === skill.name ? readInstalledSkill(deps.userRoot, skill.name) : null
+  }));
+  return {
+    revision: skillRevision(config, items),
+    entries: items.map(skill => ({
+      name: skill.name,
+      packageId: skill.packageId,
+      scope: skill.origin,
+      mode: resolveSkillEnabled(config, skill.name).mode,
+      mutable: !skill.problem && !featureForSkill(skill.name),
+      directory: skill.root.canonicalPath
+    }))
+  };
 }
 
 function lifecycleFailure(saved: boolean): SharedContextLifecycle {

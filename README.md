@@ -137,7 +137,7 @@ Pairing uses a one-time code; you never enter the daemon's admin token. Register
 
 | Use | Entry point | Examples |
 |---|---|---|
-| You manage the host, connections, and status | `nexusctl help` | `nexusctl pair`, `nexusctl goal show`, `nexusctl skills list --all` |
+| You manage the host, connections, and status | `nexusctl help` | `nexusctl pair`, `nexusctl goal show`, `nexusctl skills list --all`, `nexusctl usage summary` |
 | Agents run work and check results | `nexus help` | `nexus goal get`, `nexus task list`, `nexus browser snapshot -i` |
 
 See the [CLI input and output contract](docs/cli-output-contract.md). To reinstall only the CLI links of an existing installation:
@@ -156,6 +156,20 @@ nexus thread create --title "New thread" --request-id create-1
 nexus thread send <thread-id> "Hello" --request-id request-1
 nexus thread receipt <thread-id> request-1
 ```
+
+### Usage analytics
+
+Inspect token load, prompt-cache efficiency, context growth, and Skill usage / catalog tax across Threads, Bots, Projects, Skills, and backends:
+
+```bash
+nexusctl usage summary --range 7d
+nexusctl usage bots --range 7d
+nexusctl usage threads --sort weighted --limit 20
+nexusctl usage thread <thread-id>
+nexusctl usage skills --range 30d
+```
+
+Pass `--json` or `--pretty` for raw JSON output. See [usage analytics design](docs/design/usage-analytics.md).
 
 ## Settings and Skills
 

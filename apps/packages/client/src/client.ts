@@ -57,6 +57,16 @@ import type {
   UsageWindow
 } from "./types";
 import { BACKEND_DISPLAY_ORDER } from "./types";
+import type {
+  BotUsageAnalyticsResponse,
+  SkillUsageAnalyticsQuery,
+  SkillUsageAnalyticsResponse,
+  ThreadUsageAnalyticsDetailResponse,
+  ThreadUsageAnalyticsListResponse,
+  ThreadUsageAnalyticsQuery,
+  UsageAnalyticsQuery,
+  UsageAnalyticsSummaryResponse
+} from "./usageAnalytics";
 
 export const MAX_BINARY_BYTES = 25 * 1024 * 1024;
 
@@ -1431,5 +1441,66 @@ export class NexusApiClient {
 
   getArtifactContentUrl(artifactId: string): string {
     return `${this.origin}/api/artifacts/${encodeURIComponent(artifactId)}/content`;
+  }
+
+  private buildUsageAnalyticsParams(query?: UsageAnalyticsQuery & { sort?: string; limit?: number }): string {
+    const params = new URLSearchParams();
+    if (query?.range) params.set("range", query.range);
+    if (query?.from) params.set("from", query.from);
+    if (query?.to) params.set("to", query.to);
+    if (query?.backend) params.set("backend", query.backend);
+    if (query?.projectId) params.set("projectId", query.projectId);
+    if (query?.botId) params.set("botId", query.botId);
+    if (query?.origin) params.set("origin", query.origin);
+    if (query?.sort) params.set("sort", query.sort);
+    if (query?.limit !== undefined) params.set("limit", String(query.limit));
+    const encoded = params.toString();
+    return encoded ? `?${encoded}` : "";
+  }
+
+  getUsageAnalyticsSummary(query?: UsageAnalyticsQuery): Promise<UsageAnalyticsSummaryResponse> {
+    return this.request("GET", `/api/monitoring/analytics/summary${this.buildUsageAnalyticsParams(query)}`, {
+      timeoutMs: 30_000
+    });
+  }
+
+  listBotUsageAnalytics(query?: UsageAnalyticsQuery): Promise<BotUsageAnalyticsResponse> {
+    return this.request("GET", `/api/monitoring/analytics/bots${this.buildUsageAnalyticsParams(query)}`, {
+      timeoutMs: 30_000
+    });
+  }
+
+  listThreadUsageAnalytics(query?: ThreadUsageAnalyticsQuery): Promise<ThreadUsageAnalyticsListResponse> {
+    return this.request("GET", `/api/monitoring/analytics/threads${this.buildUsageAnalyticsParams(query)}`, {
+      timeoutMs: 30_000
+    });
+  }
+
+  getThreadUsageAnalytics(
+    conversationId: string,
+    query?: UsageAnalyticsQuery
+  ): Promise<ThreadUsageAnalyticsDetailResponse> {
+    return this.request(
+      "GET",
+      `/api/monitoring/analytics/threads/${encodeURIComponent(conversationId)}${this.buildUsageAnalyticsParams(query)}`,
+      { timeoutMs: 30_000 }
+    );
+  }
+
+  listSkillUsageAnalytics(query?: SkillUsageAnalyticsQuery): Promise<SkillUsageAnalyticsResponse> {
+    const params = new URLSearchParams();
+    if (query?.range) params.set("range", query.range);
+    if (query?.from) params.set("from", query.from);
+    if (query?.to) params.set("to", query.to);
+    if (query?.backend) params.set("backend", query.backend);
+    if (query?.scope) params.set("scope", query.scope);
+    if (query?.mode) params.set("mode", query.mode);
+    if (query?.unusedOnly) params.set("unusedOnly", "true");
+    const encoded = params.toString();
+    return this.request(
+      "GET",
+      `/api/monitoring/analytics/skills${encoded ? `?${encoded}` : ""}`,
+      { timeoutMs: 30_000 }
+    );
   }
 }

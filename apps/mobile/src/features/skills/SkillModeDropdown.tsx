@@ -14,7 +14,7 @@ const MODES = [
 ] as const satisfies ReadonlyArray<{ value: SharedSkillMode; label: MessageKey }>;
 
 export function SkillModeDropdown({ skill, disabled, saving, onChange }: {
-  skill: SharedSkill;
+  skill: Pick<SharedSkill, "name" | "mode" | "blockedByFeature">;
   disabled: boolean;
   saving: boolean;
   onChange: (mode: SharedSkillMode) => void;

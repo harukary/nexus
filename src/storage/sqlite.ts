@@ -58,9 +58,46 @@ import { DeviceRepository } from "./device-repository.js";
 import { ArtifactRepository } from "./artifact-repository.js";
 import { TaskRepository } from "./task-repository.js";
 import { MonitoringRepository } from "./monitoring-repository.js";
+import {
+  UsageAnalyticsRepository,
+  type BotUsageAnalyticsResponse,
+  type RecordUsageBackendEventInput,
+  type ThreadUsageAnalyticsDetailResponse,
+  type ThreadUsageAnalyticsListResponse,
+  type ThreadUsageAnalyticsQuery,
+  type UsageAnalyticsQuery,
+  type UsageAnalyticsSummaryResponse
+} from "./usage-analytics-repository.js";
+import { UsageSkillRepository } from "./usage-skill-repository.js";
 import { CloudOutboxRepository } from "./cloud-outbox-repository.js";
 import { BotRepository } from "./bot-repository.js";
 export type { ConversationRecord, ConversationMessage, ConversationTurn, ConversationEvent, ConversationAiOverride, ConversationSendRequest } from "./conversation-repository.js";
+export type {
+  BotThreadUsageSummary,
+  BotUsageAnalyticsItem,
+  BotUsageAnalyticsResponse,
+  RecordUsageBackendEventInput,
+  ThreadUsageAnalyticsDetailResponse,
+  ThreadUsageAnalyticsItem,
+  ThreadUsageAnalyticsListResponse,
+  ThreadUsageAnalyticsQuery,
+  ThreadUsageTurnItem,
+  UsageAnalyticsInsight,
+  UsageAnalyticsQuery,
+  UsageAnalyticsRange,
+  UsageAnalyticsSummaryResponse,
+  UsageAnalyticsThreadSort,
+  UsageAnalyticsWindow,
+  UsageBackendBreakdown,
+  UsageCacheGapBucket,
+  UsageCacheGapBucketKey,
+  UsageDailyPoint,
+  UsageInsightSeverity,
+  UsageMetricsTotals,
+  UsageOriginBreakdown,
+  UsageProjectBreakdown,
+  UsageTokenMetricsKind
+} from "./usage-analytics-repository.js";
 
 export type SqliteRetryOptions = {
   maxAttempts?: number;
@@ -93,6 +130,8 @@ export class SqliteStore implements BackendSessionStorePort {
   private readonly nexusGoals: NexusGoalRepository;
   private readonly tasks: TaskRepository;
   private readonly monitoring: MonitoringRepository;
+  readonly usageAnalytics: UsageAnalyticsRepository;
+  readonly usageSkills: UsageSkillRepository;
   private readonly busyTimeoutMs: number;
 
   constructor(dbPath: string, options: { busyTimeoutMs?: number } = {}) {
@@ -123,6 +162,8 @@ export class SqliteStore implements BackendSessionStorePort {
     this.nexusGoals = new NexusGoalRepository(this.db, executeWithRetry);
     this.tasks = new TaskRepository(this.db, executeWithRetry,event=>this.cronJobs.enqueueAutomationEvent(event));
     this.monitoring = new MonitoringRepository(this.db, executeWithRetry);
+    this.usageAnalytics = new UsageAnalyticsRepository(this.db, executeWithRetry);
+    this.usageSkills = new UsageSkillRepository(this.db, executeWithRetry);
   }
 
   private configureConnection(): void {
@@ -572,8 +613,41 @@ export class SqliteStore implements BackendSessionStorePort {
     });
   }
 
+  private recordUsageAnalyticsSafely(input: RecordUsageBackendEventInput): void {
+    try {
+      this.usageAnalytics.recordBackendEvent(input);
+    } catch {
+      // Never allow usage analytics recording to break backend event persistence.
+    }
+    try {
+      this.usageSkills.record(input);
+    } catch {
+      // Same rule for Skill usage.
+    }
+  }
+
+  private ensureUsageAnalyticsBackfilledSafely(): void {
+    try {
+      this.usageAnalytics.ensureBackfilled();
+    } catch {
+      // Never allow backfill checks to break backend event persistence.
+    }
+  }
+
   addCodexBackendEvent(input: Omit<CodexBackendEventEntry, "id" | "createdAt">): number {
-    return this.monitoring.addCodexBackendEvent(input);
+    this.ensureUsageAnalyticsBackfilledSafely();
+    const id = this.monitoring.addCodexBackendEvent(input);
+    this.recordUsageAnalyticsSafely({
+      backend: "codex",
+      workspaceId: input.workspaceId,
+      conversationId: input.conversationId ?? null,
+      threadId: input.threadId ?? null,
+      turnId: input.turnId ?? null,
+      eventType: input.eventMethod,
+      payloadJson: input.payloadJson,
+      createdAt: new Date().toISOString()
+    });
+    return id;
   }
 
   getUsageTriggerPurpose(workspaceId: string, threadId: string, turnId: string | null): string {
@@ -591,7 +665,19 @@ export class SqliteStore implements BackendSessionStorePort {
   }
 
   addOpencodeBackendEvent(input: Omit<OpencodeBackendEventEntry, "id" | "createdAt">): number {
-    return this.monitoring.addOpencodeBackendEvent(input);
+    this.ensureUsageAnalyticsBackfilledSafely();
+    const id = this.monitoring.addOpencodeBackendEvent(input);
+    this.recordUsageAnalyticsSafely({
+      backend: "opencode",
+      workspaceId: input.workspaceId,
+      conversationId: input.conversationId ?? null,
+      threadId: input.threadId ?? null,
+      turnId: input.turnId ?? null,
+      eventType: input.eventType,
+      payloadJson: input.payloadJson,
+      createdAt: new Date().toISOString()
+    });
+    return id;
   }
 
   listOpencodeBackendEvents(input: {
@@ -605,7 +691,19 @@ export class SqliteStore implements BackendSessionStorePort {
   }
 
   addClaudeBackendEvent(input: Omit<ClaudeBackendEventEntry, "id" | "createdAt">): number {
-    return this.monitoring.addStructuredBackendEvent("claude", input);
+    this.ensureUsageAnalyticsBackfilledSafely();
+    const id = this.monitoring.addStructuredBackendEvent("claude", input);
+    this.recordUsageAnalyticsSafely({
+      backend: "claude",
+      workspaceId: input.workspaceId,
+      conversationId: input.conversationId ?? null,
+      threadId: input.threadId ?? null,
+      turnId: input.turnId ?? null,
+      eventType: input.eventType,
+      payloadJson: input.payloadJson,
+      createdAt: new Date().toISOString()
+    });
+    return id;
   }
 
   listClaudeBackendEvents(input: Parameters<MonitoringRepository["listStructuredBackendEvents"]>[1]): ClaudeBackendEventEntry[] {
@@ -613,7 +711,42 @@ export class SqliteStore implements BackendSessionStorePort {
   }
 
   addAntigravityBackendEvent(input: Omit<ClaudeBackendEventEntry, "id" | "createdAt">): number {
-    return this.monitoring.addStructuredBackendEvent("antigravity", input);
+    this.ensureUsageAnalyticsBackfilledSafely();
+    const id = this.monitoring.addStructuredBackendEvent("antigravity", input);
+    this.recordUsageAnalyticsSafely({
+      backend: "antigravity",
+      workspaceId: input.workspaceId,
+      conversationId: input.conversationId ?? null,
+      threadId: input.threadId ?? null,
+      turnId: input.turnId ?? null,
+      eventType: input.eventType,
+      payloadJson: input.payloadJson,
+      createdAt: new Date().toISOString()
+    });
+    return id;
+  }
+
+  ensureUsageAnalyticsBackfilled(): { ran: boolean; processedEvents: number } {
+    return this.usageAnalytics.ensureBackfilled();
+  }
+
+  getUsageAnalyticsSummary(query: UsageAnalyticsQuery = {}): UsageAnalyticsSummaryResponse {
+    return this.usageAnalytics.getSummary(query);
+  }
+
+  listBotUsageAnalytics(query: UsageAnalyticsQuery = {}): BotUsageAnalyticsResponse {
+    return this.usageAnalytics.listBots(query);
+  }
+
+  listThreadUsageAnalytics(query: ThreadUsageAnalyticsQuery = {}): ThreadUsageAnalyticsListResponse {
+    return this.usageAnalytics.listThreads(query);
+  }
+
+  getThreadUsageAnalytics(
+    conversationId: string,
+    query: UsageAnalyticsQuery = {}
+  ): ThreadUsageAnalyticsDetailResponse {
+    return this.usageAnalytics.getThreadDetail(conversationId, query);
   }
 
   listAntigravityBackendEvents(input: Parameters<MonitoringRepository["listStructuredBackendEvents"]>[1]): ClaudeBackendEventEntry[] {
