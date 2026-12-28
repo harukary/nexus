@@ -231,7 +231,7 @@ async function create(name) {
   }
   if(process.env.NEXUS_BOTS_FIXTURE==="1"){
     const [bot]=(await ctx.app.inject({method:"GET",url:"/api/bots",headers})).json().bots;
-    ctx.store.bots.createAsk({id:"ask_fixture",botId:bot.id,text:"Publish the new top page?",scope:"once",optionsJson:JSON.stringify(["Publish","Keep the old page"])});
+    ctx.store.bots.createNotice({id:"ask_fixture",botId:bot.id,kind:"ask",topicKey:"fixture-top-page",text:"Publish the new top page?",scope:"once",optionsJson:JSON.stringify(["Publish","Keep the old page"])});
     const files=path.join(ctx.env.NEXUS_HOME,".nexus","agents",bot.slug),hash=text=>createHash("sha256").update(text).digest("hex");
     const before="# Memory\n",after="# Memory\n- The new page is ready.\n";
     fs.writeFileSync(path.join(files,"MEMORY.md"),after);
