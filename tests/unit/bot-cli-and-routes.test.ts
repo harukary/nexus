@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
@@ -223,11 +225,43 @@ describe("nexus bot routes", () => {
     expect(tool.buildBotRequest(["dispatch", "--thread-id", "t", "--prompt", "go", "--request-id", "r"]))
       .toMatchObject({ endpoint: "/api/bots/agent/dispatch", body: { threadId: "t", prompt: "go", requestId: "r" } });
     expect(tool.buildBotRequest(["ask", "--text", "q", "--options", '["a"]', "--topic-key", "t"]).body).toEqual({ text: "q", options: ["a"], topicKey: "t" });
+    expect(tool.buildBotRequest(["ask", "--text", "q", "--option", "Approve", "--option", "Decline", "--topic-key", "t"]).body)
+      .toEqual({ text: "q", options: ["Approve", "Decline"], topicKey: "t" });
+    expect(() => tool.buildBotRequest(["ask", "--text", "q", "--options", '["a"]', "--option", "b", "--topic-key", "t"])).toThrow("either --options");
+    expect(() => tool.buildBotRequest(["ask", "--text", "q", "--option", "--topic-key", "t"])).toThrow("--option requires a non-empty value");
     expect(tool.buildBotRequest(["ask", "--withdraw", "ask_1"]))
       .toMatchObject({ endpoint: "/api/bots/agent/ask-withdraw", body: { askId: "ask_1" } });
     expect(() => tool.buildBotRequest(["ask", "--withdraw", "ask_1", "--text", "q"])).toThrow();
+    expect(() => tool.buildBotRequest(["ask", "--withdraw", "ask_1", "--option", "a"])).toThrow();
     expect(() => tool.buildBotRequest(["ask", "--text", "q".repeat(201), "--options", '["a"]', "--topic-key", "t"])).toThrow("200 characters");
     expect(() => tool.buildBotRequest(["ask", "--text", "q", "--options", JSON.stringify(["a".repeat(61)]), "--topic-key", "t"])).toThrow("60 characters");
     expect(() => tool.buildBotRequest(["organize", "--thread-id", "t"])).toThrow();
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nexus-bot-cli-"));
+    cleanups.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const promptFile = path.join(dir, "prompt.md");
+    const watchFile = path.join(dir, "watch.sh");
+    const decisionFile = path.join(dir, "decision.txt");
+    fs.writeFileSync(promptFile, "Line 1 with $(echo safe)\nLine 2 ?\n");
+    fs.writeFileSync(watchFile, "gh issue list --repo a/b --search 'is:open ?'\n");
+    fs.writeFileSync(decisionFile, "Trigger only on new items.\n");
+    expect(tool.buildBotRequest(["dispatch", "--thread-id", "t", "--prompt-file", promptFile, "--request-id", "r-file"]).body)
+      .toMatchObject({ threadId: "t", prompt: "Line 1 with $(echo safe)\nLine 2 ?\n", requestId: "r-file" });
+    expect(() => tool.buildBotRequest(["dispatch", "--thread-id", "t", "--prompt", "a", "--prompt-file", promptFile])).toThrow("only one");
+    expect(tool.buildBotRequest([
+      "automation", "create", "--name", "Safe", "--every", "3600",
+      "--prompt-file", promptFile, "--watch-file", watchFile, "--decision-file", decisionFile, "--delete-after-run"
+    ]).body).toMatchObject({
+      action: "create",
+      name: "Safe",
+      prompt: "Line 1 with $(echo safe)\nLine 2 ?\n",
+      watch: "gh issue list --repo a/b --search 'is:open ?'",
+      decision: "Trigger only on new items.",
+      deleteAfterRun: true
+    });
+    expect(() => tool.buildBotRequest(["automation", "update", "--id", "auto-1", "--watch-file", watchFile])).toThrow("--watch-file is set on create");
+    expect(() => tool.buildBotRequest(["automation", "update", "--id", "auto-1", "--decision-file", decisionFile])).toThrow("--decision-file is set on create");
+    expect(tool.buildBotRequest(["automation", "update", "--id", "auto-1", "--prompt-file", promptFile]).body)
+      .toEqual({ action: "update", automationId: "auto-1", prompt: "Line 1 with $(echo safe)\nLine 2 ?\n" });
   });
 });

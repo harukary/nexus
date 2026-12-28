@@ -12,10 +12,10 @@ const usage=`Usage:
   nexusctl subagents definition-save <name> --scope <user|repo> [--projectId <id> --rootId <id>] --stdin
   nexusctl subagents definition-delete <name> --scope <user|repo> [--projectId <id> --rootId <id>] --expected-revision REV --confirm true
 Save JSON body: {"metadata":{...},"instructions":"...","expectedRevision":null} for creation; use the exact revision for editing.
-  nexus subagent dispatch <thread-id|current> --agent <name> --scope <common|user|repo> --prompt <text> [--request-id <uuid>]
-  nexus subagent dispatch <thread-id|current> --model <backend:model> [--sandbox <policy>] [--reasoning-effort <effort>] --prompt <text>
+  nexus subagent dispatch <thread-id|current> --agent <name> --scope <common|user|repo> (--prompt <text> | --prompt-file <path> | --stdin) [--request-id <uuid>]
+  nexus subagent dispatch <thread-id|current> --model <backend:model> [--sandbox <policy>] [--reasoning-effort <effort>] (--prompt <text> | --prompt-file <path> | --stdin)
   nexus subagent dispatch <thread-id|current> --json-file <path|-> | --input-json <object>
-  --stdin can replace --prompt.
+  --stdin or --prompt-file <path> can replace --prompt.
   nexus subagent receipt <thread-id> <task-id>
 Dispatch requires clientRequestId (UUID), objective and selection:
   {"kind":"named","scope":"common|user|repository","name":"...","revision":"..."}
@@ -28,7 +28,7 @@ function required(value,name){
   return encodeURIComponent(value);
 }
 async function buildRequest(argv,env,verified){
-  const {positional,flags}=parseArgs(argv);
+  const {positional,flags}=parseArgs(argv,{booleans:["stdin","no-goal","pretty"]});
   const [command,id,task]=positional;
   const base="/api/conversations/"+required(id,"Thread id")+"/subagents";
   if(command==="receipt"&&positional.length===3&&Object.keys(flags).length===0)
@@ -41,10 +41,20 @@ async function buildRequest(argv,env,verified){
     try{body=JSON.parse(raw);}catch{throw new CliInputError("Input must be a JSON object");}
     if(!body||typeof body!=="object"||Array.isArray(body))throw new CliInputError("Input must be a JSON object");
   }else{
-    if(Object.keys(flags).some(k=>!["agent","scope","model","sandbox","reasoning-effort","prompt","stdin","request-id","no-goal"].includes(k)))throw new CliInputError(usage);
+    if(Object.keys(flags).some(k=>!["agent","scope","model","sandbox","reasoning-effort","prompt","prompt-file","stdin","request-id","no-goal"].includes(k)))throw new CliInputError(usage);
     if([flags.stdin,flags["no-goal"]].some(v=>v!==undefined&&!["true","false"].includes(v)))throw new CliInputError("Invalid boolean flag");
-    if(Boolean(flags.agent)===Boolean(flags.model)||Boolean(flags.prompt)===(flags.stdin==="true"))throw new CliInputError("Choose one selection and one prompt input");
-    const objective=flags.stdin==="true"?fs.readFileSync(0,"utf8"):flags.prompt;
+    const promptSources=[flags.prompt!==undefined,flags["prompt-file"]!==undefined,flags.stdin==="true"].filter(Boolean).length;
+    if(Boolean(flags.agent)===Boolean(flags.model)||promptSources!==1)throw new CliInputError("Choose one selection and one prompt input");
+    let objective;
+    if(flags.stdin==="true"){
+      objective=fs.readFileSync(0,"utf8");
+    }else if(flags["prompt-file"]!==undefined){
+      if(!flags["prompt-file"].trim()||flags["prompt-file"]==="true")throw new CliInputError("--prompt-file requires a file path");
+      try{objective=fs.readFileSync(path.resolve(process.env.NEXUS_CALLER_CWD??process.cwd(),flags["prompt-file"]),"utf8");}
+      catch(error){throw new CliInputError("--prompt-file could not read file: "+(error instanceof Error?error.message:String(error)));}
+    }else{
+      objective=flags.prompt;
+    }
     if(!objective?.trim())throw new CliInputError("Prompt is required");
     let selection;
     if(flags.agent){

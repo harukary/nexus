@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
 import {pathToFileURL} from "node:url";
 import {randomUUID} from "node:crypto";
 import {buildGatewayEnv,loadNexusDotenv,parseArgs,requestJson,CliInputError} from "../lib/cli-common.mjs";
@@ -9,15 +11,15 @@ export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot history [--query <text> | --before <message-id> | --message-id <id>] [--limit <1-50>]
   nexus bot models --backend <name>
   nexus bot create --name <name> --slug <slug> [--projects <id,...>] [--agents-md <text>] [--request-id <id>]   (Leader Bot only)
-  nexus bot dispatch --thread-id <id> --prompt <text> [--request-id <id>]
-  nexus bot dispatch --project-id <id> --title <title> --prompt <text> --backend <name> --model <model> [--request-id <id>]
+  nexus bot dispatch --thread-id <id> (--prompt <text> | --prompt-file <path> | --stdin) [--request-id <id>]
+  nexus bot dispatch --project-id <id> --title <title> (--prompt <text> | --prompt-file <path> | --stdin) --backend <name> --model <model> [--request-id <id>]
   nexus bot organize --thread-id <id> --rename <title> | --archive | --resume
-  nexus bot automation list
-  nexus bot automation create --name <name> --prompt <text> (--every <seconds> | --at <iso-or-ms> | --hourly <min> | --daily <HH:MM> | --weekly <0-6>@<HH:MM>) [--tz <iana>] [--watch <command> [--decision <prompt>]] [--delete-after-run]
-  nexus bot automation update --id <automation-id> [--name <name>] [--prompt <text>] [--every ... | --at ... | --hourly ... | --daily ... | --weekly ...] [--tz <iana>] [--delete-after-run]
+  nexus bot automation list [--summary]
+  nexus bot automation create --name <name> (--prompt <text> | --prompt-file <path> | --stdin) (--every <seconds> | --at <iso-or-ms> | --hourly <min> | --daily <HH:MM> | --weekly <0-6>@<HH:MM>) [--tz <iana>] [--watch <command> | --watch-file <path> [--decision <prompt> | --decision-file <path>]] [--delete-after-run] [--summary]
+  nexus bot automation update --id <automation-id> [--name <name>] [--prompt <text> | --prompt-file <path> | --stdin] [--every ... | --at ... | --hourly ... | --daily ... | --weekly ...] [--tz <iana>] [--delete-after-run]
   nexus bot automation pause|resume|delete --id <automation-id>
   nexus bot notify --message <text> (--topic-key <key> | --thread-id <id>) [--request-id <id>]
-  nexus bot ask --text <text> --options <json-array> (--topic-key <key> | --thread-id <id>) [--scope once|rule_candidate]
+  nexus bot ask --text <text> (--options <json-array> | --option <text> [--option <text>...]) (--topic-key <key> | --thread-id <id>) [--scope once|rule_candidate]
   nexus bot ask --withdraw <notice-id>
   nexus bot profile [--bot <id-or-slug>] --name <name> [--icon <icon>]   (--bot for another Bot: Leader Bot only)
 All accept --pretty.
@@ -29,21 +31,83 @@ a waiting question blocks further notices on it, and a topic the user closes is 
 ask --withdraw closes your own open notice once it is settled in the chat or no longer needed.
 --watch wakes you only when that command's output changes. --decision also asks the Host's Decision Model whether
 that change is worth waking you; without a registered API key the change check alone decides. Both are set on create.
+Prefer --prompt-file, --watch-file, --decision-file or --stdin for long or shell-sensitive text (quotes, $(), ?).
 While your reports go unread, clock-only repeats rest.
 Reuse --request-id only to retry the same input after an uncertain response.`;
 
 const allowed = {
   overview: [], history: ["query","before","message-id","limit"], models: ["backend"], create: ["name","slug","projects","agents-md","request-id"],
-  dispatch: ["thread-id","project-id","title","prompt","backend","model","request-id"],
+  dispatch: ["thread-id","project-id","title","prompt","prompt-file","stdin","backend","model","request-id"],
   organize: ["thread-id","rename","archive","resume"],
-  automation: ["id","name","prompt","every","at","hourly","daily","weekly","tz","watch","decision","delete-after-run"],
-  notify: ["message","thread-id","topic-key","request-id"], ask: ["text","options","thread-id","topic-key","scope","withdraw"], profile: ["bot","name","icon"]
+  automation: ["id","name","prompt","prompt-file","stdin","every","at","hourly","daily","weekly","tz","watch","watch-file","decision","decision-file","delete-after-run","summary"],
+  notify: ["message","thread-id","topic-key","request-id"], ask: ["text","options","option","thread-id","topic-key","scope","withdraw"], profile: ["bot","name","icon"]
 };
-const booleans = ["archive","resume","delete-after-run","pretty"];
+const booleans = ["archive","resume","delete-after-run","pretty","stdin","summary"];
 const invalid = message => { throw new CliInputError(message); };
 
 function json(value, name) {
   try { return JSON.parse(value); } catch { return invalid("--" + name + " must be JSON"); }
+}
+
+function readTextFile(filePath, flag) {
+  if (typeof filePath !== "string" || !filePath.trim() || filePath === "true") invalid("--" + flag + " requires a file path");
+  const resolved = path.resolve(process.env.NEXUS_CALLER_CWD ?? process.cwd(), filePath);
+  try { return fs.readFileSync(resolved, "utf8"); }
+  catch (error) { return invalid("--" + flag + " could not read file: " + (error instanceof Error ? error.message : String(error))); }
+}
+
+function resolvePrompt(flags, command, required) {
+  const stdin = flags.stdin === "true";
+  const count = [flags.prompt !== undefined, flags["prompt-file"] !== undefined, stdin].filter(Boolean).length;
+  if (count > 1) invalid("Choose only one of --prompt, --prompt-file or --stdin");
+  if (!count) {
+    if (required) invalid("bot " + command + " requires --prompt, --prompt-file or --stdin");
+    return undefined;
+  }
+  const value = flags.prompt !== undefined ? flags.prompt
+    : flags["prompt-file"] !== undefined ? readTextFile(flags["prompt-file"], "prompt-file")
+      : fs.readFileSync(0, "utf8");
+  if (!value?.trim()) invalid("bot " + command + " requires a non-empty prompt");
+  return value;
+}
+
+function resolveOptionalText(flags, directFlag, fileFlag, { trim = false } = {}) {
+  const hasDirect = flags[directFlag] !== undefined;
+  const hasFile = flags[fileFlag] !== undefined;
+  if (hasDirect && hasFile) invalid("Choose only one of --" + directFlag + " or --" + fileFlag);
+  if (!hasDirect && !hasFile) return undefined;
+  const raw = hasDirect ? flags[directFlag] : readTextFile(flags[fileFlag], fileFlag);
+  if (!raw?.trim()) invalid("bot automation requires a non-empty --" + (hasDirect ? directFlag : fileFlag));
+  return trim ? raw.trim() : raw;
+}
+
+export function summarizeBotAutomation(item) {
+  if (!item || typeof item !== "object") return item;
+  return {
+    id: item.id,
+    name: item.name,
+    enabled: item.enabled,
+    ...(item.disabledBy ? { disabledBy: item.disabledBy } : {}),
+    trigger: item.trigger?.kind === "event"
+      ? { kind: "event", event: item.trigger.event }
+      : item.trigger?.schedule,
+    ...(item.watch ? { watch: item.watch } : {}),
+    ...(item.decision ? { decision: item.decision } : {}),
+    ...(item.running ? { running: true } : {}),
+    ...(item.nextRunAtMs != null ? { nextRunAtMs: item.nextRunAtMs } : {}),
+    ...(item.lastStatus ? { lastStatus: item.lastStatus } : {}),
+    ...(item.lastError ? { lastError: item.lastError } : {})
+  };
+}
+
+export function summarizeBotAutomationResponse(result) {
+  if (Array.isArray(result?.automations)) {
+    return { ...result, automations: result.automations.map(summarizeBotAutomation) };
+  }
+  if (result?.automation) {
+    return { ...result, automation: summarizeBotAutomation(result.automation) };
+  }
+  return result;
 }
 
 function parseScheduleFlags(flags) {
@@ -78,12 +142,13 @@ function parseScheduleFlags(flags) {
 
 /** Builds the request body without the caller identity. */
 export function buildBotRequest(argv) {
-  const {positional, flags} = parseArgs(argv);
+  const {positional, flags} = parseArgs(argv, {booleans, multiple: ["option"]});
   const [command, action] = positional;
   if (!Object.hasOwn(allowed, command)) invalid(usage);
   if (positional.length !== (command === "automation" ? 2 : 1)) invalid(usage);
   for (const [key, value] of Object.entries(flags)) {
     if (key !== "pretty" && !allowed[command].includes(key)) invalid("Unknown flag: --" + key);
+    if (key === "option") continue;
     if (booleans.includes(key) ? !["true","false"].includes(value) : value === "true") invalid("Invalid --" + key);
   }
   const need = (...keys) => { for (const key of keys) if (!flags[key]?.trim()) invalid("bot " + command + " requires --" + key); };
@@ -104,12 +169,12 @@ export function buildBotRequest(argv) {
     body = {requestId: requestId(), name: flags.name, slug: flags.slug, ...optional("agents-md","agentsMd"),
       ...(flags.projects === undefined ? {} : {projectIds: flags.projects.split(",").map(id => id.trim()).filter(Boolean)})};
   } else if (command === "dispatch") {
-    need("prompt");
+    const prompt = resolvePrompt(flags, command, true);
     if (flags["thread-id"]) {
       if (["project-id","title","backend","model"].some(key => flags[key] !== undefined))
         invalid("--thread-id cannot be combined with --project-id, --title, --backend or --model");
     } else need("project-id","title","backend","model");
-    body = {requestId: requestId(), prompt: flags.prompt, ...optional("thread-id","threadId"), ...optional("project-id","projectId"),
+    body = {requestId: requestId(), prompt, ...optional("thread-id","threadId"), ...optional("project-id","projectId"),
       ...optional("title"), ...optional("backend"), ...optional("model")};
   } else if (command === "organize") {
     need("thread-id");
@@ -118,29 +183,33 @@ export function buildBotRequest(argv) {
     body = {threadId: flags["thread-id"], ...optional("rename"), ...(archive ? {archive} : {}), ...(resume ? {resume} : {})};
   } else if (command === "automation") {
     if (!["list","create","update","pause","resume","delete"].includes(action)) invalid(usage);
-    const editFlags = ["name","prompt","every","at","hourly","daily","weekly","tz","watch","decision","delete-after-run"];
+    const editFlags = ["name","prompt","prompt-file","stdin","every","at","hourly","daily","weekly","tz","watch","watch-file","decision","decision-file","delete-after-run"];
     if (!["create","update"].includes(action) && editFlags.some(key => flags[key] !== undefined))
       invalid("Only automation create and update accept definition flags");
     if (action === "list" && flags.id !== undefined) invalid("automation list accepts no --id");
     if (action === "create") {
       if (flags.id !== undefined) invalid("automation create accepts no --id");
-      need("name","prompt");
+      need("name");
+      const prompt = resolvePrompt(flags, command, true);
       const schedule = parseScheduleFlags(flags);
       if (!schedule) invalid("automation create requires a schedule (--every, --at, --hourly, --daily or --weekly)");
-      if (flags.decision !== undefined) {
-        need("decision");
-        if (flags.watch === undefined) invalid("--decision requires --watch");
-      }
-      body = {action, name: flags.name, prompt: flags.prompt, schedule, ...optional("watch"), ...optional("decision"),
+      const watch = resolveOptionalText(flags, "watch", "watch-file", {trim: true});
+      const decision = resolveOptionalText(flags, "decision", "decision-file", {trim: true});
+      if (decision !== undefined && watch === undefined) invalid("--decision requires --watch");
+      body = {action, name: flags.name, prompt, schedule,
+        ...(watch !== undefined ? {watch} : {}),
+        ...(decision !== undefined ? {decision} : {}),
         ...(flags["delete-after-run"] !== undefined ? {deleteAfterRun: flags["delete-after-run"] === "true"} : {})};
     } else if (action === "update") {
       need("id");
-      for (const key of ["watch","decision"])
+      for (const key of ["watch","watch-file","decision","decision-file"])
         if (flags[key] !== undefined) invalid("--" + key + " is set on create; delete and create the Automation to change it");
+      const prompt = resolvePrompt(flags, command, false);
       const schedule = parseScheduleFlags(flags);
-      if (flags.name === undefined && flags.prompt === undefined && !schedule && flags["delete-after-run"] === undefined)
+      if (flags.name === undefined && prompt === undefined && !schedule && flags["delete-after-run"] === undefined)
         invalid("automation update requires at least one of --name, --prompt, schedule flags or --delete-after-run");
-      body = {action, automationId: flags.id, ...optional("name"), ...optional("prompt"),
+      body = {action, automationId: flags.id, ...optional("name"),
+        ...(prompt !== undefined ? {prompt} : {}),
         ...(schedule ? {schedule} : {}),
         ...(flags["delete-after-run"] !== undefined ? {deleteAfterRun: flags["delete-after-run"] === "true"} : {})};
     } else if (action === "pause" || action === "resume" || action === "delete") {
@@ -155,14 +224,17 @@ export function buildBotRequest(argv) {
     body = {requestId: requestId(), message: flags.message, ...optional("thread-id","threadId"), ...optional("topic-key","topicKey")};
   } else if (command === "ask" && flags.withdraw !== undefined) {
     need("withdraw");
-    if (["text","options","thread-id","topic-key","scope"].some(key => flags[key] !== undefined)) invalid("--withdraw cannot be combined with other flags");
+    if (["text","options","option","thread-id","topic-key","scope"].some(key => flags[key] !== undefined)) invalid("--withdraw cannot be combined with other flags");
     return {endpoint: "/api/bots/agent/ask-withdraw", body: {askId: flags.withdraw}, pretty: flags.pretty === "true"};
   } else if (command === "ask") {
-    need("text","options");
+    need("text");
     if (!flags["thread-id"] && !flags["topic-key"]) invalid("bot ask requires --topic-key or --thread-id");
-    const options = json(flags.options, "options");
+    const hasOptions = flags.options !== undefined;
+    const hasOption = flags.option !== undefined;
+    if (hasOptions === hasOption) invalid("bot ask requires either --options <json-array> or --option <text>");
+    const options = hasOptions ? json(flags.options, "options") : flags.option;
     if (!Array.isArray(options) || !options.length || options.some(item => typeof item !== "string" || !item.trim()))
-      invalid("--options must be a non-empty JSON array of strings");
+      invalid(hasOptions ? "--options must be a non-empty JSON array of strings" : "--option requires a non-empty value");
     if (flags.text.trim().length > 200) invalid("--text must be at most 200 characters. Ask in one or two short sentences and put the details in your reply");
     if (options.length > 10 || options.some(item => item.trim().length > 60)) invalid("--options takes at most 10 labels of 60 characters each");
     if (flags.scope !== undefined && !["once","rule_candidate"].includes(flags.scope)) invalid("--scope must be once or rule_candidate");
@@ -171,7 +243,7 @@ export function buildBotRequest(argv) {
     need("name");
     body = {name: flags.name, ...optional("bot","target"), ...optional("icon")};
   }
-  return {endpoint: "/api/bots/agent/" + command, body, pretty: flags.pretty === "true"};
+  return {endpoint: "/api/bots/agent/" + command, body, pretty: flags.pretty === "true", ...(flags.summary === "true" ? {summary: true} : {})};
 }
 
 async function main() {
@@ -180,7 +252,7 @@ async function main() {
     console.log(usage);
     return;
   }
-  const {endpoint, body, pretty} = buildBotRequest(argv);
+  const {endpoint, body, pretty, summary} = buildBotRequest(argv);
   const env = buildGatewayEnv(loadNexusDotenv().dotenv, {localOnly: true});
   const scope = await resolveThreadScope({lookup: localGatewayReader(undefined, () => env), compact: true});
   if (argv[0] === "models") {
@@ -192,7 +264,8 @@ async function main() {
   if (body.requestId) console.error(JSON.stringify({requestId: body.requestId}));
   const result = await requestJson({method: "POST", endpoint, env,
     body: {conversationId: scope.conversationId, ...body}, timeoutMs: 120_000});
-  console.log(JSON.stringify(result, null, pretty ? 2 : undefined));
+  const output = summary ? summarizeBotAutomationResponse(result) : result;
+  console.log(JSON.stringify(output, null, pretty ? 2 : undefined));
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {

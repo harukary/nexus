@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error Untyped CLI module.
-import { buildBotRequest, usage } from "../../scripts/cli/ops/bot-tool.mjs";
+import { buildBotRequest, summarizeBotAutomationResponse, usage } from "../../scripts/cli/ops/bot-tool.mjs";
 import { BotAgentService, MAX_BOT_AUTOMATIONS, MIN_BOT_EVERY_SEC } from "../../src/bots/agent-service.js";
 import { EventBus } from "../../src/core/event-bus.js";
 import { CronRuntime } from "../../src/runtime/cron-runtime.js";
@@ -266,7 +266,7 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
     expect(() => buildBotRequest([...argv, "--decision", "x"])).toThrow("--decision requires --watch");
     expect(() => buildBotRequest([...argv, "--watch", "ls", "--decision"])).toThrow("Invalid --decision");
     expect(() => buildBotRequest(["automation", "update", "--id", id, "--decision", "x"])).toThrow("--decision is set on create");
-    expect(usage).toContain("[--watch <command> [--decision <prompt>]]");
+    expect(usage).toContain("[--watch <command> | --watch-file <path> [--decision <prompt> | --decision-file <path>]]");
     expect(await post({ action: "create", name: "No watch", prompt: "Triage", decision: "x",
       schedule: { kind: "every", everySec: 3600 } }))
       .toMatchObject({ status: 400, body: { error: "bot_automation_decision_requires_watch" } });
@@ -320,6 +320,20 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
       });
     expect(buildBotRequest(["ask", "--text", "Approve?", "--options", '["Yes"]', "--topic-key", "deploy:1"]))
       .toMatchObject({ endpoint: "/api/bots/agent/ask", body: { topicKey: "deploy:1" } });
+    expect(buildBotRequest(["automation", "list", "--summary"])).toMatchObject({ body: { action: "list" }, summary: true });
+    expect(buildBotRequest(["automation", "list"])).not.toHaveProperty("summary");
+    expect(summarizeBotAutomationResponse({
+      scheduled: true,
+      automations: [{
+        id: "a1", name: "Watch", enabled: true, disabledBy: null, revision: "rev",
+        trigger: { kind: "schedule", schedule: { kind: "every", everySec: 3600 }, deleteAfterRun: false },
+        prompt: "Long prompt", hasProbe: true, watch: "echo ok", condition: { kind: "stdout_changed" },
+        decision: null, running: false, nextRunAtMs: 123, lastRunAtMs: null, lastStatus: "ok", lastError: null
+      }]
+    })).toEqual({
+      scheduled: true,
+      automations: [{ id: "a1", name: "Watch", enabled: true, trigger: { kind: "every", everySec: 3600 }, watch: "echo ok", nextRunAtMs: 123, lastStatus: "ok" }]
+    });
 
     expect(() => h.agent.automation(h.bot, {
       action: "create", name: "Too fast", schedule: { kind: "every", everySec: MIN_BOT_EVERY_SEC - 1 }, prompt: "fast"

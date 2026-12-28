@@ -193,7 +193,7 @@ subagents_doctor() {
 source "${repo_dir}/scripts/lib/subagent-worker.sh"
 
 subagents_run() {
-  local cwd="" model="" reasoning_effort="" sandbox="" prompt_file="" prompt="" no_thread="false"
+  local cwd="" model="" reasoning_effort="" sandbox="" prompt_file="" use_stdin="false" prompt="" no_thread="false"
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --help|-h)
@@ -240,6 +240,10 @@ subagents_run() {
         prompt_file="${2:-}"
         shift 2
         ;;
+      --stdin)
+        use_stdin="true"
+        shift
+        ;;
       --no-thread|--direct)
         no_thread="true"
         shift
@@ -261,16 +265,30 @@ subagents_run() {
     echo "subagent run requires --model <backend:model>" >&2
     return 2
   fi
+  if [[ -n "${prompt_file}" && "${use_stdin}" == "true" ]]; then
+    echo "subagent run accepts only one of --prompt-file, --stdin or <message...>" >&2
+    return 2
+  fi
+  if [[ -n "${prompt_file}" || "${use_stdin}" == "true" ]] && [[ $# -gt 0 ]]; then
+    echo "subagent run accepts only one of --prompt-file, --stdin or <message...>" >&2
+    return 2
+  fi
   if [[ -n "${prompt_file}" ]]; then
     if [[ ! -f "${prompt_file}" ]]; then
       echo "subagents prompt file not found: ${prompt_file}" >&2
       return 2
     fi
     prompt="$(cat "${prompt_file}")"
+  elif [[ "${use_stdin}" == "true" ]]; then
+    prompt="$(cat)"
+    if [[ -z "${prompt//[[:space:]]/}" ]]; then
+      echo "subagent run --stdin requires non-empty input" >&2
+      return 2
+    fi
   elif [[ $# -gt 0 ]]; then
     prompt="$*"
   else
-    echo "subagent run requires either --prompt-file <path> or <message...>" >&2
+    echo "subagent run requires --prompt-file <path>, --stdin or <message...>" >&2
     return 2
   fi
   if [[ -z "${cwd}" ]]; then
@@ -419,10 +437,10 @@ Notes:
       printf '%s\n' 'Usage:
   nexus subagent models
   nexus subagent resolve --model <backend:model>
-  nexus subagent run [--cwd <path>] --model <backend:model> [--reasoning-effort <none|minimal|low|medium|high|xhigh|max|ultra>] [--sandbox <read-only|workspace-write|danger-full-access>] [--no-thread|--direct] [--prompt-file <path> | <message...>]
+  nexus subagent run [--cwd <path>] --model <backend:model> [--reasoning-effort <none|minimal|low|medium|high|xhigh|max|ultra>] [--sandbox <read-only|workspace-write|danger-full-access>] [--no-thread|--direct] [--prompt-file <path> | --stdin | <message...>]
   nexus subagent doctor [--model <backend:model>] [--smoke] [--cwd <path>]
-  nexus subagent dispatch <thread-id|current> --agent <name> --scope <common|user|repo> --prompt <text>
-  nexus subagent dispatch <thread-id|current> --model <backend:model> --prompt <text> [--sandbox <policy>]
+  nexus subagent dispatch <thread-id|current> --agent <name> --scope <common|user|repo> (--prompt <text> | --prompt-file <path> | --stdin)
+  nexus subagent dispatch <thread-id|current> --model <backend:model> (--prompt <text> | --prompt-file <path> | --stdin) [--sandbox <policy>]
   nexus subagent dispatch <thread-id|current> --input-json <object> | --json-file <path|->
   nexus subagent receipt <thread-id> <task-id>
 

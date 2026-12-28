@@ -398,5 +398,19 @@ console.log(JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),gateway
     await vi.waitFor(async()=>{
       expect(await cli(["subagent","receipt",id,input.clientRequestId])).toMatchObject({status:"succeeded",exitCode:0});
     },{timeout:10000,interval:100});
+
+    const promptDir=fs.mkdtempSync(path.join(os.tmpdir(),"nexus-subagent-prompt-"));
+    const promptFile=path.join(promptDir,"prompt.md");
+    fs.writeFileSync(promptFile,"Review via file with $(not_expanded) and ?\n");
+    try{
+      const fileRequestId=randomUUID();
+      const viaFile=await cli(["subagent","dispatch",id,"--agent","reviewer","--scope","common","--prompt-file",promptFile,"--request-id",fileRequestId,"--no-goal"]);
+      expect(viaFile).toMatchObject({taskId:fileRequestId,subagent:{settings}});
+      await vi.waitFor(async()=>{
+        expect(await cli(["subagent","receipt",id,fileRequestId])).toMatchObject({status:"succeeded",exitCode:0});
+      },{timeout:10000,interval:100});
+      const task=ctx.store.getTask(fileRequestId)!;
+      expect(fs.readFileSync(task.logPath,"utf8")).toContain("Review via file with $(not_expanded) and ?");
+    }finally{fs.rmSync(promptDir,{recursive:true,force:true});}
   },20000);
 });
