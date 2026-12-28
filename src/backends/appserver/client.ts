@@ -62,7 +62,7 @@ const approvalRequestSchema = z.object({
   jsonrpc: z.literal("2.0").optional(),
   method: z.string(),
   id: z.union([z.string(), z.number()]).optional(),
-  params: z.record(z.unknown()).default({})
+  params: z.record(z.string(), z.unknown()).default({})
 });
 
 export interface CodexControlClient {
@@ -868,7 +868,7 @@ export class StdioAppServerClient implements AppServerClient {
     const result = await this.request("account/rateLimits/read", {});
     const parsed = z.object({
       rateLimits: accountRateLimitSnapshotSchema,
-      rateLimitsByLimitId: z.record(accountRateLimitSnapshotSchema).nullable().optional().default(null)
+      rateLimitsByLimitId: z.record(z.string(), accountRateLimitSnapshotSchema).nullable().optional().default(null)
     }).safeParse(result);
     if (!parsed.success) {
       throw new Error("account/rateLimits/read response schema mismatch");
@@ -989,7 +989,7 @@ export class StdioAppServerClient implements AppServerClient {
         data: z.array(
           z.object({
             name: z.string(),
-            tools: z.record(z.unknown()),
+            tools: z.record(z.string(), z.unknown()),
             resources: z.array(z.unknown()),
             resourceTemplates: z.array(z.unknown()),
             authStatus: z.unknown()
@@ -1113,8 +1113,8 @@ export class StdioAppServerClient implements AppServerClient {
 
     const parsed = z
       .object({
-        config: z.record(z.unknown()),
-        origins: z.record(z.unknown()),
+        config: z.record(z.string(), z.unknown()),
+        origins: z.record(z.string(), z.unknown()),
         layers: z.array(z.unknown()).optional()
       })
       .safeParse(result);
@@ -1571,8 +1571,8 @@ export class StdioAppServerClient implements AppServerClient {
     this.pendingApprovalByKey.set(requestKey,requestId);
     if (method === "item/permissions/requestApproval") {
       const permissions = z.object({
-        network: z.record(z.unknown()).nullable().optional(),
-        fileSystem: z.record(z.unknown()).nullable().optional()
+        network: z.record(z.string(), z.unknown()).nullable().optional(),
+        fileSystem: z.record(z.string(), z.unknown()).nullable().optional()
       }).safeParse(message.params.permissions);
       if (!permissions.success) {
         this.pendingApprovalByKey.delete(requestKey);

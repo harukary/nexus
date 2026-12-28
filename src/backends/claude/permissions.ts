@@ -13,7 +13,7 @@ export const claudeControlRequestSchema = z.object({
   request: z.object({
     subtype: z.string(),
     tool_name: z.string().optional(),
-    input: z.record(z.unknown()).optional(),
+    input: z.record(z.string(), z.unknown()).optional(),
     tool_use_id: z.string().optional(),
     description: z.string().optional(),
     decision_reason: z.string().optional(),

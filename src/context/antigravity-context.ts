@@ -39,7 +39,7 @@ export function resolveAntigravityPluginPath(home = resolveAntigravityHome()): s
 }
 
 const publishedMcpSchema = z.object({
-  mcpServers: z.record(z.unknown()),
+  mcpServers: z.record(z.string(), z.unknown()),
 });
 const publishedHttpServerSchema = z.object({
   serverUrl: z.string(),

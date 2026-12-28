@@ -10,7 +10,7 @@ const approvalSchema = z.object({
   digest: hookDigestSchema,
   backends: z.array(hookBackendSchema).min(1).refine(values => new Set(values).size === values.length),
   // A fresh activation token prevents cached registrations from becoming live again.
-  activations: z.record(hookBackendSchema, z.string().uuid()),
+  activations: z.partialRecord(hookBackendSchema, z.string().uuid()),
 }).strict().refine(value => Object.keys(value.activations).every(backend => value.backends.includes(backend as HookBackend)));
 const registrySchema = z.object({ approvals: z.record(hookPackageIdSchema, approvalSchema) }).strict();
 export type HookApprovals = z.infer<typeof registrySchema>;

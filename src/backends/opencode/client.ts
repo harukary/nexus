@@ -88,9 +88,9 @@ const sessionMessagesSchema = z.array(
     .object({
       id: z.string(),
       type: z.string(),
-      time: z.record(z.unknown()).optional(),
+      time: z.record(z.string(), z.unknown()).optional(),
       text: z.string().optional(),
-      content: z.array(z.record(z.unknown())).optional()
+      content: z.array(z.record(z.string(), z.unknown())).optional()
     })
     .passthrough()
 );
@@ -157,7 +157,7 @@ const permissionRequestSchema = z.object({
   action: z.string(),
   resources: z.array(z.string()).default([]),
   save: z.array(z.string()).default([]),
-  metadata: z.record(z.unknown()).default({}),
+  metadata: z.record(z.string(), z.unknown()).default({}),
   source: z
     .object({
       type: z.string(),
@@ -219,7 +219,7 @@ type SseEvent = { type: string; properties: Record<string, unknown> };
 
 const sseEventSchema = z.object({
   type: z.string(),
-  data: z.record(z.unknown()).default({})
+  data: z.record(z.string(), z.unknown()).default({})
 });
 
 function splitModelReference(value: string): { providerId: string; modelId: string } {
@@ -1562,7 +1562,7 @@ export class OpencodeClient implements AgentConversationClient {
       return;
     }
     if(event.type==="form.replied"){
-      const parsed=z.object({id:z.string(),sessionID:z.string(),answer:z.record(z.union([z.string(),z.array(z.string())]))}).safeParse(props);
+      const parsed=z.object({id:z.string(),sessionID:z.string(),answer:z.record(z.string(), z.union([z.string(),z.array(z.string())]))}).safeParse(props);
       if(!parsed.success)return;
       const {id,sessionID,answer}=parsed.data;
       const context=this.questionRequestContexts.get(id);
@@ -1804,7 +1804,7 @@ export class OpencodeClient implements AgentConversationClient {
     const parsed = z
       .object({
         sessionID: z.string(),
-        tokens: z.record(z.unknown()).optional()
+        tokens: z.record(z.string(), z.unknown()).optional()
       })
       .passthrough()
       .parse(properties);

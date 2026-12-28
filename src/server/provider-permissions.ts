@@ -15,7 +15,7 @@ import {ProviderManagementError} from "./provider-management.js";
 import {broadPermissionIndex} from "../backends/opencode/permission-rules.js";
 import {supportedProviderVersion,type ProviderInstallation} from "./provider-cli.js";
 
-const object=z.record(z.unknown());
+const object=z.record(z.string(), z.unknown());
 const modes=["default","acceptEdits","plan","auto","dontAsk","bypassPermissions","manual"] as const;
 const effects=["allow","ask","deny"] as const;
 /** Clears the Nexus setting so the host environment or the CLI chooses. */
@@ -27,7 +27,7 @@ type Field={id:string;label:string;configured:string|null;effective:string|null;
 export type PermissionView={backend:BackendKind;revision:string;fields:Field[];note:string;restartRequired:boolean};
 export const permissionUpdateSchema=z.object({
   revision:z.string().regex(/^[a-f0-9]{64}$/),
-  changes:z.record(z.string().max(80)).refine(v=>Object.keys(v).length>0&&Object.keys(v).length<=4),
+  changes:z.record(z.string(), z.string().max(80)).refine(v=>Object.keys(v).length>0&&Object.keys(v).length<=4),
   confirm:z.literal(true)
 }).strict();
 export type PermissionUpdate=z.infer<typeof permissionUpdateSchema>;

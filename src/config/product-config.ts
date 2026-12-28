@@ -24,7 +24,7 @@ const skillConfigSchema = z.union([
     defaultMode: legacy.defaultEnabled ? "auto" : "disabled",
     overrides: Object.fromEntries(Object.entries(legacy.overrides).map(([name, enabled]) => [name, enabled ? "auto" : "disabled"])),
   })),
-]).default({});
+]).prefault({});
 
 const featureSchema = z.object(
   Object.fromEntries(FEATURE_IDS.map((id) => [id, z.boolean().default(FEATURE_REGISTRY[id].defaultEnabled)])) as {
@@ -52,7 +52,7 @@ export const nexusConfigSchema = z.object({
     publicBaseUrl: z.string().default(""),
     // Explicit local opt-in for a dedicated clean official checkout.
     allowRemoteUpdate:z.boolean().default(false),
-  }).strict().default({}),
+  }).strict().prefault({}),
   security: z.object({
     webSearchMode: z.enum(["disabled", "cached", "live"]).default("live"),
     cwdPolicy: z.enum(["restricted", "unrestricted"]).default("restricted"),
@@ -60,21 +60,21 @@ export const nexusConfigSchema = z.object({
       .default(DEFAULT_DEVICE_PROJECT_ROOTS),
     projectRemoteHosts: z.array(z.string().toLowerCase().regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[1-9][0-9]{0,4})?$/, "must be a hostname or hostname:port"))
       .default(DEFAULT_PROJECT_REMOTE_HOSTS),
-  }).strict().default({}),
+  }).strict().prefault({}),
   backends: z.object({
     default: z.enum(BACKEND_KINDS).default("codex"),
-    codex: z.object({ enabled: z.boolean().default(true), model: z.string().trim().default(""), command: z.string().min(1).optional(), sandboxMode: codexSandboxSchema.default("workspace-write"), approvalPolicy: codexApprovalSchema.default("on-request") }).strict().default({}),
-    claude: z.object({ enabled: z.boolean().default(true), model: z.string().trim().regex(/^(?:|haiku|sonnet|opus|fable|claude-.+)$/, "must be a Claude model or alias").default(""), command: z.string().min(1).optional() }).strict().default({}),
-    antigravity: z.object({ enabled: z.boolean().default(false), command: z.string().min(1).default("agy"), permissions: antigravityPermissionsSchema.nullable().default(null) }).strict().default({}),
-    opencode: z.object({ enabled: z.boolean().default(true), command: z.string().min(1).optional() }).strict().default({}),
-  }).strict().default({}),
-  features: featureSchema.default({}),
+    codex: z.object({ enabled: z.boolean().default(true), model: z.string().trim().default(""), command: z.string().min(1).optional(), sandboxMode: codexSandboxSchema.default("workspace-write"), approvalPolicy: codexApprovalSchema.default("on-request") }).strict().prefault({}),
+    claude: z.object({ enabled: z.boolean().default(true), model: z.string().trim().regex(/^(?:|haiku|sonnet|opus|fable|claude-.+)$/, "must be a Claude model or alias").default(""), command: z.string().min(1).optional() }).strict().prefault({}),
+    antigravity: z.object({ enabled: z.boolean().default(false), command: z.string().min(1).default("agy"), permissions: antigravityPermissionsSchema.nullable().default(null) }).strict().prefault({}),
+    opencode: z.object({ enabled: z.boolean().default(true), command: z.string().min(1).optional() }).strict().prefault({}),
+  }).strict().prefault({}),
+  features: featureSchema.prefault({}),
   secrets: secretSettingsSchema,
   skills: skillConfigSchema,
   retention: z.object({
     eventLogDays: z.number().int().min(1).max(3650).default(30),
     backendEventDays: z.number().int().min(1).max(3650).default(30),
-  }).strict().default({}),
+  }).strict().prefault({}),
 }).strict();
 
 export type NexusConfig = z.infer<typeof nexusConfigSchema>;
@@ -201,10 +201,10 @@ function parsePersistedConfig(raw: unknown): {config: NexusConfig; legacyPermiss
     delete features.globalReview;
     record.features = features;
   }
-  const security = z.record(z.unknown()).parse(record.security ?? {});
-  const backends = z.record(z.unknown()).parse(record.backends ?? {});
-  const codex = z.record(z.unknown()).parse(backends.codex ?? {});
-  const antigravity = z.record(z.unknown()).parse(backends.antigravity ?? {});
+  const security = z.record(z.string(), z.unknown()).parse(record.security ?? {});
+  const backends = z.record(z.string(), z.unknown()).parse(record.backends ?? {});
+  const codex = z.record(z.string(), z.unknown()).parse(backends.codex ?? {});
+  const antigravity = z.record(z.string(), z.unknown()).parse(backends.antigravity ?? {});
   delete antigravity.skills;
   record.backends = {...backends, antigravity};
   const oldFields = Object.hasOwn(security,"sandboxMode") || Object.hasOwn(security,"approvalPolicy");
