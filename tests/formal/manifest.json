@@ -509,8 +509,8 @@
           "property": "RequestReceiptMatch"
         }
       ],
-      "reviewedCommit": "8e4927b5f67689d4752c7e4f537eecc00f39d861",
-      "fingerprint": "e111bf1d2d0b19a501375c08f01745b5ec3cd0cffa3c0bb5a02c5216fa2f7430"
+      "reviewedCommit": "6a065636ed0d2e22e5f6cff7a62fed7a6b34d204",
+      "fingerprint": "879467651d5ce7c02a66b4fc443a1c5ae1e84206a47bf71221e498d55847fcd8"
     },
     {
       "id": "goal-idle-admission",
@@ -1947,8 +1947,8 @@
           "property": "SafeReclamation"
         }
       ],
-      "reviewedCommit": "8e4927b5f67689d4752c7e4f537eecc00f39d861",
-      "fingerprint": "8a2a6e20309edca5b40142b7fd1a034bd5cb77fda1556d19e3ffb7658a1fe0ec"
+      "reviewedCommit": "6a065636ed0d2e22e5f6cff7a62fed7a6b34d204",
+      "fingerprint": "7bef82efc335e5eb043e7f93cdff701834d3f13b58c49ef600f2b01aec3dec62"
     },
     {
       "id": "timeline-navigation",
@@ -2028,8 +2028,8 @@
           "property": "CurrentScrollOwner"
         }
       ],
-      "reviewedCommit": "24922adbf86d2d8b41f8bb9e1dc660b401d94bed",
-      "fingerprint": "c33c7429e2328dccd66f2b67050f84917b77f9b6e84b5a7baba2f4ab3e422d81"
+      "reviewedCommit": "6a065636ed0d2e22e5f6cff7a62fed7a6b34d204",
+      "fingerprint": "23a2db4599eb8bc82c84a9bb36a84a5b5497de6e61c2eddc53a827a111ad0a40"
     },
     {
       "id": "task-runner",
