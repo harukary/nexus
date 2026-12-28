@@ -102,7 +102,7 @@ const askSchema = z.object({
   scope: z.enum(["once", "rule_candidate"]).default("once")
 }).strict();
 const withdrawSchema = z.object({ ...caller, askId: id }).strict();
-const profileSchema = z.object({ ...caller, name: z.string().trim().min(1).max(80), icon: z.string().trim().min(1).max(64).optional() }).strict();
+const profileSchema = z.object({ ...caller, target: z.string().trim().min(1).max(128).optional(), name: z.string().trim().min(1).max(80), icon: z.string().trim().min(1).max(64).optional() }).strict();
 const askParams = z.object({ id, askId: id });
 const answerSchema = z.object({ answer: z.string().trim().min(1).max(4000) }).strict();
 const needsYouQuery = z.object({ botId: z.string().min(1).max(128).optional() }).strict();

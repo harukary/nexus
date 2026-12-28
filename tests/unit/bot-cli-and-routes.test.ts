@@ -53,6 +53,26 @@ describe("nexus bot routes", () => {
     expect(h.bots.detail(h.leader.id).agentsMd).toBe(instructions);
   });
 
+  it("lets the Leader update another Bot's profile by id or slug, and blocks non-leaders", async () => {
+    const h = setup();
+    const other = await h.newBot("specialist");
+    const bySlug = await h.agent("profile", h.leader.homeConversationId!, { target: "specialist", name: "App PdM & Mktg" });
+    expect(bySlug).toMatchObject({ status: 200, body: { id: other.id, name: "App PdM & Mktg" } });
+    const byId = await h.agent("profile", h.leader.homeConversationId!, { target: other.id, name: "Renamed Again" });
+    expect(byId).toMatchObject({ status: 200, body: { id: other.id, name: "Renamed Again" } });
+    const missing = await h.agent("profile", h.leader.homeConversationId!, { target: "does-not-exist", name: "Nope" });
+    expect(missing).toMatchObject({ status: 404, body: { error: "bot_not_found" } });
+    const denied = await h.agent("profile", other.homeConversationId!, { target: h.leader.slug, name: "Hijack" });
+    expect(denied).toMatchObject({ status: 403, body: { error: "bot_leader_required" } });
+    const self = await h.agent("profile", other.homeConversationId!, { target: other.slug, name: "Self Renamed" });
+    expect(self).toMatchObject({ status: 200, body: { id: other.id, name: "Self Renamed" } });
+    expect(buildBotRequest(["profile", "--bot", "mobile-apps", "--name", "App PdM & Mktg"])).toEqual({
+      endpoint: "/api/bots/agent/profile",
+      body: { name: "App PdM & Mktg", target: "mobile-apps" },
+      pretty: false
+    });
+  });
+
   it("lets only the Leader create Bots, idempotently and up to ten", async () => {
     const h = setup();
     const first = await h.create("one");

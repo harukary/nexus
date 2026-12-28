@@ -19,7 +19,7 @@ export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot notify --message <text> (--topic-key <key> | --thread-id <id>) [--request-id <id>]
   nexus bot ask --text <text> --options <json-array> (--topic-key <key> | --thread-id <id>) [--scope once|rule_candidate]
   nexus bot ask --withdraw <notice-id>
-  nexus bot profile --name <name> [--icon <icon>]
+  nexus bot profile [--bot <id-or-slug>] --name <name> [--icon <icon>]   (--bot for another Bot: Leader Bot only)
 All accept --pretty.
 Bot Automations run in this Bot's Home via the canonical Automation engine (up to 10; --every must be 1800s or more).
 history covers this Bot's chat before Home resets. Without a selector it lists recent exchanges with the user.
@@ -37,7 +37,7 @@ const allowed = {
   dispatch: ["thread-id","project-id","title","prompt","backend","model","request-id"],
   organize: ["thread-id","rename","archive","resume"],
   automation: ["id","name","prompt","every","at","hourly","daily","weekly","tz","watch","decision","delete-after-run"],
-  notify: ["message","thread-id","topic-key","request-id"], ask: ["text","options","thread-id","topic-key","scope","withdraw"], profile: ["name","icon"]
+  notify: ["message","thread-id","topic-key","request-id"], ask: ["text","options","thread-id","topic-key","scope","withdraw"], profile: ["bot","name","icon"]
 };
 const booleans = ["archive","resume","delete-after-run","pretty"];
 const invalid = message => { throw new CliInputError(message); };
@@ -169,7 +169,7 @@ export function buildBotRequest(argv) {
     body = {text: flags.text, options, ...optional("thread-id","threadId"), ...optional("topic-key","topicKey"), ...optional("scope")};
   } else if (command === "profile") {
     need("name");
-    body = {name: flags.name, ...optional("icon")};
+    body = {name: flags.name, ...optional("bot","target"), ...optional("icon")};
   }
   return {endpoint: "/api/bots/agent/" + command, body, pretty: flags.pretty === "true"};
 }

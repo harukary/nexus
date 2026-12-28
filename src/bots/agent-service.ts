@@ -360,9 +360,20 @@ export class BotAgentService {
     return this.deps.store.bots.runningTurnIds(this.deps.workspaceId, bot.homeConversationId!)[0] ?? null;
   }
 
-  profile(bot: BotRecord, input: { name: string; icon?: string }) {
+  profile(bot: BotRecord, input: { target?: string; name: string; icon?: string }) {
+    const targetRef = input.target;
+    if (targetRef !== undefined && !bot.isLeader && targetRef !== bot.id && targetRef !== bot.slug) {
+      throw new Error("bot_leader_required");
+    }
+    const target = targetRef === undefined
+      ? bot
+      : this.deps.store.bots.getBot(this.deps.workspaceId, targetRef)
+        ?? this.deps.store.bots.listBots(this.deps.workspaceId).find(item => item.slug === targetRef)
+        ?? null;
+    if (!target) throw new Error("bot_not_found");
+    if (target.id !== bot.id && !bot.isLeader) throw new Error("bot_leader_required");
     const updated = this.deps.store.bots.updateBot({
-      workspaceId: this.deps.workspaceId, id: bot.id, name: input.name,
+      workspaceId: this.deps.workspaceId, id: target.id, name: input.name,
       ...(input.icon !== undefined ? { icon: input.icon } : {})
     });
     return this.deps.bots.publicBot(updated);
