@@ -4,6 +4,7 @@ import type { BackendKind } from "../backends/port.js";
 import type {
   BotAttention, BotNoticeKind, BotNoticeRecord, BotNoticeScope, BotRecord, BotStatus, BotWakeRecord, BotWakeState
 } from "../bots/types.js";
+import { isAutonomousWake } from "../bots/types.js";
 import { hasPendingThreadWork, recoveryRequiredSql } from "./conversation-work.js";
 
 const BOT_COLUMNS = `id,workspace_id AS workspaceId,slug,name,icon,is_leader AS isLeader,status,
@@ -253,13 +254,12 @@ export class BotRepository {
     return Number(row.count);
   }
 
-  /** Home wakes sent today. Batches carrying an operator answer are not autonomous. */
+  /** Home wakes sent today that carried an autonomous wake (see isAutonomousWake). */
   countWakeBatchesToday(botId: string, exceptBatchId = ""): number {
-    const row = this.db.prepare(`SELECT COUNT(DISTINCT batch_id) AS count FROM bot_wakes
-      WHERE bot_id=@botId AND batch_id<>@except AND state IN ('dispatching','accepted','uncertain') AND updated_at>=${TODAY}
-        AND batch_id NOT IN (SELECT batch_id FROM bot_wakes WHERE bot_id=@botId AND reason='ask_answered' AND batch_id IS NOT NULL)`)
-      .get({ botId, except: exceptBatchId }) as { count: number };
-    return Number(row.count);
+    const rows = this.db.prepare(`SELECT DISTINCT batch_id AS batchId,reason FROM bot_wakes
+      WHERE bot_id=@botId AND batch_id<>@except AND state IN ('dispatching','accepted','uncertain') AND updated_at>=${TODAY}`)
+      .all({ botId, except: exceptBatchId }) as unknown as Array<{ batchId: string; reason: string }>;
+    return new Set(rows.filter(row => isAutonomousWake(row.reason)).map(row => row.batchId)).size;
   }
 
   recentTurnStatuses(workspaceId: string, conversationId: string, limit: number): string[] {

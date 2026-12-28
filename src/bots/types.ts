@@ -39,6 +39,15 @@ export interface BotRecord {
   updatedAt: string;
 }
 
+/** Answers to what a Bot asked and results of work it started. They are never held
+ * by the daily wake limit; dispatch limits bound the loops they could form. */
+export const RESPONSE_WAKE_REASONS = ["ask_answered", "turn_completed", "turn_failed", "turn_interrupted"] as const;
+
+/** Everything else counts against the daily wake limit: `automation`, `scheduled_check`,
+ * `event`, the clock-driven `work_stalled` check, and any reason not listed above. */
+export const isAutonomousWake = (reason: string): boolean =>
+  !(RESPONSE_WAKE_REASONS as readonly string[]).includes(reason);
+
 export interface BotWakeRecord {
   id: string;
   botId: string;

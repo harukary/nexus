@@ -97,6 +97,7 @@ export class BotAgentService {
         id: notice.id, topicKey: notice.topicKey, threadId: notice.threadId, text: notice.text, dismissedAt: utcTime(notice.updatedAt)
       })),
       limits: {
+        // Autonomous wakes left today; answers and work results are not limited.
         dailyWakesRemaining: Math.max(0, bot.dailyWakeLimit - store.bots.countWakeBatchesToday(bot.id)),
         dailyDispatchesRemaining: Math.max(0, MAX_DAILY_DISPATCHES - store.bots.countDispatchesToday(workspaceId, bot.id)),
         runningWorkThreads: store.bots.countRunningWorkThreads(workspaceId),

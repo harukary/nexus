@@ -2168,7 +2168,7 @@
       "sources": [
         {
           "path": "src/bots/wake-runtime.ts",
-          "contract": "beforeWake may replace an idle oversized Home only while no batch is claimed (covered by ResetHome, which switches the Home at any point); claimPendingBatch fixes pending wakes and prompt; beforeDispatch revalidates deleted, paused, revision and Home; never-sent batches return to pending (cancelled only on delete); recoverStaleClaims requeues unsent claims and marks unknown sends uncertain without retry."
+          "contract": "beforeWake may replace an idle oversized Home only while no batch is claimed (covered by ResetHome, which switches the Home at any point); claimPendingBatch fixes eligible pending wakes (all of them, or only responses at the daily limit) and prompt; beforeDispatch revalidates deleted, paused, revision and Home; never-sent batches return to pending (cancelled only on delete); recoverStaleClaims requeues unsent claims and marks unknown sends uncertain without retry."
         },
         {
           "path": "src/storage/bot-repository.ts",
@@ -2208,8 +2208,8 @@
           "property": "NoCancelWithoutDelete"
         }
       ],
-      "reviewedCommit": "64fcfae4b338185842459b3e91dbcf9bc1037dfd",
-      "fingerprint": "25a4639ebeebb9246bb13e2b6ce89a094fb137f471524b02d1a7a18157f7fde1"
+      "reviewedCommit": "3ade786caaaa4503c64d5b2e4aa6857fa62ce929",
+      "fingerprint": "bcdba6391d7ef07ba263a0e7d984fb795af700413ce9105c5bad6ca41643dbce"
     }
   ]
 }

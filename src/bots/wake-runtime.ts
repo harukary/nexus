@@ -5,7 +5,7 @@ import { BackendMessageNotSentError } from "../backends/send-error.js";
 import type { ConversationService } from "../conversations/service.js";
 import { botWakeActor } from "../storage/bot-repository.js";
 import type { SqliteStore } from "../storage/sqlite.js";
-import type { BotRecord, BotWakeRecord } from "./types.js";
+import { isAutonomousWake, type BotRecord, type BotWakeRecord } from "./types.js";
 
 /** Wake state machine, checked by tests/formal/bot-wake-admission.
  *
@@ -85,7 +85,8 @@ export class BotWakeRuntime {
     }));
   }
 
-  /** Fix every pending wake into one batch. Later wakes wait for the next one. */
+  /** Fix every eligible pending wake into one batch. Later wakes, and autonomous
+   * ones past the daily limit, wait for a later one. */
   claimPendingBatch(botId: string): { batchId: string; prompt: string } | null {
     const { store } = this.deps;
     const claimed = store.bots.transaction(() => {
@@ -111,9 +112,10 @@ export class BotWakeRuntime {
     const bot = store.bots.getBot(workspaceId, botId);
     if (!bot || bot.status !== "active" || bot.pausedAt || !bot.homeConversationId) return null;
     if (store.bots.listInFlightWakes(botId).length || !this.isHomeReady(bot.homeConversationId)) return null;
-    const pending = store.bots.listWakes(botId, "pending");
+    let pending = store.bots.listWakes(botId, "pending");
+    // Autonomous wakes stay pending past the limit, even when a response could carry them.
+    if (this.isDailyLimitReached(bot)) pending = pending.filter(wake => !isAutonomousWake(wake.reason));
     if (!pending.length) return null;
-    if (!pending.some(wake => wake.reason === "ask_answered") && this.isDailyLimitReached(bot)) return null;
     return { bot, home: bot.homeConversationId, pending };
   }
 
@@ -203,7 +205,7 @@ export class BotWakeRuntime {
     if (!bot || bot.status === "deleted") return "cancel";
     if (!claim || bot.pausedAt || bot.revision !== claim.revision || bot.homeConversationId !== claim.homeConversationId) return "defer";
     if (this.deps.canDispatch && !this.deps.canDispatch()) return "defer";
-    if (!wakes.some(wake => wake.reason === "ask_answered") && this.isDailyLimitReached(bot, batchId)) return "defer";
+    if (wakes.some(wake => isAutonomousWake(wake.reason)) && this.isDailyLimitReached(bot, batchId)) return "defer";
     return "send";
   }
 

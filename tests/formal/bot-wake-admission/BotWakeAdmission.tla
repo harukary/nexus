@@ -66,13 +66,14 @@ ClaimBatch ==
     /\ ~paused /\ ~deleted
     /\ batchId < 3
     /\ LET pending == {w \in Wakes : wakeState[w] = "pending"}
-       IN /\ pending # {}
+       \* At the daily limit only responses are eligible, so any nonempty subset may be fixed.
+       IN \E chosen \in (SUBSET pending) \ {{}} :
           /\ batchId' = batchId + 1
-          /\ batchWakes' = pending
+          /\ batchWakes' = chosen
           /\ batchRev' = revision
           /\ batchHomeId' = homeId
           /\ batchStage' = "claimed"
-          /\ wakeState' = [w \in Wakes |-> IF w \in pending THEN "claimed" ELSE wakeState[w]]
+          /\ wakeState' = [w \in Wakes |-> IF w \in chosen THEN "claimed" ELSE wakeState[w]]
     /\ UNCHANGED <<wakeAcceptCount, paused, deleted, revision, homeId, receipts, invalidSendObserved>>
 
 \* Crash while claimed (before any send): safely requeue batch wakes back to pending (or cancel if deleted).
