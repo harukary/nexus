@@ -13,7 +13,7 @@ export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot dispatch --project-id <id> --title <title> --prompt <text> --backend <name> --model <model> [--request-id <id>]
   nexus bot organize --thread-id <id> --rename <title> | --archive | --resume
   nexus bot automation list
-  nexus bot automation create --name <name> --prompt <text> (--every <seconds> | --at <iso-or-ms> | --hourly <min> | --daily <HH:MM> | --weekly <0-6>@<HH:MM>) [--tz <iana>] [--watch <command>] [--delete-after-run]
+  nexus bot automation create --name <name> --prompt <text> (--every <seconds> | --at <iso-or-ms> | --hourly <min> | --daily <HH:MM> | --weekly <0-6>@<HH:MM>) [--tz <iana>] [--watch <command> [--decision <prompt>]] [--delete-after-run]
   nexus bot automation update --id <automation-id> [--name <name>] [--prompt <text>] [--every ... | --at ... | --hourly ... | --daily ... | --weekly ...] [--tz <iana>] [--delete-after-run]
   nexus bot automation pause|resume|delete --id <automation-id>
   nexus bot notify --message <text> (--topic-key <key> | --thread-id <id>) [--request-id <id>]
@@ -27,14 +27,16 @@ ask --text is at most 200 characters and each option at most 60. Put details in 
 notify and ask need a stable topic (--thread-id defaults it to thread:<id>). An unread report on a topic is updated in place,
 a waiting question blocks further notices on it, and a topic the user closes is refused for 7 days.
 ask --withdraw closes your own open notice once it is settled in the chat or no longer needed.
---watch wakes you only when that command's output changes. While your reports go unread, clock-only repeats rest.
+--watch wakes you only when that command's output changes. --decision also asks the Host's Decision Model whether
+that change is worth waking you; without a registered API key the change check alone decides. Both are set on create.
+While your reports go unread, clock-only repeats rest.
 Reuse --request-id only to retry the same input after an uncertain response.`;
 
 const allowed = {
   overview: [], history: ["query","before","message-id","limit"], models: ["backend"], create: ["name","slug","projects","agents-md","request-id"],
   dispatch: ["thread-id","project-id","title","prompt","backend","model","request-id"],
   organize: ["thread-id","rename","archive","resume"],
-  automation: ["id","name","prompt","every","at","hourly","daily","weekly","tz","watch","delete-after-run"],
+  automation: ["id","name","prompt","every","at","hourly","daily","weekly","tz","watch","decision","delete-after-run"],
   notify: ["message","thread-id","topic-key","request-id"], ask: ["text","options","thread-id","topic-key","scope","withdraw"], profile: ["name","icon"]
 };
 const booleans = ["archive","resume","delete-after-run","pretty"];
@@ -116,7 +118,7 @@ export function buildBotRequest(argv) {
     body = {threadId: flags["thread-id"], ...optional("rename"), ...(archive ? {archive} : {}), ...(resume ? {resume} : {})};
   } else if (command === "automation") {
     if (!["list","create","update","pause","resume","delete"].includes(action)) invalid(usage);
-    const editFlags = ["name","prompt","every","at","hourly","daily","weekly","tz","watch","delete-after-run"];
+    const editFlags = ["name","prompt","every","at","hourly","daily","weekly","tz","watch","decision","delete-after-run"];
     if (!["create","update"].includes(action) && editFlags.some(key => flags[key] !== undefined))
       invalid("Only automation create and update accept definition flags");
     if (action === "list" && flags.id !== undefined) invalid("automation list accepts no --id");
@@ -125,11 +127,16 @@ export function buildBotRequest(argv) {
       need("name","prompt");
       const schedule = parseScheduleFlags(flags);
       if (!schedule) invalid("automation create requires a schedule (--every, --at, --hourly, --daily or --weekly)");
-      body = {action, name: flags.name, prompt: flags.prompt, schedule, ...optional("watch"),
+      if (flags.decision !== undefined) {
+        need("decision");
+        if (flags.watch === undefined) invalid("--decision requires --watch");
+      }
+      body = {action, name: flags.name, prompt: flags.prompt, schedule, ...optional("watch"), ...optional("decision"),
         ...(flags["delete-after-run"] !== undefined ? {deleteAfterRun: flags["delete-after-run"] === "true"} : {})};
     } else if (action === "update") {
       need("id");
-      if (flags.watch !== undefined) invalid("--watch is set on create; delete and create the Automation to change it");
+      for (const key of ["watch","decision"])
+        if (flags[key] !== undefined) invalid("--" + key + " is set on create; delete and create the Automation to change it");
       const schedule = parseScheduleFlags(flags);
       if (flags.name === undefined && flags.prompt === undefined && !schedule && flags["delete-after-run"] === undefined)
         invalid("automation update requires at least one of --name, --prompt, schedule flags or --delete-after-run");

@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error Untyped CLI module.
-import { buildBotRequest } from "../../scripts/cli/ops/bot-tool.mjs";
+import { buildBotRequest, usage } from "../../scripts/cli/ops/bot-tool.mjs";
 import { BotAgentService, MAX_BOT_AUTOMATIONS, MIN_BOT_EVERY_SEC } from "../../src/bots/agent-service.js";
 import { EventBus } from "../../src/core/event-bus.js";
 import { CronRuntime } from "../../src/runtime/cron-runtime.js";
@@ -239,6 +239,37 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
     h.makeDue(automation.id);
     await h.tickNow();
     expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(2);
+  });
+
+  it("registers a Decision filter with a change watch through the CLI and Bot route", async () => {
+    const h = setup();
+    const app = Fastify();
+    registerBotRoutes(app, { service: h.bots, agent: h.agent, notifyChanged: () => undefined, kickWakes: () => undefined });
+    cleanups.push(() => app.close());
+    const post = async (body: object) => {
+      const response = await app.inject({ method: "POST", url: "/api/bots/agent/automation",
+        payload: { conversationId: h.bot.homeConversationId, ...body } });
+      return { status: response.statusCode, body: response.json() };
+    };
+    const argv = ["automation", "create", "--name", "CI", "--every", "3600", "--prompt", "Triage"];
+    const { endpoint, body } = buildBotRequest([...argv, "--watch", "gh run list", "--decision", "Only new failures."]);
+    expect(endpoint).toBe("/api/bots/agent/automation");
+    const created = await post(body);
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    expect(created.body.automation).toMatchObject({ watch: "gh run list", decision: "Only new failures." });
+    const id = created.body.automation.id as string;
+    expect(h.store.getCronJob(id)!.decision).toEqual({ enabled: true, prompt: "Only new failures." });
+    expect((await post({ action: "list" })).body.automations[0].decision).toBe("Only new failures.");
+    expect((await post({ action: "update", automationId: id, prompt: "Triage carefully" })).body.automation.decision)
+      .toBe("Only new failures.");
+
+    expect(() => buildBotRequest([...argv, "--decision", "x"])).toThrow("--decision requires --watch");
+    expect(() => buildBotRequest([...argv, "--watch", "ls", "--decision"])).toThrow("Invalid --decision");
+    expect(() => buildBotRequest(["automation", "update", "--id", id, "--decision", "x"])).toThrow("--decision is set on create");
+    expect(usage).toContain("[--watch <command> [--decision <prompt>]]");
+    expect(await post({ action: "create", name: "No watch", prompt: "Triage", decision: "x",
+      schedule: { kind: "every", everySec: 3600 } }))
+      .toMatchObject({ status: 400, body: { error: "bot_automation_decision_requires_watch" } });
   });
 
   it("follows a Bot run through the inbox to the Home turn and what it reported", async () => {

@@ -34,7 +34,7 @@ const STATUS: Record<string, number> = {
   conversation_execution_closed: 409, conversation_attr_revision_conflict: 409, host_maintenance_in_progress: 503,
   bot_automation_interval_too_short: 400, bot_automation_invalid: 400, bot_automation_invalid_action: 400,
   scheduled_time_must_be_future: 400, bot_automation_limit: 409, bot_automation_operator_paused: 409,
-  bot_automation_running: 409, automation_unavailable: 503
+  bot_automation_running: 409, automation_unavailable: 503, bot_automation_decision_requires_watch: 400
 };
 
 /** What the agent should do instead of retrying. */
@@ -46,6 +46,7 @@ const HINTS: Record<string, string> = {
   bot_concurrency_limit: "Too many Bot work threads are running. Wait for one to finish.",
   bot_automation_interval_too_short: "Bot Automations run at most every 30 minutes (--every 1800 or more).",
   bot_automation_operator_paused: "The operator paused this Automation. Do not recreate or resume it; wait for the operator or use `nexus bot ask`.",
+  bot_automation_decision_requires_watch: "The Decision filter judges a change found by --watch. Add --watch or drop --decision.",
   bot_topic_waiting: "A question about this topic is still waiting. Wait for the person, or withdraw it first.",
   bot_topic_dismissed: "The person closed this topic within the last 7 days. Do not raise it again unless they bring it up.",
   bot_topic_required: "Pass a stable --topic-key, or --thread-id for one of your work threads."
@@ -79,7 +80,8 @@ const automationSchema = z.discriminatedUnion("action", [
   z.object({
     ...caller, action: z.literal("create"), name: z.string().trim().min(1).max(200),
     schedule: cronScheduleSchema, prompt: z.string().trim().min(1).max(100_000),
-    deleteAfterRun: z.boolean().optional(), watch: z.string().trim().min(1).max(4000).optional()
+    deleteAfterRun: z.boolean().optional(), watch: z.string().trim().min(1).max(4000).optional(),
+    decision: z.string().trim().min(1).max(4000).optional()
   }).strict(),
   z.object({
     ...caller, action: z.literal("update"), automationId: id,

@@ -32,7 +32,7 @@ export interface BotDispatchInput {
 
 export type BotAutomationInput =
   | { action: "list" }
-  | { action: "create"; name: string; schedule: CronJobSchedule; prompt: string; deleteAfterRun?: boolean; watch?: string }
+  | { action: "create"; name: string; schedule: CronJobSchedule; prompt: string; deleteAfterRun?: boolean; watch?: string; decision?: string }
   | { action: "update"; automationId: string; name?: string; schedule?: CronJobSchedule; prompt?: string; deleteAfterRun?: boolean }
   | { action: "pause" | "resume" | "delete"; automationId: string };
 
@@ -200,8 +200,8 @@ export class BotAgentService {
     return { threadId: updated.conversationId, title: updated.title, archived: Boolean(updated.archivedAt) };
   }
 
-  /** Manage this Bot's own canonical Automations: a schedule, a prompt and an optional change check set at
-   * creation. Other probes and Event triggers stay operator-only, and the Bot cannot override operator pauses. */
+  /** Manage this Bot's own canonical Automations: a schedule, a prompt and an optional change check, with
+   * its optional Decision filter, set at creation. Other probes and Event triggers stay operator-only, and the Bot cannot override operator pauses. */
   automation(bot: BotRecord, input: BotAutomationInput) {
     const { store, workspaceId } = this.deps;
     const scheduled = this.deps.automations?.schedulingEnabled ?? false;
@@ -215,7 +215,10 @@ export class BotAgentService {
     if (input.action === "create") {
       validateSchedule(input.schedule);
       if (store.listCronJobsForBot(workspaceId, bot.id).length >= MAX_BOT_AUTOMATIONS) throw new Error("bot_automation_limit");
+      // The filter judges a change the probe found, so there is nothing to judge without one.
+      if (input.decision !== undefined && input.watch === undefined) throw new Error("bot_automation_decision_requires_watch");
       const job = this.automations().createJob({
+        ...(input.decision !== undefined ? { decision: { enabled: true, prompt: input.decision } } : {}),
         // The only condition a Bot may register: wake when a command's output changes.
         ...(input.watch !== undefined ? {
           probe: {
