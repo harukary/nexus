@@ -17,7 +17,7 @@ import type {ConversationForkService} from "../conversations/fork-service.js";
 import type {TaskLauncher} from "./task-launcher.js";
 import {observeThreadNativeIdle} from "../conversations/native-idle.js";
 import type {AutomationEvent} from "../storage/types.js";
-import {decisionExcerpt,type DecisionModel} from "./decision-model.js";
+import {decisionExcerpt,type DecisionModel,type DecisionOutcome} from "./decision-model.js";
 
 interface CronRuntimeDeps {
   enabled: boolean;
@@ -239,6 +239,9 @@ function doesProbeMatch(condition: CronJobCondition, result: CronProbeResult, la
   }
   return new RegExp(condition.pattern, condition.flags).test(result.stdout);
 }
+
+/** A flapping provider must not report the same Automation again and again. */
+const DECISION_ERROR_COOLDOWN_MS = 6 * 60 * 60_000;
 
 export class CronRuntime {
   private timer: NodeJS.Timeout | null = null;
@@ -725,6 +728,7 @@ export class CronRuntime {
           if (outcome.status === "error") {
             // Fail closed: nothing starts, and the change stays unjudged for the next run.
             this.finishSkippedJob(job, "decision_error", {code: outcome.code});
+            this.reportDecisionError(job, outcome);
             return;
           }
           if (outcome.status === "passed") {
@@ -925,6 +929,41 @@ export class CronRuntime {
         payloadJson:JSON.stringify({id:job.id,jobName:job.name,mode,runId})
       });
       this.deps.eventBus.publish({type:"logs_changed",payload:{source:"system",action:eventType.replace(".","_")}});
+    }
+  }
+
+  /** A rejected key is reported once, when it switches the model off. Other failures
+   * are reported when an Automation starts failing, not on every run. */
+  private reportDecisionError(job:CronJobClaim,outcome:Extract<DecisionOutcome,{status:"error"}>):void{
+    const {store,workspaceId}=this.deps;
+    try{
+      const disabled=outcome.autoDisabled===true;
+      // A rejected key that was already replaced or switched off needs no report.
+      if(!disabled&&(outcome.code==="auth_failed"||
+        store.hasRecentDecisionError(workspaceId,job.id,job.runId,Date.now()-DECISION_ERROR_COOLDOWN_MS)))return;
+      const eventType=disabled?"decision_model.auto_disabled":"decision_model.call_failed";
+      store.addEventLog({workspaceId,source:"system",eventType,
+        payloadJson:JSON.stringify({id:job.id,jobName:job.name,runId:job.runId,code:outcome.code})});
+      this.deps.eventBus.publish({type:"logs_changed",payload:{source:"system",action:eventType.replace(".","_")}});
+      if(job.target.kind!=="bot"){
+        store.cloudOutbox.recordDecisionFailure(job.runId,Date.now());
+        return;
+      }
+      // The Bot notice carries its own push.
+      const botId=job.target.botId;
+      const topicKey=disabled?"system:decision-model":`system:decision-model:${job.id}`;
+      for(const open of store.bots.listOpenTopicNotices(botId,topicKey))store.bots.closeNotice(botId,open.id,"withdrawn");
+      store.bots.createNotice({
+        id:"notice_"+randomUUID(),botId,kind:"notify",topicKey,
+        text:disabled
+          ?"The Decision Model was turned off because the provider rejected its API key. Automations now start on the mechanical condition alone. Update the key under Providers."
+          :`The Decision filter of "${job.name}" is failing (${outcome.code}), so nothing is started. It is tried again at the next run.`
+      });
+      this.deps.eventBus.publish({type:"sessions_changed",payload:{provider:"ui"}});
+    }catch(error){
+      // The run is already settled; a lost notification must not change its outcome.
+      console.warn(JSON.stringify({tag:"nexus.decision_notification_failed",runId:job.runId,
+        error:error instanceof Error?error.message:String(error)}));
     }
   }
 

@@ -119,13 +119,17 @@ Execution order:
 2. With the filter enabled and the Host's Decision Model configured, the model receives the criterion, the previous and current probe stdout (at most 8 KiB together, keeping the start and end of long output) and the exit code. Probe output is passed as untrusted data, separate from the instructions, and no tools are offered. Without a registered API key or model, or with the Decision Model switched off, the mechanical condition alone decides.
 3. `trigger: false` skips the run with `decision_filtered`. `trigger: true` starts the action with the returned reason and summary as data.
 
-A configured call that fails (authentication, timeout, network, redirect, non-2xx, malformed answer or an unreadable settings file) starts nothing. The run is recorded as skipped with reason `decision_error` and a fixed error code in `decisionReason`; it sends no failure notification. The change stays unjudged, so a recurring schedule judges it again at its ordinary cadence. A one-time schedule is disabled and an Event run is not retried. The `previous` output is the last one that was accepted or filtered. Each run records `decisionStatus` (`unconfigured`, `passed`, `filtered` or `error`) and `decisionReason`. `automation test` evaluates only the mechanical condition.
+A configured call that fails (authentication, timeout, network, redirect, non-2xx, malformed answer or an unreadable settings file) starts nothing. The run is recorded as skipped with reason `decision_error` and a fixed error code in `decisionReason`. The change stays unjudged, so a recurring schedule judges it again at its ordinary cadence. A one-time schedule is disabled and an Event run is not retried. The `previous` output is the last one that was accepted or filtered. Each run records `decisionStatus` (`unconfigured`, `passed`, `filtered` or `error`) and `decisionReason`. `automation test` evaluates only the mechanical condition.
+
+A rejected key (HTTP 401 or 403) would fail every run, so the Host switches the Decision Model off and records `disabledReason: "auth_error"`. The rejected run itself is still `decision_error`; later runs use the mechanical condition alone. Saving a new API key or switching the model on again clears the reason, and deleting the key returns to the no-key default. `test` never switches the model off. Some providers also answer 403 for a permission or policy refusal that a new key does not fix.
+
+Failures are reported once, not per run: the switch-off once, and other errors when a definition starts failing (not again while its last judged run failed, or within six hours of a failure). A Bot definition raises a notice on that Bot, which carries its own push; any other definition sends an `automation.failed` push for the run, when Push is enrolled. Both cases write a `decision_model.auto_disabled` or `decision_model.call_failed` event log entry, and the switch-off also appears in system activity.
 
 The Decision Model is a Host setting, shown under Providers in Desktop and Mobile:
 
 | Route | Purpose |
 | --- | --- |
-| `GET /api/decision-model` | Settings, `apiKeyConfigured` and a masked hint |
+| `GET /api/decision-model` | Settings, `apiKeyConfigured`, a masked hint and `disabledReason` |
 | `PUT /api/decision-model` | `preset` (`openrouter`, `openai`, `gemini`, `custom`), optional `baseUrl`, `model`, `enabled`, optional `apiKey` |
 | `DELETE /api/decision-model/api-key` | Remove the key and return to mechanical filtering |
 | `POST /api/decision-model/test` | One explicit call with a fixed sample |

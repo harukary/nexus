@@ -458,6 +458,17 @@ export class CronRepository {
     if(changed.changes!==1)throw new Error("cron_run_claim_lost");
   }
 
+  /** Whether this Automation's failing Decision calls were already reported: its last
+   * judged run failed, or one failed since `sinceMs`. A rejected key is reported by
+   * the automatic switch-off instead. */
+  hasRecentDecisionError(workspaceId:string,jobId:string,excludeRunId:string,sinceMs:number):boolean{
+    return Boolean(this.db.prepare(`WITH judged AS (
+        SELECT seq,started_at_ms,decision_status='error' AND decision_reason IS NOT 'auth_failed' AS failed
+        FROM cron_runs WHERE workspace_id=? AND job_id=? AND id<>? AND decision_status IS NOT NULL)
+      SELECT 1 FROM judged WHERE failed AND (started_at_ms>=? OR seq=(SELECT MAX(seq) FROM judged)) LIMIT 1`)
+      .get(workspaceId,jobId,excludeRunId,sinceMs));
+  }
+
   beginCronTaskDispatch(workspaceId:string,runId:string,projectId:string):void{
     const changed=this.executeWithRetry(()=>this.db.prepare(`UPDATE cron_runs SET state='dispatching',task_id=?,project_id=?
       WHERE workspace_id=? AND id=? AND state='preparing' AND action_kind='command'

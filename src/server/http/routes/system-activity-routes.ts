@@ -15,7 +15,7 @@ const activityTypes = [
   "system.restart_runtime_recovered", "system.restart_runtime_expired", "system.restart_mobile_failed",
   "system.restart_approved", "system.restart_request_failed", "system.update_requested", "system.update_failed",
   "cron.run_started", "cron.run_finished", "cron.run_failed", "cron.run_skipped", "cron.run_recovered",
-  "cron.tick_failed", "app_server.start_failed"
+  "cron.tick_failed", "app_server.start_failed", "decision_model.auto_disabled"
 ];
 
 function objectPayload(raw: string): Record<string, unknown> {
@@ -172,6 +172,7 @@ export function registerSystemActivityRoutes(secured: FastifyInstance, deps: {
           // Legacy events lack the exact generation/backend/session identity.
           status="Dispatched";
         } else if(event.eventType==="system.restart_runtime_recovered" || event.eventType==="cron.run_recovered") status="Recovered";
+        if(event.eventType==="decision_model.auto_disabled"){title="Decision Model turned off: API key rejected";status="Failed";}
         if(maintenance){
           if(event.eventType==="system.started"){
             status=payload.outcome==="completed"?"Completed":"Interrupted";

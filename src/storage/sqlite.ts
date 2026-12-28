@@ -988,6 +988,10 @@ export class SqliteStore implements BackendSessionStorePort {
   beginCronDispatch(workspaceId:string,runId:string,conversationId:string):void{
     this.cronJobs.beginCronDispatch(workspaceId,runId,conversationId);
   }
+  hasRecentDecisionError(...input:Parameters<CronRepository["hasRecentDecisionError"]>):boolean{
+    return this.cronJobs.hasRecentDecisionError(...input);
+  }
+
   recordCronDecision(...input:Parameters<CronRepository["recordCronDecision"]>):void{
     this.cronJobs.recordCronDecision(...input);
   }

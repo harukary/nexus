@@ -212,6 +212,136 @@ describe("automation decision filter", () => {
     expect(harness.store.getCronJob(job.id)!.decision).toEqual({ enabled: true, prompt: "Only new items matter." });
   });
 
+  const notifications = (h: ReturnType<typeof setup>) =>
+    h.store.listEventLogs({ limit: 100 }).filter(event => event.eventType.startsWith("decision_model."))
+      .map(event => event.eventType);
+  const pushes = (h: ReturnType<typeof setup>) => {
+    const scope = "a".repeat(64), rows: Array<{ eventType: string; targetId: string; automationName: string | null }> = [];
+    for (let event = h.store.cloudOutbox.next(scope, Date.now() + 1); event; event = h.store.cloudOutbox.next(scope, Date.now() + 1)) {
+      rows.push({ eventType: event.eventType, targetId: event.targetId, automationName: event.automationName });
+      h.store.cloudOutbox.remove(scope, event.seq);
+    }
+    return rows;
+  };
+
+  it.each([401, 403])("switches itself off once on HTTP %i and then runs on the mechanical condition", async status => {
+    const h = setup({ respond: async () => new Response("denied", { status }) });
+    h.store.cloudOutbox.configure("a".repeat(64));
+    h.store.cloudOutbox.setContext("a".repeat(64), true);
+    const rejected = await h.run("item 1");
+    expect(rejected).toMatchObject({ state: "skipped", reasonCode: "decision_error", decisionReason: "auth_failed" });
+    expect(h.model.view()).toMatchObject({ enabled: false, disabledReason: "auth_error", apiKeyConfigured: true });
+    expect(notifications(h)).toEqual(["decision_model.auto_disabled"]);
+    expect(pushes(h)).toEqual([{ eventType: "automation.failed", targetId: rejected.id, automationName: "Watch" }]);
+
+    expect(await h.run("item 1")).toMatchObject({ state: "accepted", decisionStatus: "unconfigured" });
+    expect(await h.run("item 2")).toMatchObject({ state: "accepted", decisionStatus: "unconfigured" });
+    expect(h.fetchMock).toHaveBeenCalledTimes(1);
+    expect(h.send).toHaveBeenCalledTimes(2);
+    expect(notifications(h)).toEqual(["decision_model.auto_disabled"]);
+    expect(pushes(h)).toEqual([]);
+  });
+
+  it.each([
+    ["a new key", { enabled: false, apiKey: KEY + "-next" }],
+    ["switching it on", { enabled: true }]
+  ])("calls the model again after %s clears the automatic switch-off", async (_label, change) => {
+    let status = 401;
+    const h = setup({ respond: async () => status === 401 ? new Response("", { status }) : verdict(true, "new item") });
+    await h.run("item 1");
+    // Saving unrelated settings keeps both the switch-off and its reason.
+    expect(h.model.save({ preset: "openai", model: "other-model", enabled: false }))
+      .toMatchObject({ enabled: false, disabledReason: "auth_error" });
+    status = 200;
+    expect(h.model.save({ preset: "openai", model: "fixture-model", ...change }))
+      .toMatchObject({ enabled: true, disabledReason: null });
+    expect(await h.run("item 2")).toMatchObject({ state: "accepted", decisionStatus: "passed" });
+    expect(h.fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns to the no-key default when the rejected key is deleted", async () => {
+    const h = setup({ respond: async () => new Response("", { status: 401 }) });
+    await h.run("item 1");
+    expect(h.model.deleteApiKey()).toMatchObject({ enabled: true, disabledReason: null, apiKeyConfigured: false });
+  });
+
+  it("does not switch off a replaced key or on an explicit connection test", async () => {
+    let replace = false;
+    const h = setup({ respond: async () => {
+      if (replace) h.model.save({ preset: "openai", model: "fixture-model", enabled: true, apiKey: KEY + "-next" });
+      return new Response("", { status: 401 });
+    } });
+    expect(await h.model.test()).toEqual({ status: "error", code: "auth_failed" });
+    replace = true;
+    await h.run("item 1");
+    expect(h.model.view()).toMatchObject({ enabled: true, disabledReason: null });
+    expect(notifications(h)).toEqual([]);
+  });
+
+  it("reports a temporary failure once while it lasts and again after recovery and the cooldown", async () => {
+    let status = 500;
+    const h = setup({ respond: async () => status === 500 ? new Response("", { status }) : verdict(true, "new item") });
+    h.store.cloudOutbox.configure("a".repeat(64));
+    const first = await h.run("item 1");
+    await h.run("item 1");
+    // A long outage stays reported, however old the first report is.
+    h.store.migrate("UPDATE cron_runs SET started_at_ms=started_at_ms-86400000");
+    await h.run("item 1");
+    expect(notifications(h)).toEqual(["decision_model.call_failed"]);
+    expect(pushes(h)).toEqual([{ eventType: "automation.failed", targetId: first.id, automationName: null }]);
+    expect(h.model.view().enabled).toBe(true);
+
+    status = 200;
+    await h.run("item 1");
+    status = 500;
+    await h.run("item 2");
+    // Flapping inside the cooldown stays quiet.
+    expect(notifications(h)).toHaveLength(1);
+    status = 200;
+    await h.run("item 2");
+    h.store.migrate("UPDATE cron_runs SET started_at_ms=started_at_ms-86400000");
+    status = 500;
+    await h.run("item 3");
+    expect(notifications(h)).toHaveLength(2);
+    expect(pushes(h)).toHaveLength(1);
+  });
+
+  it("raises one notice on the Bot that owns a failing Automation", async () => {
+    let status = 500;
+    const base = setup({ respond: async () => new Response("", { status }) });
+    const harness = createBotHarness();
+    cleanups.push(harness.close);
+    const bot = harness.createBot("ops");
+    const cron = new CronRuntime({
+      enabled: true, workspaceId: ws, store: harness.store, eventBus: new EventBus(),
+      appServerClient: { listConfiguredBackends: () => ["codex"], listModels: async () => ({ data: [] }) } as never,
+      sendConversationMessage: async () => { throw new Error("unexpected_direct_send"); },
+      probeRunner: { run: async () => ({ exitCode: 0, stdout: "item 2", stderr: "" }) }, decisionModel: base.model
+    });
+    const job = cron.createJob({
+      name: "Watch", enabled: true, schedule: { kind: "every", everySec: 3600 }, deleteAfterRun: false,
+      target: { kind: "bot", botId: bot.id }, message: "Handle it.", actionOptions: { kind: "agent" },
+      probe: { kind: "command", command: "fixture" }, condition: { kind: "stdout_changed" },
+      decision: { enabled: true, prompt: "Only new items matter." }
+    });
+    const tick = async () => {
+      harness.store.migrate(`UPDATE cron_jobs SET next_run_at_ms=${Date.now() - 1000} WHERE id='${job.id}'`);
+      await (cron as unknown as { tick(): Promise<void> }).tick();
+    };
+    await tick();
+    await tick();
+    const open = () => harness.store.bots.listOpenNotices(bot.id, "notify");
+    expect(open()).toHaveLength(1);
+    expect(open()[0]!.text).toContain('"Watch" is failing (http_error)');
+    status = 401;
+    await tick();
+    await tick();
+    expect(open().map(notice => notice.topicKey).sort())
+      .toEqual(["system:decision-model", `system:decision-model:${job.id}`].sort());
+    expect(open().find(notice => notice.topicKey === "system:decision-model")!.text).toContain("turned off");
+    expect(harness.store.bots.attention(bot.id).unseen).toBe(0);
+  });
+
   it("bounds the observation in bytes and keeps both ends", () => {
     const excerpt = decisionExcerpt("先頭" + "あ".repeat(10_000) + "末尾");
     expect(Buffer.byteLength(excerpt)).toBeLessThanOrEqual(DECISION_OBSERVATION_BYTES / 2);

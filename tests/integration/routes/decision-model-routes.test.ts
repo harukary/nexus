@@ -20,8 +20,9 @@ describe("decision model routes", () => {
     cleanups.push(() => fs.rmSync(home, { recursive: true, force: true }));
     const fetchMock = vi.fn<typeof fetch>(async () =>
       new Response(JSON.stringify({ choices: [{ message: { content: '{"trigger":true,"reason":"ok"}' } }] })));
+    const model = new DecisionModel(home, fetchMock);
     const ctx: TestAppContext = createTestApp({
-      decisionModel: new DecisionModel(home, fetchMock),
+      decisionModel: model,
       ...(withRuntime ? { createCronRuntime: deps => new CronRuntime({ ...deps, enabled: false, workspaceId: "default",
         sendConversationMessage: async () => { throw new Error("unexpected_send"); } }) } : {})
     });
@@ -30,7 +31,7 @@ describe("decision model routes", () => {
       extra: { headers?: Record<string, string>; remoteAddress?: string } = {}) =>
       ctx.app.inject({ method, url, headers: { ...auth, ...extra.headers },
         ...(extra.remoteAddress ? { remoteAddress: extra.remoteAddress } : {}), ...(payload ? { payload } : {}) });
-    return { ctx, request, fetchMock };
+    return { ctx, request, fetchMock, model };
   }
 
   it("registers, masks, tests and deletes the key", async () => {
@@ -48,6 +49,17 @@ describe("decision model routes", () => {
     expect(h.fetchMock).toHaveBeenCalledTimes(1);
     expect((await h.request("DELETE", "/api/decision-model/api-key")).json()).toMatchObject({ apiKeyConfigured: false, model: "vendor/fixture" });
     expect(JSON.stringify(h.ctx.store.listEventLogs({ limit: 50 }))).not.toContain(KEY);
+  });
+
+  it("shows an automatic switch-off and clears it when the key is updated", async () => {
+    const h = setup();
+    await h.request("PUT", "/api/decision-model", { ...body, apiKey: KEY });
+    h.fetchMock.mockImplementationOnce(async () => new Response("", { status: 401 }));
+    await h.model.decide({ criterion: "New items.", previous: null, current: "item 1", exitCode: 0 });
+    expect((await h.request("GET", "/api/decision-model")).json())
+      .toMatchObject({ enabled: false, disabledReason: "auth_error" });
+    expect((await h.request("PUT", "/api/decision-model", { ...body, enabled: false, apiKey: KEY + "-next" })).json())
+      .toMatchObject({ enabled: true, disabledReason: null });
   });
 
   it("accepts a key only over loopback or a local HTTPS proxy", async () => {

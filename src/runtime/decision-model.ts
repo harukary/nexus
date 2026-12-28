@@ -35,7 +35,9 @@ const storedSchema = z.object({
   baseUrl: z.string().optional(),
   model: z.string(),
   enabled: z.boolean(),
-  apiKey: z.string().min(1).optional()
+  apiKey: z.string().min(1).optional(),
+  /** Set only when the Host switched the model off itself. */
+  disabledReason: z.literal("auth_error").optional()
 });
 type Stored = z.infer<typeof storedSchema>;
 
@@ -53,7 +55,8 @@ export type DecisionOutcome =
   | {status: "unconfigured"}
   | {status: "passed"; reason: string; summary?: string}
   | {status: "filtered"; reason: string}
-  | {status: "error"; code: DecisionModelErrorCode};
+  /** autoDisabled: this call switched the model off, so it is reported exactly once. */
+  | {status: "error"; code: DecisionModelErrorCode; autoDisabled?: true};
 
 export type DecisionModelView = {
   preset: DecisionPreset;
@@ -63,6 +66,7 @@ export type DecisionModelView = {
   enabled: boolean;
   apiKeyConfigured: boolean;
   apiKeyHint: string | null;
+  disabledReason: "auth_error" | null;
 };
 
 export type DecisionInput = {
@@ -149,7 +153,8 @@ export class DecisionModel {
       model: config.model,
       enabled: config.enabled,
       apiKeyConfigured: Boolean(key),
-      apiKeyHint: key ? "••••" + (key.length >= 12 ? key.slice(-4) : "") : null
+      apiKeyHint: key ? "••••" + (key.length >= 12 ? key.slice(-4) : "") : null,
+      disabledReason: "disabledReason" in config ? config.disabledReason ?? null : null
     };
   }
 
@@ -163,16 +168,20 @@ export class DecisionModel {
       throw new DecisionModelConfigError("api_key_required_for_endpoint_change");
     const apiKey = input.apiKey ?? current?.apiKey;
     if (apiKey && !input.model) throw new DecisionModelConfigError("model_required");
-    this.write({preset: input.preset, ...(baseUrl ? {baseUrl} : {}), model: input.model, enabled: input.enabled,
-      ...(apiKey ? {apiKey} : {})});
+    // A new key or an explicit switch-on ends an automatic switch-off.
+    const resumed = current?.disabledReason !== undefined && (input.enabled || input.apiKey !== undefined);
+    const disabledReason = resumed ? undefined : current?.disabledReason;
+    this.write({preset: input.preset, ...(baseUrl ? {baseUrl} : {}), model: input.model, enabled: resumed || input.enabled,
+      ...(apiKey ? {apiKey} : {}), ...(disabledReason ? {disabledReason} : {})});
     return this.view();
   }
 
   deleteApiKey(): DecisionModelView {
     const current = this.read();
     if (current) {
-      const {apiKey: _removed, ...rest} = current;
-      this.write(rest);
+      const {apiKey: _removed, disabledReason, ...rest} = current;
+      // The automatic switch-off belonged to the removed key.
+      this.write({...rest, ...(disabledReason ? {enabled: true} : {})});
     }
     return this.view();
   }
@@ -189,7 +198,21 @@ export class DecisionModel {
     try { config = this.read(); }
     catch { return {status: "error", code: "config_unreadable"}; }
     if (!config?.enabled || !config.apiKey || !config.model) return {status: "unconfigured"};
-    return this.call(config, config.apiKey, input);
+    const outcome = await this.call(config, config.apiKey, input);
+    if (outcome.status !== "error" || outcome.code !== "auth_failed") return outcome;
+    return this.disableAfterAuthFailure(config) ? {...outcome, autoDisabled: true} : outcome;
+  }
+
+  /** A rejected key fails every run until it changes. Only the settings that were
+   * actually rejected are switched off, and only once. */
+  private disableAfterAuthFailure(rejected: Stored): boolean {
+    try {
+      const current = this.read();
+      if (!current?.enabled || current.apiKey !== rejected.apiKey ||
+        effectiveBaseUrl(current) !== effectiveBaseUrl(rejected)) return false;
+      this.write({...current, enabled: false, disabledReason: "auth_error"});
+      return true;
+    } catch { return false; }
   }
 
   /** Explicit connectivity check with a fixed sample. Ignores the enabled switch. */

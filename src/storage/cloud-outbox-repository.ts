@@ -44,6 +44,15 @@ export class CloudOutboxRepository {
       this.db.exec("COMMIT");
     }catch(error){this.db.exec("ROLLBACK");throw error;}
   }
+  /** A failed Decision call skips its run, which no trigger reports. Cloud accepts a
+   * fixed set of event types, so it is delivered as that run failing. */
+  recordDecisionFailure(runId:string,now:number):void {
+    this.db.prepare(`INSERT OR IGNORE INTO cloud_notification_outbox(event_identity,event_type,target_id,occurred_at,project_name,automation_name)
+      SELECT json_array('automation-decision',r.id),'automation.failed',r.id,?,
+        CASE WHEN s.include_context=1 THEN substr((SELECT p.name FROM projects p WHERE p.workspace_id=r.workspace_id AND p.id=r.project_id),1,512) END,
+        CASE WHEN s.include_context=1 THEN substr(r.job_name,1,512) END
+      FROM cron_runs r JOIN cloud_notification_state s ON s.singleton=1 WHERE r.id=?`).run(now,runId);
+  }
   recordUserAbort(turn:{workspaceId:string;backendKind:string;backendSessionId:string;turnId:string}):void {
     this.db.prepare("INSERT OR IGNORE INTO user_turn_aborts(workspace_id,backend_kind,backend_session_id,turn_id) VALUES(?,?,?,?)")
       .run(turn.workspaceId,turn.backendKind,turn.backendSessionId,turn.turnId);
