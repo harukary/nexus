@@ -1,12 +1,29 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { BackendKind } from "../backends/contract.js";
+import type { BackendUsageDto } from "../backends/usage-service.js";
 import { getNestedRecord, parseJsonObject, pickNestedString, pickString } from "../core/payload.js";
+import {
+  estimateTurnApiCost,
+  roundUsd,
+  USAGE_PRICING_NOTE,
+  USAGE_PRICING_VERSION,
+  type EstimatedUsdBreakdown
+} from "./usage-pricing.js";
 
 export type UsageAnalyticsRange = "24h" | "7d" | "30d" | "all";
-export type UsageAnalyticsThreadSort = "weighted" | "cache_write" | "cache_read" | "context_load" | "turns" | "recent";
+export type UsageAnalyticsThreadSort =
+  | "cost"
+  | "weighted"
+  | "cache_write"
+  | "cache_read"
+  | "context_load"
+  | "turns"
+  | "recent";
 export type UsageTokenMetricsKind = "exact" | "context_only";
+export type UsageTurnPricingStatus = "priced" | "unpriced_model" | "context_only";
 export type UsageCacheGapBucketKey = "first_turn" | "within_5m" | "5m_to_1h" | "over_1h";
 export type UsageInsightSeverity = "info" | "warn";
+export type UsageAttributionKind = "bot" | "project" | "unassigned";
 
 export interface UsageAnalyticsQuery {
   workspaceId?: string;
@@ -34,6 +51,11 @@ export interface UsageMetricsTotals {
   turns: number;
   exactTokenTurns: number;
   contextOnlyTurns: number;
+  pricedTurns: number;
+  unpricedModelTurns: number;
+  unpricedModels: string[];
+  estimatedUsd: number | null;
+  estimatedUsdBreakdown: EstimatedUsdBreakdown | null;
   uncachedInputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
@@ -81,17 +103,83 @@ export interface UsageProjectBreakdown {
   totals: UsageMetricsTotals;
 }
 
+export interface UsageModelBreakdown {
+  backend: BackendKind;
+  model: string | null;
+  priced: boolean;
+  totals: UsageMetricsTotals;
+}
+
+export interface UsageAttributionItem {
+  kind: UsageAttributionKind;
+  id: string | null;
+  label: string;
+  slug: string | null;
+  threadCount: number;
+  backends: BackendKind[];
+  totals: UsageMetricsTotals;
+}
+
 export interface UsageDailyPoint {
   date: string;
   turns: number;
   exactTokenTurns: number;
   contextOnlyTurns: number;
+  pricedTurns: number;
+  unpricedModelTurns: number;
+  estimatedUsd: number | null;
   uncachedInputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
   outputTokens: number;
   weightedTokens: number;
   sumStepContext: number;
+}
+
+export interface UsageDailyBackendPoint {
+  date: string;
+  backend: BackendKind;
+  turns: number;
+  exactTokenTurns: number;
+  contextOnlyTurns: number;
+  pricedTurns: number;
+  unpricedModelTurns: number;
+  estimatedUsd: number | null;
+  uncachedInputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  outputTokens: number;
+  weightedTokens: number;
+  sumStepContext: number;
+}
+
+export interface UsageQuotaHistoryPoint {
+  observedAt: string;
+  usedPercent: number;
+  resetsAt: string | null;
+}
+
+export interface UsageQuotaWindowHistory {
+  windowKey: string;
+  label: string;
+  quotaGroupId: string | null;
+  quotaGroupLabel: string | null;
+  bucketId: string | null;
+  durationMinutes: number | null;
+  latestUsedPercent: number | null;
+  latestResetsAt: string | null;
+  latestObservedAt: string | null;
+  peakUsedPercent: number | null;
+  consumedDeltaPercent: number | null;
+  resetEvents: string[];
+  capHitCount: number;
+  capHitDates: string[];
+  points: UsageQuotaHistoryPoint[];
+}
+
+export interface UsageQuotaHistoryBackend {
+  backend: BackendKind;
+  windows: UsageQuotaWindowHistory[];
 }
 
 export interface UsageAnalyticsInsight {
@@ -106,12 +194,18 @@ export interface UsageAnalyticsInsight {
 export interface UsageAnalyticsSummaryResponse {
   generatedAt: string;
   window: UsageAnalyticsWindow;
+  pricingVersion: string;
+  pricingNote: string;
   totals: UsageMetricsTotals;
   cacheGapBuckets: UsageCacheGapBucket[];
   byBackend: UsageBackendBreakdown[];
   byOrigin: UsageOriginBreakdown[];
   byProject: UsageProjectBreakdown[];
+  byModel: UsageModelBreakdown[];
+  attribution: UsageAttributionItem[];
   daily: UsageDailyPoint[];
+  dailyByBackend: UsageDailyBackendPoint[];
+  quotaHistory: UsageQuotaHistoryBackend[];
   insights: UsageAnalyticsInsight[];
 }
 
@@ -177,6 +271,8 @@ export interface ThreadUsageTurnItem {
   updatedAt: string;
   prevTurnGapSec: number | null;
   tokenMetricsKind: UsageTokenMetricsKind;
+  pricingStatus: UsageTurnPricingStatus;
+  estimatedUsd: number | null;
   uncachedInputTokens: number | null;
   cacheReadTokens: number | null;
   cacheWriteTokens: number | null;
@@ -388,6 +484,11 @@ function createEmptyTotals(): UsageMetricsTotals {
     turns: 0,
     exactTokenTurns: 0,
     contextOnlyTurns: 0,
+    pricedTurns: 0,
+    unpricedModelTurns: 0,
+    unpricedModels: [],
+    estimatedUsd: null,
+    estimatedUsdBreakdown: null,
     uncachedInputTokens: 0,
     cacheReadTokens: 0,
     cacheWriteTokens: 0,
@@ -407,6 +508,21 @@ function createEmptyTotals(): UsageMetricsTotals {
   };
 }
 
+function estimateRowCost(row: LedgerRow) {
+  if (row.token_metrics_kind !== "exact") return null;
+  return estimateTurnApiCost({
+    model: row.model,
+    backend: row.backend_kind,
+    uncachedInputTokens: row.uncached_input_tokens ?? 0,
+    cacheReadTokens: row.cache_read_tokens ?? 0,
+    cacheWrite5mTokens: row.cache_write_5m_tokens ?? 0,
+    cacheWrite1hTokens: row.cache_write_1h_tokens ?? 0,
+    cacheWriteOtherTokens: row.cache_write_other_tokens ?? 0,
+    outputTokens: row.output_tokens ?? 0,
+    reasoningTokens: row.reasoning_tokens ?? 0
+  });
+}
+
 function aggregateTotals(rows: readonly LedgerRow[]): UsageMetricsTotals {
   if (rows.length === 0) {
     return createEmptyTotals();
@@ -414,6 +530,15 @@ function aggregateTotals(rows: readonly LedgerRow[]): UsageMetricsTotals {
   let turns = 0;
   let exactTokenTurns = 0;
   let contextOnlyTurns = 0;
+  let pricedTurns = 0;
+  let unpricedModelTurns = 0;
+  const unpricedModelSet = new Set<string>();
+  let usdTotal = 0;
+  let usdUncachedInput = 0;
+  let usdCacheRead = 0;
+  let usdCacheWrite = 0;
+  let usdOutput = 0;
+  let usdReasoning = 0;
   let uncachedInputTokens = 0;
   let cacheReadTokens = 0;
   let cacheWrite5mTokens = 0;
@@ -441,6 +566,20 @@ function aggregateTotals(rows: readonly LedgerRow[]): UsageMetricsTotals {
       outputTokens += row.output_tokens ?? 0;
       reasoningTokens += row.reasoning_tokens ?? 0;
       weightedSum += row.weighted_tokens ?? 0;
+
+      const cost = estimateRowCost(row);
+      if (cost) {
+        pricedTurns += 1;
+        usdTotal += cost.totalUsd;
+        usdUncachedInput += cost.breakdown.uncachedInput;
+        usdCacheRead += cost.breakdown.cacheRead;
+        usdCacheWrite += cost.breakdown.cacheWrite;
+        usdOutput += cost.breakdown.output;
+        usdReasoning += cost.breakdown.reasoning;
+      } else {
+        unpricedModelTurns += 1;
+        unpricedModelSet.add(row.model?.trim() ? row.model.trim() : `${row.backend_kind}/unknown`);
+      }
     } else {
       contextOnlyTurns += 1;
     }
@@ -463,11 +602,27 @@ function aggregateTotals(rows: readonly LedgerRow[]): UsageMetricsTotals {
   const cacheHitRate = exactTokenTurns > 0
     ? computeCacheHitRate({ uncachedInputTokens, cacheReadTokens, cacheWriteTokens })
     : null;
+  const estimatedUsd = pricedTurns > 0 ? roundUsd(usdTotal) : null;
+  const estimatedUsdBreakdown: EstimatedUsdBreakdown | null =
+    pricedTurns > 0
+      ? {
+          uncachedInput: roundUsd(usdUncachedInput),
+          cacheRead: roundUsd(usdCacheRead),
+          cacheWrite: roundUsd(usdCacheWrite),
+          output: roundUsd(usdOutput),
+          reasoning: roundUsd(usdReasoning)
+        }
+      : null;
 
   return {
     turns,
     exactTokenTurns,
     contextOnlyTurns,
+    pricedTurns,
+    unpricedModelTurns,
+    unpricedModels: [...unpricedModelSet].sort(),
+    estimatedUsd,
+    estimatedUsdBreakdown,
     uncachedInputTokens,
     cacheReadTokens,
     cacheWriteTokens,
@@ -503,15 +658,68 @@ function compareLoadDesc(a: UsageMetricsTotals, b: UsageMetricsTotals): number {
   return b.turns - a.turns;
 }
 
-function formatCompactCount(value: number): string {
-  const abs = Math.abs(value);
-  if (abs >= 1_000_000) {
-    return `${(value / 1_000_000).toFixed(1)}M`;
+function compareCostOrLoadDesc(a: UsageMetricsTotals, b: UsageMetricsTotals): number {
+  const au = a.estimatedUsd ?? -1;
+  const bu = b.estimatedUsd ?? -1;
+  if (bu !== au) {
+    return bu - au;
   }
-  if (abs >= 1_000) {
-    return `${(value / 1_000).toFixed(1)}k`;
+  return compareLoadDesc(a, b);
+}
+
+const QUOTA_HEARTBEAT_MS = 30 * 60_000;
+const QUOTA_RESET_ADVANCE_MS = 10 * 60_000;
+const QUOTA_DROP_RESET_THRESHOLD = 15;
+const QUOTA_CAP_HIT_THRESHOLD = 99.5;
+const QUOTA_MAX_SERIES_POINTS = 120;
+
+interface QuotaHistoryRow {
+  backend_kind: BackendKind;
+  account_scope_id: string;
+  window_key: string;
+  window_label: string;
+  quota_group_id: string | null;
+  quota_group_label: string | null;
+  bucket_id: string | null;
+  duration_minutes: number | null;
+  used_percent: number;
+  resets_at: string | null;
+  observed_at: string;
+}
+
+function quotaWindowKey(window: {
+  label: string;
+  quotaGroupId: string | null;
+  quotaGroupLabel: string | null;
+  bucketId: string | null;
+  durationMinutes: number | null;
+}): string {
+  const group = window.quotaGroupId ?? window.quotaGroupLabel ?? "";
+  const period =
+    window.bucketId ??
+    (window.durationMinutes !== null ? `${window.durationMinutes}m` : window.label.trim().toLowerCase());
+  return `${group}::${period}`;
+}
+
+function sameResetTarget(a: string | null, b: string | null): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const aMs = parseTimestampMs(a);
+  const bMs = parseTimestampMs(b);
+  if (aMs === null || bMs === null) return false;
+  return Math.abs(aMs - bMs) <= 60_000;
+}
+
+function downsampleQuotaPoints(points: readonly UsageQuotaHistoryPoint[]): UsageQuotaHistoryPoint[] {
+  if (points.length <= QUOTA_MAX_SERIES_POINTS) return [...points];
+  const step = (points.length - 1) / (QUOTA_MAX_SERIES_POINTS - 1);
+  const sampled: UsageQuotaHistoryPoint[] = [];
+  for (let i = 0; i < QUOTA_MAX_SERIES_POINTS; i++) {
+    const idx = i === QUOTA_MAX_SERIES_POINTS - 1 ? points.length - 1 : Math.round(i * step);
+    sampled.push(points[idx]!);
   }
-  return String(Math.round(value));
+  return sampled;
 }
 
 export class UsageAnalyticsRepository {
@@ -527,6 +735,198 @@ export class UsageAnalyticsRepository {
       .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'usage_turn_ledger'")
       .get() as { ok: number } | undefined;
     return Boolean(row?.ok);
+  }
+
+  private hasQuotaHistoryTable(): boolean {
+    const row = this.db
+      .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'usage_quota_history'")
+      .get() as { ok: number } | undefined;
+    return Boolean(row?.ok);
+  }
+
+  /** Persist observed quota percentages with deduplication (same percent + same reset within 30m skipped). */
+  recordQuotaObservation(usage: BackendUsageDto, observedAtIso?: string): number {
+    if (!usage.available || usage.windows.length === 0) return 0;
+    try {
+      if (!this.hasQuotaHistoryTable()) return 0;
+      const observedAt = normalizeIsoTimestamp(observedAtIso ?? usage.fetchedAt);
+      const observedMs = parseTimestampMs(observedAt) ?? Date.now();
+      const accountScopeId = usage.accountScopeId?.trim() ?? "";
+
+      return this.executeWithRetry(() => {
+        const latestStmt = this.db.prepare(
+          `SELECT used_percent, resets_at, observed_at
+           FROM usage_quota_history
+           WHERE backend_kind = ? AND account_scope_id = ? AND window_key = ?
+           ORDER BY observed_at DESC, id DESC
+           LIMIT 1`
+        );
+        const insertStmt = this.db.prepare(
+          `INSERT INTO usage_quota_history (
+             backend_kind, account_scope_id, window_key, window_label,
+             quota_group_id, quota_group_label, bucket_id, duration_minutes,
+             used_percent, resets_at, observed_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        );
+        let inserted = 0;
+        for (const win of usage.windows) {
+          if (win.usedPercent === null || !Number.isFinite(win.usedPercent)) continue;
+          const usedPercent = Math.round(win.usedPercent * 10) / 10;
+          const resetsAt = win.resetsAt ? normalizeIsoTimestamp(win.resetsAt) : null;
+          const windowKey = quotaWindowKey(win);
+          const prev = latestStmt.get(usage.backend, accountScopeId, windowKey) as
+            | { used_percent: number; resets_at: string | null; observed_at: string }
+            | undefined;
+          if (prev) {
+            const prevMs = parseTimestampMs(prev.observed_at);
+            const unchangedPercent = Math.abs(prev.used_percent - usedPercent) < 0.05;
+            const unchangedReset = sameResetTarget(prev.resets_at, resetsAt);
+            if (unchangedPercent && unchangedReset && prevMs !== null && observedMs - prevMs < QUOTA_HEARTBEAT_MS) {
+              continue;
+            }
+          }
+          insertStmt.run(
+            usage.backend,
+            accountScopeId,
+            windowKey,
+            win.label,
+            win.quotaGroupId ?? null,
+            win.quotaGroupLabel ?? null,
+            win.bucketId ?? null,
+            win.durationMinutes ?? null,
+            usedPercent,
+            resetsAt,
+            observedAt
+          );
+          inserted += 1;
+        }
+        return inserted;
+      }, "recordQuotaObservation");
+    } catch {
+      return 0;
+    }
+  }
+
+  getQuotaHistory(window: UsageAnalyticsWindow, backend?: BackendKind): UsageQuotaHistoryBackend[] {
+    if (!this.hasQuotaHistoryTable()) return [];
+    const where: string[] = [];
+    const params: Array<string> = [];
+    if (window.from) {
+      where.push("observed_at >= ?");
+      params.push(window.from);
+    }
+    if (window.to) {
+      where.push("observed_at <= ?");
+      params.push(window.to);
+    }
+    if (backend) {
+      where.push("backend_kind = ?");
+      params.push(backend);
+    }
+    const sql = `
+      SELECT backend_kind, account_scope_id, window_key, window_label,
+             quota_group_id, quota_group_label, bucket_id, duration_minutes,
+             used_percent, resets_at, observed_at
+      FROM usage_quota_history
+      ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+      ORDER BY observed_at ASC, id ASC
+    `;
+    const rows = this.db.prepare(sql).all(...params) as unknown as QuotaHistoryRow[];
+    if (rows.length === 0) return [];
+
+    // Group by (backend, account_scope_id, window_key), keeping latest account scope per (backend, window_key).
+    const latestScopeByWindow = new Map<string, string>();
+    for (const row of rows) {
+      latestScopeByWindow.set(`${row.backend_kind}::${row.window_key}`, row.account_scope_id);
+    }
+
+    const grouped = new Map<BackendKind, Map<string, QuotaHistoryRow[]>>();
+    for (const row of rows) {
+      const latestScope = latestScopeByWindow.get(`${row.backend_kind}::${row.window_key}`);
+      if (row.account_scope_id !== latestScope) continue;
+      let byWin = grouped.get(row.backend_kind);
+      if (!byWin) {
+        byWin = new Map();
+        grouped.set(row.backend_kind, byWin);
+      }
+      const list = byWin.get(row.window_key) ?? [];
+      list.push(row);
+      byWin.set(row.window_key, list);
+    }
+
+    const result: UsageQuotaHistoryBackend[] = [];
+    for (const [bk, byWin] of grouped.entries()) {
+      const windows: UsageQuotaWindowHistory[] = [];
+      for (const [windowKey, wRows] of byWin.entries()) {
+        const last = wRows[wRows.length - 1]!;
+        let peak = last.used_percent;
+        let consumedDelta = 0;
+        const resetEvents: string[] = [];
+        let capHitCount = 0;
+        const capHitDatesSet = new Set<string>();
+        let inCap = false;
+
+        for (let i = 0; i < wRows.length; i++) {
+          const curr = wRows[i]!;
+          if (curr.used_percent > peak) peak = curr.used_percent;
+          let resetCrossed = false;
+          if (i > 0) {
+            const prev = wRows[i - 1]!;
+            const prevResetMs = parseTimestampMs(prev.resets_at);
+            const currResetMs = parseTimestampMs(curr.resets_at);
+            const resetAdvanced =
+              prevResetMs !== null && currResetMs !== null && currResetMs - prevResetMs > QUOTA_RESET_ADVANCE_MS;
+            const steepDrop = prev.used_percent - curr.used_percent >= QUOTA_DROP_RESET_THRESHOLD;
+            resetCrossed = resetAdvanced || steepDrop;
+            if (resetCrossed) {
+              resetEvents.push(curr.observed_at);
+              consumedDelta += Math.max(0, curr.used_percent);
+              inCap = false;
+            } else if (curr.used_percent > prev.used_percent) {
+              consumedDelta += curr.used_percent - prev.used_percent;
+            }
+          }
+          if (curr.used_percent >= QUOTA_CAP_HIT_THRESHOLD) {
+            if (!inCap) {
+              capHitCount += 1;
+              capHitDatesSet.add(curr.observed_at.slice(0, 10));
+              inCap = true;
+            }
+          } else {
+            inCap = false;
+          }
+        }
+
+        const points = downsampleQuotaPoints(
+          wRows.map((r) => ({
+            observedAt: r.observed_at,
+            usedPercent: r.used_percent,
+            resetsAt: r.resets_at
+          }))
+        );
+
+        windows.push({
+          windowKey,
+          label: last.window_label,
+          quotaGroupId: last.quota_group_id,
+          quotaGroupLabel: last.quota_group_label,
+          bucketId: last.bucket_id,
+          durationMinutes: last.duration_minutes,
+          latestUsedPercent: last.used_percent,
+          latestResetsAt: last.resets_at,
+          latestObservedAt: last.observed_at,
+          peakUsedPercent: Math.round(peak * 10) / 10,
+          consumedDeltaPercent: wRows.length >= 2 ? Math.round(consumedDelta * 10) / 10 : null,
+          resetEvents,
+          capHitCount,
+          capHitDates: [...capHitDatesSet].sort(),
+          points
+        });
+      }
+      windows.sort((a, b) => (a.durationMinutes ?? 999999) - (b.durationMinutes ?? 999999) || a.label.localeCompare(b.label));
+      result.push({ backend: bk, windows });
+    }
+    return result.sort((a, b) => a.backend.localeCompare(b.backend));
   }
 
   private rememberPendingMeta(key: string, meta: { model?: string; effort?: string }): void {
@@ -2475,13 +2875,120 @@ export class UsageAnalyticsRepository {
       }))
       .sort((a, b) => compareLoadDesc(a.totals, b.totals) || a.projectName.localeCompare(b.projectName));
 
-    // Daily trend points
+    // Breakdown by model
+    const modelGroups = new Map<string, { backend: BackendKind; model: string | null; rows: JoinedLedgerRow[] }>();
+    for (const row of rows) {
+      const normalizedModel = row.model?.trim() ? row.model.trim() : null;
+      const key = `${row.backend_kind}::${normalizedModel ?? ""}`;
+      const existing = modelGroups.get(key);
+      if (existing) {
+        existing.rows.push(row);
+      } else {
+        modelGroups.set(key, {
+          backend: row.backend_kind,
+          model: normalizedModel,
+          rows: [row]
+        });
+      }
+    }
+    const byModel: UsageModelBreakdown[] = [...modelGroups.values()]
+      .map((group) => {
+        const agg = aggregateTotals(group.rows);
+        return {
+          backend: group.backend,
+          model: group.model,
+          priced: agg.pricedTurns > 0,
+          totals: agg
+        };
+      })
+      .sort(
+        (a, b) =>
+          compareCostOrLoadDesc(a.totals, b.totals) ||
+          a.backend.localeCompare(b.backend) ||
+          (a.model ?? "").localeCompare(b.model ?? "")
+      );
+
+    // MECE attribution: Bots (Home + Work combined) / non-Bot Projects / non-Bot Unassigned
+    const attributionGroups = new Map<
+      string,
+      {
+        kind: UsageAttributionKind;
+        id: string | null;
+        label: string;
+        slug: string | null;
+        conversations: Set<string>;
+        backends: Set<BackendKind>;
+        rows: JoinedLedgerRow[];
+      }
+    >();
+    for (const row of rows) {
+      let key: string;
+      let kind: UsageAttributionKind;
+      let id: string | null;
+      let label: string;
+      let slug: string | null = null;
+      if (row.resolved_bot_id) {
+        kind = "bot";
+        id = row.resolved_bot_id;
+        slug = row.live_bot_slug ?? null;
+        label = row.live_bot_name ?? row.live_bot_slug ?? row.resolved_bot_id;
+        key = `bot:${id}`;
+      } else if (row.resolved_project_id) {
+        kind = "project";
+        id = row.resolved_project_id;
+        label = row.live_project_name ?? row.resolved_project_id;
+        key = `project:${id}`;
+      } else {
+        kind = "unassigned";
+        id = null;
+        label = "No project";
+        key = "unassigned";
+      }
+      let existing = attributionGroups.get(key);
+      if (!existing) {
+        existing = {
+          kind,
+          id,
+          label,
+          slug,
+          conversations: new Set<string>(),
+          backends: new Set<BackendKind>(),
+          rows: []
+        };
+        attributionGroups.set(key, existing);
+      }
+      if (row.conversation_id) existing.conversations.add(row.conversation_id);
+      existing.backends.add(row.backend_kind);
+      existing.rows.push(row);
+    }
+    const attribution: UsageAttributionItem[] = [...attributionGroups.values()]
+      .map((group) => ({
+        kind: group.kind,
+        id: group.id,
+        label: group.label,
+        slug: group.slug,
+        threadCount: group.conversations.size,
+        backends: [...group.backends].sort(),
+        totals: aggregateTotals(group.rows)
+      }))
+      .sort((a, b) => compareCostOrLoadDesc(a.totals, b.totals) || a.label.localeCompare(b.label));
+
+    // Daily trend points (aggregate + per-backend breakdown)
     const dailyGroups = new Map<string, JoinedLedgerRow[]>();
+    const dailyBackendGroups = new Map<string, { date: string; backend: BackendKind; rows: JoinedLedgerRow[] }>();
     for (const row of rows) {
       const date = row.updated_at.slice(0, 10);
       const list = dailyGroups.get(date) ?? [];
       list.push(row);
       dailyGroups.set(date, list);
+
+      const dbKey = `${date}::${row.backend_kind}`;
+      const existing = dailyBackendGroups.get(dbKey);
+      if (existing) {
+        existing.rows.push(row);
+      } else {
+        dailyBackendGroups.set(dbKey, { date, backend: row.backend_kind, rows: [row] });
+      }
     }
     const daily: UsageDailyPoint[] = [...dailyGroups.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
@@ -2492,6 +2999,9 @@ export class UsageAnalyticsRepository {
           turns: agg.turns,
           exactTokenTurns: agg.exactTokenTurns,
           contextOnlyTurns: agg.contextOnlyTurns,
+          pricedTurns: agg.pricedTurns,
+          unpricedModelTurns: agg.unpricedModelTurns,
+          estimatedUsd: agg.estimatedUsd,
           uncachedInputTokens: agg.uncachedInputTokens,
           cacheReadTokens: agg.cacheReadTokens,
           cacheWriteTokens: agg.cacheWriteTokens,
@@ -2501,141 +3011,47 @@ export class UsageAnalyticsRepository {
         };
       });
 
-    // Automated actionable insights
-    const insights = this.buildInsights(rows, totals, cacheGapBuckets, byOrigin);
+    const dailyByBackend: UsageDailyBackendPoint[] = [...dailyBackendGroups.values()]
+      .sort((a, b) => a.date.localeCompare(b.date) || a.backend.localeCompare(b.backend))
+      .map(({ date, backend, rows: groupRows }) => {
+        const agg = aggregateTotals(groupRows);
+        return {
+          date,
+          backend,
+          turns: agg.turns,
+          exactTokenTurns: agg.exactTokenTurns,
+          contextOnlyTurns: agg.contextOnlyTurns,
+          pricedTurns: agg.pricedTurns,
+          unpricedModelTurns: agg.unpricedModelTurns,
+          estimatedUsd: agg.estimatedUsd,
+          uncachedInputTokens: agg.uncachedInputTokens,
+          cacheReadTokens: agg.cacheReadTokens,
+          cacheWriteTokens: agg.cacheWriteTokens,
+          outputTokens: agg.outputTokens,
+          weightedTokens: agg.weightedTokens ?? 0,
+          sumStepContext: agg.sumStepContext
+        };
+      });
+
+    const quotaHistory = this.getQuotaHistory(window, query.backend);
 
     return {
       generatedAt: new Date(nowMs).toISOString(),
       window,
+      pricingVersion: USAGE_PRICING_VERSION,
+      pricingNote: USAGE_PRICING_NOTE,
       totals,
       cacheGapBuckets,
       byBackend,
       byOrigin,
       byProject,
+      byModel,
+      attribution,
       daily,
-      insights
+      dailyByBackend,
+      quotaHistory,
+      insights: []
     };
-  }
-
-  private buildInsights(
-    rows: readonly JoinedLedgerRow[],
-    totals: UsageMetricsTotals,
-    cacheGapBuckets: readonly UsageCacheGapBucket[],
-    byOrigin: readonly UsageOriginBreakdown[]
-  ): UsageAnalyticsInsight[] {
-    const insights: UsageAnalyticsInsight[] = [];
-
-    // 1. over_1h_cache_writes: >1h turns account for >= 30% of cache writes and >= 50k tokens
-    const over1h = cacheGapBuckets.find((b) => b.bucket === "over_1h");
-    if (
-      over1h &&
-      totals.cacheWriteTokens > 0 &&
-      over1h.cacheWriteTokens >= 50_000 &&
-      over1h.cacheWriteTokens / totals.cacheWriteTokens >= 0.3
-    ) {
-      const pct = Math.round((over1h.cacheWriteTokens / totals.cacheWriteTokens) * 100);
-      insights.push({
-        code: "over_1h_cache_writes",
-        severity: "warn",
-        title: "Cold cache writes after >1h idle gaps",
-        detail: `${pct}% of cache writes (${formatCompactCount(over1h.cacheWriteTokens)} tokens across ${over1h.turns} turns) occurred after gaps longer than 1 hour.`
-      });
-    }
-
-    // 2. low_cache_hit_bot: Bot with >= 3 exact turns has cache hit rate < 0.85
-    const botRows = new Map<string, { name: string; rows: JoinedLedgerRow[] }>();
-    for (const row of rows) {
-      if (!row.resolved_bot_id) {
-        continue;
-      }
-      const existing = botRows.get(row.resolved_bot_id);
-      if (existing) {
-        existing.rows.push(row);
-      } else {
-        botRows.set(row.resolved_bot_id, {
-          name: row.live_bot_name ?? row.live_bot_slug ?? row.resolved_bot_id,
-          rows: [row]
-        });
-      }
-    }
-    const lowCacheBots = [...botRows.entries()]
-      .map(([botId, group]) => ({
-        botId,
-        name: group.name,
-        totals: aggregateTotals(group.rows)
-      }))
-      .filter((item) => item.totals.exactTokenTurns >= 3 && item.totals.cacheHitRate !== null && item.totals.cacheHitRate < 0.85)
-      .sort((a, b) => (a.totals.cacheHitRate ?? 1) - (b.totals.cacheHitRate ?? 1) || compareLoadDesc(a.totals, b.totals))
-      .slice(0, 3);
-
-    for (const bot of lowCacheBots) {
-      const pct = ((bot.totals.cacheHitRate ?? 0) * 100).toFixed(1);
-      insights.push({
-        code: "low_cache_hit_bot",
-        severity: "warn",
-        title: `Low cache hit rate on Bot "${bot.name}"`,
-        detail: `Cache hit rate is ${pct}% across ${bot.totals.exactTokenTurns} exact turns (${formatCompactCount(bot.totals.cacheWriteTokens)} cache write tokens).`,
-        botId: bot.botId
-      });
-    }
-
-    // 3. long_context_thread: thread has peak context >= 50% of window and >= 20 turns
-    const threadRows = new Map<string, JoinedLedgerRow[]>();
-    for (const row of rows) {
-      if (!row.conversation_id) {
-        continue;
-      }
-      const list = threadRows.get(row.conversation_id) ?? [];
-      list.push(row);
-      threadRows.set(row.conversation_id, list);
-    }
-    const longThreads = [...threadRows.entries()]
-      .map(([conversationId, groupRows]) => {
-        const item = this.buildThreadItem(conversationId, groupRows);
-        const ratio =
-          item.totals.peakContextUsed !== null && item.totals.contextWindow && item.totals.contextWindow > 0
-            ? item.totals.peakContextUsed / item.totals.contextWindow
-            : 0;
-        return { item, ratio };
-      })
-      .filter(({ item, ratio }) => item.totals.turns >= 20 && ratio >= 0.5)
-      .sort((a, b) => b.ratio - a.ratio || compareLoadDesc(a.item.totals, b.item.totals))
-      .slice(0, 3);
-
-    for (const { item, ratio } of longThreads) {
-      const pct = Math.min(100, Math.round(ratio * 100));
-      insights.push({
-        code: "long_context_thread",
-        severity: ratio >= 0.75 ? "warn" : "info",
-        title: `Long high-context thread "${item.title}"`,
-        detail: `Reached ${pct}% of context window across ${item.totals.turns} turns; consider forking or handing off.`,
-        conversationId: item.conversationId
-      });
-    }
-
-    // 4. high_auto_share: non-human origins >= 25% of weighted tokens
-    if (totals.weightedTokens !== null && totals.weightedTokens > 0) {
-      let autoWeighted = 0;
-      const autoOrigins: string[] = [];
-      for (const entry of byOrigin) {
-        if (entry.origin !== "human" && entry.origin !== "unknown" && entry.totals.weightedTokens && entry.totals.weightedTokens > 0) {
-          autoWeighted += entry.totals.weightedTokens;
-          autoOrigins.push(entry.origin);
-        }
-      }
-      const share = autoWeighted / totals.weightedTokens;
-      if (share >= 0.25) {
-        const pct = Math.round(share * 100);
-        insights.push({
-          code: "high_auto_share",
-          severity: share >= 0.5 ? "warn" : "info",
-          title: "High automated token share",
-          detail: `Non-human triggers (${autoOrigins.join(", ")}) account for ${pct}% of weighted token load (${formatCompactCount(autoWeighted)} weighted tokens).`
-        });
-      }
-    }
-
-    return insights;
   }
 
   listBots(query: UsageAnalyticsQuery = {}): BotUsageAnalyticsResponse {
@@ -2815,6 +3231,12 @@ export class UsageAnalyticsRepository {
 
     items.sort((a, b) => {
       switch (sort) {
+        case "cost":
+          return (
+            compareCostOrLoadDesc(a.totals, b.totals) ||
+            b.lastActivityAt.localeCompare(a.lastActivityAt) ||
+            a.conversationId.localeCompare(b.conversationId)
+          );
         case "weighted":
           return (
             compareLoadDesc(a.totals, b.totals) ||
@@ -2891,6 +3313,12 @@ export class UsageAnalyticsRepository {
             cacheWriteTokens: cacheWrite!
           })
         : null;
+      const cost = estimateRowCost(row);
+      const pricingStatus: UsageTurnPricingStatus = !isExact
+        ? "context_only"
+        : cost
+          ? "priced"
+          : "unpriced_model";
 
       return {
         backend: row.backend_kind,
@@ -2904,6 +3332,8 @@ export class UsageAnalyticsRepository {
         updatedAt: row.updated_at,
         prevTurnGapSec: row.prev_turn_gap_sec,
         tokenMetricsKind: row.token_metrics_kind,
+        pricingStatus,
+        estimatedUsd: cost ? cost.totalUsd : null,
         uncachedInputTokens: uncached,
         cacheReadTokens: cacheRead,
         cacheWriteTokens: cacheWrite,

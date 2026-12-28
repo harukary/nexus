@@ -25,7 +25,7 @@ const usageAnalyticsQuerySchema = z.object({
 });
 
 const threadUsageAnalyticsQuerySchema = usageAnalyticsQuerySchema.extend({
-  sort: z.enum(["weighted", "cache_write", "cache_read", "context_load", "turns", "recent"]).optional(),
+  sort: z.enum(["cost", "weighted", "cache_write", "cache_read", "context_load", "turns", "recent"]).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional()
 });
 

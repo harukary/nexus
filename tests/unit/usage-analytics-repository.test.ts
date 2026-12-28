@@ -791,11 +791,8 @@ describe("UsageAnalyticsRepository", () => {
     expect(bucketMap.get("over_1h")?.turns).toBe(1);    // home t4
     expect(bucketMap.get("over_1h")?.cacheWriteTokens).toBe(60_000);
 
-    const insightCodes = summary.insights.map((i) => i.code);
-    expect(insightCodes).toContain("over_1h_cache_writes");
-    expect(insightCodes).toContain("low_cache_hit_bot");
-    expect(insightCodes).toContain("long_context_thread");
-    expect(insightCodes).toContain("high_auto_share");
+    // Neutral primary-data contract: no evaluative insights/warn labels are generated
+    expect(summary.insights).toEqual([]);
 
     // Verify live metadata updates (renamed title and project) show up immediately
     store.conversations.patchAttributes({
@@ -811,5 +808,218 @@ describe("UsageAnalyticsRepository", () => {
     const renamed = threads.items.find((t) => t.conversationId === "conv-bot-home");
     expect(renamed?.title).toBe("Renamed Ops Home");
     expect(renamed?.projectName).toBe("Alpha Project");
+  });
+
+  it("computes API-equivalent USD, honest unpriced/context-only coverage, byModel, dailyByBackend, and MECE attribution", () => {
+    const { store } = openStore();
+    store.createProject({
+      workspaceId: "default",
+      id: "proj-web",
+      name: "Web App",
+      primaryRoot: "/tmp/web"
+    });
+    const bot = store.bots.createBot({
+      id: "bot-1",
+      workspaceId: "default",
+      slug: "helper",
+      name: "Helper Bot",
+      status: "active"
+    });
+
+    // Bot Home + Work (both must merge into a single Bot entry in MECE attribution even if bound to a project)
+    store.conversations.ensure("default", "c-bot-home");
+    store.conversations.assignBot("default", "c-bot-home", { id: bot.id, role: "home" });
+    store.bindConversationProject({ workspaceId: "default", conversationId: "c-bot-home", projectId: "proj-web", workingDir: "/tmp/web" });
+
+    store.conversations.ensure("default", "c-bot-work");
+    store.conversations.assignBot("default", "c-bot-work", { id: bot.id, role: "work" });
+
+    // Non-Bot project thread (unlisted model -> must stay unpriced, never $0)
+    store.conversations.ensure("default", "c-proj");
+    store.bindConversationProject({ workspaceId: "default", conversationId: "c-proj", projectId: "proj-web", workingDir: "/tmp/web" });
+
+    // Non-Bot unassigned thread (Antigravity context_only)
+    store.conversations.ensure("default", "c-unassigned");
+
+    // 1. Claude priced turn on Bot Home (1M uncached input = $3.00, 1M cache read = $0.30, 0.5M output = $7.50 -> $10.80)
+    store.usageAnalytics.recordBackendEvent({
+      backend: "claude",
+      workspaceId: "default",
+      conversationId: "c-bot-home",
+      threadId: "s-bh",
+      turnId: "t-bh-1",
+      eventType: "backend.claude.assistant_usage",
+      createdAt: "2026-04-12T10:00:00.000Z",
+      payloadJson: JSON.stringify({ model: "claude-sonnet-4-6", usage: { input_tokens: 1_000_000 } })
+    });
+    store.usageAnalytics.recordBackendEvent({
+      backend: "claude",
+      workspaceId: "default",
+      conversationId: "c-bot-home",
+      threadId: "s-bh",
+      turnId: "t-bh-1",
+      eventType: "backend.claude.usage",
+      createdAt: "2026-04-12T10:00:05.000Z",
+      payloadJson: JSON.stringify({
+        usage: {
+          input_tokens: 1_000_000,
+          cache_read_input_tokens: 1_000_000,
+          cache_creation_input_tokens: 0,
+          output_tokens: 500_000
+        }
+      })
+    });
+
+    // 2. Codex priced turn on Bot Work (1M uncached input = $2.50, 0.1M output = $1.50 -> $4.00)
+    store.upsertMonitoringTurnDimension({
+      workspaceId: "default",
+      conversationId: "c-bot-work",
+      backend: "codex",
+      threadId: "s-bw",
+      turnId: "t-bw-1",
+      model: "gpt-5.4"
+    });
+    store.usageAnalytics.recordBackendEvent({
+      backend: "codex",
+      workspaceId: "default",
+      conversationId: "c-bot-work",
+      threadId: "s-bw",
+      turnId: "t-bw-1",
+      eventType: "thread/tokenUsage/updated",
+      createdAt: "2026-04-13T11:00:00.000Z",
+      payloadJson: JSON.stringify({
+        tokenUsage: {
+          total: { inputTokens: 1_000_000, cachedInputTokens: 0, outputTokens: 100_000 },
+          last: { totalTokens: 50_000 },
+          modelContextWindow: 256_000
+        }
+      })
+    });
+
+    // 3. OpenCode unpriced local model on non-Bot project thread
+    store.usageAnalytics.recordBackendEvent({
+      backend: "opencode",
+      workspaceId: "default",
+      conversationId: "c-proj",
+      threadId: "s-oc",
+      turnId: "t-oc-1",
+      eventType: "backend.opencode.step_started",
+      createdAt: "2026-04-13T12:00:00.000Z",
+      payloadJson: JSON.stringify({ model: "ollama/qwen3-coder-local" })
+    });
+    store.usageAnalytics.recordBackendEvent({
+      backend: "opencode",
+      workspaceId: "default",
+      conversationId: "c-proj",
+      threadId: "s-oc",
+      turnId: "t-oc-1",
+      eventType: "backend.opencode.usage",
+      createdAt: "2026-04-13T12:00:05.000Z",
+      payloadJson: JSON.stringify({ tokens: { input: 20_000, output: 5_000, reasoning: 0, cache: { read: 0, write: 0 } } })
+    });
+
+    // 4. Antigravity context_only turn on non-Bot unassigned thread
+    store.usageAnalytics.recordBackendEvent({
+      backend: "antigravity",
+      workspaceId: "default",
+      conversationId: "c-unassigned",
+      threadId: "s-ag",
+      turnId: "t-ag-1",
+      eventType: "backend.antigravity.usage_update",
+      createdAt: "2026-04-13T13:00:00.000Z",
+      payloadJson: JSON.stringify({ used: 80_000, size: 1_000_000 })
+    });
+
+    store.ensureUsageAnalyticsBackfilled();
+    const summary = store.getUsageAnalyticsSummary({ range: "all" });
+
+    expect(summary.pricingVersion).toBeTruthy();
+    expect(summary.totals.turns).toBe(4);
+    expect(summary.totals.pricedTurns).toBe(2);
+    expect(summary.totals.unpricedModelTurns).toBe(1);
+    expect(summary.totals.contextOnlyTurns).toBe(1);
+    expect(summary.totals.unpricedModels).toEqual(["ollama/qwen3-coder-local"]);
+    expect(summary.totals.estimatedUsd).toBeCloseTo(14.8, 4);
+
+    // Unpriced model row must report estimatedUsd: null (never $0)
+    const localModel = summary.byModel.find((m) => m.model === "ollama/qwen3-coder-local");
+    expect(localModel).toMatchObject({ backend: "opencode", priced: false });
+    expect(localModel?.totals.estimatedUsd).toBeNull();
+
+    // MECE attribution: Bot (Home+Work merged) + Project (non-bot) + Unassigned (non-bot) == totals
+    expect(summary.attribution.map((a) => ({ kind: a.kind, label: a.label, turns: a.totals.turns }))).toEqual([
+      { kind: "bot", label: "Helper Bot", turns: 2 },
+      { kind: "project", label: "Web App", turns: 1 },
+      { kind: "unassigned", label: "No project", turns: 1 }
+    ]);
+    const attrTurns = summary.attribution.reduce((sum, item) => sum + item.totals.turns, 0);
+    const attrUsd = summary.attribution.reduce((sum, item) => sum + (item.totals.estimatedUsd ?? 0), 0);
+    expect(attrTurns).toBe(summary.totals.turns);
+    expect(attrUsd).toBeCloseTo(summary.totals.estimatedUsd ?? 0, 4);
+
+    // dailyByBackend preserves per-day, per-backend breakdown
+    expect(summary.dailyByBackend.map((p) => `${p.date}:${p.backend}`)).toEqual([
+      "2026-04-12:claude",
+      "2026-04-13:antigravity",
+      "2026-04-13:codex",
+      "2026-04-13:opencode"
+    ]);
+  });
+
+  it("persists quota history with deduplication and detects resets, consumed delta, and cap hits", () => {
+    const { store } = openStore();
+    const obs = (usedPercent: number, resetsAt: string, observedAt: string) =>
+      store.usageAnalytics.recordQuotaObservation(
+        {
+          backend: "claude",
+          configured: true,
+          available: true,
+          accountScopeId: "acct-1",
+          fetchedAt: observedAt,
+          error: null,
+          windows: [
+            {
+              label: "week",
+              quotaGroupId: "claude-shared",
+              quotaGroupLabel: null,
+              bucketId: "week",
+              durationMinutes: 10080,
+              usedPercent,
+              resetsAt
+            }
+          ]
+        },
+        observedAt
+      );
+
+    expect(obs(20, "2026-04-14T00:00:00.000Z", "2026-04-12T10:00:00.000Z")).toBe(1);
+    // Exact duplicate within 30 minutes -> deduplicated (0 inserted)
+    expect(obs(20, "2026-04-14T00:00:00.000Z", "2026-04-12T10:10:00.000Z")).toBe(0);
+    // Same value after 35 minutes -> heartbeat persisted (1 inserted)
+    expect(obs(20, "2026-04-14T00:00:00.000Z", "2026-04-12T10:35:00.000Z")).toBe(1);
+    // Value rises to 100% (cap hit #1, +80 delta)
+    expect(obs(100, "2026-04-14T00:00:00.000Z", "2026-04-13T18:00:00.000Z")).toBe(1);
+    // Reset crossed -> new resetsAt & drops to 12% (+12 delta after reset)
+    expect(obs(12, "2026-04-21T00:00:00.000Z", "2026-04-14T01:00:00.000Z")).toBe(1);
+    // Rises to 30% (+18 delta)
+    expect(obs(30, "2026-04-21T00:00:00.000Z", "2026-04-14T09:00:00.000Z")).toBe(1);
+
+    const summary = store.getUsageAnalyticsSummary({
+      from: "2026-04-12T00:00:00.000Z",
+      to: "2026-04-15T00:00:00.000Z"
+    });
+    expect(summary.quotaHistory).toHaveLength(1);
+    const win = summary.quotaHistory[0]!.windows[0]!;
+    expect(win).toMatchObject({
+      label: "week",
+      durationMinutes: 10080,
+      latestUsedPercent: 30,
+      peakUsedPercent: 100,
+      consumedDeltaPercent: 110, // (100 - 20) + 12 + (30 - 12) = 110
+      capHitCount: 1,
+      capHitDates: ["2026-04-13"],
+      resetEvents: ["2026-04-14T01:00:00.000Z"]
+    });
+    expect(win.points).toHaveLength(5);
   });
 });

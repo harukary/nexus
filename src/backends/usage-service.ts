@@ -133,7 +133,12 @@ function summarize(usage: BackendUsageDto): BackendLimit {
 }
 
 export function createBackendUsageService(
-  deps: { env: Env; appServerClient: AgentBackendPort; usageAccountScope?: (backend: BackendKind) => Promise<string|null> },
+  deps: {
+    env: Env;
+    appServerClient: AgentBackendPort;
+    usageAccountScope?: (backend: BackendKind) => Promise<string | null>;
+    onUsageRead?: (usage: BackendUsageDto) => void;
+  },
   timeoutMs = BACKEND_LIMITS_TIMEOUT_MS
 ): BackendUsageService {
   const configured = (backend: BackendKind) =>
@@ -222,12 +227,16 @@ export function createBackendUsageService(
       }
       if (!scope) {
         if (usage.available && reusable(backend, scope)) recent.set(backend,{scope,value:usage});
+        if (usage.available) {
+          try { deps.onUsageRead?.(usage); } catch { /* Quota history persistence must never interrupt usage reads. */ }
+        }
         return usage;
       }
       const value = {...usage,accountScopeId:scope};
       if (usage.available) {
         cache.set(backend,{scope,value,expires:Date.now()+30_000});
         recent.set(backend,{scope,value});
+        try { deps.onUsageRead?.(value); } catch { /* Quota history persistence must never interrupt usage reads. */ }
         return value;
       }
       if (old?.scope === scope && Date.now()-(Date.parse(old.value.fetchedAt??"")||0)<15*60_000) {

@@ -210,8 +210,33 @@ describe("usage analytics HTTP routes", () => {
     expect(summary.byBackend.map((b) => b.backend)).toEqual(["claude", "antigravity"]);
     expect(summary.byOrigin.map((o) => o.origin)).toEqual(["cron", "human"]);
     expect(summary.byProject.map((p) => p.projectName)).toEqual(["Core App", "Unassigned"]);
+    expect(summary.byModel.map((m) => `${m.backend}:${m.model ?? "none"}`)).toEqual([
+      "claude:claude-sonnet-4-6",
+      "antigravity:none"
+    ]);
+    expect(summary.attribution.map((a) => `${a.kind}:${a.label}`)).toEqual([
+      "bot:Watcher Bot",
+      "unassigned:No project"
+    ]);
     expect(summary.daily).toHaveLength(1);
     expect(summary.daily[0]?.date).toBe("2026-04-15");
+    expect(summary.dailyByBackend).toHaveLength(2);
+    expect(summary.pricingVersion).toBeTruthy();
+    expect(summary.totals.pricedTurns).toBe(1);
+    expect(summary.totals.contextOnlyTurns).toBe(1);
+    expect(summary.totals.estimatedUsd).toBeGreaterThan(0);
+    expect(summary.insights).toEqual([]);
+
+    // 3b. Threads sorting by cost
+    const byCost = expectJsonOk(
+      await ctx.app.inject({
+        method: "GET",
+        url: "/api/monitoring/analytics/threads?range=all&sort=cost",
+        headers: auth
+      })
+    ) as ThreadUsageAnalyticsListResponse;
+    expect(byCost.sort).toBe("cost");
+    expect(byCost.items.map((t) => t.conversationId)).toEqual(["conv-a", "conv-b"]);
 
     // Summary filtered by backend=antigravity
     const agySummary = expectJsonOk(

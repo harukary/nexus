@@ -527,7 +527,12 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
           : null;
       }
     });
-    const backendUsage = createBackendUsageService({ env: deps.env, appServerClient: deps.appServerClient, ...(deps.providerManagement ? { usageAccountScope: backend => deps.providerManagement!.usageAccountScope(backend) } : {}) });
+    const backendUsage = createBackendUsageService({
+      env: deps.env,
+      appServerClient: deps.appServerClient,
+      ...(deps.providerManagement ? { usageAccountScope: backend => deps.providerManagement!.usageAccountScope(backend) } : {}),
+      onUsageRead: usage => deps.store.usageAnalytics.recordQuotaObservation(usage)
+    });
     registerBotRoutes(secured, {
       service: botService,
       agent: new BotAgentService({
