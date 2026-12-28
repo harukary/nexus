@@ -63,6 +63,8 @@ import { APP_SERVER_DEVELOPER_INSTRUCTIONS } from "../developer-instructions.js"
 import type { CronRuntime } from "../../runtime/cron-runtime.js";
 import type { HeartbeatRuntime } from "../../runtime/heartbeat-runtime.js";
 import {registerAutomationRoutes} from "./routes/automation-routes.js";
+import {registerDecisionModelRoutes} from "./routes/decision-model-routes.js";
+import {DecisionModel} from "../../runtime/decision-model.js";
 import { registerCoreSettingsRoutes } from "./routes/core-settings-routes.js";
 import { registerMonitoringRoutes } from "./routes/monitoring-routes.js";
 import { registerUsageAnalyticsRoutes } from "./routes/usage-analytics-routes.js";
@@ -119,6 +121,7 @@ interface AppDeps {
   processStartedAt?:string;
   getAppServerHealth?: () => { processStarted: boolean; busy?: boolean };
   getCodexAccountIdentity?: () => Promise<CodexLoginAccountIdentity | null>;
+  decisionModel?: DecisionModel;
   providerManagement?: ProviderManagement;
   resolveOpencodeRootSession?: ((sessionId: string) => string) | undefined;
   cloudflareAccessAuth?: CloudflareAccessAuth;
@@ -728,6 +731,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
 
     registerUsageRoutes(secured, { env: deps.env, appServerClient: deps.appServerClient, ...(deps.providerManagement ? { usageAccountScope: backend => deps.providerManagement!.usageAccountScope(backend) } : {}) });
     registerProviderManagementRoutes(secured, deps.providerManagement);
+    registerDecisionModelRoutes(secured, deps.decisionModel ?? new DecisionModel(nexusHome));
 
     secured.get("/api/mcp/connections", async (request, reply) => {
       reply.header("Cache-Control","private, no-store");

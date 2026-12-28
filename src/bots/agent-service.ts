@@ -276,6 +276,7 @@ export class BotAgentService {
         deleteAfterRun: input.deleteAfterRun ?? existing.deleteAfterRun,
         ...(existing.probe !== undefined ? { probe: existing.probe } : {}),
         ...(existing.condition !== undefined ? { condition: existing.condition } : {}),
+        ...(existing.decision !== undefined ? { decision: existing.decision } : {}),
         ...(existing.actionOptions !== undefined ? { actionOptions: existing.actionOptions } : {})
       });
       if (res.status !== "updated") throw new Error("bot_automation_running");

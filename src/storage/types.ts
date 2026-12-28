@@ -244,6 +244,9 @@ export type CronJobCondition =
       kind: "stdout_changed";
     };
 
+/** Optional model judgment after the mechanical condition matched. */
+export type CronJobDecision = { enabled: boolean; prompt: string };
+
 export type CronJobTarget =
   | {
       kind: "conversation";
@@ -291,6 +294,7 @@ export type CronJobEntry = CronJobTiming & {
   target: CronJobTarget;
   probe?: CronJobProbe;
   condition?: CronJobCondition;
+  decision?: CronJobDecision;
   message: string;
   deleteAfterRun: boolean;
   running: boolean;
@@ -300,12 +304,13 @@ export type CronJobEntry = CronJobTiming & {
   lastError?: string;
   lastDurationMs?: number;
   lastProbeHash?: string;
+  lastProbeExcerpt?: string;
   disabledBy?: CronJobDisabledBy;
   createdAt: string;
   updatedAt: string;
 }
 
-export type CronDefinitionInput=CronJobTiming&Pick<CronJobEntry,"name"|"enabled"|"target"|"probe"|"condition"|"message"|"deleteAfterRun"|"actionOptions">;
+export type CronDefinitionInput=CronJobTiming&Pick<CronJobEntry,"name"|"enabled"|"target"|"probe"|"condition"|"decision"|"message"|"deleteAfterRun"|"actionOptions">;
 export type CronRunMode="scheduled"|"manual"|"event";
 export type CronRunState="queued"|"preparing"|"dispatching"|"accepted"|"skipped"|"failed"|"uncertain"|"interrupted";
 export type CronRunOutcome=Exclude<CronRunState,"queued"|"preparing"|"dispatching">;
@@ -337,7 +342,10 @@ export interface CronRunEntry {
   backendSessionId:string|null;
   turnId:string|null;
   projectId:string|null;
+  decisionStatus?:CronDecisionStatus|null;
+  decisionReason?:string|null;
 }
+export type CronDecisionStatus="unconfigured"|"passed"|"filtered"|"error";
 export interface CronFinishInput {
   id:string;
   runId:string;
@@ -350,6 +358,7 @@ export interface CronFinishInput {
   disable?:boolean;
   disabledBy?:CronJobDisabledBy|null;
   lastProbeHash?:string|null;
+  lastProbeExcerpt?:string|null;
   remove?:boolean;
   /** The backend explicitly refused a scheduled send before submission. */
   deferBusy?:boolean;

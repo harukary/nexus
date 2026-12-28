@@ -4,7 +4,7 @@ import {readIdleEventState,type IdleEventCandidate} from "./automation-idle.js";
 import {serializeAutomationDefinition,cronJobConfigVersion,parseAutomationDefinitionSnapshot} from "../runtime/automation-definition.js";
 import {parseAutomationActionOptions,parseAutomationTiming,serializeAutomationTiming,matchesAutomationEvent} from "../runtime/automation-contract.js";
 import {nextRunAfterError,nextRunAfterSuccess} from "../runtime/cron-schedule.js";
-import type { CronJobCondition, CronJobDisabledBy, CronJobEntry, CronJobProbe, CronJobTarget,CronJobClaim,CronRunMode,CronRunEntry,CronFinishInput,CronFinishResult,CronDefinitionInput,AutomationEvent } from "./types.js";
+import type { CronJobCondition, CronJobDecision, CronDecisionStatus, CronJobDisabledBy, CronJobEntry, CronJobProbe, CronJobTarget,CronJobClaim,CronRunMode,CronRunEntry,CronFinishInput,CronFinishResult,CronDefinitionInput,AutomationEvent } from "./types.js";
 
 const RUN_COLUMNS=`seq,id,workspace_id AS workspaceId,job_id AS jobId,job_name AS jobName,mode,
   CASE WHEN json_extract(definition_json,'$.actionOptions.sourceContext')='fork' THEN 'fork' ELSE target_kind END AS targetKind,
@@ -12,6 +12,7 @@ const RUN_COLUMNS=`seq,id,workspace_id AS workspaceId,job_id AS jobId,job_name A
   finished_at_ms AS finishedAtMs,state,reason_code AS reasonCode,conversation_id AS conversationId,
   request_key AS requestKey,generation,backend_kind AS backendKind,backend_session_id AS backendSessionId,
   turn_id AS turnId,project_id AS projectId,task_id AS taskId,
+  decision_status AS decisionStatus,decision_reason AS decisionReason,
   action_kind AS actionKind,
   definition_revision AS definitionRevision,trigger_identity AS triggerIdentity,queued_at_ms AS queuedAtMs,event_json AS eventJson,
   CASE WHEN mode='event' OR json_extract(definition_json,'$.eventTrigger.kind')='event' OR json_extract(definition_json,'$.hook.kind')='hook' THEN 'event' ELSE 'schedule' END AS triggerKind`;
@@ -55,9 +56,9 @@ export class CronRepository {
       this.db
         .prepare(
           `INSERT INTO cron_jobs
-            (id, name, enabled, trigger_json, workspace_id, conversation_id, bot_id, target_kind, probe_json, condition_json, action_options_json, message, delete_after_run, running, next_run_at_ms, disabled_by, created_at, updated_at)
+            (id, name, enabled, trigger_json, workspace_id, conversation_id, bot_id, target_kind, probe_json, condition_json, decision_json, action_options_json, message, delete_after_run, running, next_run_at_ms, disabled_by, created_at, updated_at)
            VALUES
-            (@id, @name, @enabled, @triggerJson, @workspaceId, @conversationId, @botId, @targetKind, @probeJson, @conditionJson, @actionOptionsJson, @message, @deleteAfterRun, 0, @nextRunAtMs, @disabledBy, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+            (@id, @name, @enabled, @triggerJson, @workspaceId, @conversationId, @botId, @targetKind, @probeJson, @conditionJson, @decisionJson, @actionOptionsJson, @message, @deleteAfterRun, 0, @nextRunAtMs, @disabledBy, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
         )
         .run({
           id: input.id,
@@ -70,6 +71,7 @@ export class CronRepository {
           targetKind: input.target.kind,
           probeJson: input.probe ? JSON.stringify(input.probe) : null,
           conditionJson: input.condition ? JSON.stringify(input.condition) : null,
+          decisionJson: input.decision ? JSON.stringify(input.decision) : null,
           actionOptionsJson: input.actionOptions ? JSON.stringify(input.actionOptions) : null,
           message: input.message,
           deleteAfterRun: input.deleteAfterRun ? 1 : 0,
@@ -142,11 +144,13 @@ export class CronRepository {
                target_kind = @targetKind,
                probe_json = @probeJson,
                condition_json = @conditionJson,
+               decision_json = @decisionJson,
                action_options_json = @actionOptionsJson,
                message = @message,
                delete_after_run = @deleteAfterRun,
                next_run_at_ms = @nextRunAtMs,
                last_probe_hash = CASE WHEN @clearProbeHash = 1 THEN NULL ELSE last_probe_hash END,
+               last_probe_excerpt = CASE WHEN @clearProbeExcerpt = 1 THEN NULL ELSE last_probe_excerpt END,
                disabled_by = CASE WHEN @setDisabledBy = 1 THEN @disabledBy ELSE disabled_by END,
                updated_at = CURRENT_TIMESTAMP
            WHERE id = @id
@@ -162,11 +166,13 @@ export class CronRepository {
           targetKind: input.target.kind,
           probeJson: input.probe ? JSON.stringify(input.probe) : null,
           conditionJson: input.condition ? JSON.stringify(input.condition) : null,
+          decisionJson: input.decision ? JSON.stringify(input.decision) : null,
           actionOptionsJson: input.actionOptions ? JSON.stringify(input.actionOptions) : null,
           message: input.message,
           deleteAfterRun: input.deleteAfterRun ? 1 : 0,
           nextRunAtMs: input.nextRunAtMs ?? null,
           clearProbeHash: probeChanged ? 1 : 0,
+          clearProbeExcerpt: probeChanged || !input.decision?.enabled ? 1 : 0,
           setDisabledBy: setDisabledBy ? 1 : 0,
           disabledBy: nextDisabledBy
         });
@@ -446,6 +452,12 @@ export class CronRepository {
     if(changed.changes!==1)throw new Error("cron_run_claim_lost");
   }
 
+  recordCronDecision(workspaceId:string,runId:string,status:CronDecisionStatus,reason:string|null):void{
+    const changed=this.executeWithRetry(()=>this.db.prepare(`UPDATE cron_runs SET decision_status=?,decision_reason=?
+      WHERE workspace_id=? AND id=? AND state='preparing'`).run(status,reason,workspaceId,runId),"recordCronDecision");
+    if(changed.changes!==1)throw new Error("cron_run_claim_lost");
+  }
+
   beginCronTaskDispatch(workspaceId:string,runId:string,projectId:string):void{
     const changed=this.executeWithRetry(()=>this.db.prepare(`UPDATE cron_runs SET state='dispatching',task_id=?,project_id=?
       WHERE workspace_id=? AND id=? AND state='preparing' AND action_kind='command'
@@ -515,11 +527,13 @@ export class CronRepository {
       this.db.prepare(`UPDATE cron_jobs SET running=0,enabled=CASE WHEN ? THEN 0 ELSE enabled END,next_run_at_ms=?,
         last_run_at_ms=?,last_status=?,last_error=?,last_duration_ms=?,
         last_probe_hash=CASE WHEN ? THEN ? ELSE last_probe_hash END,
+        last_probe_excerpt=CASE WHEN ? THEN ? ELSE last_probe_excerpt END,
         disabled_by=CASE WHEN ? THEN ? ELSE disabled_by END,
         updated_at=CURRENT_TIMESTAMP WHERE id=? AND running=1`)
         .run(disable?1:0,nextRunAtMs,input.finishedAtMs,lastStatus,
           outcome==="accepted"?null:input.error??reason,Math.max(0,input.finishedAtMs-run.startedAtMs),
           input.lastProbeHash!==undefined?1:0,input.lastProbeHash??null,
+          input.lastProbeExcerpt!==undefined?1:0,input.lastProbeExcerpt??null,
           input.disabledBy!==undefined?1:0,input.disabledBy??null,
           run.jobId);
     if(result.changes!==1)throw new Error("cron_run_claim_lost");
@@ -572,6 +586,7 @@ export class CronRepository {
                    target_kind AS targetKind,
                    probe_json AS probeJson,
                    condition_json AS conditionJson,
+                   decision_json AS decisionJson,
                    action_options_json AS actionOptionsJson,
                    message,
                    delete_after_run AS deleteAfterRun,
@@ -582,6 +597,7 @@ export class CronRepository {
                    last_error AS lastError,
                    last_duration_ms AS lastDurationMs,
                    last_probe_hash AS lastProbeHash,
+                   last_probe_excerpt AS lastProbeExcerpt,
                    disabled_by AS disabledBy,
                    created_at AS createdAt,
                    updated_at AS updatedAt
@@ -613,6 +629,12 @@ export class CronRepository {
     }
     if (typeof row.conditionJson === "string" && row.conditionJson.length > 0) {
       out.condition = JSON.parse(row.conditionJson) as CronJobCondition;
+    }
+    if (typeof row.decisionJson === "string" && row.decisionJson.length > 0) {
+      out.decision = JSON.parse(row.decisionJson) as CronJobDecision;
+    }
+    if (typeof row.lastProbeExcerpt === "string") {
+      out.lastProbeExcerpt = row.lastProbeExcerpt;
     }
     if (row.nextRunAtMs !== null && row.nextRunAtMs !== undefined) {
       out.nextRunAtMs = Number(row.nextRunAtMs);

@@ -14,6 +14,7 @@ import type { Env } from "../../src/config/env.js";
 import { EventBus } from "../../src/core/event-bus.js";
 import { createApp } from "../../src/server/http/app.js";
 import type { ProviderManagement } from "../../src/server/provider-management.js";
+import type { DecisionModel } from "../../src/runtime/decision-model.js";
 import type { SqliteStore } from "../../src/storage/sqlite.js";
 import { createTestStore } from "./createTestStore.js";
 
@@ -31,6 +32,7 @@ export interface TestAppContext {
 export interface TestAppOptions {
   resolveOpencodeRootSession?: (sessionId: string) => string;
   providerManagement?:ProviderManagement;
+  decisionModel?:DecisionModel;
   env?: Partial<Record<string, string>>;
   backend?: Partial<AgentBackendPort>;
   codexControl?: Partial<CodexControlClient>;
@@ -132,6 +134,7 @@ export function createTestApp(options: TestAppOptions = {}): TestAppContext {
   const cronRuntime = options.createCronRuntime?.({store,eventBus,appServerClient});
   const app = createTestHttpApp({
     ...(options.providerManagement?{providerManagement:options.providerManagement}:{}),
+    ...(options.decisionModel?{decisionModel:options.decisionModel}:{}),
     ...(options.resolveOpencodeRootSession?{resolveOpencodeRootSession:options.resolveOpencodeRootSession}:{}),
     env,
     repoRoot,

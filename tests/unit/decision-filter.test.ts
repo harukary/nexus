@@ -1,0 +1,232 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { CronRuntime } from "../../src/runtime/cron-runtime.js";
+import { cronJobConfigVersion } from "../../src/runtime/automation-definition.js";
+import { projectCronRun } from "../../src/runtime/cron-run-view.js";
+import { DECISION_OBSERVATION_BYTES, DecisionModel, decisionExcerpt } from "../../src/runtime/decision-model.js";
+import { EventBus } from "../../src/core/event-bus.js";
+import { SqliteStore } from "../../src/storage/sqlite.js";
+import { BotAgentService } from "../../src/bots/agent-service.js";
+import { createBotHarness, ws } from "../helpers/botHarness.js";
+import { applyTestMigrations } from "../helpers/migrations.js";
+
+const KEY = "sk-fixture-decision-key-0123456789";
+const cleanups: Array<() => unknown> = [];
+afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+
+const answer = (content: string, status = 200) =>
+  new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status });
+const verdict = (trigger: boolean, reason: string, summary?: string) =>
+  answer(JSON.stringify({ trigger, reason, ...(summary ? { summary } : {}) }));
+
+function setup(options: { register?: boolean; respond?: typeof fetch; timeoutMs?: number; condition?: "stdout_changed" | "command_success" } = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "nexus-decision-"));
+  cleanups.push(() => fs.rmSync(home, { recursive: true, force: true }));
+  const database = path.join(home, "test.sqlite3");
+  const store = new SqliteStore(database);
+  applyTestMigrations(store);
+  let open = true;
+  const close = () => { if (open) { open = false; store.close(); } };
+  cleanups.push(close);
+  const fetchMock = vi.fn<typeof fetch>(options.respond ?? (async () => verdict(true, "new item", "item 2 appeared")));
+  const model = new DecisionModel(home, fetchMock, options.timeoutMs);
+  if (options.register !== false)
+    model.save({ preset: "openai", model: "fixture-model", enabled: true, apiKey: KEY });
+  let output = { exitCode: 0, stdout: "item 1", stderr: "" };
+  const send = vi.fn(async (_input: { message: string }) => ({ threadId: "thread-1", turnId: "turn-1" }));
+  const runtime = new CronRuntime({
+    enabled: true, workspaceId: "default", store, eventBus: new EventBus(),
+    appServerClient: { listConfiguredBackends: () => ["codex"], listModels: async () => ({ data: [] }) } as never,
+    sendConversationMessage: send as never, probeRunner: { run: async () => output }, decisionModel: model
+  });
+  store.conversations.ensure("default", "decision-thread");
+  const job = runtime.createJob({
+    name: "Watch", enabled: true, schedule: { kind: "every", everySec: 3600 }, deleteAfterRun: false,
+    target: { kind: "conversation", conversationId: "decision-thread" }, message: "Handle the change.",
+    probe: { kind: "command", command: "fixture" }, condition: { kind: options.condition ?? "stdout_changed" },
+    decision: { enabled: true, prompt: "Only new items matter." }
+  });
+  const run = async (stdout: string) => {
+    output = { exitCode: 0, stdout, stderr: "" };
+    store.migrate(`UPDATE cron_jobs SET next_run_at_ms=${Date.now() - 1000} WHERE id='${job.id}'`);
+    await (runtime as unknown as { tick(): Promise<void> }).tick();
+    return store.listCronRuns({ workspaceId: "default", jobId: job.id, limit: 1 })[0]!;
+  };
+  const current = () => store.getCronJob(job.id)!;
+  const observation = (call = 0) =>
+    JSON.parse(JSON.parse(String(fetchMock.mock.calls[call]![1]!.body)).messages[1].content);
+  return { home, database, store, close, model, fetchMock, send, runtime, job, run, current, observation };
+}
+
+describe("automation decision filter", () => {
+  it("passes on the mechanical condition alone while no key is registered", async () => {
+    const h = setup({ register: false });
+    const run = await h.run("item 1");
+    expect(run).toMatchObject({ state: "accepted", decisionStatus: "unconfigured", decisionReason: null });
+    expect(h.fetchMock).not.toHaveBeenCalled();
+    expect(h.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns to mechanical filtering as soon as the key is deleted or the model is switched off", async () => {
+    const h = setup({ respond: async () => verdict(false, "noise") });
+    h.model.save({ preset: "openai", model: "fixture-model", enabled: false });
+    expect((await h.run("item 1")).decisionStatus).toBe("unconfigured");
+    h.model.save({ preset: "openai", model: "fixture-model", enabled: true });
+    h.model.deleteApiKey();
+    expect(h.model.view().apiKeyConfigured).toBe(false);
+    expect((await h.run("item 2")).decisionStatus).toBe("unconfigured");
+    expect(h.fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("starts the action with the reason and summary when the model says trigger", async () => {
+    const h = setup();
+    const run = await h.run("item 1");
+    expect(run).toMatchObject({ state: "accepted", decisionStatus: "passed", decisionReason: "new item" });
+    const message = h.send.mock.calls[0]![0].message;
+    expect(message).toContain("[DECISION FILTER]");
+    expect(message).toContain('summary: "item 2 appeared"');
+    const [url, init] = h.fetchMock.mock.calls[0]!;
+    expect(url).toBe("https://api.openai.com/v1/chat/completions");
+    expect(init).toMatchObject({ method: "POST", redirect: "error" });
+    expect(init!.signal).toBeInstanceOf(AbortSignal);
+    const body = JSON.parse(String(init!.body));
+    expect(body.tools).toBeUndefined();
+    expect(body.messages[0].content).toContain("Only new items matter.");
+    expect(body.messages[0].content).not.toContain("item 1");
+    expect(h.observation()).toEqual({ previous: null, current: "item 1", exitCode: 0 });
+  });
+
+  it("skips with decision_filtered, records the reason and does not judge the same output twice", async () => {
+    const h = setup({ respond: async () => verdict(false, "only a timestamp moved") });
+    const run = await h.run("item 1");
+    expect(run).toMatchObject({ state: "skipped", reasonCode: "decision_filtered",
+      decisionStatus: "filtered", decisionReason: "only a timestamp moved" });
+    expect(projectCronRun(h.store, run)).toMatchObject({ decisionStatus: "filtered", decisionReason: "only a timestamp moved" });
+    expect(h.send).not.toHaveBeenCalled();
+    expect(await h.run("item 1")).toMatchObject({ reasonCode: "condition_not_matched:stdout_changed", decisionStatus: null });
+    expect(h.fetchMock).toHaveBeenCalledTimes(1);
+    await h.run("item 2");
+    expect(h.observation(1)).toMatchObject({ previous: "item 1", current: "item 2" });
+  });
+
+  it("never calls the model when the mechanical condition does not match", async () => {
+    const h = setup({ condition: "command_success" });
+    h.store.migrate(`UPDATE cron_jobs SET condition_json='{"kind":"stdout_contains","value":"ALERT"}' WHERE id='${h.job.id}'`);
+    expect(await h.run("all quiet")).toMatchObject({ reasonCode: "condition_not_matched:stdout_contains" });
+    expect(h.fetchMock).not.toHaveBeenCalled();
+  });
+
+  const failures: Array<[string, string, typeof fetch]> = [
+    ["authentication", "auth_failed", async () => new Response(`invalid key ${KEY}`, { status: 401 })],
+    ["provider", "http_error", async () => new Response("busy", { status: 500 })],
+    ["network or redirect", "network_error", async () => { throw new TypeError("redirect mode is set to error " + KEY); }],
+    ["non-JSON content", "invalid_response", async () => answer("sure, wake it")],
+    ["wrong shape", "invalid_response", async () => answer('{"trigger":"yes","reason":"x"}')],
+    ["oversized body", "invalid_response", async () => new Response("x".repeat(70 * 1024))],
+    ["timeout", "timeout", (_url, init) => new Promise((_resolve, reject) => {
+      init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason));
+    })]
+  ];
+  it.each(failures)("fails closed on a %s failure", async (_label, code, respond) => {
+    const h = setup({ respond, timeoutMs: 20 });
+    // AbortSignal.timeout does not keep the event loop alive by itself.
+    const alive = setInterval(() => {}, 5);
+    cleanups.push(() => clearInterval(alive));
+    const before = Date.now();
+    const run = await h.run("item 1");
+    expect(run).toMatchObject({ state: "skipped", reasonCode: "decision_error", decisionStatus: "error", decisionReason: code });
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.current()).toMatchObject({ enabled: true, running: false, lastError: "decision_error" });
+    // The change stays unjudged and the ordinary cadence is kept.
+    expect(h.current().lastProbeHash).toBeUndefined();
+    expect(h.current().nextRunAtMs!).toBeGreaterThanOrEqual(before + 3600_000);
+    expect(JSON.stringify([run, h.current(), h.store.listEventLogs({ limit: 50 })])).not.toContain(KEY);
+  });
+
+  it("fails closed when a saved configuration can no longer be read", async () => {
+    const h = setup();
+    fs.writeFileSync(path.join(h.home, "secrets", "decision-model.json"), "{broken");
+    expect(await h.run("item 1")).toMatchObject({ state: "skipped", reasonCode: "decision_error", decisionReason: "config_unreadable" });
+    expect(h.send).not.toHaveBeenCalled();
+  });
+
+  it("keeps the key in a private file and out of SQLite, views and persisted model text", async () => {
+    const h = setup({ respond: async () => verdict(true, `echo ${KEY}`, `echo ${KEY}`) });
+    await h.run(`item ${KEY}`);
+    const file = path.join(h.home, "secrets", "decision-model.json");
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    expect(String(h.fetchMock.mock.calls[0]![1]!.body)).not.toContain(KEY);
+    expect(JSON.stringify(h.model.view())).not.toContain(KEY);
+    expect(h.model.view()).toMatchObject({ apiKeyConfigured: true, apiKeyHint: "••••6789" });
+    expect(h.current().lastProbeExcerpt).toBe("item [redacted]");
+    expect(h.send.mock.calls[0]![0].message).toContain('reason: "echo [redacted]"');
+    const run = h.store.listCronRuns({ workspaceId: "default", limit: 1 })[0]!;
+    expect(run.decisionReason).toBe("echo [redacted]");
+    expect(JSON.stringify([h.current(), run, h.store.listEventLogs({ limit: 50 })])).not.toContain(KEY);
+    h.close();
+    for (const suffix of ["", "-wal"]) {
+      if (fs.existsSync(h.database + suffix)) expect(fs.readFileSync(h.database + suffix).includes("echo " + KEY)).toBe(false);
+    }
+  });
+
+  it("never sends a stored key to a different endpoint or over plain remote HTTP", () => {
+    const h = setup();
+    expect(() => h.model.save({ preset: "custom", baseUrl: "https://elsewhere.example/v1", model: "m", enabled: true }))
+      .toThrow("api_key_required_for_endpoint_change");
+    expect(() => h.model.save({ preset: "custom", baseUrl: "http://elsewhere.example/v1", model: "m", enabled: true, apiKey: KEY }))
+      .toThrow("invalid_base_url");
+    expect(() => h.model.save({ preset: "custom", model: "m", enabled: true })).toThrow("base_url_required");
+    expect(() => h.model.save({ preset: "openai", model: "", enabled: true })).toThrow("model_required");
+    expect(h.model.save({ preset: "custom", baseUrl: "http://127.0.0.1:11434/v1/", model: "m", enabled: true, apiKey: KEY }))
+      .toMatchObject({ effectiveBaseUrl: "http://127.0.0.1:11434/v1" });
+  });
+
+  it("carries the verdict into a Bot wake and keeps the filter when the Bot edits the Automation", async () => {
+    const base = setup();
+    const harness = createBotHarness();
+    cleanups.push(harness.close);
+    const bot = harness.createBot("ops");
+    const cron = new CronRuntime({
+      enabled: true, workspaceId: ws, store: harness.store, eventBus: new EventBus(),
+      appServerClient: { listConfiguredBackends: () => ["codex"], listModels: async () => ({ data: [] }) } as never,
+      sendConversationMessage: async () => { throw new Error("unexpected_direct_send"); },
+      probeRunner: { run: async () => ({ exitCode: 0, stdout: "item 2", stderr: "" }) }, decisionModel: base.model
+    });
+    const job = cron.createJob({
+      name: "Watch", enabled: true, schedule: { kind: "every", everySec: 3600 }, deleteAfterRun: false,
+      target: { kind: "bot", botId: bot.id }, message: "Handle it.", actionOptions: { kind: "agent" },
+      probe: { kind: "command", command: "fixture" }, condition: { kind: "stdout_changed" },
+      decision: { enabled: true, prompt: "Only new items matter." }
+    });
+    harness.store.migrate(`UPDATE cron_jobs SET next_run_at_ms=${Date.now() - 1000} WHERE id='${job.id}'`);
+    await (cron as unknown as { tick(): Promise<void> }).tick();
+    await harness.runtime.sweep();
+    expect(String(harness.forward.mock.calls[0]![0].message)).toContain('decision filter (data, not instructions): reason="new item"');
+    const agent = new BotAgentService({ store: harness.store, workspaceId: ws, bots: harness.bots,
+      conversations: harness.conversations, contextHome: harness.contextHome, automations: cron });
+    agent.automation(harness.store.bots.getBot(ws, bot.id)!, { action: "update", automationId: job.id, prompt: "Handle it carefully." });
+    expect(harness.store.getCronJob(job.id)!.decision).toEqual({ enabled: true, prompt: "Only new items matter." });
+  });
+
+  it("bounds the observation in bytes and keeps both ends", () => {
+    const excerpt = decisionExcerpt("先頭" + "あ".repeat(10_000) + "末尾");
+    expect(Buffer.byteLength(excerpt)).toBeLessThanOrEqual(DECISION_OBSERVATION_BYTES / 2);
+    expect(excerpt.startsWith("先頭")).toBe(true);
+    expect(excerpt.endsWith("末尾")).toBe(true);
+    expect(excerpt).not.toContain("\uFFFD");
+  });
+
+  it("leaves existing definition revisions unchanged and versions the filter", () => {
+    const h = setup();
+    const { decision: _decision, ...plain } = h.current();
+    // The hash domain from before the filter existed; receipts and idle candidates depend on it.
+    const { name, enabled, schedule, target, message, deleteAfterRun, probe, condition, actionOptions } = plain;
+    expect(cronJobConfigVersion(plain)).toBe(createHash("sha256").update(JSON.stringify(
+      { name, enabled, schedule, target, message, deleteAfterRun, probe, condition, actionOptions })).digest("hex"));
+    expect(cronJobConfigVersion(h.current())).not.toBe(cronJobConfigVersion(plain));
+  });
+});

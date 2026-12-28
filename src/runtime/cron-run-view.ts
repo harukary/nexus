@@ -35,6 +35,7 @@ export function projectCronRun(store:SqliteStore,run:CronRunEntry){
     /** How many notices the Bot raised in that turn; absent for Thread runs. */
     ...(bot?{noticeCount:bot.noticeCount}:{}),
     projectId:run.projectId,
+    decisionStatus:run.decisionStatus??null,decisionReason:run.decisionReason??null,
     backendKind,turnId,
     turnStatus:state==="accepted"&&run.actionKind!=="command"?turn?.status??"unknown":null,
     turnUpdatedAt:turn?.updatedAt??null,

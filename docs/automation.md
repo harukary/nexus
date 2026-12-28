@@ -109,6 +109,29 @@ Discover roots with `nexusctl project worktrees` and the project API. The comman
 
 An optional filter can include `probe` (command, cwd, timeoutSec) and `condition` (`always`, `command_success`, `command_exit_code`, `stdout_contains`, `stdout_regex`, or `stdout_changed`). `stdout_changed` compares the SHA-256 hash of trimmed probe stdout against the last accepted run's hash and skips with zero model cost when unchanged. Probes execute before the action and can have side effects. A skipped condition does not launch the action. Event filters are available only for Event trigger definitions.
 
+### Decision filter
+
+`filter.decision` (`{"enabled": true, "prompt": "..."}`) adds one model judgment to a definition that has a probe: is this change worth starting the action? It is off by default, and it decides nothing else; notification, questions and follow-up stay with the action's agent.
+
+Execution order:
+
+1. The probe runs and the mechanical condition is evaluated. A mismatch skips the run and no model is called.
+2. With the filter enabled and the Host's Decision Model configured, the model receives the criterion, the previous and current probe stdout (at most 8 KiB together, keeping the start and end of long output) and the exit code. Probe output is passed as untrusted data, separate from the instructions, and no tools are offered. Without a registered API key or model, or with the Decision Model switched off, the mechanical condition alone decides.
+3. `trigger: false` skips the run with `decision_filtered`. `trigger: true` starts the action with the returned reason and summary as data.
+
+A configured call that fails (authentication, timeout, network, redirect, non-2xx, malformed answer or an unreadable settings file) starts nothing. The run is recorded as skipped with reason `decision_error` and a fixed error code in `decisionReason`; it sends no failure notification. The change stays unjudged, so a recurring schedule judges it again at its ordinary cadence. A one-time schedule is disabled and an Event run is not retried. The `previous` output is the last one that was accepted or filtered. Each run records `decisionStatus` (`unconfigured`, `passed`, `filtered` or `error`) and `decisionReason`. `automation test` evaluates only the mechanical condition.
+
+The Decision Model is a Host setting, shown under Providers in Desktop and Mobile:
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/decision-model` | Settings, `apiKeyConfigured` and a masked hint |
+| `PUT /api/decision-model` | `preset` (`openrouter`, `openai`, `gemini`, `custom`), optional `baseUrl`, `model`, `enabled`, optional `apiKey` |
+| `DELETE /api/decision-model/api-key` | Remove the key and return to mechanical filtering |
+| `POST /api/decision-model/test` | One explicit call with a fixed sample |
+
+The endpoint is any OpenAI-compatible Chat Completions API that supports JSON object responses. No default model is chosen; a model is required to register a key. The key is stored only in `$NEXUS_HOME/secrets/decision-model.json` (mode `0600`), is never returned, and is accepted only over a direct loopback connection or a local HTTPS proxy. The provider URL must be HTTPS or loopback HTTP, redirects are refused, and changing the endpoint requires entering the key again. No environment variable overrides these settings. Model calls are billed by the provider, at most one per run that passes the mechanical condition.
+
 ## Agent/operator commands
 
 ```sh

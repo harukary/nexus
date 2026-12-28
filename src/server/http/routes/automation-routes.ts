@@ -5,7 +5,7 @@ import {APP_WORKSPACE_ID as ws} from "../../../config/workspace.js";
 import type {AutomationActionOptions,AutomationEventTrigger,CronJobEntry,CronJobTiming,SqliteStore} from "../../../storage/sqlite.js";
 import {cronJobConfigVersion,type CronRuntime} from "../../../runtime/cron-runtime.js";
 import {agentOptionsSchema,commandOptionsSchema,automationBackendSchema,automationEffortSchema,automationTargetSchema,automationActionOptionsSchema,resolveAutomationWorkTarget,validateAutomationAgent,resolveAutomationAgentSettings,needsAutomationSource,eventTriggerSchema,eventFilterSchema,validEventTiming} from "../../../runtime/automation-contract.js";
-import {cronScheduleSchema,cronJobTargetSchema,cronJobProbeSchema,cronJobConditionSchema,normalizeCronCondition,normalizeCronProbe} from "../../../runtime/automation-contract.js";
+import {cronScheduleSchema,cronJobTargetSchema,cronJobProbeSchema,cronJobConditionSchema,normalizeCronCondition,normalizeCronProbe,cronJobDecisionSchema,normalizeCronDecision} from "../../../runtime/automation-contract.js";
 import {getRequestActor,actorIdFromRequest,type AuthActor} from "../device-auth.js";
 import {createHash} from "node:crypto";
 import {projectCronRun} from "../../../runtime/cron-run-view.js";
@@ -23,7 +23,7 @@ const definitionFields={
     z.object({kind:z.literal("schedule"),schedule:cronScheduleSchema,deleteAfterRun:z.boolean().default(false)}).strict(),
     eventTriggerSchema.omit({filter:true})
   ]),
-  filter:eventFilterSchema.extend({probe:cronJobProbeSchema.optional(),condition:cronJobConditionSchema.optional()}).strict().optional(),
+  filter:eventFilterSchema.extend({probe:cronJobProbeSchema.optional(),condition:cronJobConditionSchema.optional(),decision:cronJobDecisionSchema.optional()}).strict().optional(),
   action:actionSchema
 };
 const definitionSchema=z.object(definitionFields).strict();
@@ -38,7 +38,7 @@ const scheduleEditSchema=enabledSchema.extend({
   name:definitionFields.name,
   trigger:z.object({kind:z.literal("schedule"),schedule:cronScheduleSchema,deleteAfterRun:z.boolean()}).strict(),
   action:z.object({prompt:z.string().max(256*1024).refine(value=>Boolean(value.trim()))}).strict(),
-  filter:z.object({condition:cronJobConditionSchema.nullable()}).strict().optional()
+  filter:z.object({condition:cronJobConditionSchema.nullable().optional(),decision:cronJobDecisionSchema.optional()}).strict().optional()
 }).strict();
 const patchSchema=z.union([enabledSchema,scheduleEditSchema]);
 const isAgentSchedule=(job:CronJobEntry)=>!job.eventTrigger&&(job.actionOptions?.kind??"agent")==="agent";
@@ -62,7 +62,7 @@ function publicDefinition(job:CronJobEntry,full=false,actor:AuthActor|null=null)
       {kind:options.kind,backend:options.backend,model:options.model,reasoningEffort:options.reasoningEffort,
         workTarget:options.workTarget,target:options.sourceContext==="fork"?{kind:"fork"}:job.target,...(full?{prompt:job.message}:{})},
     conditional:Boolean(job.probe),
-    ...(full?{filter:{...job.eventTrigger?.filter,...(job.probe?{probe:job.probe}:{}),...(job.condition?{condition:job.condition}:{})}}:
+    ...(full?{filter:{...job.eventTrigger?.filter,...(job.probe?{probe:job.probe}:{}),...(job.condition?{condition:job.condition}:{}),...(job.decision?{decision:job.decision}:{})}}:
       {...(job.eventTrigger?.filter?{filter:job.eventTrigger.filter}:{})}),
     permissions:{readBody:manage,manage,run:manage&&!needsAutomationSource(options),test:manage&&Boolean(job.probe)},
     running:job.running,nextRunAtMs:job.nextRunAtMs??null,lastRunAtMs:job.lastRunAtMs??null,
@@ -96,6 +96,9 @@ export function registerAutomationRoutes(app:FastifyInstance,deps:{
     if(!def.filter?.probe&&def.filter?.condition&&def.filter.condition.kind!=="always")
       throw new Error("condition_requires_probe");
     const probe=normalizeCronProbe(def.filter?.probe),condition=normalizeCronCondition(def.filter?.condition);
+    const decision=normalizeCronDecision(def.filter?.decision);
+    // The filter judges probe output; without a probe there is nothing to judge.
+    if(!probe&&decision?.enabled)throw new Error("decision_requires_probe");
     const {action}=def;
     let target: CronJobEntry["target"],message:string,actionOptions:AutomationActionOptions;
     if(action.kind==="agent"){
@@ -124,17 +127,17 @@ export function registerAutomationRoutes(app:FastifyInstance,deps:{
       target={kind:"new_each_run"};message=script;
     }
     if(needsAutomationSource(actionOptions)&&def.trigger.kind!=="event")throw new Error("automation_source_requires_event");
-    const {probe:_probe,condition:_condition,...eventFilter}=def.filter??{};
+    const {probe:_probe,condition:_condition,decision:_decision,...eventFilter}=def.filter??{};
     if(def.trigger.kind==="schedule"&&Object.keys(eventFilter).length)throw new Error("event_filter_requires_event");
     const timing:CronJobTiming=def.trigger.kind==="schedule"?{schedule:def.trigger.schedule}:
       {eventTrigger:{...def.trigger,...(Object.keys(eventFilter).length?{filter:eventFilter}:{})} as AutomationEventTrigger};
     return {name:def.name,enabled:def.enabled,...timing,deleteAfterRun:def.trigger.kind==="schedule"&&def.trigger.deleteAfterRun,
-      actionOptions,target,message,...(probe?{probe}:{}),...(condition?{condition}:{})};
+      actionOptions,target,message,...(probe?{probe}:{}),...(condition?{condition}:{}),...(decision?{decision}:{})};
   }
   const invalid=(reply:FastifyReply,error:unknown)=>{
     // Do not return schema input or arbitrary provider details.
     const message=error instanceof Error?error.message:"invalid_automation";
-    const known=["scheduled_time_must_be_future","condition_requires_probe","event_filter_requires_event","invalid_event_timing","automation_target_unavailable",
+    const known=["scheduled_time_must_be_future","condition_requires_probe","decision_requires_probe","event_filter_requires_event","invalid_event_timing","automation_target_unavailable",
       "automation_work_target_unavailable","automation_source_requires_event","automation_target_conflict","work_target_unavailable","work_target_invalid","project_not_found",
       "project_working_dir_outside_roots","backend_unavailable","backend_models_unavailable","invalid_ai_model",
       "default_model_unavailable","invalid_reasoning_effort","automation_bot_unavailable"];
@@ -235,13 +238,15 @@ export function registerAutomationRoutes(app:FastifyInstance,deps:{
       if(!isAgentSchedule(job))return reply.code(409).send({error:"not_agent_schedule"});
       if(patch.enabled&&patch.trigger.schedule.kind==="at"&&patch.trigger.schedule.atMs<=Date.now())
         return reply.code(400).send({error:"scheduled_time_must_be_future"});
-      const condition=patch.filter===undefined?job.condition:normalizeCronCondition(patch.filter.condition??undefined);
+      const condition=patch.filter?.condition===undefined?job.condition:normalizeCronCondition(patch.filter.condition??undefined);
+      const decision=patch.filter?.decision===undefined?job.decision:normalizeCronDecision(patch.filter.decision);
       if(condition&&condition.kind!=="always"&&!job.probe)return reply.code(400).send({error:"condition_requires_registered_probe"});
+      if(decision?.enabled&&!job.probe)return reply.code(400).send({error:"decision_requires_registered_probe"});
       const result=runtime!.updateJob(id,{
         name:patch.name,enabled:patch.enabled,schedule:patch.trigger.schedule,deleteAfterRun:patch.trigger.deleteAfterRun,
         target:job.target,message:patch.action.prompt,
         ...(job.actionOptions?{actionOptions:job.actionOptions}:{}),...(job.probe?{probe:job.probe}:{}),
-        ...(condition?{condition}:{})
+        ...(condition?{condition}:{}),...(decision?{decision}:{})
       },patch.expectedRevision,{disabledBy:patch.enabled?null:"operator"});
       return result.status==="updated"?publicDefinition(result.job,true,getRequestActor(request)):
         reply.code(result.status==="not_found"?404:409).send({error:result.status});

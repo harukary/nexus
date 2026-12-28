@@ -137,6 +137,10 @@ const MOBILE_OPERATOR_ROUTES: ReadonlyArray<{ method: string; pattern: RegExp }>
   route("GET", "/api/projects/:p/git/diff"),
   route("GET", "/api/projects/:p/git/commits"),
 
+  route("GET", "/api/decision-model"),
+  route("PUT", "/api/decision-model"),
+  route("DELETE", "/api/decision-model/api-key"),
+  route("POST", "/api/decision-model/test"),
   route("GET", "/api/provider-management"),
   route("GET", "/api/provider-management/:p/permissions"),
   route("PUT", "/api/provider-management/:p/permissions"),

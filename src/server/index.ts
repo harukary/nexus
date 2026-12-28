@@ -36,6 +36,7 @@ import { KeychainMcpOAuthVault } from "../context/mcp-gateway-vault.js";
 import { McpGatewayOAuthService } from "../context/mcp-gateway-oauth.js";
 import { HeartbeatRuntime } from "../runtime/heartbeat-runtime.js";
 import { runLogRetentionSweep as runRetentionSweep } from "../runtime/log-retention.js";
+import { DecisionModel } from "../runtime/decision-model.js";
 import { CronRuntime } from "../runtime/cron-runtime.js";
 import { resolveNexusContextHome } from "../context/shared-context-sync.js";
 import { OpencodeClient } from "../backends/opencode/client.js";
@@ -1005,6 +1006,7 @@ async function bootstrap(): Promise<void> {
       store,
       eventBus,
       probeEnvironment:hostCliEnv,
+      decisionModel: new DecisionModel(env.NEXUS_HOME),
       tickMs: automationSettings.cronTickSec * 1000
     });
     const cloudflareAccessAuth = createCloudflareAccessAuth(env);

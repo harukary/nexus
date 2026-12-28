@@ -6,7 +6,7 @@ import type {AutomationActionOptions,SqliteStore} from "../storage/sqlite.js";
 import {projectWorkRoots,resolveWorkTarget} from "../projects/worktrees.js";
 import {isWithinRoot} from "../projects/workspace-reader.js";
 import {isValidTimeZone} from "../core/time-zone.js";
-import {AUTOMATION_EVENTS,type CronJobTiming,type AutomationEventTrigger,type AutomationEvent,type CronJobCondition,type CronJobProbe} from "../storage/types.js";
+import {AUTOMATION_EVENTS,type CronJobTiming,type AutomationEventTrigger,type AutomationEvent,type CronJobCondition,type CronJobProbe,type CronJobDecision} from "../storage/types.js";
 
 export const cronJobTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("conversation"), conversationId: z.string().trim().min(1) }).strict(),
@@ -56,6 +56,18 @@ export const cronJobConditionSchema = z.union([
     }
   })
 ]);
+
+export const cronJobDecisionSchema = z.object({
+  enabled: z.boolean(),
+  prompt: z.string().trim().max(4000)
+}).strict().refine(value => !value.enabled || value.prompt.length > 0, {message: "decision prompt is required", path: ["prompt"]});
+
+/** An untouched, switched-off filter is not part of the definition. */
+export function normalizeCronDecision(
+  decision: z.infer<typeof cronJobDecisionSchema> | undefined
+): CronJobDecision | undefined {
+  return decision && (decision.enabled || decision.prompt) ? {enabled: decision.enabled, prompt: decision.prompt} : undefined;
+}
 
 export function normalizeCronProbe(probe: z.infer<typeof cronJobProbeSchema> | undefined): CronJobProbe | undefined {
   if (!probe) {
