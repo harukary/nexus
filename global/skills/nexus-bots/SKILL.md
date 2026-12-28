@@ -25,7 +25,9 @@ Only when creating a new work Thread, also read `backendLimits` in overview and 
 2. **Fit** the model to the work: design or hard implementation, routine implementation, or light investigation.
 3. **Balance** when candidates are equally suitable: prefer the one with more quota left, or the one whose `resetsAt` is near so quota is used before it resets.
 
-`unknown` means no reading: assume neither 0% nor 100%. `fetchedAt` shows how old a reading is. If nothing qualifies, tell the user instead of using a model that bills extra. When you report a dispatch, add one line on why you chose it (fit, remaining quota).
+As a baseline (overridden by a Bot's own `AGENTS.md` routing policy), factor in each provider's subscription plan tier using the reported `planType` when available or the user's known plan: higher-tier plans may use main and top-tier models within quota, while lower-tier plans should default to economical or mid-tier models and reserve top-tier models for design, hard debugging, or high-stakes reviews. Still avoid any backend that is `unavailable` or has a window at `usedPercent` 90 or more before reset.
+
+`unknown` means no reading: assume neither 0% nor 100%. `fetchedAt` shows how old a reading is. If nothing qualifies, tell the user instead of using a model that bills extra. When you report a dispatch, add one line on why you chose it (fit, plan tier, remaining quota).
 
 ```bash
 nexus bot dispatch --thread-id "<id>" --prompt "<next step and expected evidence>"
@@ -88,7 +90,7 @@ Respect operator pauses and removals: if an Automation is paused by the operator
 
 Only create a specialist when requested or when a responsibility clearly needs separate identity, memory or settings. Check whether an existing Bot can cover it. Only the leader role can create Bots.
 
-1. Confirm the smallest useful Project scope and available tools. Write a short `AGENTS.md` describing the role, expected outcomes, permitted reversible actions, approval boundaries, when to report, the Bot's model routing policy (usual backend and model, when to escalate to a stronger one, and remaining-quota and saving rules), and initial Automations.
+1. Confirm the smallest useful Project scope and available tools. Write a short `AGENTS.md` describing the role, expected outcomes, permitted reversible actions, approval boundaries, when to report, the Bot's model routing policy (usual backend and model, when to escalate to a stronger one, plan-tier and quota/saving rules — overriding the baseline above), and initial Automations.
 2. Create the Bot with its instructions and verify its entry in overview.
 
 ```bash
