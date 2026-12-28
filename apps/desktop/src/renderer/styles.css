@@ -361,6 +361,9 @@ svg{flex:none}
 .message.user{margin-bottom:34px}
 .message.user .message-actions{position:absolute;top:100%;right:0;margin:0;padding-top:3px;flex-wrap:nowrap;opacity:0;transition:opacity .12s ease}
 .message.user:hover .message-actions,.message.user:focus-within .message-actions{opacity:1}
+.message.user.pending-message.uncertain{opacity:.82}
+.pending-message-status{position:absolute;top:100%;right:0;padding-top:4px;display:flex;align-items:center;justify-content:flex-end;gap:6px}
+.pending-spinner{width:14px;height:14px;border:2px solid var(--border);border-top-color:var(--muted);border-radius:50%;animation:nexus-spin .8s linear infinite;flex:none}
 .message.assistant .message-actions{margin-top:8px;padding-top:6px;border-top:1px solid var(--border-subtle)}
 .checkout-link{margin-right:auto;color:var(--muted);font-size:12px}
 .timeline [tabindex="-1"]{scroll-margin-block:14px}

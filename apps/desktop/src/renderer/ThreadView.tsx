@@ -12,6 +12,14 @@ import {AnchoredPanel} from "./AnchoredPanel";
 import {GoalStrip} from "./GoalStrip";
 import {formatMonthDayTime} from "@nexus/client/time";
 import { buildTimeline, containsMessage, entryKey } from "@nexus/client/timeline";
+import {
+  hasCanonicalPendingMessage,
+  shouldClearAcceptedBubble,
+  shouldRenderPendingBubble,
+  shouldShowPendingSpinner,
+  shouldSuppressPendingBanner,
+  type PendingMessageBubble
+} from "@nexus/client/pendingMessage";
 import { automatedInputLabel } from "@nexus/client/automatedInput";
 import {useThreadHistory} from "./useThreadHistory";
 import {ApprovalFacts,InteractionHistory} from "./InteractionHistory";
@@ -160,6 +168,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [pending,setPending]=useState<PendingOperation|null>(null);
+  const [pendingBubble,setPendingBubble]=useState<PendingMessageBubble|null>(null);
   const [receiptReady,setReceiptReady]=useState(false);
   const [queueRetry,setQueueRetry]=useState<QueueEnqueueRequest|null>(null);
   const [dialog,setDialog]=useState<"settings"|"details"|"references"|"branches"|"interactions"|null>(null);
@@ -169,6 +178,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
   const operationLock=useRef(false);
   useEffect(()=>{
     let active=true;
+    setPendingBubble(null);
     void window.nexus.pendingSend(serverId,threadId).then(result=>{
       if(!active)return;
       if(result.ok){setPending(result.value);setReceiptReady(true);}
@@ -236,10 +246,33 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
     setReceiptReady(false);
     return undefined;
   };
+  const entries=page?buildTimeline(page.blocks):[];
+  const showPendingBubble=shouldRenderPendingBubble(entries,pendingBubble,viewingLatest);
+  const showPendingSpinner=shouldShowPendingSpinner(pendingBubble);
+  const suppressPendingBanner=shouldSuppressPendingBanner(pendingBubble,entries,viewingLatest);
+  useEffect(()=>{
+    if(!pendingBubble||pendingBubble.phase!=="accepted")return;
+    if(hasCanonicalPendingMessage(entries,pendingBubble)||shouldClearAcceptedBubble(entries,pendingBubble,page?.latestSeq??null)){
+      setPendingBubble(null);
+    }
+  },[entries,pendingBubble,page?.latestSeq]);
+  const pendingMessage:ConversationMessage|null=pendingBubble?{
+    messageId:-1,conversationId:threadId,inContext:false,turnId:null,direction:"inbound",kind:"user",phase:pendingBubble.phase,
+    text:pendingBubble.text,fileRefs:pendingBubble.fileRefs,artifactIds:pendingBubble.artifactIds,
+    ...(pendingBubble.invocations?.length?{invocations:pendingBubble.invocations}:{}),
+    mediaUrls:[],sourceConversationId:null,sourceMessageId:null,committedSeq:null,revision:0,createdAt:"",updatedAt:""
+  }:null;
   const settleSend=async(status:string,requestId:string)=>{
-    if(status==="accepted"){settleDraft(requestId);setPending(null);history.toLatest();}
-    else if(status==="rejected"){setPending(null);setError("The host rejected the input. Your draft has been kept.");}
-    else setError("Input delivery is not confirmed. Check the original request.");
+    if(status==="accepted"){
+      settleDraft(requestId);setPending(null);history.toLatest();
+      setPendingBubble(prev=>prev&&prev.clientRequestId===requestId?{...prev,phase:"accepted",submitting:false}:prev);
+    }else if(status==="rejected"){
+      setPending(null);setPendingBubble(prev=>prev&&prev.clientRequestId===requestId?null:prev);
+      setError("The host rejected the input. Your draft has been kept.");
+    }else{
+      setPendingBubble(prev=>prev&&prev.clientRequestId===requestId?{...prev,phase:"uncertain",submitting:false}:prev);
+      setError("Input delivery is not confirmed. Check the original request.");
+    }
     await refresh();
   };
   const enqueue=async(body:QueueEnqueueRequest)=>{
@@ -317,9 +350,29 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
         await enqueue({clientRequestId:requestId,
           expectedSettings:{...data.aiSettings.effective,revision:data.aiSettings.revision},input:draft});
       }else{
+        const baselineLastMessageId=page&&!page.hasMoreNewer?(page.blocks.at(-1)?.lastId??0):null;
+        const baselineLatestSeq=page&&!page.hasMoreNewer?page.latestSeq:null;
         setPending({kind:"send",requestId,deviceId:host.deviceId});
+        setPendingBubble({
+          clientRequestId:requestId,phase:"sending",submitting:true,
+          text:draft.text,fileRefs:draft.fileRefs,artifactIds:draft.artifactIds,
+          ...(draft.invocations?.length?{invocations:draft.invocations}:{}),
+          baselineLastMessageId,baselineLatestSeq
+        });
+        if(viewingLatest){
+          requestAnimationFrame(()=>{
+            const node=timelineElement.current;
+            if(node)node.scrollTop=node.scrollHeight;
+          });
+        }
         try{const result=unwrap(await window.nexus.call(serverId,"sendMessage",threadId,requestId,draft,action));await settleSend(result.status,requestId);}
-        catch(e){const current=await readPending();setError((e as Error).message+(current===null?"":" Check the original request before sending again."));await refresh();}
+        catch(e){
+          const current=await readPending();
+          if(current===null)setPendingBubble(prev=>prev&&prev.clientRequestId===requestId?null:prev);
+          else setPendingBubble(prev=>prev&&prev.clientRequestId===requestId?{...prev,phase:"uncertain",submitting:false}:prev);
+          setError((e as Error).message+(current===null?"":" Check the original request before sending again."));
+          await refresh();
+        }
       }
     }finally{end();}
   };
@@ -334,7 +387,8 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
       }else{
         const receipt=unwrap(await window.nexus.call(serverId,"getSendRequest",threadId,pending.requestId));
         if(sendReceiptDisposition(receipt)==="abandoned"){
-          setPending(null);setError("The unresolved request was abandoned. Its draft has been kept.");await refresh();
+          setPending(null);setPendingBubble(prev=>prev&&prev.clientRequestId===pending.requestId?null:prev);
+          setError("The unresolved request was abandoned. Its draft has been kept.");await refresh();
         }else await settleSend(receipt.status,pending.requestId);
       }
     }catch(e){setError((e as Error).message+" Delivery has not been confirmed.");}
@@ -342,7 +396,8 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
   };
   const forget=async()=>{
     if(!pending||!begin())return;
-    try{if(unwrap(await window.nexus.forgetPending(serverId,threadId,pending.requestId))){await readPending();setQueueRetry(null);await refresh();}}
+    const requestId=pending.requestId;
+    try{if(unwrap(await window.nexus.forgetPending(serverId,threadId,requestId))){await readPending();setPendingBubble(prev=>prev&&prev.clientRequestId===requestId?null:prev);setQueueRetry(null);await refresh();}}
     catch(e){setError((e as Error).message);}finally{end();}
   };
   const retryQueue=async()=>{
@@ -524,7 +579,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
       {parent&&!page?.hasMoreOlder&&<button className="branch-link" onClick={()=>openBranch(parent.conversationId)}><GitBranch size={13}/>Parent thread{parent.title?" · "+parent.title:""}{self?.forkBoundaryMessageId!=null?" (branched here)":""}</button>}
       {!page?.hasMoreOlder&&childLinks(null)}
       {page?.blocks.length===0&&<div className="empty-thread">Start a conversation with your agent.</div>}
-      {page&&buildTimeline(page.blocks).map(entry=>{if(entry.kind==="work")return <WorkLog key={entryKey(entry)} entry={entry} host={host} threadId={threadId} reveal={match.messageId} names={artifactNames} openFile={openFile}/>;const inlinedArtifactIds=new Set(extractArtifactRefIds(entry.msg.text));const actions=<div className="message-actions">
+      {page&&entries.map(entry=>{if(entry.kind==="work")return <WorkLog key={entryKey(entry)} entry={entry} host={host} threadId={threadId} reveal={match.messageId} names={artifactNames} openFile={openFile}/>;const inlinedArtifactIds=new Set(extractArtifactRefIds(entry.msg.text));const actions=<div className="message-actions">
         <time className="message-time" dateTime={entry.msg.createdAt}>{formatMonthDayTime(entry.msg.createdAt)}{entry.msg.phase==="unconfirmed"?" · Delivery unconfirmed":entry.msg.phase==="partial"?" · Partial output":""}</time>
         {entry.kind==="user"&&<div className="input-navigation"><button className="icon-button" aria-label="Previous input" title="Previous input" disabled={!page.hasMoreOlder&&page.blocks[0]?.id===entry.firstId} onClick={()=>void jumpInput(entry.firstId,"previous")}><ArrowUp size={13}/></button><button className="icon-button" aria-label="Next input" title="Next input" disabled={!page.hasMoreNewer&&page.blocks.at(-1)?.id===entry.firstId} onClick={()=>void jumpInput(entry.firstId,"next")}><ArrowDown size={13}/></button></div>}
         {entry.kind==="assistant"&&entry.msg.kind==="assistant"&&projectId&&target?.rootId&&host.info?.capabilities.gitDiff&&
@@ -535,6 +590,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
         {entry.kind==="assistant"&&<button aria-label="Regenerate answer in new thread" className="icon-button" disabled={!eligibleFork} onClick={()=>prepareFork("regenerate",entry.msg)}><RotateCcw size={14}/></button>}
       </>}</div>;
         return <article key={entryKey(entry)} tabIndex={-1} data-entry={entryKey(entry)} data-first-id={entry.firstId} data-last-id={entry.lastId} data-message-id={entry.msg.messageId} data-message-kind={entry.msg.kind} data-running={entry.kind==="assistant"&&entry.running} className={"message "+entry.kind}>{entry.kind==="assistant"&&<strong className="message-source">{entry.msg.kind==="error"?"Error":entry.msg.kind==="assistant"?"Agent reply":"Agent output"}</strong>}{entry.kind==="automated"?<AutomatedInput message={entry.msg} revealed={match.messageId===entry.msg.messageId}>{actions}</AutomatedInput>:entry.msg.text&&<Message text={entry.msg.text} allowHtmlPreview={entry.kind==="assistant"&&entry.msg.kind==="assistant"} streaming={entry.kind==="assistant"&&entry.running} artifactContext={{host,message:entry.msg,names:artifactNames}}/>}<InputReferences input={entry.msg} names={artifactNames} includeArtifacts={false} openFile={openFile}/><MessageArtifacts host={host} message={entry.msg} names={artifactNames} excludeIds={inlinedArtifactIds}/>{entry.kind!=="automated"&&actions}{childLinks(entry.msg.messageId)}</article>;})}
+      {showPendingBubble&&pendingBubble&&pendingMessage&&<article className={"message user pending-message"+(pendingBubble.phase==="uncertain"?" uncertain":"")} data-pending-request-id={pendingBubble.clientRequestId} data-pending-phase={pendingBubble.phase} aria-live="polite">{pendingBubble.text&&<Message text={pendingBubble.text} artifactContext={{host,message:pendingMessage,names:artifactNames}}/>}<InputReferences input={pendingMessage} names={artifactNames} includeArtifacts={false} openFile={openFile}/><MessageArtifacts host={host} message={pendingMessage} names={artifactNames} excludeIds={new Set(extractArtifactRefIds(pendingBubble.text))}/>{showPendingSpinner?<div className="pending-message-status"><span className="pending-spinner" role="status" aria-label="Sending"/></div>:pendingBubble.phase==="uncertain"?<div className="pending-message-status"><span className="meta">Delivery unconfirmed</span></div>:null}</article>}
       <div>{groupApprovals((data?.interactions??[]).filter(i=>i.kind==="approval")).map(group=><ApprovalCard key={group[0]!.capabilities?.group??interactionViewKey(group[0]!)} scope={[host.name,data?.project?.name,rootName].filter(Boolean).join(" · ")} items={group} disabled={!writeReady||busy||snapshot.isError||verifyingVisit}
         resolve={async(id,body)=>{
           if(!canResolveInteraction(readSnapshot(),id,body))throw new Error("The request changed. Review its current state.");
@@ -563,7 +619,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
         {notice&&<p className="meta">{notice}</p>}
         {error&&<p role="alert" className="error">{error}</p>}
         {!receiptReady&&!busy&&<button className="secondary" disabled={!writeReady} onClick={()=>void readPending()}>Check pending requests</button>}
-        {pending&&<div className="pending-operation">
+        {pending&&!suppressPendingBanner&&<div className="pending-operation">
           <CircleAlert size={15} aria-hidden="true"/><p><strong>Sending is paused: a {pendingLabels[pending.kind]} was not confirmed.</strong> {pending.deviceId&&pending.deviceId!==host.deviceId?"Reconnect with the original device connection to resolve it.":pending.kind==="fresh-thread"?"Retry it; the same new thread is reused if the host already created it.":pending.kind==="fork"?"The branch may or may not exist. Check branches; then dismiss this warning to send again.":"The host may already have it. Check its status before sending again, so it is not sent twice."}</p>
           <div className="inline-actions">
             {pending.kind==="fresh-thread"?<button className="secondary" disabled={!writeReady||busy||pending.deviceId!==host.deviceId} onClick={()=>void retryFresh()}>Retry same new thread</button>:pending.kind==="fork"?<button className="secondary" disabled={!writeReady||busy} onClick={()=>setDialog("branches")}>Check branches</button>:<button className="secondary" disabled={!writeReady||busy||!!pending.deviceId&&pending.deviceId!==host.deviceId} onClick={()=>void check()}>Check {pending.kind==="queue"?"queue registration":"send status"}</button>}

@@ -7,6 +7,7 @@ import {Alert} from "react-native";
 import {MAX_BINARY_BYTES,NexusApiError,isDefiniteSubmissionRejection,sendReceiptDisposition} from "@nexus/client/client";
 import type {ConversationSnapshot,ConversationQueue,QueueEnqueueReceipt,QueueMutation,ForkResponse} from "@nexus/client/types";
 import {inputActions,type ComposerAction} from "@nexus/client/queueUi";
+import type {PendingMessageBubble} from "@nexus/client/pendingMessage";
 import {useAuth} from "../../state/authStore";
 import {useI18n} from "../../i18n/I18nProvider";
 import {previewExists,previewGeneration,writePreview} from "../../state/previewCache";
@@ -49,10 +50,11 @@ export function makeClientRequestId(): string {
  * The server owns execution; reconciliation is read-only except for an explicit
  * retry of the same Queue registration.
  */
-export function useThreadComposer({conversationId,snapshot,local,updateQueue,invalidateConversation,followAfterSend,operation,onFreshThread}:{
+export function useThreadComposer({conversationId,snapshot,local,updateQueue,invalidateConversation,followAfterSend,getTimelineTail,operation,onFreshThread}:{
   conversationId:string;snapshot:ConversationSnapshot|undefined;
   local:ReturnType<typeof useConversationLocalStore>;
   updateQueue:(incoming:ConversationQueue)=>void;invalidateConversation:()=>void;followAfterSend:()=>void;
+  getTimelineTail?:()=>{lastMessageId:number;latestSeq:number}|null;
   operation:ReturnType<typeof useThreadOperation>;
   onFreshThread:(id:string,sourceArchived:boolean)=>void;
 }){
@@ -63,10 +65,15 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
   const {isHydrated,getDraft,setDraft,clearDraftIfUnchanged,flushDraft,getPendingSend,setPendingSendPersisted}=local;
   const {busy,begin,end,isMounted,isBusy}=operation;
   const checkingPending=busy==="check";
+  const [pendingBubble,setPendingBubble]=useState<PendingMessageBubble|null>(null);
   const [artifactNameMap,setArtifactNameMap]=useState<Record<string,string>>({});
   const [artifactPreviewMap,setArtifactPreviewMap]=useState<Record<string,string>>({});
   const artifactMetaRef=useRef<Record<string,DraftArtifactMeta>>({});
   const hydratedArtifactsRef=useRef<Set<string>>(new Set());
+  useEffect(()=>{setPendingBubble(null);},[serverId,conversationId]);
+  const clearPendingBubble=(clientRequestId?:string)=>{
+    setPendingBubble(prev=>!prev||clientRequestId!==undefined&&prev.clientRequestId!==clientRequestId?prev:null);
+  };
   const activeArtifactIds=isHydrated?getDraft(serverId,conversationId).artifactIds:[];
   const activeArtifactKey=activeArtifactIds.join(",");
   const metaStorageKey=draftArtifactMetaKey(serverId,conversationId);
@@ -154,6 +161,12 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
   }
   async function accepted(record:PendingSendRecord,queueReceipt?:QueueEnqueueReceipt){
     if(queueReceipt)updateQueue(queueReceipt.queue);
+    if(!record.queue&&!record.fork&&record.freshThreadRevision===undefined){
+      setPendingBubble(prev=>prev&&prev.clientRequestId===record.clientRequestId
+        ?{...prev,phase:"accepted",submitting:false}:prev);
+    }else{
+      clearPendingBubble(record.clientRequestId);
+    }
     if(owns(record)){
       // Covers a crash after reserving the request but before removing its draft.
       await consumeOriginalDraft(record);
@@ -178,11 +191,16 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
       if(disposition==="abandoned"){
         // Keep the original input available for explicit recovery. Abandonment is
         // not evidence that the previous native execution never happened.
+        setPendingBubble(prev=>prev&&prev.clientRequestId===record.clientRequestId
+          ?{...prev,phase:"uncertain",submitting:false}:prev);
         await write(transitionPendingSend(record,"uncertain",L(
           "以前のセッションの入力です。実行された可能性があります。必要な場合だけ下書きへ戻してください。",
           "This input belongs to an abandoned execution and may have executed. Restore it only if you intend to submit it again."
         )),record.clientRequestId);
       }else if(disposition!==record.status||manual){
+        if(disposition==="rejected")clearPendingBubble(record.clientRequestId);
+        else if(disposition==="uncertain")setPendingBubble(prev=>prev&&prev.clientRequestId===record.clientRequestId
+          ?{...prev,phase:"uncertain",submitting:false}:prev);
         await write(transitionPendingSend(record,disposition),record.clientRequestId);
       }
       invalidateConversation();
@@ -198,6 +216,8 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
           "No send receipt yet. The original input may have executed."):
           error instanceof Error?error.message:String(error);
         await persistPending(transitionPendingSend(record,"uncertain",message),record.clientRequestId);
+        setPendingBubble(prev=>prev&&prev.clientRequestId===record.clientRequestId
+          ?{...prev,phase:"uncertain",submitting:false}:prev);
       }
       if(manual&&!(error instanceof NexusApiError&&error.kind==="not_found"))
         showError(L("状態を確認できませんでした","Could not check status"),error);
@@ -224,6 +244,8 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
       // Re-check scope after the durable reservation/draft operation.
       if(!operation.isActive()){
         // The reservation survives navigation; do not dispatch from a hidden composer.
+        if(retry)setPendingBubble(prev=>prev&&prev.clientRequestId===record.clientRequestId?{...prev,phase:"uncertain",submitting:false}:prev);
+        else clearPendingBubble(record.clientRequestId);
         await write(transitionPendingSend(record,retry?"uncertain":"rejected","Submission stopped before dispatch"),record.clientRequestId);
         return;
       }
@@ -242,11 +264,15 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
         intent:action==="steer"?"steer":"send"
       });
       if(receipt.status==="accepted"){await accepted(record);return;}
+      if(receipt.status==="rejected")clearPendingBubble(record.clientRequestId);
+      else setPendingBubble(prev=>prev&&prev.clientRequestId===record.clientRequestId?{...prev,phase:"uncertain",submitting:false}:prev);
       await write(transitionPendingSend(record,receipt.status),record.clientRequestId);
     }catch(error){
       if(owns(record)){
         // Failure of a retry cannot decide the original attempt's outcome.
         const rejected=!retry&&(!dispatched||isDefiniteSubmissionRejection(error));
+        if(rejected)clearPendingBubble(record.clientRequestId);
+        else setPendingBubble(prev=>prev&&prev.clientRequestId===record.clientRequestId?{...prev,phase:"uncertain",submitting:false}:prev);
         await persistPending(transitionPendingSend(record,rejected?"rejected":"uncertain",
           error instanceof Error?error.message:String(error)),record.clientRequestId);
       }
@@ -298,6 +324,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
     }
     if(!begin("send"))return;
     try{
+      const tail=action==="send"||action==="steer"?getTimelineTail?.()??null:null;
       const record:PendingSendRecord={...createPendingSend({
         clientRequestId:makeClientRequestId(),deviceId:activeProfile.deviceId,draftUpdatedAt:draft.updatedAt,
         text:text||(draft.invocations?.length?"":"See attached files."),fileRefs:draft.fileRefs,artifactIds:draft.artifactIds,
@@ -305,11 +332,24 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
         ...(action==="queue"?{queue:{deviceId:activeProfile.deviceId,
           expectedSettings:{...snapshot.aiSettings.effective,revision:snapshot.aiSettings.revision},draftUpdatedAt:draft.updatedAt}}:{})
       }),...(action==="new"?{freshThreadRevision:snapshot.conversation.attrRevision}:{})};
+      if(action==="send"||action==="steer"){
+        setPendingBubble({
+          clientRequestId:record.clientRequestId,
+          phase:"sending",
+          submitting:true,
+          text:record.text,
+          fileRefs:record.fileRefs,
+          artifactIds:record.artifactIds,
+          ...(record.invocations?.length?{invocations:record.invocations}:{}),
+          baselineLastMessageId:tail?.lastMessageId??null,
+          baselineLatestSeq:tail?.latestSeq??null
+        });
+      }
       // Compare-and-set and persist before any network mutation.
       await write(record,null);
       if(action==="new")await submitFresh(record,false);
       else await submit(record,action,false);
-    }catch(error){showError(L("送信を開始できませんでした","Could not start sending"),error);}
+    }catch(error){clearPendingBubble();showError(L("送信を開始できませんでした","Could not start sending"),error);}
     finally{end();}
   }
   async function handleCheckPendingDelivery(){
@@ -347,6 +387,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
         // Never discard a receipt before its original input is durable.
         await flushDraft(serverId,conversationId);
         await write(null,record.clientRequestId);
+        clearPendingBubble(record.clientRequestId);
       }catch(error){showError(t("restoreToDraft"),error);}
       finally{end();}
     };
@@ -506,6 +547,6 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
     }catch(error){showError(L("画像を貼り付けできませんでした","Could not paste image"),error);}
     finally{end();}
   }
-  return {checkingPending,handleSend,handleCheckPendingDelivery,reconcilePendingSend,retryPendingQueue,retryFreshThread,
+  return {checkingPending,pendingBubble,clearPendingBubble,handleSend,handleCheckPendingDelivery,reconcilePendingSend,retryPendingQueue,retryFreshThread,
     handleQueueMutation,restorePendingToDraft,submitFork,forgetPendingFork,forgetPendingFreshThread,attachFile,attachImage,attachPastedImage,artifactNameMap,artifactPreviewMap};
 }

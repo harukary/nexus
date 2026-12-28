@@ -36,6 +36,7 @@
     "./projectIcon": "./src/projectIcon.ts",
     "./brandPaths": "./src/brandPaths.ts",
     "./homeActivity": "./src/homeActivity.ts",
+    "./pendingMessage": "./src/pendingMessage.ts",
     "./scheduledRuns": "./src/scheduledRuns.ts",
     "./taskExecution": "./src/taskExecution.ts"
   }

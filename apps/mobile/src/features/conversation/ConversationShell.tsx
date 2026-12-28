@@ -85,6 +85,14 @@ import { ApprovalCard, QuestionCard } from "../../components/InteractionCards";
 import { FloatingComposer } from "../../components/FloatingComposer";
 import { File } from "expo-file-system";
 import { extractArtifactRefIds } from "@nexus/client/artifactRef";
+import {
+  hasCanonicalPendingMessage,
+  shouldClearAcceptedBubble,
+  shouldRenderPendingBubble,
+  shouldShowPendingSpinner,
+  shouldSuppressPendingBanner,
+  type PendingMessageBubble
+} from "@nexus/client/pendingMessage";
 import { AttachmentThumbnail } from "../../components/AttachmentThumbnail";
 import { AudioAttachmentCard } from "../../components/AudioAttachmentCard";
 import { isPlayableAudioMeta } from "../../utils/audioMedia";
@@ -101,6 +109,7 @@ import { GitChangesPane } from "../changes/GitChangesPane";
 import { formatMonthDayTime } from "@nexus/client/time";
 import { useThreadSync } from "./useThreadSync";
 import {useThreadComposer,makeClientRequestId} from "./useThreadComposer";
+import {resolveMobilePendingBubble} from "./pendingBubble";
 import {useThreadOperation} from "./useThreadOperation";
 import {useThreadActions} from "./useThreadActions";
 import {containsMessage,entryKey,type TimelineEntry} from "@nexus/client/timeline";
@@ -348,9 +357,11 @@ export function ConversationShell({
   const goalVisible = Boolean(goal && GOAL_VISIBLE_STATUSES.has(goal.status));
   const queue=snapshot?.queue;
   const actions=inputActions(snapshot,draft);
-  const {checkingPending,handleSend,handleCheckPendingDelivery,reconcilePendingSend,retryPendingQueue,retryFreshThread,
+  const {checkingPending,pendingBubble,clearPendingBubble,handleSend,handleCheckPendingDelivery,reconcilePendingSend,retryPendingQueue,retryFreshThread,
     handleQueueMutation,restorePendingToDraft,submitFork,forgetPendingFork,forgetPendingFreshThread,attachFile,attachImage,attachPastedImage,artifactNameMap,artifactPreviewMap}=useThreadComposer({
-      conversationId,snapshot:snapshotQuery.isError?undefined:snapshot,local,updateQueue,invalidateConversation,followAfterSend,operation,
+      conversationId,snapshot:snapshotQuery.isError?undefined:snapshot,local,updateQueue,invalidateConversation,followAfterSend,
+      getTimelineTail:()=>timelineWindow&&!timelineWindow.hasMoreNewer?{lastMessageId:timelineWindow.blocks.at(-1)?.lastId??0,latestSeq:timelineWindow.latestSeq}:null,
+      operation,
       onFreshThread:(id,sourceArchived)=>{
         void queryClient.invalidateQueries({queryKey:["conversations",serverId]});
         if(snapshot?.conversation.botRole==="home"){
@@ -361,6 +372,20 @@ export function ConversationShell({
         if(!sourceArchived)Alert.alert(L("元のスレッドを保持しました","Previous thread kept"),L("元のスレッドはアーカイブできなかったため保持しました。","The previous thread could not be archived and was kept."));
       }
     });
+  const viewingLatest = Boolean(timelineWindow && !timelineWindow.hasMoreNewer);
+  const mobilePendingBubble = resolveMobilePendingBubble(pendingSend, pendingBubble, operation.busy === "send");
+  const showPendingBubble = shouldRenderPendingBubble(timeline, mobilePendingBubble, viewingLatest);
+  const showPendingSpinner = shouldShowPendingSpinner(mobilePendingBubble);
+  const suppressSendingBar = shouldSuppressPendingBanner(mobilePendingBubble, timeline, viewingLatest);
+  useEffect(() => {
+    if (!pendingBubble || pendingBubble.phase !== "accepted") return;
+    if (
+      hasCanonicalPendingMessage(timeline, pendingBubble) ||
+      shouldClearAcceptedBubble(timeline, pendingBubble, timelineWindow?.latestSeq ?? null)
+    ) {
+      clearPendingBubble(pendingBubble.clientRequestId);
+    }
+  }, [clearPendingBubble, pendingBubble, timeline, timelineWindow?.latestSeq]);
   const threadActions=useThreadActions({conversationId,readSnapshot,operation,invalidateConversation});
 
   const handleStop=async()=>{
@@ -854,9 +879,108 @@ export function ConversationShell({
     </>
   );
 
+  const renderPendingBubble = (bubble: PendingMessageBubble) => {
+    const synthetic: ConversationMessage = {
+      messageId: -1,
+      conversationId,
+      inContext: false,
+      turnId: null,
+      direction: "inbound",
+      kind: "user",
+      phase: bubble.phase,
+      text: bubble.text,
+      fileRefs: bubble.fileRefs,
+      artifactIds: bubble.artifactIds,
+      ...(bubble.invocations?.length ? { invocations: bubble.invocations } : {}),
+      mediaUrls: [],
+      sourceConversationId: null,
+      sourceMessageId: null,
+      committedSeq: null,
+      revision: 0,
+      createdAt: "",
+      updatedAt: ""
+    };
+    return (
+      <View
+        style={[
+          styles.userTurnWrap,
+          approvals.length > 0 || questions.length > 0 ? { marginBottom: 18 } : null
+        ]}
+        testID="pending-user-message"
+      >
+        <View style={styles.userBubbleRow}>
+          <View
+            style={[
+              styles.userBubble,
+              {
+                backgroundColor: colors.accent.solid,
+                borderRadius: radius.lg,
+                opacity: bubble.phase === "uncertain" ? 0.82 : 1
+              }
+            ]}
+          >
+            {bubble.fileRefs.length > 0 ? (
+              <View style={styles.bubbleChipRow}>
+                {bubble.fileRefs.map((ref, index) => (
+                  <Text
+                    key={`${ref.rootId}:${ref.path}:${index}`}
+                    style={{ color: colors.fg.onAccent, opacity: 0.85, fontSize: 11, fontWeight: "600" }}
+                  >
+                    {`@${ref.path.split("/").pop()}${ref.kind === "directory" ? "/" : ref.startLine ? `:L${ref.startLine}` : ""}`}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
+            {bubble.invocations?.length ? (
+              <View style={styles.bubbleChipRow}>
+                {bubble.invocations.map((ref, index) => (
+                  <Text
+                    key={invocationKey(ref) + ":" + index}
+                    style={{ color: colors.fg.onAccent, opacity: 0.85, fontSize: 11, fontWeight: "600" }}
+                  >
+                    {invocationLabel(ref)}
+                  </Text>
+                ))}
+              </View>
+            ) : null}
+            {bubble.text.length > 0 ? (
+              <Text
+                selectable
+                style={{
+                  color: colors.fg.onAccent,
+                  fontSize: theme.typography.baseFontSize,
+                  lineHeight: theme.typography.bodyLineHeight
+                }}
+              >
+                {bubble.text}
+              </Text>
+            ) : null}
+            {renderAttachments(synthetic, true)}
+          </View>
+        </View>
+        {showPendingSpinner ? (
+          <View style={styles.pendingSpinnerRow}>
+            <ActivityIndicator
+              size="small"
+              color={colors.fg.secondary}
+              accessibilityLabel={L("送信中", "Sending")}
+            />
+          </View>
+        ) : bubble.phase === "uncertain" ? (
+          <View style={styles.pendingSpinnerRow}>
+            <Text style={{ color: colors.fg.muted, fontSize: 11 }}>
+              {L("受理未確認", "Delivery unconfirmed")}
+            </Text>
+          </View>
+        ) : null}
+      </View>
+    );
+  };
+
   const timelineFooter = (
     <>
       {canLoadNewer&&historyErrors.newer?<Pressable accessibilityRole="button" disabled={loadingOlder||inputNavigating||scrollTarget!==undefined} onPress={()=>void loadHistory("newer",true)} style={styles.loadOlderBtn}><Text style={{color:colors.accent.text}}>{L("新しい履歴を取得できませんでした · 再試行","Could not load newer history · Retry")}</Text></Pressable>:null}
+      {showPendingBubble && mobilePendingBubble ? renderPendingBubble(mobilePendingBubble) : null}
       {groupApprovals(approvals.filter((i) => i.kind === "approval")).map((group) => (
         <ApprovalCard
           key={group[0]!.capabilities?.group ?? interactionViewKey(group[0]!)}
@@ -1062,8 +1186,9 @@ export function ConversationShell({
             <Text style={{flex:1,color:colors.fg.primary,fontSize:13}}>{L("このスレッドでは実行を継続できません。確定履歴から分岐できます。","Execution cannot continue here. Fork committed history into a new thread.")}</Text>
             <Text style={{color:colors.accent.text,fontSize:13,fontWeight:"600"}}>{L("分岐","Fork")}</Text>
           </Pressable>:null}
-          {/* Unresolved send status bar (reserved / uncertain / rejected). Never auto-resends. */}
-          {pendingSend &&
+          {/* Unresolved send status bar (reserved / uncertain / rejected). Never auto-resends.
+              Hidden during normal in-flight sending when integrated into the timeline bubble. */}
+          {pendingSend && !suppressSendingBar &&
           (pendingSend.status === "reserved" || pendingSend.status === "uncertain" || pendingSend.status === "rejected") ? (
             <View
               style={[
@@ -1793,6 +1918,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
+    paddingHorizontal: 4
+  },
+  pendingSpinnerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
     paddingHorizontal: 4
   },
   assistantTurnWrap: {
