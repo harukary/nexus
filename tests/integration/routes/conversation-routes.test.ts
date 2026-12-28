@@ -1160,6 +1160,44 @@ describe("common conversation routes",()=>{
     }
   });
 
+  it("delivers appended events within one checkpoint interval and keeps idle heartbeats sparse",async()=>{
+    const ctx=fresh();
+    const id=await create(ctx);
+    const url=await ctx.app.listen({port:0,host:"127.0.0.1"});
+    const abort=new AbortController();
+    try {
+      const after=ctx.store.conversations.latestSeq("default",id);
+      const response=await fetch(url+`/api/conversations/${id}/stream?after=${after}`,{headers:auth,signal:abort.signal});
+      const reader=response.body!.getReader();
+      let received="";
+      const readUntil=async(done:()=>boolean)=>{
+        while(!done()){
+          const chunk=await reader.read();
+          if(chunk.done)break;
+          received+=new TextDecoder().decode(chunk.value);
+        }
+      };
+      const heartbeats=()=>received.split(": heartbeat").length-1;
+      await readUntil(()=>heartbeats()>=1);
+      const idleFrom=performance.now();
+      await readUntil(()=>heartbeats()>=3);
+      // Two further heartbeats take at least 1.5s: polling faster adds no idle traffic.
+      expect(performance.now()-idleFrom).toBeGreaterThan(1300);
+      const delays:number[]=[];
+      for(let i=0;i<4;i++){
+        const at=performance.now();
+        ctx.store.conversations.appendEvent({workspaceId:"default",conversationId:id,type:"test.changed",payload:{i},sourceKey:"cadence-"+i});
+        await readUntil(()=>received.includes(`"i":${i}`));
+        delays.push(performance.now()-at);
+      }
+      // Appended just after a poll, each event waits about one interval (was 750ms).
+      expect(Math.max(...delays.slice(1))).toBeLessThan(550);
+      await reader.cancel();
+    } finally {
+      abort.abort();
+    }
+  });
+
   it("locates exact neighboring inputs even outside the latest history page and pages forward within the Thread",async()=>{
     let serial=0;
     const ctx=fresh({backend:{sendUserMessage:async(input)=>({threadId:"input-nav-"+input.conversationId,turnId:"nav-turn-"+(++serial)}),

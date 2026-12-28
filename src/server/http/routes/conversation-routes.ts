@@ -53,6 +53,9 @@ export type ConversationWorkTargetDto =
 
 const conversationIdParams = z.object({id: z.string().min(1)});
 const SNAPSHOT_APPROVAL_LIMIT = 50;
+// Just under the 300ms live checkpoint, so a growing reply arrives in small steps.
+const STREAM_POLL_INTERVAL_MS = 250;
+const STREAM_HEARTBEAT_INTERVAL_MS = 750;
 const backendSchema = z.enum(BACKEND_KINDS);
 const conversationMessageParams = z.object({id: z.string().min(1), requestId: z.string().min(1)});
 const sendRequestParams = z.object({id: z.string().min(1), clientRequestId: z.string().min(1).max(160)});
@@ -978,6 +981,7 @@ export function registerConversationRoutes(secured: FastifyInstance, deps: {
     reply.raw.write(": connected\nretry: 1000\n\n");
     reply.hijack();
     let closed=false;
+    let writtenAt=0;
     const flush=() => {
       if (closed) return;
       try {
@@ -992,11 +996,15 @@ export function registerConversationRoutes(secured: FastifyInstance, deps: {
         for (const event of events) {
           reply.raw.write("id: "+event.seq+"\nevent: "+event.type+"\ndata: "+JSON.stringify(event)+"\n\n");
           cursor=event.seq;
+          writtenAt=performance.now();
         }
-        if (!events.length) reply.raw.write(": heartbeat\n\n");
+        if (!events.length && performance.now()-writtenAt>=STREAM_HEARTBEAT_INTERVAL_MS) {
+          reply.raw.write(": heartbeat\n\n");
+          writtenAt=performance.now();
+        }
       } catch { close(); }
     };
-    const interval=setInterval(flush,750);
+    const interval=setInterval(flush,STREAM_POLL_INTERVAL_MS);
     let unregisterStream: (() => void) | null = null;
     const close=()=>{
       if(closed)return;
