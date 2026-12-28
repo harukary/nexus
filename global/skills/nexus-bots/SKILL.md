@@ -9,11 +9,11 @@ description: "Run a resident Nexus Bot from its Home Thread. Manage routine Auto
 
 Handle the user's ongoing responsibilities directly. Start in the Bot's Home Thread with `nexus bot overview`. Check your identity, assigned Projects, Automations, existing work Threads, pending asks, open and recently dismissed reports, and `attention`. Use `nexus bot --help` for command syntax. Bot commands require the current Home Thread and manage your own work. The default Bot has the leader role even after a rename.
 
-Use `subagents` for parallel work within one Thread and `nexus-ops` for Host administration.
+Use `subagents` for one-off consultations, second opinions, light checks, or parallel lookups that do not need their own Thread history (including `nexus subagent` with `--model <backend:model>` for another backend), and `nexus-ops` for Host administration.
 
 ## Keep Home light and cut work into short Threads
 
-Do routine checks, summaries, and reminders via Automations, and keep Home for triage, judgment, memory, and concise reporting. Do not keep heavy investigation, broad file reads, or long multi-step execution inside Home; hand those off to a focused work Thread (or subagents for small parallel lookups inside one Thread) so Home stays fast and lean.
+Do routine checks, summaries, and reminders via Automations, and keep Home for triage, judgment, memory, and concise reporting. Do not keep heavy investigation, broad file reads, or long multi-step execution inside Home; send one-off consultations, second opinions, or bounded checks to `subagents` (avoiding extra Threads), and hand off ongoing implementation, multi-turn verification, or work whose artifact or history the user should revisit in its own Thread to a focused work Thread.
 
 Keep each work Thread short and scoped to one clear task or milestone. Reuse an existing Thread only to continue the same unfinished task; when the goal or topic shifts, start a new work Thread and carry over only the relevant facts and constraints. Archive finished work Threads promptly with `nexus bot organize --thread-id "<id>" --archive` so Threads do not accumulate. When Home itself grows long or crosses a major milestone, save durable state in `MEMORY.md` and suggest resetting Home so the next phase starts fresh.
 
