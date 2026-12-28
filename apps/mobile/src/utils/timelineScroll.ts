@@ -19,6 +19,13 @@ export function isLatestViewport(page:TimelinePage|null,metrics:TimelineMetrics,
   return Boolean(page&&!page.hasMoreNewer&&metrics.viewportHeight>0&&metrics.contentHeight>0&&isNearBottom(metrics,offsetY));
 }
 
+/** A follower that did not move up is behind only because content grew. */
+export function isContentGrowthUnderFollow({metrics,previousY,offsetY,hasMoreNewer,followEnabled,atBottom,userScrolling}:{
+  metrics:TimelineMetrics;previousY:number;offsetY:number;hasMoreNewer:boolean;followEnabled:boolean;atBottom:boolean;userScrolling:boolean;
+}):boolean{
+  return followEnabled&&atBottom&&!userScrolling&&!hasMoreNewer&&offsetY>=previousY-1&&!isNearBottom(metrics,offsetY);
+}
+
 /** An explicit latest jump must reach the actual end, not the ordinary near-bottom threshold. */
 export function isLatestNavigationReached(page:TimelinePage|null,metrics:TimelineMetrics,offsetY:number):boolean{
   return isLatestViewport(page,metrics,offsetY)&&offsetY>=bottomTimelineOffset(metrics)-1;

@@ -1,8 +1,8 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import {Alert,FlatList,Platform,type FlatListProps} from "react-native";
 import type {ConversationSnapshot,TimelinePage,TimelineCursor} from "@nexus/client/types";
-import {buildTimeline,containsMessage,containsBlockMessage,entryKey,timelineRefreshCursor,boundTimelineWindow,TIMELINE_WINDOW_LIMIT,type TimelineEntry} from "@nexus/client/timeline";
-import {retainFollowAfterHistory,bottomTimelineOffset,isLatestViewport,isLatestNavigationReached,historyPrefetchDirection,historyRequestLimit,extendVisibleHistory,historyCursor,historyFailed,historyDirections,historyAttemptKey,HISTORY_INITIAL_SIZE,resolveTimelineScrollMode,resolveMaintainVisibleContentPosition,resolveFollowScrollOffset,type HistoryCursors,type HistoryDirection,type TimelineMetrics} from "../../utils/timelineScroll";
+import {buildTimeline,containsMessage,containsBlockMessage,entryKey,timelineRefreshCursor,boundTimelineWindow,shareTimelinePage,TIMELINE_WINDOW_LIMIT,type TimelineEntry} from "@nexus/client/timeline";
+import {retainFollowAfterHistory,isContentGrowthUnderFollow,bottomTimelineOffset,isLatestViewport,isLatestNavigationReached,historyPrefetchDirection,historyRequestLimit,extendVisibleHistory,historyCursor,historyFailed,historyDirections,historyAttemptKey,HISTORY_INITIAL_SIZE,resolveTimelineScrollMode,resolveMaintainVisibleContentPosition,resolveFollowScrollOffset,type HistoryCursors,type HistoryDirection,type TimelineMetrics} from "../../utils/timelineScroll";
 import {useAuth} from "../../state/authStore";
 import {useScreenActive} from "../../state/screenActivity";
 import {useI18n} from "../../i18n/I18nProvider";
@@ -61,7 +61,8 @@ export function useThreadTimeline({conversationId,anchorMessageId,focus,activeTa
   // Publish through one owner so a resolved request and a subsequent event
   // cannot observe different logical windows before React commits the render.
   const windowRef=useRef<TimelinePage|null>(null);
-  const publishWindow=(page:TimelinePage)=>{
+  const publishWindow=(next:TimelinePage)=>{
+    const page=shareTimelinePage(windowRef.current,next);
     windowRef.current=page;
     setTimelineWindow(page);
   };
@@ -608,6 +609,12 @@ export function useThreadTimeline({conversationId,anchorMessageId,focus,activeTa
     // Observe the reader even while a request is in flight. An anchor correction
     // is not a new gesture and may not re-enable live follow.
     settleTimeline();
+    // The event of our own follow scroll can arrive after the reply grew again.
+    if(!correcting&&isContentGrowthUnderFollow({metrics,previousY,offsetY:contentOffset.y,hasMoreNewer:anchorWindow,
+      followEnabled:followEnabledRef.current,atBottom:atBottomRef.current,userScrolling:userScrolling.current})){
+      followTimeline();
+      return;
+    }
     observeBottom(metrics,contentOffset.y);
     if(correcting){if(userScrolling.current&&contentOffset.y!==previousY)followAfterCorrection.current=false;notifyHistory();return;}
     if(userScrolling.current){

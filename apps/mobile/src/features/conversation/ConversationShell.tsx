@@ -1,6 +1,6 @@
 import { ZoomableImage } from "../../components/ZoomableImage";
 import { BackendIcon } from "../../components/BackendIcon";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {openInteractions} from "../../utils/openInteractions";
 import {
   ActivityIndicator,
@@ -80,7 +80,7 @@ import {
 import { TABULAR_NUMS, useTheme } from "../../theme";
 import { useI18n } from "../../i18n/I18nProvider";
 import { StatusBadge } from "../../components/StatusBadge";
-import { MarkdownContent, MemoizedMarkdownContent, ThreadLinkContext } from "../../components/MarkdownContent";
+import { MarkdownContent, ThreadLinkContext } from "../../components/MarkdownContent";
 import { ApprovalCard, QuestionCard } from "../../components/InteractionCards";
 import { FloatingComposer } from "../../components/FloatingComposer";
 import { File } from "expo-file-system";
@@ -112,7 +112,7 @@ import {useThreadComposer,makeClientRequestId} from "./useThreadComposer";
 import {resolveMobilePendingBubble} from "./pendingBubble";
 import {useThreadOperation} from "./useThreadOperation";
 import {useThreadActions} from "./useThreadActions";
-import {containsMessage,entryKey,type TimelineEntry} from "@nexus/client/timeline";
+import {containsMessage,entryKey,isLiveReply,type TimelineEntry} from "@nexus/client/timeline";
 import {automatedInputLabel} from "@nexus/client/automatedInput";
 import {useThreadTimeline} from "./useThreadTimeline";
 import {parseCloudReadBoundaryMs} from "../../utils/timelineScroll";
@@ -644,6 +644,23 @@ export function ConversationShell({
     );
   };
 
+  // The renderer keeps its identity while the message and what it reads are
+  // unchanged, so memoized Markdown is not parsed again on every screen render.
+  const latestArtifactItem = useRef(renderArtifactItem);
+  latestArtifactItem.current = renderArtifactItem;
+  const inlineArtifactRenderer = useMemo(() => {
+    const cache = new WeakMap<ConversationMessage, (artifactId: string, alt: string) => React.ReactNode>();
+    return (msg: ConversationMessage) => {
+      let render = cache.get(msg);
+      if (!render) {
+        render = (artifactId, alt) =>
+          msg.artifactIds.includes(artifactId) ? latestArtifactItem.current(msg, artifactId, false, false, alt) : null;
+        cache.set(msg, render);
+      }
+      return render;
+    };
+  }, [apiClient, activeProfile, artifactNameMap, locale]);
+
   const renderAttachments = (msg: ConversationMessage, onAccent: boolean, excludeIds?: ReadonlySet<string>) => {
     const visibleIds = excludeIds ? msg.artifactIds.filter((id) => !excludeIds.has(id)) : msg.artifactIds;
     if (visibleIds.length === 0 && msg.mediaUrls.length === 0) return null;
@@ -718,7 +735,7 @@ export function ConversationShell({
             reveal={reveal!==undefined&&reveal>=part.firstId&&reveal<=part.lastId?reveal:undefined}
             labels={{tools:L("ツール実行","Tool calls"),loadMore:L("さらに読み込む","Load more"),retry:t("retry"),loadFailed:t("loadFailed")}}/>:null:
             <View key={part.message.messageId}>
-              <MarkdownContent compact text={part.message.text} fileRefs={part.message.fileRefs} onPressFileRef={openFileRef}/>
+              <MarkdownContent text={part.message.text} fileRefs={part.message.fileRefs} onPressFileRef={openFileRef}/>
               {renderAttachments(part.message,false)}
             </View>)}
         </WorkLogAccordion>
@@ -809,38 +826,22 @@ export function ConversationShell({
 
     const streaming = entry.running || msg.phase === "streaming" || msg.phase === "partial" || msg.phase === "delta";
     const inlinedIds = msg.artifactIds.length > 0 ? new Set(extractArtifactRefIds(msg.text)) : undefined;
-    const renderInlineArtifact = msg.artifactIds.length > 0
-      ? (artifactId: string, alt: string) =>
-          msg.artifactIds.includes(artifactId) ? renderArtifactItem(msg, artifactId, false, false, alt) : null
-      : undefined;
-    const markdown = (
-      <MarkdownContent
-        text={msg.text}
-        fileRefs={msg.fileRefs}
-        onPressFileRef={openFileRef}
-        allowHtmlPreview={msg.kind === "assistant"}
-        streaming={streaming}
-        renderArtifact={renderInlineArtifact}
-      />
-    );
+    const renderInlineArtifact = msg.artifactIds.length > 0 ? inlineArtifactRenderer(msg) : undefined;
+    const live = isLiveReply(entry);
     return (
       <View>
         {renderBranchLinks(msg.messageId,msg.messageId,true)}
         <View style={styles.assistantTurnWrap}>
-          {streaming
-            ? markdown
-            : (
-              <MemoizedMarkdownContent
-                text={msg.text}
-                fileRefs={msg.fileRefs}
-                onPressFileRef={openFileRef}
-                allowHtmlPreview={msg.kind === "assistant"}
-                streaming={false}
-                renderArtifact={renderInlineArtifact}
-              />
-            )}
+          <MarkdownContent
+            text={msg.text}
+            fileRefs={msg.fileRefs}
+            onPressFileRef={openFileRef}
+            allowHtmlPreview={msg.kind === "assistant"}
+            streaming={streaming}
+            renderArtifact={renderInlineArtifact}
+          />
           {renderAttachments(msg, false, inlinedIds)}
-          <View style={styles.assistantMetaRow}>
+          {live ? null : <View style={styles.assistantMetaRow}>
             <Text style={{ color: colors.fg.muted, fontSize: 11, fontVariant: [...TABULAR_NUMS] }}>
               {formatMessageTime(msg.createdAt)}{msg.phase==="partial" ? ` · ${L("途中出力","Partial output")}` : ""}
             </Text>
@@ -850,7 +851,7 @@ export function ConversationShell({
             <Pressable onPress={() => setActionMessage(msg)} hitSlop={15} accessibilityRole="button" accessibilityLabel="Message actions">
               <MoreHorizontal size={14} color={colors.fg.muted} />
             </Pressable>
-          </View>
+          </View>}
         </View>
         {renderBranchLinks(msg.messageId,msg.messageId,false)}
       </View>

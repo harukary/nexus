@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { conversationDisplayName } from "../src/utils/conversationName";
-import { retainFollowAfterHistory,bottomTimelineOffset, isNearBottom,historyPrefetchDirection,historyRequestLimit,extendVisibleHistory,historyDirections,historyCursor,historyFailed,historyAttemptKey,isLatestViewport,isLatestNavigationReached,resolveTimelineScrollMode,resolveMaintainVisibleContentPosition,shouldClampScrollOffset,resolveFollowScrollOffset,parseCloudReadBoundaryMs } from "../src/utils/timelineScroll";
+import { retainFollowAfterHistory,bottomTimelineOffset, isNearBottom,historyPrefetchDirection,historyRequestLimit,extendVisibleHistory,historyDirections,historyCursor,historyFailed,historyAttemptKey,isLatestViewport,isLatestNavigationReached,resolveTimelineScrollMode,resolveMaintainVisibleContentPosition,shouldClampScrollOffset,resolveFollowScrollOffset,parseCloudReadBoundaryMs,isContentGrowthUnderFollow } from "../src/utils/timelineScroll";
 import { contextPercent, formatContextPercent } from "../src/utils/contextUsage";
 import type { AiSettingsState, ConversationExecutionContext } from "@nexus/client/types";
 import type { ConversationMessage, ConversationSnapshot, ConversationTurn } from "@nexus/client/types";
@@ -10,7 +10,7 @@ import {
   mergeTurns,
   RECENT_MESSAGE_CACHE_LIMIT
 } from "@nexus/client/conversationSync";
-import {buildTimeline,containsMessage,entryKey,extendTimelineWindow,timelineRefreshCursor} from "@nexus/client/timeline";
+import {buildTimeline,containsMessage,entryKey,extendTimelineWindow,timelineRefreshCursor,isLiveReply,shareTimelinePage,followAfterScroll} from "@nexus/client/timeline";
 import {automatedInputLabel} from "@nexus/client/automatedInput";
 import type {TimelineBlock,TimelinePage,TimelinePart} from "@nexus/client/types";
 
@@ -312,5 +312,58 @@ describe("automated input label",()=>{
     expect(automatedInputLabel({automated:"automation",text:"[CRON RUN CONTRACT]\ncron_job_id: 1\ncron_job_name: 朝の確認\n\n[CRON TASK]\nx"},ja)).toBe("オートメーション · 朝の確認");
     expect(automatedInputLabel({automated:"task",text:"The background task failed.\n- id: 1\n- status: failed"},en)).toBe("Background task · failed");
     expect(automatedInputLabel({automated:"goal",text:"Continue"},ja)).toBe("Goalの継続");
+  });
+});
+
+describe("streaming stability",()=>{
+  const msg=(id:number,phase="final",text="x"):TimelinePart=>({kind:"message",message:{messageId:id,conversationId:"c",inContext:true,turnId:"t",
+    direction:id===1?"inbound":"outbound",kind:id===1?"user":"assistant",phase,text,fileRefs:[],artifactIds:[],mediaUrls:[],
+    sourceConversationId:null,sourceMessageId:null,committedSeq:id,revision:0,createdAt:"",updatedAt:""}});
+  const block=(id:number,parts:TimelinePart[],running=false):TimelineBlock=>({id,lastId:id+parts.length-1,running,backend:null,parts});
+  const page=(blocks:TimelineBlock[],latestSeq=1):TimelinePage=>({blocks,latestSeq,hasMoreOlder:false,hasMoreNewer:false});
+
+  it("draws only the reply still being written without its label and actions",()=>{
+    const live=(phase:string,running:boolean)=>buildTimeline([block(1,[msg(1),msg(2,phase)],running)]).map(isLiveReply);
+    expect(live("partial",true)).toEqual([false,true]);
+    expect(live("partial",false)).toEqual([false,false]);
+    expect(live("final",false)).toEqual([false,false]);
+  });
+
+  it("keeps unchanged messages identical across a re-read, also when the window slides",()=>{
+    const first=page([block(1,[msg(1),msg(2)]),block(11,[msg(11),msg(12,"partial","a")],true)]);
+    const reread=structuredClone(first);
+    expect(shareTimelinePage(first,reread)).toBe(first);
+    const grown=structuredClone(first);
+    grown.latestSeq=2;(grown.blocks[1]!.parts[1] as Extract<TimelinePart,{kind:"message"}>).message.text="ab";
+    grown.blocks.shift();grown.blocks.push(block(21,[msg(21)]));
+    const shared=shareTimelinePage(first,grown);
+    expect(shared).toEqual(grown);
+    expect(shared.blocks[0]!.parts[0]).toBe(first.blocks[1]!.parts[0]);
+    expect(shared.blocks[0]!.parts[1]).not.toBe(first.blocks[1]!.parts[1]);
+    // A moved watermark alone still publishes a new page over the same blocks.
+    const newer=shareTimelinePage(first,{...structuredClone(first),latestSeq:3});
+    expect(newer).not.toBe(first);
+    expect(newer.blocks).toBe(first.blocks);
+  });
+
+  it("leaves follow only when the reader moves up",()=>{
+    // Content grew before the event of our own scroll arrived.
+    expect(followAfterScroll(true,500,500,200)).toBe(true);
+    expect(followAfterScroll(true,500,470,30)).toBe(false);
+    // Stays detached near the end until moving down or reaching it.
+    expect(followAfterScroll(false,470,470,30)).toBe(false);
+    expect(followAfterScroll(false,470,480,20)).toBe(true);
+    expect(followAfterScroll(false,470,500,0)).toBe(true);
+    expect(followAfterScroll(false,100,200,900)).toBe(false);
+  });
+
+  it("does not drop native follow for growth that outran its scroll event",()=>{
+    const state={metrics:{contentHeight:2000,viewportHeight:600},previousY:1200,offsetY:1200,hasMoreNewer:false,followEnabled:true,atBottom:true,userScrolling:false};
+    expect(isContentGrowthUnderFollow(state)).toBe(true);
+    expect(isContentGrowthUnderFollow({...state,offsetY:1100})).toBe(false);
+    expect(isContentGrowthUnderFollow({...state,userScrolling:true})).toBe(false);
+    expect(isContentGrowthUnderFollow({...state,atBottom:false})).toBe(false);
+    expect(isContentGrowthUnderFollow({...state,followEnabled:false})).toBe(false);
+    expect(isContentGrowthUnderFollow({...state,hasMoreNewer:true})).toBe(false);
   });
 });

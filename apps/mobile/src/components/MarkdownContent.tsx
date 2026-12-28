@@ -15,6 +15,7 @@ import {
   parseMarkdownBlocks,
   type InlineToken
 } from "../utils/markdownParse";
+import { sameMarkdownProps } from "../utils/markdownProps";
 
 function fileMonogram(filePath: string): string {
   const lower = filePath.toLowerCase();
@@ -100,7 +101,7 @@ function CodeBlockView({ language, content }: { language: string; content: strin
 /** Provided by a Thread; elsewhere a Thread link stays plain text. */
 export const ThreadLinkContext = createContext<OpenThreadLink | null>(null);
 
-export function MarkdownContent({
+function MarkdownBody({
   text,
   fileRefs,
   onPressFileRef,
@@ -417,25 +418,8 @@ export function MarkdownContent({
   );
 }
 
-function sameFileRefs(left: FileRef[] | undefined, right: FileRef[] | undefined): boolean {
-  if (left === right) return true;
-  if (!left || !right || left.length !== right.length) return false;
-  return left.every((value, index) => {
-    const other = right[index];
-    return Boolean(other) && (value.kind??"file")===(other.kind??"file") && value.rootId === other.rootId && value.path === other.path &&
-      value.revision === other.revision && value.startLine === other.startLine && value.endLine === other.endLine;
-  });
-}
-
-/** Completed rows are immutable; streaming rows continue to use MarkdownContent directly. */
-export const MemoizedMarkdownContent = React.memo(MarkdownContent, (previous, next) =>
-  previous.text === next.text && previous.compact === next.compact &&
-  previous.allowHtmlPreview === next.allowHtmlPreview && previous.streaming === next.streaming &&
-  previous.onPressFileRef === next.onPressFileRef &&
-  previous.relativeLink === next.relativeLink &&
-  previous.renderArtifact === next.renderArtifact &&
-  sameFileRefs(previous.fileRefs, next.fileRefs)
-);
+/** One memoized type for streaming and finished rows, so completing never remounts. */
+export const MarkdownContent = React.memo(MarkdownBody, sameMarkdownProps);
 
 const styles = StyleSheet.create({
   root: {
