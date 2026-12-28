@@ -970,7 +970,7 @@
         "Revision is a bounded abstraction of the actual path/inode/birthtime/branch/head fingerprint; allowed represents the managed nonprimary unlocked writable root checks.",
         "Final reference, dirty and revision checks plus non-force Git invocation execute synchronously relative to other server requests. Independent filesystem/Git writers racing the checks are not modeled.",
         "An ambiguous operation may or may not have removed the checkout; the model represents a confirmed removal and an unconfirmed no-effect branch. Restart settles an outstanding receipt as interrupted, never re-executes it. No deletion liveness claim.",
-        "HTTP byte-range parsing, project icon paths and project pins are read or metadata operations outside the checkout removal and mutation gate."
+        "HTTP byte-range parsing, ETag/If-None-Match caching, project icon routes/paths and project pins are read or metadata operations outside the checkout removal and mutation gate."
       ],
       "cases": [
         {
@@ -994,8 +994,8 @@
           "property": "AtMostOnceGit"
         }
       ],
-      "reviewedCommit": "047451648a4dcc067d09597209420f49469aa074",
-      "fingerprint": "44dfea6bfc02ef2a748e43f74ff223541312945e393452cd306fb9830a08d417"
+      "reviewedCommit": "5b12c2e1c77110f5f0a8f6c50f21d1db25f69065",
+      "fingerprint": "bab02575c6119df2691bd3b06730d266fdcc71cb88e62b95b5c9961ad4d53600"
     },
     {
       "id": "context-publication",
