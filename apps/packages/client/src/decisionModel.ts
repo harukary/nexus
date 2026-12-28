@@ -14,6 +14,7 @@ const errors:Record<string,string>={
   decision_model_not_configured:"Register an API key and model first.",
   config_unreadable:"The saved settings file on the Host cannot be read.",
   auth_failed:"The provider rejected the API key.",
+  model_not_found:"The model or endpoint was not found (HTTP 404).",
   http_error:"The provider returned an error. Check the model and endpoint.",
   network_error:"Could not reach the provider.",
   timeout:"The provider did not answer in time.",

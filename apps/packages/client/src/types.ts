@@ -279,6 +279,14 @@ export interface DecisionModelUpdate {
   apiKey?:string;
 }
 export type DecisionModelTestResult={ok:true;trigger:boolean;reason:string}|{ok:false;error:string};
+export type DecisionModelListSource="catalog"|"provider";
+export type DecisionModelListResult=
+  |{ok:true;models:string[];source:DecisionModelListSource}
+  |{ok:false;error:string};
+export interface DecisionModelListInput {
+  preset?:DecisionPreset;
+  baseUrl?:string|null;
+}
 
 export interface ScheduledTaskSettings {
   name:string;

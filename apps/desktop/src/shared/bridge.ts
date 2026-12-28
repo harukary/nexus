@@ -141,6 +141,7 @@ export type ApiMethods = {
   updateDecisionModel: (input:import("@nexus/client/types").DecisionModelUpdate) => ClientMethod<"updateDecisionModel">;
   deleteDecisionModelApiKey: () => ClientMethod<"deleteDecisionModelApiKey">;
   testDecisionModel: () => ClientMethod<"testDecisionModel">;
+  listDecisionModelModels: (input?:import("@nexus/client/types").DecisionModelListInput) => ClientMethod<"listDecisionModelModels">;
   getProviderManagement: () => ClientMethod<"getProviderManagement">;
   getProviderPermissions: (backend:import("@nexus/client/types").BackendKind) => ClientMethod<"getProviderPermissions">;
   updateProviderPermissions: (backend:import("@nexus/client/types").BackendKind,revision:string,changes:Record<string,string>) => ClientMethod<"updateProviderPermissions">;

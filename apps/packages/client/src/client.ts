@@ -9,6 +9,8 @@ import type {
   ScheduledTaskSummary,
   AutomationDefinition,
   DecisionFilter,
+  DecisionModelListInput,
+  DecisionModelListResult,
   DecisionModelSettings,
   DecisionModelTestResult,
   DecisionModelUpdate,
@@ -1098,6 +1100,13 @@ export class NexusApiClient {
   }
   testDecisionModel():Promise<DecisionModelTestResult> {
     return this.request("POST","/api/decision-model/test",{timeoutMs:40_000});
+  }
+  listDecisionModelModels(input?:DecisionModelListInput,signal?:AbortSignal):Promise<DecisionModelListResult> {
+    const params=new URLSearchParams();
+    if(input?.preset)params.set("preset",input.preset);
+    if(input?.baseUrl)params.set("baseUrl",input.baseUrl);
+    const query=params.toString();
+    return this.request("GET","/api/decision-model/models"+(query?"?"+query:""),{timeoutMs:40_000,signal});
   }
 
   async getProviderManagement(signal?:AbortSignal): Promise<ProviderManagementState[]> {

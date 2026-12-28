@@ -660,6 +660,15 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
     },
     deleteDecisionModelApiKey:()=>client.deleteDecisionModelApiKey(),
     testDecisionModel:()=>client.testDecisionModel(),
+    listDecisionModelModels:input=>{
+      if(input===undefined)return client.listDecisionModelModels();
+      const raw=object(input);keys(raw,["preset","baseUrl"]);
+      const preset=raw.preset;
+      if(preset!==undefined&&preset!=="openrouter"&&preset!=="openai"&&preset!=="gemini"&&preset!=="custom")
+        throw new Error("Invalid preset.");
+      const baseUrl=raw.baseUrl===undefined||raw.baseUrl===null||raw.baseUrl===""?null:text(raw.baseUrl,2048);
+      return client.listDecisionModelModels({...(preset!==undefined?{preset}:{}),baseUrl});
+    },
     getProviderManagement:()=>client.getProviderManagement(),
     getProviderPermissions:kind=>client.getProviderPermissions(backend(kind)),
     updateProviderPermissions:async(kind,expected,changes)=>{
