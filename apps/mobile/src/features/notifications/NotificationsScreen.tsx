@@ -476,6 +476,10 @@ function Inbox({
     "usage.exhausted": L("利用上限に達しました", "Usage limit reached"),
     "usage.recovered": L("利用上限が回復しました", "Usage limit recovered")
   };
+  const botLabels: Partial<Record<CloudNotification["eventType"], string>> = {
+    "turn.completed": L("Bot からの報告", "Update from Bot"),
+    "question.requested": L("Bot からの確認", "Question from Bot")
+  };
 
   const severityTextColor = (severity: NotificationSeverity) =>
     severity === "action" || severity === "attention"
@@ -566,6 +570,7 @@ function Inbox({
             bots: botsByServer.get(item.serverId) ?? [],
             conversations: conversationsByServer.get(item.serverId) ?? new Map(),
             labels,
+            botLabels,
             unpairedHostLabel: L("未登録のホスト", "Unpaired Host"),
             backendLabels: backendNames,
             tagLabels: {

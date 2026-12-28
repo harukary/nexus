@@ -108,6 +108,7 @@ export function resolveNotificationPresentation(input: {
   bots: readonly BotSummary[];
   conversations: ReadonlyMap<string, CachedConversationInfo>;
   labels: Record<CloudEventType, string>;
+  botLabels?: Partial<Record<CloudEventType, string>>;
   unpairedHostLabel: string;
   backendLabels: Record<string, string>;
   tagLabels: { bot: string; host: string; usage: string; backend: string };
@@ -120,6 +121,7 @@ export function resolveNotificationPresentation(input: {
     bots,
     conversations,
     labels,
+    botLabels,
     unpairedHostLabel,
     backendLabels,
     tagLabels
@@ -161,12 +163,13 @@ export function resolveNotificationPresentation(input: {
       const singleProjectId = bot.projectIds?.length === 1 ? bot.projectIds[0] : null;
       const project = resolveProject(singleProjectId, item.context?.projectName, projects);
       const projectName = item.context?.projectName ?? project?.name ?? null;
-      const botName = bot.name.trim() || item.context?.threadName || statusLabel;
+      const botStatusLabel = botLabels?.[item.eventType] ?? statusLabel;
+      const botName = bot.name.trim() || item.context?.threadName || botStatusLabel;
       return {
         severity,
         source: { kind: "bot", bot, botName },
         title: botName,
-        statusLabel,
+        statusLabel: botStatusLabel,
         projectName,
         kindTag: tagLabels.bot,
         hostLabel

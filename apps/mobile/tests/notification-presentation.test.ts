@@ -152,9 +152,52 @@ describe("resolveNotificationPresentation", () => {
     });
   });
 
-  it("resolves Bot notifications by homeConversationId or botId", () => {
+  it("resolves Bot notifications by homeConversationId or botId and uses Bot labels when provided", () => {
+    const botLabels: Partial<Record<CloudEventType, string>> = {
+      "turn.completed": "Update from Bot",
+      "question.requested": "Question from Bot"
+    };
     const result = resolveNotificationPresentation({
       item: baseItem({ eventType: "question.requested", targetId: "conv_bot_home" }),
+      hostName: "air",
+      showHostLabel: false,
+      projects: [sampleProject],
+      bots: [sampleBot],
+      conversations: new Map(),
+      labels,
+      botLabels,
+      unpairedHostLabel: "Unpaired Host",
+      backendLabels,
+      tagLabels
+    });
+    expect(result.title).toBe("Nexus Ops");
+    expect(result.statusLabel).toBe("Question from Bot");
+    expect(result.kindTag).toBe("Bot");
+    expect(result.severity).toBe("action");
+    expect(result.source).toEqual({
+      kind: "bot",
+      bot: sampleBot,
+      botName: "Nexus Ops"
+    });
+
+    const notice = resolveNotificationPresentation({
+      item: baseItem({ eventType: "turn.completed", targetId: "conv_bot_home" }),
+      hostName: "air",
+      showHostLabel: false,
+      projects: [sampleProject],
+      bots: [sampleBot],
+      conversations: new Map(),
+      labels,
+      botLabels,
+      unpairedHostLabel: "Unpaired Host",
+      backendLabels,
+      tagLabels
+    });
+    expect(notice.statusLabel).toBe("Update from Bot");
+    expect(notice.source.kind).toBe("bot");
+
+    const fallback = resolveNotificationPresentation({
+      item: baseItem({ eventType: "turn.completed", targetId: "bot_1" }),
       hostName: "air",
       showHostLabel: false,
       projects: [sampleProject],
@@ -165,14 +208,8 @@ describe("resolveNotificationPresentation", () => {
       backendLabels,
       tagLabels
     });
-    expect(result.title).toBe("Nexus Ops");
-    expect(result.kindTag).toBe("Bot");
-    expect(result.severity).toBe("action");
-    expect(result.source).toEqual({
-      kind: "bot",
-      bot: sampleBot,
-      botName: "Nexus Ops"
-    });
+    expect(fallback.statusLabel).toBe("turn.completed");
+    expect(fallback.source.kind).toBe("bot");
   });
 
   it("resolves backend usage and host system notifications", () => {
