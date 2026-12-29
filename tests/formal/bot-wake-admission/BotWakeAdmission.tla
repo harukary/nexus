@@ -8,7 +8,7 @@ EXTENDS Naturals, FiniteSets
 \*    crash after send before receipt settles as `uncertain` without retrying.
 \* 3. At-most-once acceptance per wake (wakeAcceptCount[w] <= 1).
 \* 4. Wakes outside the fixed batch are never modified by the in-flight batch.
-\* 5. No wake is cancelled unless the Bot is deleted (revision/Home/Pause returns wake to `pending`).
+\* 5. Only peer messages can expire without Bot deletion (revision/Home/Pause returns wake to `pending`).
 \* 6. Crash during `claimed` recovers cleanly back to `pending`.
 
 CONSTANTS
@@ -20,6 +20,7 @@ Wakes == {1, 2}
 Batches == 1..3
 
 VARIABLES
+    invalidation,
     wakeState,          \* [Wakes -> {"absent", "pending", "claimed", "accepted", "uncertain", "cancelled"}]
     wakeAcceptCount,    \* [Wakes -> 0..2] (actual Home deliveries per wake)
     paused,             \* BOOLEAN
@@ -34,11 +35,12 @@ VARIABLES
     receipts,           \* SUBSET Batches (durable conversation_send_requests receipts)
     invalidSendObserved \* BOOLEAN (tracks send executed while paused/deleted/stale)
 
-vars == <<wakeState, wakeAcceptCount, paused, deleted, revision, homeId,
+vars == <<invalidation, wakeState, wakeAcceptCount, paused, deleted, revision, homeId,
           batchStage, batchId, batchWakes, batchRev, batchHomeId,
           receipts, invalidSendObserved>>
 
 Init ==
+    /\ invalidation = "none"
     /\ wakeState = [w \in Wakes |-> "absent"]
     /\ wakeAcceptCount = [w \in Wakes |-> 0]
     /\ paused = FALSE
@@ -183,7 +185,7 @@ Terminated ==
     /\ batchStage = "idle"
     /\ UNCHANGED vars
 
-Next ==
+Ordinary ==
     \/ \E w \in Wakes : ArriveWake(w)
     \/ ClaimBatch
     \/ CrashRecoverClaimed
@@ -196,6 +198,22 @@ Next ==
     \/ ResetHome
     \/ DeleteBot
     \/ Terminated
+
+Reasons == {"recipient_deleted", "sender_deleted", "message_expired", "permission_revoked"}
+
+\* Wake 2 alone is a peer message. Release all its siblings only before dispatch.
+Invalidate(reason) ==
+    /\ ~deleted /\ wakeState[2] \in {"pending", "claimed"}
+    /\ wakeState[2] = "claimed" => batchStage = "claimed"
+    /\ invalidation' = reason
+    /\ wakeState' = [w \in Wakes |-> IF w = 2 THEN "cancelled"
+       ELSE IF 2 \in batchWakes /\ w \in batchWakes THEN "pending" ELSE wakeState[w]]
+    /\ batchStage' = IF 2 \in batchWakes THEN "idle" ELSE batchStage
+    /\ batchWakes' = IF 2 \in batchWakes THEN {} ELSE batchWakes
+    /\ UNCHANGED <<wakeAcceptCount, paused, deleted, revision, homeId, batchId,
+                    batchRev, batchHomeId, receipts, invalidSendObserved>>
+
+Next == (Ordinary /\ UNCHANGED invalidation) \/ (\E r \in Reasons : Invalidate(r))
 
 Spec == Init /\ [][Next]_vars
 
@@ -216,6 +234,7 @@ TypeOK ==
 
 ValidAtSendTime == ~invalidSendObserved
 AtMostOncePerWake == \A w \in Wakes : wakeAcceptCount[w] <= 1
-NoCancelWithoutDelete == ~deleted => \A w \in Wakes : wakeState[w] # "cancelled"
+NoCancelWithoutDelete == ~deleted => \A w \in Wakes :
+    wakeState[w] = "cancelled" => (w = 2 /\ invalidation \in Reasons)
 BatchDisjointFromPending == \A w \in Wakes : wakeState[w] = "pending" => w \notin batchWakes
 =========================================================================
