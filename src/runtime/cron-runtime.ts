@@ -522,7 +522,7 @@ export class CronRuntime {
     }
   }
 
-  async runJobNow(id:string,expectedConfigVersion?:string,identity?:{id:string;hash:string}):Promise<{status:"queued";runId:string}|{status:"already_running"|"not_found"|"maintenance"|"scheduled_task_changed"|"automation_source_required"|"client_request_id_conflict"}>{
+  async runJobNow(id:string,expectedConfigVersion?:string,identity?:{id:string;hash:string},resetInterval=false):Promise<{status:"queued";runId:string}|{status:"already_running"|"not_found"|"maintenance"|"scheduled_task_changed"|"automation_source_required"|"client_request_id_conflict"}>{
     if(identity){
       try{const existing=this.deps.store.getManualRunReceipt(this.deps.workspaceId,identity);if(existing)return {status:"queued",runId:existing};}
       catch{return {status:"client_request_id_conflict"};}
@@ -558,6 +558,7 @@ export class CronRuntime {
       return { status: "already_running" };
     }
 
+    if(resetInterval)claimed.resetInterval=true;
     this.activeClaims.add(claimed.id);
     void this.runClaimedJob(claimed)
       .catch((error) => this.recordTickFailure(error))

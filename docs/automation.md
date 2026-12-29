@@ -2,6 +2,8 @@
 
 Automation runs a user-defined action at a scheduled time or in reaction to a committed event. Definitions and their run history are owned by the selected Nexus host. The canonical administration API is `/api/automation/definitions`; the administrator CLI uses that API. Existing Cron and paired-client schedule views remain projections of schedule definitions.
 
+Manual runs preserve recurring due times by default. See [manual execution and interval reset](scheduled-executions.md#manual-acceptance-and-retry).
+
 ## Definitions
 
 Schedule and Event are trigger kinds for one Automation definition store. Context Hooks are separate backend-native lifecycle packages; Automation is asynchronous, never published to native hook configuration, and cannot intercept native tool execution. A run records both its definition's trigger kind and its actual execution mode (scheduled, event, or manual).

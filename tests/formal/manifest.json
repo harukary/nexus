@@ -752,8 +752,8 @@
           "property": "NoRecursiveDispatch"
         }
       ],
-      "reviewedCommit": "00ba576274868a7459c2abe1f90737d96e31f1b6",
-      "fingerprint": "e2fc60d783ea57e960e7321ad131071fb2b5bbda236cf61e1a7c96891144c67c"
+      "reviewedCommit": "1f9eb801150a67bee6364b96ffe937a11efea6ab",
+      "fingerprint": "68903a1fd66f69c38b7e9953277dca1d617d9b30b94912e79a9df8908378c3dc"
     },
     {
       "id": "host-lifecycle",
@@ -873,8 +873,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "724f5b4d3d034af4d58eab18ae67f17d3d340f15",
-      "fingerprint": "bdfef6c878c0b5f6423faf63978154b5d1d39c66936b02f4a875dcf5802bd4a3"
+      "reviewedCommit": "1f9eb801150a67bee6364b96ffe937a11efea6ab",
+      "fingerprint": "c161678da05dc48b4c527da25fbf130e6d8833280d95fc3ff8bfc7eb1a1c555d"
     },
     {
       "id": "client-sync",
@@ -1721,8 +1721,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "724f5b4d3d034af4d58eab18ae67f17d3d340f15",
-      "fingerprint": "0f494a0b2b6e0a92c0cb52eac28da9759e4326d2def4f7946e12665b64788fc2"
+      "reviewedCommit": "1f9eb801150a67bee6364b96ffe937a11efea6ab",
+      "fingerprint": "909a603888dfe989838a42d18e4c8f5b9c4dc3b81571f8d691cedd3358c91cbe"
     },
     {
       "id": "automation-settlement",
@@ -1751,7 +1751,7 @@
         },
         {
           "path": "src/server/http/routes/automation-routes.ts",
-          "contract": "Authenticated manual run, request ID, actor/job/revision fingerprint and conflict response."
+          "contract": "Authenticated manual run, request ID, actor/job/revision/interval option fingerprint and conflict response."
         },
         {
           "path": "src/storage/migrations/038_manual_automation_requests.sql",
@@ -1763,9 +1763,9 @@
         }
       ],
       "assumptions": [
-        "One fixed valid UUID and initially enabled definition. The actor/job/revision/workspace hash is represented by exact versus conflicting fingerprint; authentication and permission checks, hash cryptography, client UI persistence and history expiry are not modeled. Identical retries observe the retained run even after definition deletion. Different valid UUIDs may create distinct runs.",
+        "One fixed valid UUID and initially enabled definition. The actor/job/revision/workspace/interval option hash is represented by exact versus conflicting fingerprint; authentication and permission checks, hash cryptography, client UI persistence and history expiry are not modeled. Identical retries observe the retained run even after definition deletion. Different valid UUIDs may create distinct runs.",
         "One atomic repository transaction resolves the exact durable receipt before updating run and definition. An accepted agent receipt or recorded command Task abstracts accepted evidence; reserved/uncertain send takes priority over a failure fallback. A confirmed successful runtime callback has durable acceptance evidence. Terminal callback attempts after settlement are no-ops; concurrent writers and SQL rollback are covered by implementation tests.",
-        "Timing is abstracted as normal/error/none, not the clock calculation. Recovery passes disable=true without normal reschedule, preserving accepted history but pausing the definition even for a delete-after-run schedule. Explicit enable/edit, already disabled definitions, event FIFO and execution effects after dispatch are separate concerns.",
+        "Default manual repeats preserve the stored due time. Explicit interval resets use normal/error timing. Disabled and removed definitions have no due time. Exact clock calculations are excluded. Recovery passes disable=true without normal reschedule, preserving accepted history but pausing the definition even for a delete-after-run schedule. Explicit enable/edit, already disabled definitions, event FIFO and execution effects after dispatch are separate concerns.",
         "A Bot target whose Bot was deleted is disabled when skipped; Bot deletion also removes its definitions, so this disposition is not modeled. Skipping a resting Bot's repeat keeps a recurring definition enabled."
       ],
       "cases": [
@@ -1797,6 +1797,13 @@
           "property": "OneRunPerRequest"
         },
         {
+          "id": "unsafe-shift",
+          "config": "UnsafeShift.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "DispositionFollowsOutcome"
+        },
+        {
           "id": "unsafe-fingerprint",
           "config": "UnsafeFingerprint.cfg",
           "kind": "negative",
@@ -1804,8 +1811,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "00ba576274868a7459c2abe1f90737d96e31f1b6",
-      "fingerprint": "3f1dca1f6f3d2eff512b7978d2b8615154c4cf9559863bb5d4af317cf8bfeb91"
+      "reviewedCommit": "1f9eb801150a67bee6364b96ffe937a11efea6ab",
+      "fingerprint": "fe143a77ce138a2781cc387cdf2dc9bfd19c9a2a32043c21bd7f24d38b1711a3"
     },
     {
       "id": "release-handoff",

@@ -223,7 +223,7 @@ describe("retained scheduled execution history",()=>{
       await vi.waitFor(()=>expect(ctx.store.getCronRun("default",request.runId)?.state).toBe("accepted"));
       const run=ctx.store.getCronRun("default",request.runId)!;
       expect(run).toMatchObject({state:"accepted",reasonCode:null,turnId:"turn-callback"});
-      expect(ctx.store.getCronJob(job.id)).toMatchObject({enabled:true,lastStatus:"ok",nextRunAtMs:run.finishedAtMs!+600000});
+      expect(ctx.store.getCronJob(job.id)).toMatchObject({enabled:true,lastStatus:"ok",nextRunAtMs:job.nextRunAtMs});
       expect(nativeSend).toHaveBeenCalledOnce();
     } finally {runtime.stop();await ctx.close();}
   });

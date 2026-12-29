@@ -56,6 +56,29 @@ describe("manual Automation Run receipt",()=>{
     }finally{await ctx.close();}
   },30000);
 
+  it("resets an enabled interval only on explicit CLI request and binds the option to the receipt",async()=>{
+    const ctx=createTestApp({
+      createCronRuntime:deps=>new CronRuntime({...deps,enabled:false,workspaceId:"default",
+        sendConversationMessage:async()=>({threadId:"reset-native",turnId:"reset-turn"})})
+    });
+    try{
+      const origin=await ctx.app.listen({host:"127.0.0.1",port:0});
+      const admin=new NexusApiClient({origin,allowLoopbackHttp:true,token:"test-token"});
+      ctx.store.conversations.ensure("default","reset-thread");
+      const job=await admin.createScheduledTask({name:"Reset",enabled:true,schedule:{kind:"every",everySec:600},
+        message:"Fixture",deleteAfterRun:false,conversationId:"reset-thread"});
+      const id=randomUUID();
+      const args=["automation","run",job.id,"--expected-revision",job.configVersion,"--request-id",id,"--reset-interval"];
+      const env={...process.env,NEXUS_HOME:ctx.env.NEXUS_HOME,NEXUS_BASE_URL:origin,GATEWAY_AUTH_TOKEN:"test-token"};
+      const result=await promisify(execFile)(path.resolve("bin/nexusctl"),args,{env});
+      expect(JSON.parse(result.stdout)).toEqual({status:"queued",runId:id});
+      await vi.waitFor(()=>expect(ctx.store.getCronRun("default",id)?.state).toBe("accepted"));
+      const run=ctx.store.getCronRun("default",id);
+      expect(ctx.store.getCronJob(job.id).nextRunAtMs).toBe(run.finishedAtMs+600000);
+      await expect(admin.runAutomation(job.id,job.configVersion,id)).rejects.toMatchObject({statusCode:409,code:"client_request_id_conflict"});
+    }finally{await ctx.close();}
+  },15000);
+
   it("rejects malformed or mismatched successes, including on the CLI",async()=>{
     const revision="a".repeat(64),id=randomUUID();
     for(const body of [{status:"queued"},{status:"accepted",runId:id},{status:"queued",runId:randomUUID()}]){

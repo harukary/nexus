@@ -318,6 +318,16 @@ describe("CronRepository (via SqliteStore facade)", () => {
       expect(store.getCronJob("job-1")).toBeNull();
     });
 
+    it.each(["accepted","failed","skipped"] as const)("keeps the due occurrence after a %s manual run",outcome=>{
+      const store=setup();
+      addJob(store,{id:"due",nextRunAtMs:100,schedule:{kind:"every",everySec:600}});
+      const claim=store.claimCronJobForManualRun("due")!;
+      if(outcome==="accepted")store.beginCronDispatch("default",claim.runId,"conv_1");
+      store.finishCronJob({id:claim.id,runId:claim.runId,finishedAtMs:Date.now(),outcome,reschedule:claim});
+      expect(store.getCronJob(claim.id)).toMatchObject({running:false,enabled:true,nextRunAtMs:100});
+      expect(store.claimDueCronJobs(101,1)).toHaveLength(1);
+    });
+
     it("settles schedule timing and its result from the exact persisted receipt",()=>{
       const store=setup();
       addJob(store,{id:"received",schedule:{kind:"every",everySec:600}});
@@ -329,7 +339,7 @@ describe("CronRepository (via SqliteStore facade)", () => {
         backendKind:"codex",backendSessionId:"native",turnId:"accepted",mode:"start"});
       const finishedAtMs=draft.claimedAtMs+100;
       expect(store.finishCronJob({id:draft.id,runId:draft.runId,outcome:"failed",finishedAtMs,
-        reasonCode:"callback_failed",reschedule:draft})).toEqual({updated:true,removed:false,outcome:"accepted"});
+        reasonCode:"callback_failed",reschedule:{...draft,resetInterval:true}})).toEqual({updated:true,removed:false,outcome:"accepted"});
       expect(store.getCronJob(draft.id)).toMatchObject({enabled:true,lastStatus:"ok",nextRunAtMs:finishedAtMs+600000});
       expect(store.getCronRun("default",draft.runId)).toMatchObject({state:"accepted",reasonCode:null});
     });

@@ -530,18 +530,24 @@ export class CronRepository {
     const disable=Boolean(input.disable||outcome==="uncertain"||outcome==="interrupted"||
       (once&&(outcome==="skipped"||(outcome==="accepted"&&!input.reschedule?.deleteAfterRun))));
     const remove=Boolean(outcome==="accepted"&&(input.remove||(once&&input.reschedule?.deleteAfterRun)));
-    const nextRunAtMs=disable?null:
+    // A manual run can finish after the scheduled occurrence became due.
+    // Keep the stored time (including NULL) unless settlement pauses the job.
+    const schedule=input.reschedule?.schedule;
+    const preserveDue=!disable && run.mode==="manual" && schedule!==undefined && !once &&
+      !(schedule.kind==="every" && input.reschedule?.resetInterval);
+    const nextRunAtMs=disable||preserveDue?null:
       !input.reschedule?input.nextRunAtMs??null:
       outcome==="failed"?nextRunAfterError(input.reschedule,input.finishedAtMs)??null:
       nextRunAfterSuccess(input.reschedule,input.finishedAtMs)??null;
     const result=remove?this.db.prepare("DELETE FROM cron_jobs WHERE id=? AND running=1").run(run.jobId):
-      this.db.prepare(`UPDATE cron_jobs SET running=0,enabled=CASE WHEN ? THEN 0 ELSE enabled END,next_run_at_ms=?,
+      this.db.prepare(`UPDATE cron_jobs SET running=0,enabled=CASE WHEN ? THEN 0 ELSE enabled END,
+        next_run_at_ms=CASE WHEN ? THEN next_run_at_ms ELSE ? END,
         last_run_at_ms=?,last_status=?,last_error=?,last_duration_ms=?,
         last_probe_hash=CASE WHEN ? THEN ? ELSE last_probe_hash END,
         last_probe_excerpt=CASE WHEN ? THEN ? ELSE last_probe_excerpt END,
         disabled_by=CASE WHEN ? THEN ? ELSE disabled_by END,
         updated_at=CURRENT_TIMESTAMP WHERE id=? AND running=1`)
-        .run(disable?1:0,nextRunAtMs,input.finishedAtMs,lastStatus,
+        .run(disable?1:0,preserveDue?1:0,nextRunAtMs,input.finishedAtMs,lastStatus,
           outcome==="accepted"?null:input.error??reason,Math.max(0,input.finishedAtMs-run.startedAtMs),
           input.lastProbeHash!==undefined?1:0,input.lastProbeHash??null,
           input.lastProbeExcerpt!==undefined?1:0,input.lastProbeExcerpt??null,

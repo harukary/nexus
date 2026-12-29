@@ -29,7 +29,7 @@ Fresh installations enable automatic dispatch. Existing configurations keep thei
 | Test saved trigger | POST /api/automation/definitions/:id/test | nexusctl automation test ID --expected-revision REV |
 | History | GET /api/system/activity/runs?jobId=ID&beforeSeq=N&limit=30 | nexusctl automation runs --job-id ID --before-seq N --limit 30 |
 | Detail | GET /api/system/activity/runs/:id | nexusctl automation run-detail RUN |
-| Run now | POST /api/automation/definitions/:id/run | nexusctl automation run ID --expected-revision REV [--request-id UUID] |
+| Run now | POST /api/automation/definitions/:id/run | nexusctl automation run ID --expected-revision REV [--request-id UUID] [--reset-interval] |
 
 `list` reads metadata without instructions or probe bodies. `get ID` reads the exact authorized definition, including its revision and registered probe. `get ID --definition-only` produces editable definition JSON. `test` requires the reviewed revision and is an explicit side-effecting operation. It executes only the paused, registered probe (up to 60 seconds), returning `status`, `matched` and `exitCode`; it does not dispatch an agent, create a Thread or modify schedule history. The probe itself may have side effects. A changed version, enabled definition, missing probe, ongoing claim or maintenance state is rejected.
 
@@ -41,8 +41,10 @@ History is workspace-scoped and newest-first with an exclusive sequence cursor, 
 
 ### Manual acceptance and retry
 
+Run Now preserves the next recurring occurrence, even if it falls due during the manual run. For an enabled `every` schedule, pass `--reset-interval` (HTTP `resetInterval: true`) to calculate the next occurrence from dispatch settlement using the usual success, skip or failure timing. Other schedules reject this option. One-shot disposition, probe baselines and safety pauses still apply.
+
 Run Now accepts `{expectedRevision, clientRequestId}` and returns HTTP 202 with `{status:"queued", runId}`. The UUID is the Run ID. This acknowledges the original request; it does not report the current execution state. The CLI prints the UUID to stderr before submission. The shared SDK accepts `runAutomation(id, expectedRevision, clientRequestId)`. Older unkeyed requests still work, but cannot recover a lost response by replay. Probe tests do not use Run identities.
 
-- If the response is lost or does not identify the requested Run, check Run history or `nexusctl automation run-detail UUID` first. Do not submit a new UUID blindly. Retrying the same retained request as the same authenticated actor returns its receipt even after the definition changes or is deleted. A different actor, definition or revision using that UUID receives HTTP 409 (`client_request_id_conflict`). This does not grant permission to start new runs.
+- If the response is lost or does not identify the requested Run, check Run history or `nexusctl automation run-detail UUID` first. Do not submit a new UUID blindly. Retrying the same retained request as the same authenticated actor returns its receipt even after the definition changes or is deleted. A different actor, definition, interval option or revision using that UUID receives HTTP 409 (`client_request_id_conflict`). This does not grant permission to start new runs.
 - Desktop and Mobile keep an unconfirmed UUID per host, device, definition and revision in the session cache. **Retry same request** requires confirmation; there is no automatic replay. A retry can start the action if the original request never arrived. Inactive entries normally expire after 15 minutes and can be evicted sooner. Do not rely on recovery after cache eviction, disconnection or an app/window restart.
 - Server-side replay protection lasts only while the execution record exists. Settled run metadata uses the configured operational/event-log retention age, in bounded batches; active scheduler work and exact running/unknown linked turns are retained. Retention never replays a run or removes logical Thread history. Native backend and device verification remains separate from source/integration tests.

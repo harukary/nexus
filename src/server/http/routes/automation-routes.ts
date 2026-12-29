@@ -30,7 +30,7 @@ const definitionSchema=z.object(definitionFields).strict();
 const revision=z.string().regex(/^[a-f0-9]{64}$/);
 const updateSchema=z.object({...definitionFields,expectedRevision:revision}).strict();
 const revisionSchema=z.object({expectedRevision:revision}).strict();
-const manualRunSchema=revisionSchema.extend({clientRequestId:z.string().uuid().optional()});
+const manualRunSchema=revisionSchema.extend({resetInterval:z.boolean().optional(),clientRequestId:z.string().uuid().optional()});
 const enabledSchema=z.object({expectedRevision:revision,enabled:z.boolean()}).strict();
 // The schedule editor can change timing, prompt and the condition of an
 // already registered probe, never the executable probe or action selection.
@@ -273,7 +273,9 @@ export function registerAutomationRoutes(app:FastifyInstance,deps:{
         return reply.code(400).send({error:invalidId?"invalid_client_request_id":"expected_revision_required"});
       }
       const requestId="clientRequestId" in parsed.data&&typeof parsed.data.clientRequestId==="string"?parsed.data.clientRequestId:undefined;
-      const identity=requestId?{id:requestId,hash:createHash("sha256").update(JSON.stringify([ws,actorIdFromRequest(request),id,parsed.data.expectedRevision])).digest("hex")}:undefined;
+      const resetInterval="resetInterval" in parsed.data && parsed.data.resetInterval===true;
+      // Retain the original fingerprint for all default requests.
+      const identity=requestId?{id:requestId,hash:createHash("sha256").update(JSON.stringify([ws,actorIdFromRequest(request),id,parsed.data.expectedRevision,...(resetInterval?["resetInterval"]:[])])).digest("hex")}:undefined;
       if(identity){
         try{
           const existing=deps.store.getManualRunReceipt(ws,identity);
@@ -292,7 +294,8 @@ export function registerAutomationRoutes(app:FastifyInstance,deps:{
         const result=await runtime!.testJobProbe(job.id);
         return result.status==="tested"?result:reply.code(result.status==="not_found"?404:result.status==="probe_failed"?422:409).send({error:result.status});
       }
-      const result=await runtime!.runJobNow(job.id,parsed.data.expectedRevision,identity);
+      if(resetInterval&&(!job.enabled||job.schedule?.kind!=="every"))return reply.code(400).send({error:"enabled_interval_required"});
+      const result=await runtime!.runJobNow(job.id,parsed.data.expectedRevision,identity,resetInterval);
       if(result.status==="queued")return reply.code(202).send(result);
       // Preserve status for existing consumers; use the standard error field
       // for clients handling races after the initial revision/receipt check.

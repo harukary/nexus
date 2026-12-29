@@ -11,15 +11,16 @@ export const usage=`Usage:
   nexusctl automation preview|create --json-file <path|->
   nexusctl automation update <id> --json-file <path|-> --expected-revision <revision>
   nexusctl automation enable|disable|delete|test <id> --expected-revision <revision>
-  nexusctl automation run <id> --expected-revision <revision> [--request-id <uuid>]
+  nexusctl automation run <id> --expected-revision <revision> [--request-id <uuid>] [--reset-interval]
   nexusctl automation runs [--job-id <id>] [--before-seq <n>] [--limit <n>]
   nexusctl automation run-detail <run-id>
   --json-file - reads JSON from stdin. Preview does not execute; run and test can have side effects.
+  Run preserves recurring schedules. --reset-interval restarts an enabled every interval.
   Run prints its request UUID to stderr before submission. Check run-detail first;
-  retry only the same retained request with the same actor, id, revision and UUID.
+  retry only the same retained request with the same actor, id, revision, interval option and UUID.
   Command actions require administrator authority. --pretty indents JSON.`;
 export function buildAutomationRequest(argv,readFile=file=>fs.readFileSync(file==="-"?0:path.resolve(process.env.NEXUS_CALLER_CWD??process.cwd(),file),"utf8")){
-  const {positional,flags}=parseArgs(argv);
+  const {positional,flags}=parseArgs(argv,{booleans:["reset-interval"]});
   const [action,id]=positional;
   const root="/api/automation/definitions";
   const endpoint=id?root+"/"+encodeURIComponent(id):root;
@@ -53,10 +54,12 @@ export function buildAutomationRequest(argv,readFile=file=>fs.readFileSync(file=
       const expectedRevision=expected();
       let clientRequestId;
       if(action==="run"){
+        allowed.add("reset-interval");
+        if(flags["reset-interval"]!==undefined&&flags["reset-interval"]!=="true")throw new Error("Use --reset-interval without a value");
         allowed.add("request-id");clientRequestId=flags["request-id"]??randomUUID();
         if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientRequestId))throw new Error("--request-id must be a UUID");
       }
-      request={method:"POST",endpoint:endpoint+"/"+action,body:{expectedRevision,...(clientRequestId?{clientRequestId}:{})}};break;
+      request={method:"POST",endpoint:endpoint+"/"+action,body:{expectedRevision,...(flags["reset-interval"]==="true"?{resetInterval:true}:{}),...(clientRequestId?{clientRequestId}:{})}};break;
     }
     case "runs":{
       const query=new URLSearchParams();

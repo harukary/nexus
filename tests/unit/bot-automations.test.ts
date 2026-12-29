@@ -41,6 +41,23 @@ function setup(probeStdout: () => { exitCode: number; stdout: string; stderr: st
 }
 
 describe("Unified Bot Automations, probe diff, resting while unread, notices, and stalled work wakes", () => {
+  it("keeps a three-day Bot schedule anchored across an extra manual wake", async () => {
+    const h = setup();
+    const job = h.cron.createJob({
+      name: "Review", enabled: true, schedule: { kind: "every", everySec: 259200 },
+      deleteAfterRun: false, target: { kind: "bot", botId: h.bot.id },
+      message: "Review", actionOptions: { kind: "agent" }
+    });
+    const due = Date.now() + 86400000;
+    h.makeDue(job.id, due);
+    expect((await h.cron.runJobNow(job.id)).status).toBe("queued");
+    await vi.waitFor(() => expect(h.store.getCronJob(job.id)).toMatchObject({
+      running: false, enabled: true, lastStatus: "ok", nextRunAtMs: due
+    }));
+    await h.tickNow();
+    expect(h.store.bots.listWakes(h.bot.id, "pending")).toHaveLength(1);
+  });
+
   it("delivers scheduled Bot-targeted Automations through bot_wakes, survives Home reset, and prevents event loops", async () => {
     const h = setup();
     const job = h.cron.createJob({

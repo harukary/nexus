@@ -1,7 +1,7 @@
 ------------------------- MODULE AutomationSettlement -------------------------
 EXTENDS Naturals
 CONSTANT Fault
-Schedules == {"recurring","onceKeep","onceDelete"}
+Schedules == {"preserve","recurring","onceKeep","onceDelete"}
 Terminal == {"accepted","failed","skipped","uncertain","interrupted"}
 Receipts == {"none","reserved","accepted","uncertain"}
 Proposals == {"accepted","failed","skipped","uncertain","interrupted"}
@@ -14,7 +14,7 @@ Init ==
     /\ proposal = "none" /\ recovered = FALSE /\ timing = "due"
     /\ reply = "none" /\ badConflict = FALSE
 
-\* A fixed manual request UUID maps to one exact actor/job/revision hash.
+\* A fixed manual request UUID maps to one exact actor/job/revision/interval option hash.
 \* A retained row remains authoritative even if the definition was deleted.
 Submit ==
     /\ claims < 2
@@ -49,11 +49,12 @@ Disposition(s,o,recovery) ==
     IF recovery THEN "disabled"
     ELSE IF s = "onceDelete" /\ o = "accepted" THEN "deleted"
     ELSE IF o \in {"uncertain","interrupted"} \/
-       (s # "recurring" /\ (o = "skipped" \/ (s = "onceKeep" /\ o = "accepted")))
+       (s \notin {"recurring","preserve"} /\ (o = "skipped" \/ (s = "onceKeep" /\ o = "accepted")))
     THEN "disabled" ELSE "enabled"
 
 NextTiming(s,o,d) ==
-    IF d # "enabled" \/ s # "recurring" THEN "none"
+    IF d # "enabled" \/ s \notin {"recurring","preserve"} THEN "none"
+    ELSE IF s = "preserve" THEN "due"
     ELSE IF o = "failed" THEN "error" ELSE "normal"
 
 \* The repository settles using exact current durable evidence, not the
@@ -68,7 +69,8 @@ Settle(p,recovery) ==
            timingOutcome == IF Fault = "scheduleFromCallback" THEN p ELSE outcome
        IN /\ stage' = outcome
           /\ definition' = Disposition(schedule,timingOutcome,recovery)
-          /\ timing' = NextTiming(schedule,timingOutcome,definition')
+          /\ timing' = IF Fault = "shiftManual" /\ schedule = "preserve" /\ definition' = "enabled"
+                    THEN "normal" ELSE NextTiming(schedule,timingOutcome,definition')
     /\ proposal' = p /\ recovered' = recovery
     /\ UNCHANGED <<schedule,receipt,claims,reply,badConflict>>
 

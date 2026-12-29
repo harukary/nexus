@@ -314,7 +314,7 @@ export type CronDefinitionInput=CronJobTiming&Pick<CronJobEntry,"name"|"enabled"
 export type CronRunMode="scheduled"|"manual"|"event";
 export type CronRunState="queued"|"preparing"|"dispatching"|"accepted"|"skipped"|"failed"|"uncertain"|"interrupted";
 export type CronRunOutcome=Exclude<CronRunState,"queued"|"preparing"|"dispatching">;
-export type CronJobClaim=CronJobEntry&{runId:string;runMode:CronRunMode;claimedAtMs:number;requestKey:string;sourceEvent?:AutomationEvent};
+export type CronJobClaim=CronJobEntry&{runId:string;runMode:CronRunMode;resetInterval?:boolean;claimedAtMs:number;requestKey:string;sourceEvent?:AutomationEvent};
 export interface CronRunEntry {
   seq:number;
   id:string;
@@ -363,7 +363,7 @@ export interface CronFinishInput {
   /** The backend explicitly refused a scheduled send before submission. */
   deferBusy?:boolean;
   /** Timing from the claimed definition, not a later edit. Recovery omits this to pause. */
-  reschedule?:Pick<CronJobEntry,"schedule"|"deleteAfterRun">;
+  reschedule?:Pick<CronJobClaim,"schedule"|"deleteAfterRun"|"resetInterval">;
 }
 export type CronFinishResult=
   | {updated:false;removed:false}
