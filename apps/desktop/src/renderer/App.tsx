@@ -516,6 +516,7 @@ export function App(){
          openFile={(rootId,path,line)=>openFileTab(tabHost,{kind:"thread",threadId:currentTab.target.kind==="thread"?currentTab.target.threadId:"",rootId},path,line-5)}
          host={tabHost}
          threadId={currentTab.target.threadId}
+         openDashboard={()=>{setHostId(tabHost.serverId);showSection("dashboard");}}
          requestedAction={currentTab.meta?.rowAction}
        focused={isFocused&&inProjects}
        jump={currentTab.meta?.jump}

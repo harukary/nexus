@@ -122,6 +122,8 @@ import {inputActions,currentRunningTurn,threadCommand,type ComposerAction} from 
 import type {SideQuestion} from "@nexus/client/sideQuestion";
 import {SideQuestionCard} from "./SideQuestionCard";
 import {QueueSummary} from "./QueueSheet";
+import {QuotaStopNotice} from "./QuotaStopNotice";
+import {findThreadQuotaStop} from "../../../../packages/client/src/usageRecovery";
 
 
 function formatMessageTime(iso: string): string {
@@ -150,6 +152,7 @@ export function ConversationShell({
   onBack,
   embedded,
   hideBottomInset,
+  onOpenDashboard,
   onOpenConversation
 }: {
   conversationId: string;
@@ -165,6 +168,7 @@ export function ConversationShell({
   };
   /** Set when a footer tab bar below this screen owns the bottom safe area inset. */
   hideBottomInset?: boolean;
+  onOpenDashboard?: () => void;
   onOpenConversation: (id: string, anchorMessageId?: number, replace?: boolean) => void;
 }) {
   const { apiClient, activeProfile } = useAuth();
@@ -381,6 +385,7 @@ export function ConversationShell({
         if(!sourceArchived)Alert.alert(L("元のスレッドを保持しました","Previous thread kept"),L("元のスレッドはアーカイブできなかったため保持しました。","The previous thread could not be archived and was kept."));
       }
     });
+  const quotaStop = embedded ? null : findThreadQuotaStop(snapshotQuery.isError ? undefined : snapshot, timelineWindow);
   const viewingLatest = Boolean(timelineWindow && !timelineWindow.hasMoreNewer);
   const mobilePendingBubble = resolveMobilePendingBubble(pendingSend, pendingBubble, operation.busy === "send");
   const showPendingBubble = shouldRenderPendingBubble(timeline, mobilePendingBubble, viewingLatest);
@@ -1296,6 +1301,9 @@ export function ConversationShell({
       {showChat&&aside?.threadId===conversationId?<SideQuestionCard item={aside} close={()=>setAside(null)}
         retry={()=>void askAside(aside.question)} fork={()=>forkAside(aside.question)}/>:null}
       {showChat && embedded?.aboveComposer?.(timeline)}
+      {showChat&&quotaStop?<QuotaStopNotice key={quotaStop.failureMessageId} stop={quotaStop}
+        onReviewHistory={()=>void returnToLatest()} onOpenDashboard={onOpenDashboard}
+        onChooseModel={!isHydrated||busyAction||pendingSend?undefined:()=>setAiSheetOpen(true)}/>:null}
       {/* Floating pill composer (shown on Chat) */}
       {showChat ? (
         <FloatingComposer

@@ -33,6 +33,11 @@ function TabletAdaptiveLayout(){
   const [tab,setTab]=useState<TabletTab>("projects");
   const [visited,setVisited]=useState<Set<TabletTab>>(()=>new Set(["projects"]));
   const {serverId,botId}=useGlobalSearchParams<{serverId?:string;botId?:string}>();
+  useEffect(()=>{
+    if(pathname!=="/activity")return;
+    setTab("activity");
+    setVisited(previous=>previous.has("activity")?previous:new Set([...previous,"activity"]));
+  },[pathname]);
   const openingBot=pathname==="/bots" && !!serverId && !!botId;
   useEffect(()=>{
     if(!openingBot)return;
@@ -60,7 +65,7 @@ function TabletAdaptiveLayout(){
       </View>
     </View>
     <ScreenActivityContext.Provider value={tab!=="bots"}>
-    <View style={{display:tab==="bots"?"none":"flex",flex:1,backgroundColor:colors.bg.canvas,borderTopLeftRadius:theme.radius.sheet,borderTopRightRadius:theme.radius.sheet,overflow:"hidden"}}>{selected?<HostScope serverId={selected.serverId}><ConversationShell key={resourceKey(selected.serverId,selected.conversationId)+":"+(selected.anchorMessageId??selected.focus??"")} conversationId={selected.conversationId} focus={selected.focus} anchorMessageId={selected.anchorMessageId} onOpenConversation={(conversationId,anchorMessageId)=>setSelected({serverId:selected.serverId,conversationId,anchorMessageId})}/></HostScope>:<View style={{flex:1,alignItems:"center",justifyContent:"center"}}><Text style={{color:colors.fg.muted}}>Select a chat</Text></View>}</View>
+    <View style={{display:tab==="bots"?"none":"flex",flex:1,backgroundColor:colors.bg.canvas,borderTopLeftRadius:theme.radius.sheet,borderTopRightRadius:theme.radius.sheet,overflow:"hidden"}}>{selected?<HostScope serverId={selected.serverId}><ConversationShell key={resourceKey(selected.serverId,selected.conversationId)+":"+(selected.anchorMessageId??selected.focus??"")} conversationId={selected.conversationId} focus={selected.focus} anchorMessageId={selected.anchorMessageId} onOpenDashboard={()=>selectTab("activity")} onOpenConversation={(conversationId,anchorMessageId)=>setSelected({serverId:selected.serverId,conversationId,anchorMessageId})}/></HostScope>:<View style={{flex:1,alignItems:"center",justifyContent:"center"}}><Text style={{color:colors.fg.muted}}>Select a chat</Text></View>}</View>
     </ScreenActivityContext.Provider>
     </>}
   </View>;

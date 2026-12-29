@@ -21,6 +21,8 @@ Choose the backend and model yourself for every new work Thread. Check `workDefa
 
 For a requested reasoning effort, check the selected model's `reasoningEfforts` in `nexus bot models --backend <backend>` and pass `--reasoning-effort <effort>` on new work. For example, use `--backend codex --model gpt-6.3-astra --reasoning-effort ultra` when listed. Omit the flag for normal defaults. With `--thread-id`, omit all model flags. A regular Thread does not deliver a Bot completion wake. If an explicit choice is unsupported, report it instead of silently changing the selection.
 
+Before starting parallel, long-running work, check for active work sharing the same quota group and how recent the readings are. Defer lower priority work when needed. After a quota stop, check the latest completed operations, surviving artifacts and unresolved external actions before resuming. Never replay an uncertain action automatically. For an authorized handoff, convey the target, completed work, remaining work, accessible artifacts and required permissions. Keep other Bots’ private history out of the handoff.
+
 Only when creating a new work Thread, also read `backendLimits` in overview and pick within `workDefaults.configuredBackends`, in this order:
 
 1. **Avoid** a backend that is `unavailable`, or has a window at `usedPercent` 90 or more whose reset is still ahead (`resetsAt` in the future or not given). A window that limits one model group (named in its `label`) rules out only those models.

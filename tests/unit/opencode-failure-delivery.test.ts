@@ -18,7 +18,12 @@ it("persists OpenCode fatal errors once with a failed native turn", async () => 
     resolveSessionBinding: () => null, resolveSessionDirectory: () => "/tmp",
     rememberSessionBinding: () => {}, forgetSessionBinding: () => {},
     onStreamEvent: event => projector.onBackendEvent({backend:"opencode",...event}),
-    onLifecycleEvent: event => projector.onBackendEvent({backend:"opencode",method:event.eventType,payloadJson:event.payloadJson})
+    onLifecycleEvent: event => {
+      if (event.eventType === "backend.opencode.turn_failed") {
+        store.addOpencodeBackendEvent({ ...key, conversationId, ...event });
+      }
+      projector.onBackendEvent({backend:"opencode",method:event.eventType,payloadJson:event.payloadJson});
+    }
   });
   try {
     const internal = client as any;
@@ -33,7 +38,11 @@ it("persists OpenCode fatal errors once with a failed native turn", async () => 
     event("session.execution.failed",{sessionID:key.threadId,error:{message:"free usage exceeded"}});
     expect(store.conversations.listMessages(key.workspaceId, conversationId, 10).filter(m => m.kind === "assistant"))
       .toMatchObject([{text:"Interrupted draft",phase:"partial",committedSeq:expect.any(Number)},
-        {text:"opencode error: free usage exceeded",phase:"final"}]);
+        {text:"opencode error: free usage exceeded",phase:"final",execution:{itemId:"failure"}}]);
+    const [failure] = store.listOpencodeBackendEvents({ ...key, eventType:"backend.opencode.turn_failed" });
+    expect(JSON.parse(failure!.payloadJson)).toEqual({ ...key, conversationId, quotaExceeded: true });
+    expect(store.getUsageAnalyticsSummary({ range: "all" }).recovery)
+      .toMatchObject([{ conversationId, backend: "opencode", status: "quota_stopped" }]);
     expect(store.conversations.listTurns(key.workspaceId, conversationId, 10)[0]?.status).toBe("failed");
   } finally { await client.close(); store.close(); }
 });

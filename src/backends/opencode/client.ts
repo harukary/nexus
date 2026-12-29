@@ -54,6 +54,7 @@ type MessageBuffer = {
 const OPENCODE_DEFAULT_AGENT = "build";
 
 const listeningLineRe = /(?:opencode )?server listening on (https?:\/\/\S+)/i;
+const quotaFailureRe = /^(?:insufficient_quota|You exceeded your current quota|Free usage exceeded|Free limit reached)\b/i;
 const fatalRetryMessageRe =
   /(insufficient balance|no resource package|please recharge|free usage exceeded|free limit reached|subscribe to go)/i;
 
@@ -1937,7 +1938,7 @@ export class OpencodeClient implements AgentConversationClient {
             workspace_id: state.workspaceId ?? "default",
             thread_id: parsed.sessionID,
             turnId,
-            item: { type: "agentMessage", text: `opencode error: ${errorMessage}`, mediaUrls: [] }
+            item: { type: "agentMessage", id: "failure", text: `opencode error: ${errorMessage}`, mediaUrls: [] }
           })
         });
         this.sessionErrors.delete(parsed.sessionID);
@@ -1947,7 +1948,8 @@ export class OpencodeClient implements AgentConversationClient {
           workspaceId: state.workspaceId ?? "default",
           conversationId: state.conversationId ?? null,
           threadId: parsed.sessionID,
-          turnId: state.activeTurnId
+          turnId: state.activeTurnId,
+          ...(!interrupted && errorMessage && quotaFailureRe.test(errorMessage) ? { quotaExceeded: true } : {})
         });
       }
       if (state) this.sessionState.set(parsed.sessionID, { ...state, activeTurnId: null });
@@ -2366,6 +2368,7 @@ export class OpencodeClient implements AgentConversationClient {
         turnId: state.activeTurnId,
         item: {
           type: "agentMessage",
+          id: "failure",
           text: `opencode error: ${errorMessage}`,
           mediaUrls: []
         }
@@ -2376,7 +2379,8 @@ export class OpencodeClient implements AgentConversationClient {
       workspaceId: state.workspaceId ?? "default",
       conversationId: state.conversationId ?? null,
       threadId: sessionId,
-      turnId: state.activeTurnId
+      turnId: state.activeTurnId,
+      ...(quotaFailureRe.test(errorMessage) ? { quotaExceeded: true } : {})
     });
     this.sessionState.set(sessionId, {
       ...state,

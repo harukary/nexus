@@ -56,6 +56,7 @@ export default function ConversationRoute() {
             anchorMessageId={anchor && Number.isSafeInteger(Number(anchor)) ? Number(anchor) : undefined}
             hideBottomInset={showTabBar}
             onBack={goBack}
+            onOpenDashboard={() => router.navigate(MOBILE_TAB_ROUTES.activity)}
             onOpenConversation={(nextId, messageId, replace) =>
               router[replace ? "replace" : "push"]({
                 pathname: "/conversation/[id]",

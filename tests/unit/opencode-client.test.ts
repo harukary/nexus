@@ -773,6 +773,7 @@ describe("OpencodeClient", () => {
       turnId: "turn-1",
       item: {
         type: "agentMessage",
+        id: "failure",
         text: "opencode error: Model not found: zai/glm-5.",
         mediaUrls: []
       }
@@ -844,6 +845,7 @@ describe("OpencodeClient", () => {
       turnId: "turn-1",
       item: {
         type: "agentMessage",
+        id: "failure",
         text: "opencode error: Free usage exceeded, subscribe to Go",
         mediaUrls: []
       }
