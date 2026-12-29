@@ -782,7 +782,7 @@
         },
         {
           "path": "scripts/install-cli.sh",
-          "contract": "Standalone owned CLI wrappers and PATH links use the active release pointer; managed child calls retain their inherited installation and pinned physical release. Exact legacy migration and cross-home rejection are tested outside this lifecycle model."
+          "contract": "Standalone owned CLI wrappers and PATH links use the active release pointer; both wrappers are validated read-only (including installer preflight from a staged release) before either is written; managed child calls retain their inherited installation and pinned physical release. Exact legacy migration and cross-home rejection are tested outside this lifecycle model."
         },
         {
           "path": "src/storage/host-repository.ts",
@@ -873,8 +873,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
-      "fingerprint": "c71b5a38cc7e68fa7366881c40f3a6c7bf9a1bb1a81f04da6a2f4584454f4388"
+      "reviewedCommit": "29d60ded00998c0411916f76398fc28cb119701c",
+      "fingerprint": "40ea7912a14b40bf3be588ba7f6ab90aaddcfaa4f5ed553fcd4313e657262a91"
     },
     {
       "id": "client-sync",
