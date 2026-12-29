@@ -153,6 +153,13 @@ describe("nexus bot routes", () => {
     expect((await h.agent("organize", home, { threadId: first.body.threadId, rename: "renamed" })).body.title).toBe("renamed");
     expect((await h.agent("organize", home, { threadId: first.body.threadId, archive: true })).body.error)
       .toBe("conversation_has_pending_work");
+
+    // No daily dispatch cap beyond concurrency and autonomous wake limits.
+    for (let i = 4; i <= 16; i++) {
+      h.complete(first.body.threadId);
+      const next = await h.agent("dispatch", home, { requestId: "d" + i, threadId: first.body.threadId, prompt: "continue" });
+      expect(next.status).toBe(200);
+    }
   });
 
   it("shows sibling work on the same Project and lightweight Bot summaries to every Bot", async () => {
@@ -164,6 +171,7 @@ describe("nexus bot routes", () => {
     const own = (await h.agent("overview", bot.homeConversationId!)).body;
     expect(own.otherRunningThreads).toMatchObject([{ conversationId: sibling.conversationId }]);
     expect(own.workThreads).toHaveLength(1);
+    expect(own.limits).not.toHaveProperty("dailyDispatchesRemaining");
     expect(own.bots).toHaveLength(2);
     for (const entry of own.bots) {
       expect(entry).not.toHaveProperty("memoryMd");

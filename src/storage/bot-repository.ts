@@ -248,12 +248,6 @@ export class BotRepository {
       .all(workspaceId, botId).map(row => String(row.id));
   }
 
-  countDispatchesToday(workspaceId: string, botId: string): number {
-    const row = this.db.prepare(`SELECT COUNT(*) AS count FROM conversation_send_requests WHERE workspace_id=? AND actor_id=? AND created_at>=${TODAY}`)
-      .get(workspaceId, botDispatchActor(botId)) as { count: number };
-    return Number(row.count);
-  }
-
   /** Home wakes sent today that carried an autonomous wake (see isAutonomousWake). */
   countWakeBatchesToday(botId: string, exceptBatchId = ""): number {
     const rows = this.db.prepare(`SELECT DISTINCT batch_id AS batchId,reason FROM bot_wakes

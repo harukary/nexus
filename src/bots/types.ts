@@ -40,7 +40,7 @@ export interface BotRecord {
 }
 
 /** Answers to what a Bot asked and results of work it started. They are never held
- * by the daily wake limit; dispatch limits bound the loops they could form. */
+ * by the daily wake limit; running work thread limits bound concurrent loops. */
 export const RESPONSE_WAKE_REASONS = ["ask_answered", "turn_completed", "turn_failed", "turn_interrupted"] as const;
 
 /** Everything else counts against the daily wake limit: `automation`, `scheduled_check`,

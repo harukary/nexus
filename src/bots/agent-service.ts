@@ -11,7 +11,6 @@ import { projectBotAutomation, utcTime, type BotService } from "./service.js";
 import { botHomeDir } from "./paths.js";
 import type { BotNoticeKind, BotNoticeRecord, BotNoticeScope, BotRecord } from "./types.js";
 
-export const MAX_DAILY_DISPATCHES = 15;
 export const MAX_RUNNING_WORK_THREADS = 3;
 const FAILURE_STREAK = 2;
 const REPLY_CHARS = 600;
@@ -99,7 +98,6 @@ export class BotAgentService {
       limits: {
         // Autonomous wakes left today; answers and work results are not limited.
         dailyWakesRemaining: Math.max(0, bot.dailyWakeLimit - store.bots.countWakeBatchesToday(bot.id)),
-        dailyDispatchesRemaining: Math.max(0, MAX_DAILY_DISPATCHES - store.bots.countDispatchesToday(workspaceId, bot.id)),
         runningWorkThreads: store.bots.countRunningWorkThreads(workspaceId),
         maxRunningWorkThreads: MAX_RUNNING_WORK_THREADS
       },
@@ -155,7 +153,6 @@ export class BotAgentService {
     // Checks, creation and the send reservation run without yielding, so
     // concurrent dispatches cannot pass the same limit.
     if (!threadId || !conversations.getSendRequest(threadId, actorId, input.requestId)) {
-      if (store.bots.countDispatchesToday(workspaceId, bot.id) >= MAX_DAILY_DISPATCHES) throw new Error("bot_dispatch_limit");
       if (store.bots.countRunningWorkThreads(workspaceId, threadId) >= MAX_RUNNING_WORK_THREADS) throw new Error("bot_concurrency_limit");
       if (threadId) this.assertDispatchable(bot, threadId);
     }
