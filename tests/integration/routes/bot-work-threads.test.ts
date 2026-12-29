@@ -29,7 +29,7 @@ describe("Bot work Threads route", () => {
   it("classifies the Bot's own work Threads in Thread list order without message or Bot file text", async () => {
     const h = await setup(true);
     const { store } = h.ctx;
-    const turn = (id: string, status: "running" | "completed" | "failed") => {
+    const turn = (id: string, status: "running" | "completed" | "failed" | "unknown") => {
       const session = { workspaceId: ws, backendKind: "codex" as const, backendSessionId: "native-" + id };
       store.conversations.reserveSend({ workspaceId: ws, conversationId: id, actorId: "fixture", requestId: id, requestHash: id });
       store.conversations.acceptedSend({ ...session, workspaceId: ws, conversationId: id, actorId: "fixture", requestId: id,
@@ -37,7 +37,9 @@ describe("Bot work Threads route", () => {
       if (status !== "running") store.conversations.markTurn({ ...session, turnId: "turn-" + id, status });
     };
     const done = h.thread("done"), running = h.thread("running"), failed = h.thread("failed"),
-      approval = h.thread("approval"), question = h.thread("question"), idle = h.thread("");
+      approval = h.thread("approval"), question = h.thread("question"), idle = h.thread(""),
+      unknown = h.thread("unknown");
+    turn(unknown, "unknown");
     turn(done, "completed");
     turn(running, "running");
     turn(failed, "failed");
@@ -65,7 +67,8 @@ describe("Bot work Threads route", () => {
     expect(threads.map(row => row.conversationId)).toEqual(detail.workThreads.map((row: { conversationId: string }) => row.conversationId));
     expect(Object.fromEntries(threads.map(row => [row.conversationId, row.state]))).toEqual({
       [done]: "done", [running]: "running", [failed]: "failed",
-      [approval]: "attention", [question]: "attention", [idle]: "done"
+      [approval]: "attention", [question]: "attention", [idle]: "done",
+      [unknown]: "unknown"
     });
     expect(threads.find(row => row.conversationId === idle)!.title).toBeNull();
     expect(Object.keys(threads[0]!).sort()).toEqual(["conversationId", "projectName", "state", "title", "updatedAt"]);

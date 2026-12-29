@@ -202,6 +202,7 @@ export function botWorkRows(
       : row.pendingApprovalCount > 0 || row.pendingQuestionCount > 0 ? "attention"
       : row.activeTurn?.status === "running" ? "running"
       : row.hasFailedTurn ? "failed"
+      : row.activeTurn?.status === "unknown" ? "unknown"
       : "done";
     return {
       conversationId: thread.conversationId,

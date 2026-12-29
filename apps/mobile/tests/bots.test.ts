@@ -165,6 +165,15 @@ describe("Bot presentation", () => {
     expect(result.active.map(item => [item.conversationId, item.state])).toEqual([["running", "running"], ["missing", "unknown"]]);
   });
 
+  it("reports an unknown turn as unconfirmed on both sides", () => {
+    const summary = { conversationId: "c", title: "c", project: null, pendingApprovalCount: 0, pendingQuestionCount: 0,
+      hasFailedTurn: false, activeTurn: { status: "unknown" } } as unknown as ConversationSummary;
+    const result = botWorkRows([{ conversationId: "c", title: "c", updatedAt: "2026-01-01" }], [summary]);
+    expect(result.completed).toEqual([]);
+    expect(result.active.map(item => item.state)).toEqual(["unknown"]);
+    expect(botWorkState({ pendingApprovalCount: 0, pendingQuestionCount: 0, lastTurnStatus: "unknown" })).toBe("unknown");
+  });
+
   it("classifies a work Thread the same way as the Host", () => {
     for (const pendingApprovalCount of [0, 1]) for (const pendingQuestionCount of [0, 1]) {
       for (const status of [null, "running", "completed", "failed", "interrupted", "unknown"]) {

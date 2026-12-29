@@ -7,5 +7,6 @@ export function botWorkState(row: {
   return row.pendingApprovalCount > 0 || row.pendingQuestionCount > 0 ? "attention"
     : row.lastTurnStatus === "running" ? "running"
     : row.lastTurnStatus === "failed" ? "failed"
+    : row.lastTurnStatus === "unknown" ? "unknown"
     : "done";
 }
