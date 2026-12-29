@@ -1160,40 +1160,67 @@ describe("common conversation routes",()=>{
     }
   });
 
-  it("delivers appended events within one checkpoint interval and keeps idle heartbeats sparse",async()=>{
+  const openStream=async(ctx:ReturnType<typeof fresh>,id:string,signal:AbortSignal)=>{
+    const url=await ctx.app.listen({port:0,host:"127.0.0.1"});
+    const after=ctx.store.conversations.latestSeq("default",id);
+    const response=await fetch(url+`/api/conversations/${id}/stream?after=${after}`,{headers:auth,signal});
+    const reader=response.body!.getReader();
+    const stream={received:"",reader,readUntil:async(marker:string)=>{
+      while(!stream.received.includes(marker)){
+        const chunk=await reader.read();
+        if(chunk.done)break;
+        stream.received+=new TextDecoder().decode(chunk.value);
+      }
+    }};
+    return stream;
+  };
+  const append=(ctx:ReturnType<typeof fresh>,id:string,i:number)=>
+    ctx.store.conversations.appendEvent({workspaceId:"default",conversationId:id,type:"test.changed",payload:{i},sourceKey:"cadence-"+i});
+
+  it("delivers appended events within one checkpoint interval",async()=>{
     const ctx=fresh();
     const id=await create(ctx);
-    const url=await ctx.app.listen({port:0,host:"127.0.0.1"});
     const abort=new AbortController();
     try {
-      const after=ctx.store.conversations.latestSeq("default",id);
-      const response=await fetch(url+`/api/conversations/${id}/stream?after=${after}`,{headers:auth,signal:abort.signal});
-      const reader=response.body!.getReader();
-      let received="";
-      const readUntil=async(done:()=>boolean)=>{
-        while(!done()){
-          const chunk=await reader.read();
-          if(chunk.done)break;
-          received+=new TextDecoder().decode(chunk.value);
-        }
-      };
-      const heartbeats=()=>received.split(": heartbeat").length-1;
-      await readUntil(()=>heartbeats()>=1);
-      const idleFrom=performance.now();
-      await readUntil(()=>heartbeats()>=3);
-      // Two further heartbeats take at least 1.5s: polling faster adds no idle traffic.
-      expect(performance.now()-idleFrom).toBeGreaterThan(1300);
+      const stream=await openStream(ctx,id,abort.signal);
       const delays:number[]=[];
       for(let i=0;i<4;i++){
         const at=performance.now();
-        ctx.store.conversations.appendEvent({workspaceId:"default",conversationId:id,type:"test.changed",payload:{i},sourceKey:"cadence-"+i});
-        await readUntil(()=>received.includes(`"i":${i}`));
+        append(ctx,id,i);
+        await stream.readUntil(`"i":${i}`);
         delays.push(performance.now()-at);
       }
       // Appended just after a poll, each event waits about one interval (was 750ms).
       expect(Math.max(...delays.slice(1))).toBeLessThan(550);
-      await reader.cancel();
+      await stream.reader.cancel();
     } finally {
+      abort.abort();
+    }
+  });
+
+  it("sends a heartbeat only after 15 seconds without any traffic",async()=>{
+    const ctx=fresh();
+    const id=await create(ctx);
+    const abort=new AbortController();
+    vi.useFakeTimers({toFake:["setInterval","clearInterval","performance"]});
+    try {
+      const stream=await openStream(ctx,id,abort.signal);
+      const heartbeats=()=>stream.received.split(": heartbeat").length-1;
+      await stream.readUntil(": connected");
+      // A heartbeat would be written ahead of the event, so receiving the event proves there was none.
+      for(let i=0;i<2;i++){
+        vi.advanceTimersByTime(14_500);
+        append(ctx,id,i);
+        vi.advanceTimersByTime(250);
+        await stream.readUntil(`"i":${i}`);
+        expect(heartbeats()).toBe(0);
+      }
+      vi.advanceTimersByTime(15_000);
+      await stream.readUntil(": heartbeat");
+      expect(heartbeats()).toBe(1);
+      await stream.reader.cancel();
+    } finally {
+      vi.useRealTimers();
       abort.abort();
     }
   });

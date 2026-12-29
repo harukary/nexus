@@ -55,7 +55,7 @@ const conversationIdParams = z.object({id: z.string().min(1)});
 const SNAPSHOT_APPROVAL_LIMIT = 50;
 // Just under the 300ms live checkpoint, so a growing reply arrives in small steps.
 const STREAM_POLL_INTERVAL_MS = 250;
-const STREAM_HEARTBEAT_INTERVAL_MS = 750;
+const STREAM_HEARTBEAT_INTERVAL_MS = 15_000;
 const backendSchema = z.enum(BACKEND_KINDS);
 const conversationMessageParams = z.object({id: z.string().min(1), requestId: z.string().min(1)});
 const sendRequestParams = z.object({id: z.string().min(1), clientRequestId: z.string().min(1).max(160)});
@@ -981,7 +981,8 @@ export function registerConversationRoutes(secured: FastifyInstance, deps: {
     reply.raw.write(": connected\nretry: 1000\n\n");
     reply.hijack();
     let closed=false;
-    let writtenAt=0;
+    // ": connected" above counts as traffic; heartbeats only follow a full idle interval.
+    let writtenAt=performance.now();
     const flush=() => {
       if (closed) return;
       try {
@@ -990,6 +991,7 @@ export function registerConversationRoutes(secured: FastifyInstance, deps: {
           cursor=repo.latestSeq(ws,id);
           const event={seq:cursor,conversationId:id,type:"sync.reset_required",payload:{},createdAt:new Date().toISOString()};
           reply.raw.write("id: "+cursor+"\nevent: "+event.type+"\ndata: "+JSON.stringify(event)+"\n\n");
+          writtenAt=performance.now();
           return;
         }
         const events=repo.listEvents(ws,id,cursor,200);
