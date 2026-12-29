@@ -551,6 +551,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
         ...(deps.cronRuntime?{automations:deps.cronRuntime}:{})
       }),
       kickWakes:()=>botWakes.kick(),
+      cronEnabled:()=>deps.cronRuntime?.schedulingEnabled??false,
       notifyChanged: () => deps.eventBus.publish({type:"sessions_changed",payload:{provider:"ui"}})
     });
     if(deps.cloudLink)registerCloudHostRoutes(secured,deps.cloudLink);

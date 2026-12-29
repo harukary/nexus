@@ -479,6 +479,16 @@ export class NexusApiClient {
   getBot(id: string, signal?: AbortSignal): Promise<import("./bots").BotDetail> {
     return this.request("GET", this.botEndpoint(id), { signal });
   }
+  /** `null` when the Host predates this route. A paired device gets 403 there instead of 404. */
+  async listBotWorkThreads(id: string, signal?: AbortSignal): Promise<import("./bots").BotWorkThreadsResponse | null> {
+    try {
+      return await this.request("GET", this.botEndpoint(id, "/work-threads"), { signal });
+    } catch (error) {
+      if (error instanceof NexusApiError && (error.code === "device_scope_forbidden"
+        || error.kind === "not_found" && error.code !== "bot_not_found")) return null;
+      throw error;
+    }
+  }
   updateBot(id: string, patch: import("./bots").BotPatch): Promise<{ bot: import("./bots").Bot }> {
     return this.request("PATCH", this.botEndpoint(id), { body: patch });
   }

@@ -98,6 +98,8 @@ export interface BotDetail {
   notices?: BotNotice[];
   attention?: { seenAt: string; unseen: number; quiet: boolean };
   counts: BotCounts;
+  /** Whether the Host is running scheduled Automations. Absent on older Hosts. */
+  cronEnabled?: boolean;
 }
 
 export interface BotPatch {
@@ -178,6 +180,11 @@ export interface BotWorkRow {
   projectName: string | null;
   updatedAt: string;
   state: "attention" | "running" | "failed" | "done" | "unknown";
+}
+
+/** `GET /api/bots/:id/work-threads`: the Bot's work Threads in Thread list order, at most 200. */
+export interface BotWorkThreadsResponse {
+  threads: BotWorkRow[];
 }
 
 /**

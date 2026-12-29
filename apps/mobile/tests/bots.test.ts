@@ -4,6 +4,7 @@ import { NexusApiClient } from "@nexus/client/client";
 import { botAutomationLiveness, botNeedsYouText, botWorkRows, orderBots, selectedBot } from "@nexus/client/bots";
 import { assignedWorkRows, automationStatus, botAttention, creationDraft, initialBotSheetView, isSetAside, lastPersonInputAt, nextAsk } from "../src/features/tabs/botPresentation";
 import type { ConversationSummary, TimelineBlock } from "@nexus/client/types";
+import { botWorkState } from "../../../src/bots/work-state";
 
 function client(body: unknown) {
   const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => Response.json(body));
@@ -162,6 +163,30 @@ describe("Bot presentation", () => {
     const result = botWorkRows(threads, [row("done", "completed"), row("running", "running")]);
     expect(result.completed.map(item => item.conversationId)).toEqual(["done"]);
     expect(result.active.map(item => [item.conversationId, item.state])).toEqual([["running", "running"], ["missing", "unknown"]]);
+  });
+
+  it("classifies a work Thread the same way as the Host", () => {
+    for (const pendingApprovalCount of [0, 1]) for (const pendingQuestionCount of [0, 1]) {
+      for (const status of [null, "running", "completed", "failed", "interrupted", "unknown"]) {
+        const summary = { conversationId: "c", title: "c", project: null, pendingApprovalCount, pendingQuestionCount,
+          hasFailedTurn: status === "failed", activeTurn: status ? { status } : null } as unknown as ConversationSummary;
+        const [row] = assignedWorkRows([{ conversationId: "c", title: "c", updatedAt: "2026-01-01" }], [summary]);
+        expect(botWorkState({ pendingApprovalCount, pendingQuestionCount, lastTurnStatus: status })).toBe(row!.state);
+      }
+    }
+  });
+
+  it("reads compact work Threads and reports an older Host as null", async () => {
+    const answer = (status: number, body: unknown) => new NexusApiClient({ origin: "https://host.example", token: "fixture",
+      fetchImpl: (async () => Response.json(body, { status })) as typeof fetch }).listBotWorkThreads("b");
+    const current = client({ threads: [] });
+    await current.api.listBotWorkThreads("b/1");
+    expect(current.calls()).toEqual([["GET", "/api/bots/b%2F1/work-threads", undefined]]);
+    await expect(answer(404, { message: "Route not found", error: "Not Found" })).resolves.toBeNull();
+    // An older Host refuses a paired device before it can answer 404.
+    await expect(answer(403, { error: "device_scope_forbidden" })).resolves.toBeNull();
+    await expect(answer(404, { error: "bot_not_found" })).rejects.toMatchObject({ code: "bot_not_found" });
+    await expect(answer(500, { error: "boom" })).rejects.toMatchObject({ statusCode: 500 });
   });
 
   it("describes automation liveness from timestamps", () => {

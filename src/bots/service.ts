@@ -7,6 +7,7 @@ import { assertBotFileSize, initializeBotFiles, readBotFile, writeBotFile } from
 import { settleMemoryTurn, undoableMemoryChange, undoMemoryChange } from "./memory-undo.js";
 import { botHomeDir, ensureBotHomeDir } from "./paths.js";
 import type { BotHomeSeed, BotNoticeRecord, BotNoticeScope, BotRecord } from "./types.js";
+import { botWorkState } from "./work-state.js";
 
 interface NeedsYouBase {
   id: string;
@@ -332,6 +333,15 @@ export class BotService {
       attention: store.bots.attention(bot.id),
       counts: store.bots.summaryCounts(workspaceId, bot.id)
     };
+  }
+
+  /** Compact rows for the Threads list. Titles only: no previews, prompts or Bot files. */
+  workThreadStates(botId: string) {
+    const bot = this.require(botId);
+    return this.deps.store.bots.listWorkThreadStates(this.deps.workspaceId, bot.id, 200).map(row => ({
+      conversationId: row.conversationId, title: row.title || null, projectName: row.projectName,
+      updatedAt: row.updatedAt, state: botWorkState(row)
+    }));
   }
 
   private listWorkThreads(botId: string): Array<{ conversationId: string; title: string | null; updatedAt: string }> {

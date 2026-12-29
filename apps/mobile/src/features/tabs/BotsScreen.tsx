@@ -12,7 +12,7 @@ import { NexusApiError } from "@nexus/client/client";
 import { HostScope, useAuth, type HostConnection } from "../../state/authStore";
 import { useLocalStore } from "../../state/localStore";
 import { useScreenActive } from "../../state/screenActivity";
-import {BOT_HOME_DETAIL_POLL_MS,BOT_OPEN_DETAIL_POLL_MS} from "../../utils/pollingPolicy";
+import {BOT_HOME_DETAIL_POLL_MS,BOT_OPEN_DETAIL_POLL_MS,BOT_WORK_FALLBACK_POLL_MS,BOT_WORK_THREADS_POLL_MS} from "../../utils/pollingPolicy";
 import { useTheme } from "../../theme";
 import { useKeyboardVisible } from "../../components/keyboard";
 import { useI18n } from "../../i18n/I18nProvider";
@@ -269,19 +269,30 @@ function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: B
   const { locale } = useI18n();
   const automations = detail.automations ?? [];
   const hasSchedule = automations.some(item => item.trigger.kind === "schedule");
+  // Older Hosts omit `cronEnabled`; read it from Activity once, without polling.
   const activity = useQuery({
     queryKey: ["system-activity", host.profile.serverId, host.profile.deviceId],
-    enabled: Boolean(host.client && active && hasSchedule),
+    enabled: Boolean(host.client && active && hasSchedule && detail.cronEnabled === undefined),
     queryFn: ({ signal }) => host.client!.getSystemActivity(signal),
-    refetchInterval: active && hasSchedule ? 15_000 : false
+    refetchOnWindowFocus: false
   });
-  const threads = useQuery({
-    queryKey: ["conversations", host.profile.serverId, host.profile.deviceId, "bot-work"],
+  const cronEnabled = detail.cronEnabled ?? activity.data?.cronEnabled;
+  // Under the Bots key, so every Bot action refreshes it at once.
+  const work = useQuery({
+    queryKey: [...botKey(host), "work-threads", detail.bot.id],
     enabled: Boolean(host.client && active),
-    queryFn: () => host.client!.listConversations({ botFilter: "bots", limit: 100 }),
-    refetchInterval: active ? 15_000 : false
+    queryFn: ({ signal }) => host.client!.listBotWorkThreads(detail.bot.id, signal),
+    refetchInterval: query => active && query.state.data !== null ? BOT_WORK_THREADS_POLL_MS : false
   });
-  const rows = assignedWorkRows(detail.workThreads, threads.data?.conversations ?? []);
+  const legacy = work.data === null;
+  const conversations = useQuery({
+    queryKey: ["conversations", host.profile.serverId, host.profile.deviceId, "bot-work"],
+    enabled: Boolean(host.client && active && legacy),
+    queryFn: () => host.client!.listConversations({ botFilter: "bots", limit: 100 }),
+    refetchInterval: active && legacy ? BOT_WORK_FALLBACK_POLL_MS : false
+  });
+  // States stay unconfirmed until one of the two sources has answered.
+  const rows = work.data?.threads ?? assignedWorkRows(detail.workThreads, conversations.data?.conversations ?? []);
   const states: Record<BotWorkRow["state"], string> = {
     attention: L("要対応", "Needs attention"), running: L("実行中", "Running"), failed: L("失敗", "Failed"), done: L("完了", "Finished"), unknown: L("状態未確認", "Unconfirmed")
   };
@@ -303,7 +314,7 @@ function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: B
           <Plus size={18} color={colors.accent.text} />
         </Pressable> : null}
       </View>
-      {hasSchedule && activity.data?.cronEnabled === false ?
+      {hasSchedule && cronEnabled === false ?
         <Text style={{ color: colors.status.attention, paddingVertical: 8 }}>
           {L("このホストでは定期実行がオフです。予定の時刻に実行されません。", "Automatic scheduling is off on this host. Scheduled automations will not run.")}
         </Text> : null}
@@ -325,7 +336,7 @@ function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: B
       {expanded && !automations.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("Automationはありません", "No automations")}</Text> : null}
       <Section title={L("担当スレッド", "Assigned threads")} />
       {rows.map(line)}
-      {!detail.workThreads.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("担当スレッドはありません", "No assigned threads")}</Text> : null}
+      {!rows.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("担当スレッドはありません", "No assigned threads")}</Text> : null}
     </ScrollView>
     {automationSheet && host.client ? <ScheduledTasksSheet
       client={host.client}

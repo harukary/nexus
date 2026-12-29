@@ -8,6 +8,9 @@ export const CLIENT_INFO_POLL_MS = 120_000;
 export const CLIENT_INFO_STALE_MS = 60_000;
 export const BOT_HOME_DETAIL_POLL_MS = 60_000;
 export const BOT_OPEN_DETAIL_POLL_MS = 30_000;
+export const BOT_WORK_THREADS_POLL_MS = 30_000;
+/** Only for Hosts without `GET /api/bots/:id/work-threads`. */
+export const BOT_WORK_FALLBACK_POLL_MS = 15_000;
 export const BRANCHES_POLL_MS = 60_000;
 export const BRANCHES_STALE_MS = 30_000;
 export const HISTORY_POLL_MS = 30_000;

@@ -121,6 +121,8 @@ function sendError(reply: FastifyReply, error: unknown) {
 export function registerBotRoutes(secured: FastifyInstance, deps: {
   service: BotService; agent: BotAgentService;
   notifyChanged: () => void; kickWakes: () => void;
+  /** Whether this Host is running scheduled Automations now. */
+  cronEnabled?: () => boolean;
 }): void {
   const respond = async (reply: FastifyReply, operation: () => unknown, changed = true) => {
     try {
@@ -222,7 +224,11 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
   });
   secured.get("/api/bots/:id", async (request, reply) => {
     const { id } = params.parse(request.params);
-    try { return deps.service.detail(id); } catch (error) { return sendError(reply, error); }
+    try { return { ...deps.service.detail(id), ...(deps.cronEnabled ? { cronEnabled: deps.cronEnabled() } : {}) }; } catch (error) { return sendError(reply, error); }
+  });
+  secured.get("/api/bots/:id/work-threads", async (request, reply) => {
+    const { id } = params.parse(request.params);
+    try { return { threads: deps.service.workThreadStates(id) }; } catch (error) { return sendError(reply, error); }
   });
   secured.post("/api/bots/:id/reset-home", async (request, reply) => {
     const { id } = params.parse(request.params);

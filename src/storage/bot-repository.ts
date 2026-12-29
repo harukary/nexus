@@ -151,6 +151,26 @@ export class BotRepository {
       ORDER BY c.updated_at DESC,c.conversation_id DESC`).all(workspaceId, botId) as unknown as BotWorkThread[];
   }
 
+  /** One statement for the compact Threads list, in Thread list order. No message or Bot file text. */
+  listWorkThreadStates(workspaceId: string, botId: string, limit: number) {
+    return this.db.prepare(`SELECT c.conversation_id AS conversationId,c.title,p.name AS projectName,c.updated_at AS updatedAt,
+      (SELECT t.status FROM conversation_turns t WHERE t.workspace_id=c.workspace_id AND t.conversation_id=c.conversation_id
+        ORDER BY t.updated_at DESC,t.rowid DESC LIMIT 1) AS lastTurnStatus,
+      (SELECT COUNT(*) FROM pending_approvals a JOIN conversation_turns t ON t.workspace_id=a.workspace_id AND t.backend_kind=a.backend_kind
+        AND t.backend_session_id=a.thread_id AND t.turn_id=a.turn_id WHERE t.workspace_id=c.workspace_id AND t.conversation_id=c.conversation_id
+        AND t.generation=c.generation AND c.execution_closed_at IS NULL AND a.status IN ('pending','uncertain')) AS pendingApprovalCount,
+      (SELECT COUNT(*) FROM conversation_question_progress q WHERE q.workspace_id=c.workspace_id AND q.conversation_id=c.conversation_id
+        AND q.generation=c.generation AND c.execution_closed_at IS NULL AND q.status IN ('open','uncertain')) AS pendingQuestionCount
+      FROM conversations c
+      LEFT JOIN conversation_project_bindings b ON b.workspace_id=c.workspace_id AND b.conversation_id=c.conversation_id
+      LEFT JOIN projects p ON p.workspace_id=b.workspace_id AND p.id=b.project_id
+      WHERE c.workspace_id=? AND c.bot_id=? AND c.bot_role='work' AND c.archived_at IS NULL
+      ORDER BY c.pinned DESC,c.updated_at DESC,c.conversation_id DESC LIMIT ?`).all(workspaceId, botId, limit) as unknown as Array<{
+      conversationId: string; title: string | null; projectName: string | null; updatedAt: string;
+      lastTurnStatus: string | null; pendingApprovalCount: number; pendingQuestionCount: number;
+    }>;
+  }
+
   /** Enqueue one-shot wakes for active Bots whose work Thread turn has been running past the threshold. */
   recordStalledWorkWakes(workspaceId: string, runningHours = 3): number {
     const rows = this.db.prepare(`SELECT b.id AS botId,c.conversation_id AS conversationId,c.title,t.turn_id AS turnId,t.started_at AS startedAt
