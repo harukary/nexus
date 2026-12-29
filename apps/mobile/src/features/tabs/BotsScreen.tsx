@@ -12,6 +12,7 @@ import { NexusApiError } from "@nexus/client/client";
 import { HostScope, useAuth, type HostConnection } from "../../state/authStore";
 import { useLocalStore } from "../../state/localStore";
 import { useScreenActive } from "../../state/screenActivity";
+import {BOT_HOME_DETAIL_POLL_MS,BOT_OPEN_DETAIL_POLL_MS} from "../../utils/pollingPolicy";
 import { useTheme } from "../../theme";
 import { useKeyboardVisible } from "../../components/keyboard";
 import { useI18n } from "../../i18n/I18nProvider";
@@ -508,7 +509,7 @@ function BotDetailView({
     queryKey: [...botKey(host), "detail", baseBot.id],
     enabled: Boolean(host.client && active),
     queryFn: ({ signal }) => host.client!.getBot(baseBot.id, signal),
-    refetchInterval: active ? 15_000 : false
+    refetchInterval: active ? BOT_OPEN_DETAIL_POLL_MS : false
   });
   const detail = detailQuery.data?.bot.id === baseBot.id ? detailQuery.data : undefined;
   const bot = detail && detail.bot.revision >= baseBot.revision
@@ -787,7 +788,7 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
     queryKey: host && selected ? [...botKey(host), "detail", selected.id] : ["bots", "none", "detail"],
     enabled: Boolean(host && selected && active),
     queryFn: ({ signal }) => host!.client!.getBot(selected!.id, signal),
-    refetchInterval: active ? 15_000 : false
+    refetchInterval: active ? BOT_HOME_DETAIL_POLL_MS : false
   });
   if (!host) return <Text style={[styles.empty, { color: colors.fg.secondary }]}>{L("ホストを追加してください。", "Add a host in Settings.")}</Text>;
   // A reset or pause may have reached one query before the other.

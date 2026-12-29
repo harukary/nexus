@@ -4,6 +4,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useAuth } from "../../state/authStore";
 import { useTheme } from "../../theme";
 import { useScreenActive } from "../../state/screenActivity";
+import {CLIENT_INFO_POLL_MS,CLIENT_INFO_STALE_MS} from "../../utils/pollingPolicy";
 import { NotificationBell } from "../notifications/NotificationBell";
 import { NexusWordmark } from "../../components/NexusWordmark";
 
@@ -26,8 +27,8 @@ export function TabHeader({
       queryKey: ["client-info", h.profile.serverId, h.profile.deviceId],
       enabled: Boolean(h.client && screenActive),
       queryFn: ({ signal }: { signal: AbortSignal }) => h.client!.getClientInfo(signal),
-      staleTime: 30_000,
-      refetchInterval: screenActive ? 30_000 : false
+      staleTime: CLIENT_INFO_STALE_MS,
+      refetchInterval: screenActive ? CLIENT_INFO_POLL_MS : false
     }))
   });
   return (

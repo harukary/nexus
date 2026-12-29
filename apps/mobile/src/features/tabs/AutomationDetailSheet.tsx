@@ -9,6 +9,8 @@ import {conditionLabel} from "@nexus/client/scheduledTasks";
 import {BottomSheetModal} from "../../components/BottomSheetModal";
 import {ExecutionDetailRow,ExecutionDetailAction} from "../../components/ExecutionDetail";
 import {useTheme} from "../../theme";
+import {useScreenActive} from "../../state/screenActivity";
+import {runningSheetInterval} from "../../utils/pollingPolicy";
 
 type Props={
   client:NexusApiClient;serverId:string;deviceId:string;epoch:number;hostName:string;id:string;unavailable:boolean;
@@ -16,9 +18,10 @@ type Props={
 };
 export function AutomationDetailSheet({client,serverId,deviceId,epoch,hostName,id,unavailable,onClose,onRuns,onEditSchedule,onThread}:Props){
   const {theme:{colors}}=useTheme(),qc=useQueryClient();
+  const active=useScreenActive();
   const definitionKey=["automation",serverId,deviceId,epoch,id] as const;
-  const query=useQuery({queryKey:definitionKey,queryFn:({signal})=>client.getAutomation(id,signal),
-    refetchInterval:5000,retry:false});
+  const query=useQuery({queryKey:definitionKey,queryFn:({signal})=>client.getAutomation(id,signal),enabled:active,
+    refetchInterval:current=>active?runningSheetInterval(Boolean(current.state.data?.running)):false,retry:false});
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   const lock=useRef(false);
   const def=query.data;

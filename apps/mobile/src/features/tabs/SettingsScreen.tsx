@@ -17,6 +17,7 @@ import { HostSharedContextPane } from "../skills/HostSharedContextPane";
 import { ActivityScreen } from "./ActivityScreen";
 import { useCloudAccount } from "../../state/cloudAccount";
 import {useScreenActive} from "../../state/screenActivity";
+import {CLIENT_INFO_POLL_MS,CLIENT_INFO_STALE_MS} from "../../utils/pollingPolicy";
 import {
   MONO_FONT_FAMILY,
   TABULAR_NUMS,
@@ -80,8 +81,8 @@ export function SettingsScreen({section="overview",hostId,deviceId,onBack}:{
     queryKey: ["client-info",h.profile.serverId,h.profile.deviceId],
     enabled: Boolean(h.client&&screenActive),
     queryFn: ({signal}) => h.client!.getClientInfo(signal),
-    staleTime: 30_000,
-    refetchInterval: screenActive?30_000:false
+    staleTime: CLIENT_INFO_STALE_MS,
+    refetchInterval: screenActive ? CLIENT_INFO_POLL_MS : false
   }))});
   const hostIndex=hosts.findIndex(h=>h.profile.serverId===hostId&&h.profile.deviceId===deviceId);
   const detailHost=hosts[hostIndex];

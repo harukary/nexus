@@ -13,6 +13,7 @@ import { deriveProjectParents, projectTree, visibleProjectTree, projectAncestors
 import { HostScope, useAuth, type HostConnection } from "../../state/authStore";
 import { useDraftMarkerStore, useReadMarkerStore } from "../../state/localStore";
 import { useScreenActive } from "../../state/screenActivity";
+import {newlyShownStale,projectPagePolicy} from "../../utils/pollingPolicy";
 import { useTheme } from "../../theme";
 import { useI18n } from "../../i18n/I18nProvider";
 import { conversationDisplayName } from "../../utils/conversationName";
@@ -201,7 +202,9 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
   ]);
   const activeReorderServer=hosts.find(h=>h.profile.serverId===reorderHost)?.profile.serverId??hosts[0]?.profile.serverId;
   const requests=scopes.flatMap(scope=>[undefined,...(pageCursors[scope.key]??[])].map((cursor,index)=>({scope,cursor,index})));
-  const pages=useQueries({queries:requests.map(({scope,cursor,index})=>{
+  // First pages of the groups on screen: the only ones polled every period.
+  const shownPages=new Set<number>();
+  const pages=useQueries({queries:requests.map(({scope,cursor,index},position)=>{
     const hostIndex=hosts.findIndex(h=>h===scope.host);
     const hostQuery=hostIndex>=0?projectsQueries[hostIndex]:undefined;
     const hostOffline=Boolean(hostQuery?.isError);
@@ -210,11 +213,22 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
     const enabled=Boolean(scope.host.client&&screenActive&&loaded&&!hostOffline&&(reordering
       ?scope.host.profile.serverId===activeReorderServer&&scopeExpanded
       :searchMode||(withThreadsOnly&&index===0&&hostReady)||visible.has(scope.groupKey)&&scopeExpanded));
+    const shown=visible.has(scope.groupKey)&&scopeExpanded;
+    if(enabled&&shown&&index===0&&!searchMode&&!reordering)shownPages.add(position);
     return {queryKey:["conversations",scope.host.profile.serverId,scope.host.profile.deviceId,"navigation",scope.key,cursor??"first"],
       enabled,queryFn:({signal}:{signal:AbortSignal})=>scope.host.client!.listNavigation({limit:PAGE_SIZE,cursor,projectId:scope.projectId,unassigned:scope.unassigned,archived:false,q:scope.q,signal}),
       retry:hostOffline?0:2,retryDelay:(attempt:number)=>Math.min(2000,600*(attempt+1)),
-      staleTime:index===0?15_000:120_000,refetchInterval:enabled&&!reordering&&index===0?30_000:false};
+      ...projectPagePolicy({index,enabled,shown,searching:searchMode,reordering,withThreadsOnly})};
   })});
+  const shownSignature=JSON.stringify([...shownPages].map(i=>requests[i].scope.key));
+  const previousShown=useRef<ReadonlySet<string>>(new Set());
+  // An always-enabled with-threads page does not refetch merely by scrolling into view.
+  useEffect(()=>{
+    const current=[...shownPages].map(i=>({key:requests[i].scope.key,dataUpdatedAt:pages[i].dataUpdatedAt,refetch:pages[i].refetch}));
+    const stale=new Set(newlyShownStale(previousShown.current,current));
+    previousShown.current=new Set(current.map(page=>page.key));
+    for(const page of current)if(stale.has(page.key))void page.refetch({cancelRefetch:false});
+  },[shownSignature]);
   const activityQueries=useQueries({queries:hosts.map(host=>activityQuery(host,screenActive&&!reordering))});
   const activityRows=new Map<string,ConversationRow[]>();
   const activityByHost=new Map<string,Map<string,ConversationRow>>();

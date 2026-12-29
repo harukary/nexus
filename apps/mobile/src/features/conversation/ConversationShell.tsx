@@ -21,6 +21,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useScreenActive } from "../../state/screenActivity";
+import {BRANCHES_POLL_MS,BRANCHES_STALE_MS,CLIENT_INFO_STALE_MS} from "../../utils/pollingPolicy";
 import {previewGeneration} from "../../state/previewCache";
 import * as Clipboard from "expo-clipboard";
 import {
@@ -256,7 +257,7 @@ export function ConversationShell({
   const clientInfoQuery = useQuery({
     queryKey: ["client-info", serverId,activeProfile?.deviceId],
     enabled: Boolean(apiClient&&screenActive),
-    staleTime:30_000,
+    staleTime:CLIENT_INFO_STALE_MS,
     queryFn: ({signal}) => apiClient!.getClientInfo(signal)
   });
 
@@ -302,7 +303,8 @@ export function ConversationShell({
   const branchesQuery = useQuery({
     queryKey: ["branches", serverId, conversationId,activeProfile?.deviceId],
     enabled: Boolean(apiClient&&screenActive),
-    refetchInterval: screenActive?10_000:false,
+    staleTime: BRANCHES_STALE_MS,
+    refetchInterval: screenActive?BRANCHES_POLL_MS:false,
     queryFn: ({signal}) => apiClient!.listBranches(conversationId,signal)
   });
 

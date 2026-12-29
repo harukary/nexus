@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import PagerView from "react-native-pager-view";
 import { useQueries } from "@tanstack/react-query";
@@ -25,6 +25,7 @@ import { automationDefinitionLabel,automationStatus,matchesAutomationFilter } fr
 import { AutomationDetailSheet } from "./AutomationDetailSheet";
 import { activityHistoryObservation, activityObservation, mergeActivityHistory, type ActivityHost, type ActivityItem } from "@nexus/client/homeActivity";
 import {executionStatus,isScheduledRun} from "@nexus/client/scheduledRuns";
+import {DEFINITIONS_POLL_MS,HISTORY_POLL_MS,liveActivityInterval} from "../../utils/pollingPolicy";
 
 const tabs = ["Activity", "Automation", "Context"] as const;
 type Tab = typeof tabs[number];
@@ -72,7 +73,8 @@ export function ActivityScreen({
     queryKey:["system-activity",h.profile.serverId,h.profile.deviceId],
     enabled:Boolean(h.client&&screenActive&&i===selectedIndex),
     queryFn:({signal})=>h.client!.getSystemActivity(signal),
-    staleTime:5_000,retry:false,refetchInterval:screenActive&&i===selectedIndex?5_000:false
+    staleTime:10_000,retry:false,refetchInterval:(query:{state:{data:SystemActivityResponse|undefined}})=>screenActive&&i===selectedIndex
+      ?liveActivityInterval(tab==="Activity"?activitySubview:tab==="Automation"?"automation":"context",query.state.data):false
   }))});
   const {getReadSeq,generation,markRepliesRead}=useReadMarkerStore();
   const readGeneration=selectedHost?generation(selectedHost.profile.serverId):undefined;
@@ -84,14 +86,19 @@ export function ActivityScreen({
     return {
       queryKey:["system-history",h.profile.serverId,h.profile.deviceId],
       enabled,queryFn:({signal})=>h.client!.getActivityHistory(undefined,signal),
-      staleTime:tab==="Activity"?5_000:20_000,retry:false,refetchInterval:enabled?(tab==="Activity"?5_000:30_000):false
+      staleTime:HISTORY_POLL_MS,retry:false,refetchInterval:enabled?HISTORY_POLL_MS:false
     };
   })});
+  // Opening History reads it again. A foreground return is left to staleTime.
+  const historyShown=tab==="Activity"&&activitySubview==="history";
+  useEffect(()=>{
+    if(historyShown&&selectedHost?.client)void historyQueries[selectedIndex]?.refetch({cancelRefetch:false});
+  },[historyShown]);
   const automationQueries=useQueries({queries:hosts.map((h,i)=>({
     queryKey:["automations",h.profile.serverId,h.profile.deviceId,h.epoch],
     enabled:Boolean(h.client&&screenActive&&tab==="Automation"&&i===selectedIndex),
-    queryFn:({signal})=>h.client!.listAutomations(signal),retry:false,staleTime:5000,
-    refetchInterval:screenActive&&tab==="Automation"&&i===selectedIndex?5000:false
+    queryFn:({signal})=>h.client!.listAutomations(signal),retry:false,staleTime:DEFINITIONS_POLL_MS,
+    refetchInterval:screenActive&&tab==="Automation"&&automationView==="definitions"&&i===selectedIndex?DEFINITIONS_POLL_MS:false
   }))});
   const section = (title:string) => <Text style={[styles.section,{color:colors.fg.muted}]}>{title}</Text>;
   const empty = (message:string) => <Text style={[styles.empty,{color:colors.fg.muted}]}>{message}</Text>;

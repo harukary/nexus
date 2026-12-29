@@ -25,6 +25,8 @@ async function clearProjectMetadata(serverId:string){
 }
 export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const localStore=useMemo(()=>new LocalStateStore(),[]);
+  // onlineManager is not wired: no network state module is installed, so
+  // refetchOnReconnect has no signal here. Foreground return uses focusManager.
   const queryClient=useMemo(()=>new QueryClient({
     defaultOptions:{queries:{retry:1,staleTime:15_000,gcTime:180_000,refetchOnReconnect:true,refetchOnWindowFocus:true}}
   }),[]);

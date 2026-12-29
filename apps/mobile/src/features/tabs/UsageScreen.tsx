@@ -8,6 +8,7 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BACKEND_DISPLAY_ORDER, BACKEND_LABELS, type BackendKind, type ProviderOperationSummary } from "@nexus/client/types";
 import { useAuth, type HostConnection } from "../../state/authStore";
 import {useScreenActive} from "../../state/screenActivity";
+import {MANAGEMENT_POLL_MS,operationsInterval,signatureChanged} from "../../utils/pollingPolicy";
 import { useTheme } from "../../theme";
 import { useI18n } from "../../i18n/I18nProvider";
 import { StatusBadge } from "../../components/StatusBadge";
@@ -66,8 +67,8 @@ export function UsageScreen() {
   const {locale}=useI18n();
   const L=(ja:string,en:string)=>locale==="ja"?ja:en;
   const usage=useQueries({queries:hosts.flatMap((h,i)=>BACKEND_DISPLAY_ORDER.map(backend=>usageQueryOptions(h,backend,screenActive&&i===viewIndex&&tab==="usage"&&!(target?.hostKey===hostKey(h)&&target.backend===backend&&target.action==="login"))))});
-  const management=useQueries({queries:hosts.map(h=>({queryKey:["provider-management",h.profile.serverId,h.profile.deviceId],enabled:Boolean(h.client&&screenActive),queryFn:({signal})=>h.client!.getProviderManagement(signal),staleTime:15_000,refetchInterval:screenActive?15_000:false}))});
-  const operations=useQueries({queries:hosts.map(h=>({queryKey:["provider-operations",h.profile.serverId,h.profile.deviceId],enabled:Boolean(h.client&&screenActive),queryFn:({signal})=>h.client!.listProviderOperations(signal),staleTime:5_000,refetchInterval:(query:{state:{data:ProviderOperationSummary[]|undefined}})=>screenActive?(query.state.data?.some(o=>o.state==="running")?2_500:30_000):false,retry:false}))});
+  const management=useQueries({queries:hosts.map((h,i)=>({queryKey:["provider-management",h.profile.serverId,h.profile.deviceId],enabled:Boolean(h.client&&screenActive&&i===viewIndex),queryFn:({signal})=>h.client!.getProviderManagement(signal),staleTime:MANAGEMENT_POLL_MS,refetchInterval:screenActive&&i===viewIndex?MANAGEMENT_POLL_MS:false}))});
+  const operations=useQueries({queries:hosts.map(h=>({queryKey:["provider-operations",h.profile.serverId,h.profile.deviceId],enabled:Boolean(h.client&&screenActive),queryFn:({signal})=>h.client!.listProviderOperations(signal),staleTime:5_000,refetchInterval:(query:{state:{data:ProviderOperationSummary[]|undefined}})=>screenActive?operationsInterval(query.state.data):false,retry:false}))});
   const integrations=useQuery({
     queryKey:["native-mcp-status",viewHost?.profile.serverId,viewHost?.profile.deviceId],
     enabled:Boolean(viewHost?.client&&screenActive&&tab==="management"&&managementTab==="agents"),
@@ -90,11 +91,9 @@ export function UsageScreen() {
   useEffect(()=>{
     hosts.forEach((host,index)=>{
       if(!screenActive||!operations[index].isSuccess)return;
-      const signature=JSON.stringify(operations[index].data);
-      const key=hostKey(host);
-      if(previousOperations.current[key]!==signature){
-        previousOperations.current[key]=signature;
-        void management[index].refetch();
+      if(signatureChanged(previousOperations.current,hostKey(host),JSON.stringify(operations[index].data))){
+        // Only the displayed host reads now; others are marked stale for their next view.
+        void queryClient.invalidateQueries({queryKey:["provider-management",host.profile.serverId,host.profile.deviceId],exact:true});
       }
     });
   },[screenActive,JSON.stringify(operations.map(q=>q.data)),JSON.stringify(hosts.map(hostKey))]);

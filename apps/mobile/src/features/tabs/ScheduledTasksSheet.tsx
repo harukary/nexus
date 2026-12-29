@@ -10,6 +10,8 @@ import type { ConversationSummary, ScheduledTask, ScheduledTaskCondition, Schedu
 import { BottomSheetModal } from "../../components/BottomSheetModal";
 import { ASCII_INPUT_PROPS } from "../../components/keyboard";
 import { useTheme } from "../../theme";
+import { useScreenActive } from "../../state/screenActivity";
+import {runningSheetInterval} from "../../utils/pollingPolicy";
 import { useI18n } from "../../i18n/I18nProvider";
 import { useDecisionModel } from "./DecisionModelSection";
 import { DECISION_MODEL_AUTH_OFF_MESSAGE, DECISION_PROMPT_TEMPLATES, insertDecisionTemplate } from "@nexus/client/decisionModel";
@@ -50,21 +52,22 @@ export function ScheduledTasksSheet({client,serverId,deviceId,conversation,bot,i
   const {theme}=useTheme();
   const {colors}=theme;
   const queryClient=useQueryClient();
+  const active=useScreenActive();
   const [mode,setMode]=useState<Mode>(initialJobId?{kind:"edit",id:initialJobId}:startCreate?{kind:"create"}:{kind:"list"});
   const [pickingTarget,setPickingTarget]=useState(false);
   const list=useQuery({
     queryKey:["scheduled-tasks",serverId,deviceId,conversation?.id??(bot?`bot:${bot.id}`:"all")],
     queryFn:()=>client.listScheduledTasks(bot?{botId:bot.id}:conversation?.id),
-    enabled:mode.kind==="list",
-    refetchInterval:5_000
+    enabled:active&&mode.kind==="list",
+    refetchInterval:query=>active?runningSheetInterval(Boolean(query.state.data?.some(task=>task.running))):false
   });
   const detail=useQuery({
     queryKey:["scheduled-task",serverId,deviceId,mode.kind==="edit"?mode.id:""],
     queryFn:()=>client.getScheduledTask(mode.kind==="edit"?mode.id:""),
-    enabled:mode.kind==="edit",
+    enabled:active&&mode.kind==="edit",
     staleTime:0,
     refetchOnMount:"always",
-    refetchInterval:5_000
+    refetchInterval:query=>active?runningSheetInterval(Boolean(query.state.data?.running)):false
   });
   async function refresh() {
     await Promise.all([
