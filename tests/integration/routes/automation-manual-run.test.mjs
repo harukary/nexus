@@ -39,6 +39,9 @@ describe("manual Automation Run receipt",()=>{
         throw new Error("Lost acceptance");
       }});
       await expect(lost.runAutomation(a.id,revision,id)).rejects.toThrow("Lost acceptance");
+      // The response was lost. Recover from history without relying on the client's session cache.
+      const recovered=await new NexusApiClient({...opts,token}).listScheduledRuns({jobId:a.id});
+      expect(recovered.runs.filter(run=>run.id===id)).toMatchObject([{mode:"manual",jobId:a.id}]);
       const receipt={status:"queued",runId:id};
       expect(await device.runAutomation(a.id,revision,id)).toEqual(receipt);
       const conflict={statusCode:409,code:"client_request_id_conflict"};
