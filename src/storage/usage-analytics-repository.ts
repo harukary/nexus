@@ -1072,6 +1072,14 @@ export class UsageAnalyticsRepository {
     return row?.peak ?? null;
   }
 
+  /** Size of the Thread's most recent turn so far. */
+  latestTurnLoad(workspaceId: string, conversationId: string): { turnId: string; stepCount: number; peakContextUsed: number | null } | null {
+    const row = this.db.prepare(`SELECT turn_id AS turnId,step_count AS stepCount,peak_context_used AS peakContextUsed
+      FROM usage_turn_ledger WHERE workspace_id=? AND conversation_id=? ORDER BY started_at DESC, updated_at DESC, rowid DESC LIMIT 1`)
+      .get(workspaceId, conversationId) as { turnId: string; stepCount: number; peakContextUsed: number | null } | undefined;
+    return row ?? null;
+  }
+
   recordBackendEvent(input: RecordUsageBackendEventInput): void {
     try {
       if (!this.hasAnalyticsTables()) {

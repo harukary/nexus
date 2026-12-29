@@ -256,6 +256,24 @@ describe("Bot Home automatic reset", () => {
     expect(onFailure).toHaveBeenCalledTimes(bots);
   });
 
+  it("logs a heavy Home turn once, without replacing a Home in use", async () => {
+    const h = setup();
+    const log = vi.fn();
+    const bots = new BotService({ store: h.store, workspaceId: ws, contextHome: h.contextHome, conversations: h.conversations, log });
+    const heavy = () => log.mock.calls.filter(([type]) => type === "bot.home_heavy_turn");
+    await h.turn(199_999);
+    await bots.autoResetHome(h.bot.id);
+    expect(heavy()).toHaveLength(0);
+    h.store.migrate("UPDATE usage_turn_ledger SET step_count=15");
+    await bots.autoResetHome(h.bot.id);
+    await bots.autoResetHome(h.bot.id);
+    expect(heavy()).toMatchObject([["bot.home_heavy_turn", "bot_home_heavy_turn", { botId: h.bot.id, stepCount: 15 }]]);
+    h.store.migrate("UPDATE usage_turn_ledger SET started_at='2000-01-01T00:00:00.000Z'");
+    await h.turn(200_000);
+    await bots.autoResetHome(h.bot.id);
+    expect(heavy()).toHaveLength(2);
+  });
+
   it("delivers the wake to the current Home when the reset fails", async () => {
     const h = setup();
     const first = h.home();

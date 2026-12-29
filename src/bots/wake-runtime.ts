@@ -16,6 +16,8 @@ import { isAutonomousWake, type BotRecord, type BotWakeRecord } from "./types.js
 const EXCERPT_CHARS = 1500;
 /** A failed Home preparation is not retried on every idle sweep. */
 const PREPARE_RETRY_MS = 10 * 60_000;
+/** How long finished work waits for its siblings, so one Home turn can take them together. */
+export const TURN_WAKE_COALESCE_MS = 45_000;
 
 export type BotWakeOutcome = "accepted" | "uncertain" | "pending" | "cancelled" | "skipped";
 
@@ -130,8 +132,17 @@ export class BotWakeRuntime {
     let pending = store.bots.listWakes(botId, "pending");
     // Autonomous wakes stay pending past the limit, even when a response could carry them.
     if (this.isDailyLimitReached(bot)) pending = pending.filter(wake => !isAutonomousWake(wake.reason));
-    if (!pending.length) return null;
+    if (!pending.length || this.isCoalescing(botId, pending)) return null;
     return { bot, home: bot.homeConversationId, pending };
+  }
+
+  /** Only finished work waits, only while more of the Bot's work runs, and only
+   * for a short window counted from the oldest wake. */
+  private isCoalescing(botId: string, pending: BotWakeRecord[]): boolean {
+    if (!pending.every(wake => wake.reason.startsWith("turn_"))) return false;
+    const oldest = Date.parse(pending[0]!.createdAt.replace(" ", "T") + "Z");
+    return Date.now() - oldest < TURN_WAKE_COALESCE_MS &&
+      this.deps.store.bots.hasRunningWorkTurn(this.deps.workspaceId, botId);
   }
 
   /** Settle claims left by a crash. Batches this process is sending are skipped. */

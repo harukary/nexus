@@ -45,6 +45,9 @@ export const HOME_AUTO_RESET_QUIET_MINUTES = 15;
 /** Past this, only input the person just typed keeps the Home. */
 export const HOME_HARD_RESET_PEAK_CONTEXT = 240_000;
 export const HOME_HARD_RESET_INPUT_MINUTES = 2;
+/** A Home turn this large is logged, to see how often Home does work a work Thread should. */
+export const HOME_HEAVY_TURN_STEPS = 15;
+export const HOME_HEAVY_TURN_PEAK_CONTEXT = 200_000;
 
 export interface BotHomeAutoReset {
   previousConversationId: string;
@@ -103,6 +106,7 @@ export function projectBotAutomation(job: CronJobEntry) {
 export class BotService {
   /** The last deferral logged per Bot, so a repeated sweep does not repeat it. */
   private readonly loggedDeferrals = new Map<string, string>();
+  private readonly loggedHeavyTurns = new Map<string, string>();
 
   constructor(private readonly deps: {
     store: SqliteStore;
@@ -460,9 +464,21 @@ export class BotService {
       { botId, conversationId: homeId, level, reason, peakContextUsed });
   }
 
+  private logHeavyHomeTurn(botId: string): void {
+    const { store, workspaceId } = this.deps;
+    const conversationId = store.bots.getBot(workspaceId, botId)?.homeConversationId;
+    const turn = conversationId ? store.latestTurnLoad(workspaceId, conversationId) : null;
+    if (!turn || this.loggedHeavyTurns.get(botId) === turn.turnId) return;
+    if (turn.stepCount < HOME_HEAVY_TURN_STEPS && (turn.peakContextUsed ?? 0) < HOME_HEAVY_TURN_PEAK_CONTEXT) return;
+    this.loggedHeavyTurns.set(botId, turn.turnId);
+    this.deps.log?.("bot.home_heavy_turn", "bot_home_heavy_turn", { botId, conversationId, ...turn });
+  }
+
   /** Called before a Host-started turn and while the Bot is idle. Never waits for
    * the Home: a busy Home is left alone. */
   async autoResetHome(botId: string): Promise<BotHomeAutoReset | null> {
+    // Before any replacement, which would move on to a Home without that turn.
+    this.logHeavyHomeTurn(botId);
     const check = this.homeResetCheck(botId);
     if (!check) return null;
     if (check.deferred) {

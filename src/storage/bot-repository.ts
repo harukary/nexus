@@ -502,6 +502,14 @@ export class BotRepository {
       .get({ workspaceId, conversationId }));
   }
 
+  /** A turn is running in one of the Bot's open work Threads. */
+  hasRunningWorkTurn(workspaceId: string, botId: string): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM conversations c
+      JOIN conversation_turns t ON t.workspace_id=c.workspace_id AND t.conversation_id=c.conversation_id
+      WHERE c.workspace_id=? AND c.bot_id=? AND c.bot_role='work' AND c.archived_at IS NULL AND c.execution_closed_at IS NULL
+        AND t.status='running' LIMIT 1`).get(workspaceId, botId));
+  }
+
   /** Idempotent per (bot, sourceKey): a repeated source keeps its original row. */
   enqueueWake(input: { id: string; botId: string; reason: string; sourceKey: string; payloadJson?: string | null }): BotWakeRecord {
     this.db.prepare("INSERT INTO bot_wakes(id,bot_id,reason,source_key,payload_json) VALUES(?,?,?,?,?) ON CONFLICT(bot_id,source_key) DO NOTHING")

@@ -44,6 +44,40 @@ describe("Bot wake creation", () => {
   });
 });
 
+describe("Bot wake coalescing", () => {
+  const age = (h: ReturnType<typeof setup>, seconds: number) =>
+    h.store.migrate(`UPDATE bot_wakes SET created_at=datetime('now','-${seconds} seconds')`);
+
+  it("holds finished work briefly while more of the Bot's work runs", async () => {
+    const h = setup();
+    const first = await dispatch(h, "d1");
+    const second = await dispatch(h, "d2");
+    h.complete(first.threadId);
+    expect(h.runtime.claimPendingBatch(h.bot.id)).toBeNull();
+    age(h, 30);
+    expect(h.runtime.claimPendingBatch(h.bot.id)).toBeNull();
+    age(h, 46);
+    expect(h.runtime.claimPendingBatch(h.bot.id)).not.toBeNull();
+    h.complete(second.threadId);
+  });
+
+  it("takes the batch at once when no other work runs", async () => {
+    const h = setup();
+    const { threadId } = await dispatch(h, "d1");
+    h.complete(threadId);
+    expect(h.runtime.claimPendingBatch(h.bot.id)).not.toBeNull();
+  });
+
+  it.each(["ask_answered", "automation", "work_stalled"])("does not hold a batch that carries %s", async reason => {
+    const h = setup();
+    const first = await dispatch(h, "d1");
+    await dispatch(h, "d2");
+    h.complete(first.threadId);
+    h.store.bots.enqueueWake({ id: "w-" + reason, botId: h.bot.id, reason, sourceKey: reason });
+    expect(h.runtime.claimPendingBatch(h.bot.id)).not.toBeNull();
+  });
+});
+
 describe("Bot wake dispatch", () => {
   it("reports each turn with only the reply from that turn", async () => {
     const h = setup();
