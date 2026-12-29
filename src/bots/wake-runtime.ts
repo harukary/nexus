@@ -14,6 +14,8 @@ import { isAutonomousWake, type BotRecord, type BotWakeRecord } from "./types.js
  * cancelled only when the Bot is deleted. An uncertain send is never retried. */
 
 const EXCERPT_CHARS = 1500;
+/** A failed Home preparation is not retried on every idle sweep. */
+const PREPARE_RETRY_MS = 10 * 60_000;
 
 export type BotWakeOutcome = "accepted" | "uncertain" | "pending" | "cancelled" | "skipped";
 
@@ -27,6 +29,7 @@ export class BotWakeRuntime {
   /** What each claim was made against. Lost on restart, when claims are recovered. */
   private readonly claims = new Map<string, Claim>();
   private readonly inFlight = new Set<string>();
+  private readonly prepareRetryAt = new Map<string, number>();
   private timer: NodeJS.Timeout | null = null;
   private sweeping: Promise<void> | null = null;
   private stopped = false;
@@ -35,7 +38,8 @@ export class BotWakeRuntime {
     store: SqliteStore;
     workspaceId: string;
     conversations: Pick<ConversationService, "send">;
-    /** Runs when a Bot has a batch ready to claim, before it is bound to a Home. */
+    /** Runs on every sweep while a Bot has no batch in flight, before a wake is bound to
+     * its Home. A truthy result means the Bot changed. */
     beforeWake?: (botId: string) => Promise<unknown>;
     canDispatch?: () => boolean;
     resolveBackend?: (conversationId: string) => BackendKind;
@@ -73,16 +77,27 @@ export class BotWakeRuntime {
     this.deps.store.bots.recordStalledWorkWakes(this.deps.workspaceId, 3);
     await Promise.all(this.deps.store.bots.listBots(this.deps.workspaceId).map(async bot => {
       try {
-        // A failed preparation never holds back the wake: it goes to the Home as it is.
-        if (this.deps.beforeWake && this.claimable(bot.id)) {
-          await this.deps.beforeWake(bot.id).catch(error => this.deps.onFailure?.(error));
-        }
+        await this.prepareHome(bot.id);
         const claimed = this.claimPendingBatch(bot.id);
         if (claimed) await this.dispatchBatch(bot.id, claimed.batchId);
       } catch (error) {
         this.deps.onFailure?.(error);
       }
     }));
+  }
+
+  /** A failed preparation never holds back the wake: it goes to the Home as it is. */
+  private async prepareHome(botId: string): Promise<void> {
+    const { beforeWake, store } = this.deps;
+    if (!beforeWake || store.bots.listInFlightWakes(botId).length) return;
+    if ((this.prepareRetryAt.get(botId) ?? 0) > Date.now() && !this.claimable(botId)) return;
+    try {
+      if (await beforeWake(botId)) this.deps.notifyChanged?.();
+      this.prepareRetryAt.delete(botId);
+    } catch (error) {
+      this.prepareRetryAt.set(botId, Date.now() + PREPARE_RETRY_MS);
+      this.deps.onFailure?.(error);
+    }
   }
 
   /** Fix every eligible pending wake into one batch. Later wakes, and autonomous

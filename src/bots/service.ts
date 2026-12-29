@@ -42,11 +42,23 @@ export const MAX_ACTIVE_BOTS = 10;
 export const HOME_AUTO_RESET_PEAK_CONTEXT = 120_000;
 /** A Home the person opened or wrote to this recently is left in place. */
 export const HOME_AUTO_RESET_QUIET_MINUTES = 15;
+/** Past this, only input the person just typed keeps the Home. */
+export const HOME_HARD_RESET_PEAK_CONTEXT = 240_000;
+export const HOME_HARD_RESET_INPUT_MINUTES = 2;
 
 export interface BotHomeAutoReset {
   previousConversationId: string;
   conversationId: string;
   peakContextUsed: number;
+  level: "soft" | "hard";
+}
+
+interface HomeResetCheck {
+  homeId: string;
+  level: BotHomeAutoReset["level"];
+  peakContextUsed: number;
+  /** Why the Home stays for now. Null when it can be replaced. */
+  deferred: string | null;
 }
 
 /** SQLite's UTC timestamp with an explicit zone, so an agent does not read it as local time. */
@@ -89,12 +101,16 @@ export function projectBotAutomation(job: CronJobEntry) {
 }
 
 export class BotService {
+  /** The last deferral logged per Bot, so a repeated sweep does not repeat it. */
+  private readonly loggedDeferrals = new Map<string, string>();
+
   constructor(private readonly deps: {
     store: SqliteStore;
     workspaceId: string;
     contextHome: string;
     conversations: ConversationService;
     work?: BotWorkControl;
+    log?: (eventType: string, action: string, payload: Record<string, unknown>) => void;
   }) {}
 
   async validateWorkSettings(settings: Parameters<typeof validateAutomationAgent>[1]): Promise<void> {
@@ -233,7 +249,7 @@ export class BotService {
     return store.bots.transaction(() => {
       const ask = store.bots.getNotice(botId, askId);
       if (ask?.kind !== "ask") throw new Error("bot_ask_not_found");
-      store.bots.markSeen(workspaceId, botId);
+      store.bots.markSeen(workspaceId, botId, true);
       if (ask.state === "answered" && ask.answerJson === answerJson) return ask;
       if (ask.state !== "open" || !store.bots.answerAsk({ botId, id: askId, answerJson })) throw new Error("bot_ask_closed");
       store.bots.enqueueWake({
@@ -248,14 +264,14 @@ export class BotService {
   dismissNotice(botId: string, noticeId: string): BotNoticeRecord {
     this.require(botId);
     const notice = this.closeNotice(botId, noticeId, "dismissed");
-    this.deps.store.bots.markSeen(this.deps.workspaceId, botId);
+    this.deps.store.bots.markSeen(this.deps.workspaceId, botId, true);
     return notice;
   }
 
-  /** The person opened this Bot's Home. */
-  markSeen(botId: string): void {
+  /** The person opened this Bot's Home, or (passive) a client refreshed an open one. */
+  markSeen(botId: string, passive = false): void {
     this.require(botId);
-    this.deps.store.bots.markSeen(this.deps.workspaceId, botId);
+    this.deps.store.bots.markSeen(this.deps.workspaceId, botId, passive);
   }
 
   /** Repeating the same close is a no-op; a notice closed any other way is a conflict. */
@@ -407,37 +423,73 @@ export class BotService {
     return this.deps.conversations.withThreadLock(previousId, () => this.replaceHome(botId, previousId));
   }
 
-  /** The Home's measured context when it should be replaced before the next turn, else null. */
-  private oversizedHomeContext(botId: string): number | null {
+  /** Null while the Home's measured context is below the limit. */
+  private homeResetCheck(botId: string): HomeResetCheck | null {
     const { store, workspaceId } = this.deps;
     const bot = store.bots.getBot(workspaceId, botId);
-    const homeId = bot?.status === "active" && !bot.pausedAt ? bot.homeConversationId : null;
+    const homeId = bot?.status === "active" ? bot.homeConversationId : null;
     if (!bot || !homeId) return null;
-    const peak = store.latestPeakContext(workspaceId, homeId);
-    if (peak === null || peak < HOME_AUTO_RESET_PEAK_CONTEXT) return null;
-    const home = store.conversations.get(workspaceId, homeId);
-    if (!home || home.archivedAt || home.executionClosedAt) return null;
-    // A new Home has run nothing. One the Host just created gets two turns, so an
-    // oversized starting context cannot replace the Home on every wake.
-    if (store.bots.countEndedTurns(workspaceId, homeId) < (bot.homeSeed?.automatic ? 2 : 1)) return null;
-    if (store.bots.isThreadExecuting(workspaceId, homeId) || store.conversations.requiresRecovery(workspaceId, homeId) ||
-        store.bots.hasPendingWork(workspaceId, homeId) || store.bots.isSeenWithin(botId, HOME_AUTO_RESET_QUIET_MINUTES)) {
-      return null;
-    }
-    return peak;
+    const peakContextUsed = store.latestPeakContext(workspaceId, homeId);
+    if (peakContextUsed === null || peakContextUsed < HOME_AUTO_RESET_PEAK_CONTEXT) return null;
+    const level = peakContextUsed >= HOME_HARD_RESET_PEAK_CONTEXT ? "hard" : "soft";
+    return { homeId, level, peakContextUsed, deferred: this.homeResetBlocker(bot, homeId, level) };
   }
 
-  /** Called only before a Host-started turn. Never waits for the Home: a busy Home is left alone. */
+  private homeResetBlocker(bot: BotRecord, homeId: string, level: BotHomeAutoReset["level"]): string | null {
+    const { store, workspaceId } = this.deps;
+    if (bot.pausedAt) return "paused";
+    const home = store.conversations.get(workspaceId, homeId);
+    if (!home || home.archivedAt || home.executionClosedAt) return "home_closed";
+    // A new Home has run nothing. One the Host just created gets two turns, so an
+    // oversized starting context cannot replace the Home on every wake. The hard
+    // limit does not wait for the second one.
+    const turns = level === "soft" && bot.homeSeed?.automatic ? 2 : 1;
+    if (store.bots.countEndedTurns(workspaceId, homeId) < turns) return "new_home";
+    if (store.bots.isThreadExecuting(workspaceId, homeId)) return "executing";
+    if (store.conversations.requiresRecovery(workspaceId, homeId)) return "recovery_required";
+    if (store.bots.hasPendingWork(workspaceId, homeId)) return "pending_work";
+    if (level === "hard") return store.bots.hasHumanInputWithin(bot.id, HOME_HARD_RESET_INPUT_MINUTES) ? "recent_input" : null;
+    return store.bots.isActiveWithin(bot.id, HOME_AUTO_RESET_QUIET_MINUTES) ? "person_present" : null;
+  }
+
+  private logDeferral(botId: string, { homeId, level, peakContextUsed }: HomeResetCheck, reason: string): void {
+    const key = `${homeId}:${level}:${reason}`;
+    if (this.loggedDeferrals.get(botId) === key) return;
+    this.loggedDeferrals.set(botId, key);
+    this.deps.log?.("bot.home_auto_reset_deferred", "bot_home_auto_reset_deferred",
+      { botId, conversationId: homeId, level, reason, peakContextUsed });
+  }
+
+  /** Called before a Host-started turn and while the Bot is idle. Never waits for
+   * the Home: a busy Home is left alone. */
   async autoResetHome(botId: string): Promise<BotHomeAutoReset | null> {
-    const previousConversationId = this.deps.store.bots.getBot(this.deps.workspaceId, botId)?.homeConversationId;
-    if (!previousConversationId || this.oversizedHomeContext(botId) === null) return null;
-    return this.deps.conversations.tryWithThreadLock(previousConversationId, () => {
-      const peakContextUsed = this.oversizedHomeContext(botId);
-      if (peakContextUsed === null || this.require(botId).homeConversationId !== previousConversationId) return null;
+    const check = this.homeResetCheck(botId);
+    if (!check) return null;
+    if (check.deferred) {
+      this.logDeferral(botId, check, check.deferred);
+      return null;
+    }
+    const previousConversationId = check.homeId;
+    let locked = false;
+    const reset = await this.deps.conversations.tryWithThreadLock(previousConversationId, (): BotHomeAutoReset | null => {
+      locked = true;
+      const current = this.homeResetCheck(botId);
+      if (!current || current.homeId !== previousConversationId) return null;
+      if (current.deferred) {
+        this.logDeferral(botId, current, current.deferred);
+        return null;
+      }
       this.settleIdleMemory(this.require(botId));
       const home = this.replaceHome(botId, previousConversationId, true);
-      return { previousConversationId, conversationId: home.conversationId, peakContextUsed };
+      const { level, peakContextUsed } = current;
+      return { previousConversationId, conversationId: home.conversationId, peakContextUsed, level };
     });
+    if (!locked) this.logDeferral(botId, check, "home_locked");
+    if (reset) {
+      this.loggedDeferrals.delete(botId);
+      this.deps.log?.("bot.home_auto_reset", "bot_home_auto_reset", { botId, reason: `context_${reset.level}_limit`, ...reset });
+    }
+    return reset ?? null;
   }
 
   /** The caller holds the previous Home's Thread lock. */

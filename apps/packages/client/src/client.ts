@@ -580,9 +580,10 @@ export class NexusApiClient {
   resetBotHome(id: string): Promise<{ homeConversationId: string }> {
     return this.request("POST", this.botEndpoint(id, "/reset-home"), { body: {}, timeoutMs: 60_000 });
   }
-  /** The person is looking at this Bot's Home; its reports count as read. */
-  markBotSeen(id: string): Promise<{ seen: true }> {
-    return this.request("POST", this.botEndpoint(id, "/seen"), { body: {} });
+  /** This Bot's Home is on screen; its reports count as read. `passive` marks a refresh
+   * of an already open Home, which does not show the person is still there. */
+  markBotSeen(id: string, passive = false): Promise<{ seen: true }> {
+    return this.request("POST", this.botEndpoint(id, "/seen"), { body: passive ? { passive } : {} });
   }
   undoBotMemory(id: string): Promise<{ undone: true }> {
     return this.request("POST", this.botEndpoint(id, "/memory/undo"), { body: {} });

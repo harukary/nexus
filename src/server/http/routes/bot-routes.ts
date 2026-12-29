@@ -105,6 +105,7 @@ const askSchema = z.object({
 const withdrawSchema = z.object({ ...caller, askId: id }).strict();
 const profileSchema = z.object({ ...caller, target: z.string().trim().min(1).max(128).optional(), name: z.string().trim().min(1).max(80), icon: z.string().trim().min(1).max(64).optional() }).strict();
 const askParams = z.object({ id, askId: id });
+const seenSchema = z.object({ passive: z.boolean().optional() }).strict();
 const answerSchema = z.object({ answer: z.string().trim().min(1).max(4000) }).strict();
 const needsYouQuery = z.object({ botId: z.string().min(1).max(128).optional() }).strict();
 
@@ -203,8 +204,10 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
 
   secured.post("/api/bots/:id/seen", async (request, reply) => {
     const { id } = params.parse(request.params);
+    const parsed = seenSchema.safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
     try {
-      deps.service.markSeen(id);
+      deps.service.markSeen(id, parsed.data.passive);
       return { seen: true };
     } catch (error) { return sendError(reply, error); }
   });

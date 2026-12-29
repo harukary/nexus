@@ -397,6 +397,8 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
 
     expect((await app.inject({ method: "POST", url: `/api/bots/${h.bot.id}/seen` })).json()).toEqual({ seen: true });
     expect((await app.inject({ method: "POST", url: "/api/bots/missing/seen" })).statusCode).toBe(404);
+    expect((await app.inject({ method: "POST", url: `/api/bots/${h.bot.id}/seen`, payload: { passive: true } })).statusCode).toBe(200);
+    expect((await app.inject({ method: "POST", url: `/api/bots/${h.bot.id}/seen`, payload: { passive: "yes" } })).statusCode).toBe(400);
 
     const created = await app.inject({
       method: "POST", url: "/api/automation/definitions",

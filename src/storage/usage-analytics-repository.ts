@@ -1062,10 +1062,12 @@ export class UsageAnalyticsRepository {
     }
   }
 
-  /** Peak context of the Thread's most recent measured turn. Null when unmeasured. */
+  /** Peak context of the Thread's most recent measured turn; a turn still unmeasured
+   * does not hide it. Null when none was measured. */
   latestPeakContext(workspaceId: string, conversationId: string): number | null {
     const row = this.db.prepare(`SELECT peak_context_used AS peak FROM usage_turn_ledger
-      WHERE workspace_id=? AND conversation_id=? ORDER BY started_at DESC, updated_at DESC, rowid DESC LIMIT 1`)
+      WHERE workspace_id=? AND conversation_id=? AND peak_context_used IS NOT NULL
+      ORDER BY started_at DESC, updated_at DESC, rowid DESC LIMIT 1`)
       .get(workspaceId, conversationId) as { peak: number | null } | undefined;
     return row?.peak ?? null;
   }

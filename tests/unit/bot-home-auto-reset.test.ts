@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BotService } from "../../src/bots/service.js";
+import { BotWakeRuntime } from "../../src/bots/wake-runtime.js";
 import { createBotHarness, ws } from "../helpers/botHarness.js";
 
 const harnesses: Array<ReturnType<typeof createBotHarness>> = [];
@@ -17,7 +19,7 @@ function setup() {
   };
   /** The person has not looked at the Home or written to it for a day. */
   const leave = () => {
-    harness.store.migrate(`UPDATE bots SET seen_at=datetime('now','-1 day');
+    harness.store.migrate(`UPDATE bots SET seen_at=datetime('now','-1 day'),active_seen_at=datetime('now','-1 day');
       UPDATE conversation_inputs SET created_at=datetime('now','-1 day')`);
   };
   /** Token usage as the backend reports it, through the real ingestion path. */
@@ -155,13 +157,103 @@ describe("Bot Home automatic reset", () => {
     expect(await h.bots.autoResetHome(h.bot.id)).toMatchObject({ previousConversationId: first, peakContextUsed: 150_000 });
   });
 
-  it("does not replace the Home when no wake is about to start", async () => {
+  it("replaces an idle Home on a sweep with no wake, and reports the change at once", async () => {
     const h = setup();
     const first = h.home();
     await h.turn(150_000);
     h.leave();
-    await h.runtime.sweep();
-    expect(h.home()).toBe(first);
+    const notifyChanged = vi.fn();
+    const runtime = new BotWakeRuntime({ store: h.store, workspaceId: ws, conversations: h.conversations,
+      beforeWake: botId => h.bots.autoResetHome(botId), notifyChanged });
+    const sends = h.forward.mock.calls.length;
+    await runtime.sweep();
+    expect(h.home()).not.toBe(first);
+    expect(notifyChanged).toHaveBeenCalledTimes(1);
+    expect(h.forward.mock.calls.length).toBe(sends);
+    await runtime.sweep();
+    expect(notifyChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the measurement when the latest turn has none", async () => {
+    const h = setup();
+    const first = h.home();
+    await h.turn(150_000);
+    h.store.migrate("UPDATE usage_turn_ledger SET started_at='2000-01-01T00:00:00.000Z'");
+    await h.turn(null);
+    h.leave();
+    expect((await h.wake()).conversationId).not.toBe(first);
+  });
+
+  it("does not count a passive read as the person being there", async () => {
+    const h = setup();
+    const first = h.home();
+    await h.turn(150_000);
+    h.leave();
+    h.bots.markSeen(h.bot.id, true);
+    expect(await h.bots.autoResetHome(h.bot.id)).toMatchObject({ previousConversationId: first, level: "soft" });
+  });
+
+  it("keeps the earlier presence when the first read after upgrade is passive", async () => {
+    const h = setup();
+    await h.turn(150_000);
+    h.leave();
+    h.store.migrate("UPDATE bots SET active_seen_at=NULL,seen_at=datetime('now')");
+    expect(await h.bots.autoResetHome(h.bot.id)).toBeNull();
+    h.store.migrate("UPDATE bots SET seen_at=datetime('now','-1 day')");
+    h.bots.markSeen(h.bot.id, true);
+    expect(await h.bots.autoResetHome(h.bot.id)).not.toBeNull();
+  });
+
+  it("past the hard limit keeps the Home only for input typed just now", async () => {
+    const h = setup();
+    const first = h.home();
+    await h.turn(240_000);
+    h.bots.markSeen(h.bot.id);
+    expect(await h.bots.autoResetHome(h.bot.id)).toBeNull();
+    h.store.migrate("UPDATE conversation_inputs SET created_at=datetime('now','-3 minutes')");
+    expect(await h.bots.autoResetHome(h.bot.id)).toMatchObject({ previousConversationId: first, level: "hard" });
+  });
+
+  it("past the hard limit does not give a Host-created Home a second turn, but waits for its first", async () => {
+    const h = setup();
+    await h.turn(150_000);
+    h.leave();
+    await h.wake();
+    const second = h.home();
+    expect(await h.bots.autoResetHome(h.bot.id)).toBeNull();
+    h.measure(second, 260_000);
+    expect(await h.bots.autoResetHome(h.bot.id)).toBeNull();
+    h.complete(second);
+    h.leave();
+    expect(await h.bots.autoResetHome(h.bot.id)).toMatchObject({ previousConversationId: second, level: "hard" });
+  });
+
+  it("logs why a large Home stays once per reason, and the replacement", async () => {
+    const h = setup();
+    const log = vi.fn();
+    const bots = new BotService({ store: h.store, workspaceId: ws, contextHome: h.contextHome, conversations: h.conversations, log });
+    await h.turn(150_000);
+    await bots.autoResetHome(h.bot.id);
+    await bots.autoResetHome(h.bot.id);
+    expect(log.mock.calls).toMatchObject([["bot.home_auto_reset_deferred", "bot_home_auto_reset_deferred",
+      { botId: h.bot.id, level: "soft", reason: "person_present", peakContextUsed: 150_000 }]]);
+    h.leave();
+    await bots.autoResetHome(h.bot.id);
+    expect(log.mock.calls.at(-1)).toMatchObject(["bot.home_auto_reset", "bot_home_auto_reset",
+      { botId: h.bot.id, reason: "context_soft_limit" }]);
+  });
+
+  it("backs off an idle preparation that failed", async () => {
+    const h = setup();
+    const beforeWake = vi.fn(async () => { throw new Error("blocked"); });
+    const onFailure = vi.fn();
+    const runtime = new BotWakeRuntime({ store: h.store, workspaceId: ws, conversations: h.conversations, beforeWake, onFailure });
+    await runtime.sweep();
+    await runtime.sweep();
+    // One attempt per Bot (this one and the Leader), not one per sweep.
+    const bots = h.store.bots.listBots(ws).length;
+    expect(beforeWake).toHaveBeenCalledTimes(bots);
+    expect(onFailure).toHaveBeenCalledTimes(bots);
   });
 
   it("delivers the wake to the current Home when the reset fails", async () => {

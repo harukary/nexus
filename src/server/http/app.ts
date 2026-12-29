@@ -410,14 +410,12 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
   const botService=new BotService({
     store:deps.store,workspaceId:WORKSPACE_ID,contextHome:botContextHome,conversations:conversationService,
     work:{agent:deps.appServerClient,pauseQueue:id=>inputQueue.pauseForAbort(id),
-      cancelTask:id=>{taskExecution.requestCancellation(id);}}
+      cancelTask:id=>{taskExecution.requestCancellation(id);}},
+    log:logSystemEvent
   });
   const botWakes:BotWakeRuntime=new BotWakeRuntime({
     store:deps.store,workspaceId:WORKSPACE_ID,conversations:conversationService,
-    beforeWake:async botId=>{
-      const reset=await botService.autoResetHome(botId);
-      if(reset)logSystemEvent("bot.home_auto_reset","bot_home_auto_reset",{botId,...reset});
-    },
+    beforeWake:botId=>botService.autoResetHome(botId),
     canDispatch:():boolean=>runtime.accepting&&!deps.providerManagement?.hasActiveOperations&&!deps.store.host.executionBlocked(),
     resolveBackend:id=>resolveBackendForConversation({conversationId:id}),resolveOverrides:resolveSessionSendOverrides,
     notifyChanged:()=>deps.eventBus.publish({type:"sessions_changed",payload:{provider:"ui"}}),

@@ -116,6 +116,9 @@ const LAST_SEEN = `WITH seen AS (
       JOIN conversations c ON c.workspace_id=i.workspace_id AND c.conversation_id=i.conversation_id
       WHERE i.workspace_id=b.workspace_id AND c.bot_id=b.id AND c.bot_role='home' AND i.origin='human'),0)) AS at
   FROM bots b WHERE b.id=@botId)`;
+const LAST_HUMAN_INPUT = `SELECT max(julianday(i.created_at)) FROM conversation_inputs i
+  JOIN conversations c ON c.workspace_id=i.workspace_id AND c.conversation_id=i.conversation_id
+  WHERE c.bot_id=@botId AND c.bot_role='home' AND i.origin='human'`;
 
 export class BotRepository {
   constructor(private readonly db: DatabaseSync) {}
@@ -354,10 +357,13 @@ export class BotRepository {
     this.db.prepare(`UPDATE bot_notices SET state='cancelled',updated_at=${NOW} WHERE bot_id=? AND state='open'`).run(botId);
   }
 
-  /** The person opened the Home, or answered or closed a notice. Leaves `revision`
-   * alone: looking at a Bot must not invalidate a claimed wake or an open edit. */
-  markSeen(workspaceId: string, botId: string): void {
-    this.db.prepare(`UPDATE bots SET seen_at=${NOW} WHERE workspace_id=? AND id=?`).run(workspaceId, botId);
+  /** The person read the Home's reports. A passive read (a client refreshing an open
+   * Home, answering or closing a notice) does not show they are still there, so it
+   * keeps the last active presence. Leaves `revision` alone: looking at a Bot must
+   * not invalidate a claimed wake or an open edit. */
+  markSeen(workspaceId: string, botId: string, passive = false): void {
+    const active = passive ? "COALESCE(active_seen_at,seen_at,created_at)" : NOW;
+    this.db.prepare(`UPDATE bots SET active_seen_at=${active},seen_at=${NOW} WHERE workspace_id=? AND id=?`).run(workspaceId, botId);
   }
 
   /** Derived on every read, so opening the Home ends the rest without a resume step. */
@@ -371,10 +377,17 @@ export class BotRepository {
     return { seenAt: row.seenAt, unseen, quiet: unseen >= QUIET_UNSEEN_NOTICES || Number(row.idleDays) >= QUIET_IDLE_DAYS };
   }
 
-  /** The person opened the Home or wrote to it within the last `minutes`. */
-  isSeenWithin(botId: string, minutes: number): boolean {
-    return Boolean(this.db.prepare(`${LAST_SEEN}
-      SELECT 1 FROM seen WHERE julianday('now')-seen.at < @days`).get({ botId, days: minutes / 1440 }));
+  /** The person opened or returned to the Home, or wrote to it, within the last `minutes`. */
+  isActiveWithin(botId: string, minutes: number): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM bots b WHERE b.id=@botId
+      AND julianday('now')-max(julianday(COALESCE(b.active_seen_at,b.seen_at,b.created_at)),COALESCE((${LAST_HUMAN_INPUT}),0)) < @days`)
+      .get({ botId, days: minutes / 1440 }));
+  }
+
+  /** The person wrote to the Home within the last `minutes`. */
+  hasHumanInputWithin(botId: string, minutes: number): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 WHERE julianday('now')-(${LAST_HUMAN_INPUT}) < @days`)
+      .get({ botId, days: minutes / 1440 }));
   }
 
   /** Queued input, open requests, goals or unreported tasks still bound to the Thread. */

@@ -278,8 +278,14 @@ export function ConversationShell({
   ]);
   // Looking at a Bot's Home marks its reports as read. An older Host rejects this, which changes nothing.
   const botHomeId=snapshot?.conversation.botRole==="home"?snapshot.conversation.botId??null:null;
+  // Opening or returning to the Home shows the person is there; a new turn on screen does not.
+  const openedBotHomeRef=useRef<string|null>(null);
   useEffect(()=>{
-    if(apiClient&&screenActive&&botHomeId)void apiClient.markBotSeen(botHomeId).catch(()=>undefined);
+    if(!screenActive||!botHomeId){openedBotHomeRef.current=null;return;}
+    if(!apiClient)return;
+    const passive=openedBotHomeRef.current===botHomeId;
+    openedBotHomeRef.current=botHomeId;
+    void apiClient.markBotSeen(botHomeId,passive).catch(()=>undefined);
   },[apiClient,screenActive,botHomeId,readBoundaryMs]);
   const unreadQuery = useQuery({
     queryKey: [...cloudQueryScope, "unread"],
