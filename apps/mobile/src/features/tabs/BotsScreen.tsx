@@ -427,7 +427,7 @@ function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detai
     <View style={styles.body}>
       <Button danger label="Stop All" disabled={disabled} onPress={() => confirm("Stop All", L("Botを一時停止し、実行中の作業を中断します。", "Pause the Bot and interrupt its running work."), "Stop All",
         () => void run(async () => partial((await client!.stopAllBot(bot.id)).failed.length)))} />
-      <Button danger label="Reset Home" disabled={disabled} onPress={() => confirm("Reset Home", L("会話の文脈を新しくします。履歴・ファイル・チェック・作業スレッドは残ります。", "Start with fresh context. Chat history, files, checks and work threads remain."), "Reset",
+      <Button danger label="Reset Home" disabled={disabled} onPress={() => confirm("Reset Home", L("会話の文脈を新しくします。履歴・ファイル・チェック・スレッドは残ります。", "Start with fresh context. Chat history, files, checks and threads remain."), "Reset",
         () => void run(() => client!.resetBotHome(bot.id)))} />
       {!bot.isLeader ? <Button danger label={L("Botを削除", "Delete Bot")} disabled={disabled} onPress={() => confirm(L("Botを削除", "Delete Bot"), L("作業を停止してBotを削除します。スレッドはアーカイブされ、履歴は残ります。元に戻せません。", "Stop its work and delete this Bot. Threads are archived and history is kept. This cannot be undone."), L("削除", "Delete"),
         () => void run(async () => {
@@ -553,7 +553,7 @@ function BotDetailView({
         <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: segment === id }}
           onPress={() => setSegment(id)} style={[styles.segment, segment === id && { backgroundColor: colors.bg.canvas }]}>
           <Text style={{ fontWeight: "600", color: segment === id ? colors.fg.primary : colors.fg.secondary }}>
-            {id === "work" ? "Work" : "Setup"}
+            {id === "work" ? "Threads" : "Setup"}
           </Text>
         </Pressable>
       ))}

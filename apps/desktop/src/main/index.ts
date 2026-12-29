@@ -447,7 +447,7 @@ function createWindow() {
   const saved = readWindowState(stateFile, screen.getAllDisplays().map(display => display.workArea));
   window = new BrowserWindow({
     width: 1440, height: 900, ...saved?.bounds, minWidth: 960, minHeight: 620,
-    title: "Nexus Desktop", titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 17 }, backgroundColor: "#f6f7f9",
+    title: "Nexus Desktop", titleBarStyle: "hiddenInset", trafficLightPosition: { x: 14, y: 17 }, backgroundColor: "#f6f7f9",
     webPreferences: { preload: join(__dirname, "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, plugins: true /* built-in PDF viewer */ }
   });
   if (saved?.maximized) window.maximize();

@@ -16,7 +16,14 @@ export function TitleBar({openPalette,pending,unread,notifications,toggleNotific
   const badge=pending>99?"99+":pending||"";
   const label=pending?"Notifications, "+pending+" need you":unread?"Notifications, "+unread+" unread":"Notifications";
   return <header className="titlebar">
-    <div className="brand">Nexus</div>
+    <div className="brand">
+      <svg className="brand-mark" viewBox="0 0 64 64" width="20" height="20" aria-hidden="true">
+        <rect className="brand-plate" width="64" height="64" rx="14" />
+        <path className="brand-n" d="M14.5 17.9 Q14.5 14.5 17.9 14.5 L22.8 14.5 Q24.8 14.5 26 16.3 L49.5 45.6 Q49.5 49.5 46.1 49.5 L41.2 49.5 Q39.2 49.5 38 47.7 L24 29.225 L24 46.1 Q24 49.5 20.6 49.5 L17.9 49.5 Q14.5 49.5 14.5 46.1 Z" />
+        <path className="brand-corner" d="M40 17.9 Q40 14.5 43.4 14.5 L46.1 14.5 Q49.5 14.5 49.5 17.9 L49.5 32.95 L40 22.31 Z" />
+      </svg>
+      <span>Nexus</span>
+    </div>
     <button className="title-search" aria-label="Search or jump to" aria-haspopup="dialog" onClick={openPalette}><Search size={14}/><span>Search or jump to…</span><kbd>{shortcutLabel("palette")}</kbd></button>
     <div className="titlebar-actions">
       <button className="icon-button bell" aria-label={label} title={"Notifications ("+shortcutLabel("notifications")+")"} aria-haspopup="dialog" aria-expanded={notifications} onClick={toggleNotifications}><Bell size={17}/>{badge?<span className="bell-badge" aria-hidden="true">{badge}</span>:unread?<span className="bell-dot" aria-hidden="true"/>:null}</button>

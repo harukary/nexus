@@ -446,6 +446,34 @@ export function App(){
  };
 
  const welcome=(!hosts.isLoading&&!hosts.isError&&!hostList.length);
+ const showNavigator=navigatorOpen&&!(welcome&&inProjects);
+ const renderEmbeddedChat=(chatHost:HostStatus,chatThreadId:string)=>{
+   const chatKey=readKey(chatHost,chatThreadId);
+   const chatScope=JSON.stringify([chatHost.serverId,chatHost.deviceId]);
+   return <ThreadView
+     key={"bot:"+chatKey}
+     showChanges={()=>{openThread(threadLocation(chatHost,chatThreadId));setChangesRequest({key:chatKey});setInspector(true);}}
+     openFile={(rootId,path,line)=>openFileTab(chatHost,{kind:"thread",threadId:chatThreadId,rootId},path,line-5)}
+     host={chatHost}
+     threadId={chatThreadId}
+     focused={section==="bots"}
+     openThreadLink={(id,messageId)=>openTarget({kind:"thread",...threadLocation(chatHost,id)},"active",messageId===undefined?undefined:{jump:{messageId,query:"",token:crypto.randomUUID()}})}
+     consumeJump={()=>{}}
+     consumeAction={()=>{}}
+     draft={drafts[chatKey]??emptyInput()}
+     setDraft={value=>setDrafts(old=>({...old,[chatKey]:typeof value==="function"?value(old[chatKey]??emptyInput()):value}))}
+     clearSubmittedDraft={original=>setDrafts(old=>old[chatKey]===original?{...old,[chatKey]:emptyInput()}:old)}
+     artifactNames={artifactNames[chatScope]??{}}
+     nameArtifact={(id,name)=>setArtifactNames(old=>({...old,[chatScope]:{...old[chatScope],[id]:name}}))}
+     notice={notices[chatKey]}
+     clearNotice={()=>setNotices(old=>({...old,[chatKey]:""}))}
+     openBranch={(id,result,notice,replaceSource)=>openBranch(chatHost,chatThreadId,id,result,notice,replaceSource)}
+     removed={()=>{
+       setDrafts(old=>{const next={...old};delete next[chatKey];return next;});
+     }}
+     markRead={seq=>markReadFor(chatHost,chatThreadId,seq,section==="bots")}
+   />;
+ };
  const renderPane=(pane:WorkspacePane,isSplit:boolean,style?:React.CSSProperties)=>{
    const isFocused=layout.activePaneId===pane.id;
    const currentTab=activeTabOf(pane);
@@ -535,15 +563,15 @@ export function App(){
 
  return <div className="app">
    <TitleBar openPalette={()=>setPalette(true)} pending={pending} unread={unread.data??0} notifications={inbox} toggleNotifications={()=>inbox?setInbox(false):showNotifications()}
-     navigator={navigatorOpen} toggleNavigator={toggleNavigator} inspector={inProjects&&visibleInspector} canInspect={inProjects&&!!selection} toggleInspector={()=>setInspector(v=>!v)}/>
+     navigator={showNavigator} toggleNavigator={toggleNavigator} inspector={inProjects&&visibleInspector} canInspect={inProjects&&!!selection} toggleInspector={()=>setInspector(v=>!v)}/>
    <div className="workspace">
      <AppRail section={section} select={showSection} botNeedsYou={botNeedsYou}/>
-     {navigatorOpen&&<><aside className="sidebar" aria-label={SECTION_LABELS[section]} style={{width:navigatorWidth}}>
+     {showNavigator&&<><aside className="sidebar" aria-label={SECTION_LABELS[section]} style={{width:navigatorWidth}}>
        <div className="navigator-title"><strong>{inProjects&&archived?"Archived":SECTION_LABELS[section]}</strong>{inProjects&&<div className="inline-actions">{archived?<button className="icon-button" aria-label="Show active threads" title="Show active threads" onClick={()=>setArchived(false)}><X size={15}/></button>:<button className="icon-button project-filter" aria-label="Show only projects with threads or pinned" title="Show only projects with threads or pinned" aria-pressed={withThreads} onClick={()=>setWithThreads(v=>{writePref("with-threads",!v);return !v;})}><ListFilter size={15}/></button>}</div>}</div>
        {section==="dashboard"?<DashboardNavigator hosts={hostList} selected={hostId} select={setHostId}/>:
-       section==="bots"?<BotsNavigator hosts={hostList} hostId={hostId} choice={botChoice} setChoice={setBotChoice}/>:
-       section==="providers"?<ProvidersNavigator hosts={hostList} selected={hostId} select={setHostId} openUsage={host=>{setHostId(host.serverId);setProvidersTab("usage");}}/>:
-       section==="settings"?<SettingsNavigator page={settingsPage} select={setSettingsPage} openNotifications={()=>showNotifications("cloud")}/>:<>
+       section==="bots"?<BotsNavigator hosts={hostList} hostId={hostId} setHostId={setHostId} choice={botChoice} setChoice={setBotChoice} openThread={openFromBots}/>:
+       section==="providers"?<ProvidersNavigator hosts={hostList} selected={hostId} select={setHostId}/>:
+       section==="settings"?<SettingsNavigator hosts={hostList} selected={hostId} selectHost={setHostId} page={settingsPage} select={setSettingsPage} openNotifications={()=>showNotifications("cloud")}/>:<>
        <div className="sidebar-global">
          <button className="new-thread-button" disabled={!connected.length} onClick={shortcutNewThread}><Plus size={17}/> New thread <kbd>⌘N</kbd></button>
          <div className="sidebar-search"><Search size={14}/><input id="search-threads" className="search" aria-label="Search threads" placeholder="Search" title={"Search threads ("+shortcutLabel("search-threads")+")"} value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==="Escape"&&query){e.preventDefault();setQuery("");}}}/>{query&&<button className="icon-button" aria-label="Clear search" onClick={()=>{setQuery("");document.getElementById("search-threads")?.focus();}}><X size={13}/></button>}</div>
@@ -582,17 +610,17 @@ export function App(){
      </div>
      {!inProjects&&<main className="stage-page" aria-label={SECTION_LABELS[section]}>
        {section==="dashboard"?<AnalyticsView hosts={hostList} hostId={hostId} setHostId={setHostId} picker={!navigatorOpen} openThread={openFromBots}/>:
-       section==="bots"?<BotsView hosts={hostList} hostId={hostId} setHostId={setHostId} choice={botChoice} setChoice={setBotChoice} picker={!navigatorOpen} openThread={openFromBots} requestBot={requestBot}/>:
+       section==="bots"?<BotsView hosts={hostList} hostId={hostId} setHostId={setHostId} choice={botChoice} setChoice={setBotChoice} picker={!navigatorOpen} openThread={openFromBots} renderChat={renderEmbeddedChat} requestBot={requestBot}/>:
        section==="providers"?<ProvidersView hosts={hostList} hostId={hostId} setHostId={setHostId} picker={!navigatorOpen} tab={providersTab} setTab={setProvidersTab} openThread={(host,id)=>openFrom(host,id)} openHosts={openSettings}/>:
-       <SettingsView page={settingsPage} hosts={hostList} hostId={hostId} setHostId={setHostId} openProviders={()=>showSection("providers")}
+       <SettingsView page={settingsPage} hosts={hostList} hostId={hostId} setHostId={setHostId} picker={!navigatorOpen} openProviders={()=>showSection("providers")}
          notifications={notifications} notificationTitles={notificationTitles} setNotificationTitles={configureNotificationTitles} setNotifications={configureNotifications}
          theme={theme} setTheme={setTheme} autoOpenMode={autoOpenMode} setAutoOpenMode={setAutoOpenMode} openThread={(host,id)=>openFrom(host,id)}/>}
      </main>}
      </div>
      {inbox&&<NotificationsPanel close={()=>setInbox(false)} hosts={hostList} reads={reads} restore={activityVisit.current} initialTab={inboxTab} hostsConfirmed={hosts.isSuccess&&hosts.fetchStatus!=="paused"} markRepliesRead={markReads} openThread={openFromNotifications} botCount={botPending} unread={unread.data??0}/>}
    </div>
-   <StatusBar hosts={hostList} running={new Set(rowsIn("running")).size} waiting={pending} openHosts={openSettings}
-     openRunning={()=>showNotifications("running")} openWaiting={()=>showNotifications("attention")} openQuota={host=>{setHostId(host.serverId);setProvidersTab("usage");showSection("providers");}}/>
+   {!welcome&&<StatusBar hosts={hostList} running={new Set(rowsIn("running")).size} waiting={pending} openHosts={openSettings}
+     openRunning={()=>showNotifications("running")} openWaiting={()=>showNotifications("attention")} openQuota={host=>{setHostId(host.serverId);setProvidersTab("usage");showSection("providers");}}/>}
 
    {picker&&<NewThreadPicker hosts={hostList} initial={picker.host?{host:picker.host,projectId:picker.projectId}:undefined} close={()=>setPicker(null)} created={(host,thread,undelivered)=>{
      if(undelivered){const key=readKey(host,thread.conversationId);setDrafts(old=>({...old,[key]:undelivered.input}));setNotices(old=>({...old,[key]:undelivered.notice}));}

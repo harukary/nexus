@@ -32,7 +32,7 @@ test("MCP preserves service and connection hierarchy and distinguishes configure
     await expect(page.locator('.status-host[title="'+host!.name+' · connected"]')).toBeVisible({timeout:15000});
     // Pairing leaves the window on Settings.
     await page.locator(".sidebar").getByRole("button",{name:"Context",exact:true}).click();
-    await page.getByLabel("Settings host").selectOption(host!.serverId);
+    await page.locator(".sidebar").getByRole("group",{name:"Hosts"}).getByRole("button",{name:host!.name,exact:true}).click();
     await page.getByRole("tab",{name:"MCP",exact:true}).click();
     for(const [label,state] of [["fixture-token","Configured"],["fixture-off","Off"],["fixture-native","Unknown"]]){
       await page.getByRole("button",{name:new RegExp("^"+label+" ")}).click();

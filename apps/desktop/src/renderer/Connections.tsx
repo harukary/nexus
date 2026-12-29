@@ -14,6 +14,26 @@ export function Connections({hosts,onOpenProviders}:{hosts:HostStatus[];onOpenPr
   const showSetup=local.data?.installerAvailable===true&&!local.data.detected;
   const run=async(fn:()=>Promise<unknown>)=>{setBusy(true);setError("");try{await fn();await qc.invalidateQueries({queryKey:["hosts"]});setPayload("");}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
   return <div className="page-stack">
+    {hosts.length>0&&<section className="ui-card">
+      <div className="ui-card-header"><h2>Registered hosts</h2><span className="ui-badge">{hosts.length}</span></div>
+      <div className="ui-card-body is-flush">
+        <div className="ui-list">
+          {hosts.map(host=><div className="ui-list-row" key={host.serverId}>
+            <div className="ui-list-row-main">
+              <div className="ui-list-row-title">
+                <span>{host.name}</span>
+                <span className={"ui-badge "+(host.state==="connected"?"is-success":host.state==="offline"?"is-error":"")}><span className="ui-badge-dot" aria-hidden="true"/>{host.state}</span>
+              </div>
+              <div className="ui-list-row-meta ui-mono-plain">{host.origin}</div>
+            </div>
+            <div className="ui-list-row-actions">
+              <button className="secondary" disabled={busy} onClick={()=>void run(async()=>unwrap(await window.nexus.checkHost(host.serverId)))}>Check</button>
+              <button className="danger-button" disabled={busy} onClick={()=>{if(window.confirm("Revoke this Desktop device from "+host.name+"? Running work will continue."))void run(async()=>{unwrap(await window.nexus.disconnect(host.serverId));qc.removeQueries({queryKey:["host",host.serverId]});qc.removeQueries({queryKey:["thread",host.serverId]});});}}>Disconnect</button>
+            </div>
+          </div>)}
+        </div>
+      </div>
+    </section>}
     <section className="ui-card">
       <div className="ui-card-header">
         <div className="ui-card-header-main">
@@ -50,25 +70,5 @@ export function Connections({hosts,onOpenProviders}:{hosts:HostStatus[];onOpenPr
       </div>
     </form>
     {error&&<div role="alert" className="ui-banner is-error"><AlertTriangle size={15}/><span>{error}</span></div>}
-    {hosts.length>0&&<section className="ui-card">
-      <div className="ui-card-header"><h2>Registered hosts</h2><span className="ui-badge">{hosts.length}</span></div>
-      <div className="ui-card-body is-flush">
-        <div className="ui-list">
-          {hosts.map(host=><div className="ui-list-row" key={host.serverId}>
-            <div className="ui-list-row-main">
-              <div className="ui-list-row-title">
-                <span>{host.name}</span>
-                <span className={"ui-badge "+(host.state==="connected"?"is-success":host.state==="offline"?"is-error":"")}><span className="ui-badge-dot" aria-hidden="true"/>{host.state}</span>
-              </div>
-              <div className="ui-list-row-meta ui-mono-plain">{host.origin}</div>
-            </div>
-            <div className="ui-list-row-actions">
-              <button className="secondary" disabled={busy} onClick={()=>void run(async()=>unwrap(await window.nexus.checkHost(host.serverId)))}>Check</button>
-              <button className="danger-button" disabled={busy} onClick={()=>{if(window.confirm("Revoke this Desktop device from "+host.name+"? Running work will continue."))void run(async()=>{unwrap(await window.nexus.disconnect(host.serverId));qc.removeQueries({queryKey:["host",host.serverId]});qc.removeQueries({queryKey:["thread",host.serverId]});});}}>Disconnect</button>
-            </div>
-          </div>)}
-        </div>
-      </div>
-    </section>}
   </div>;
 }

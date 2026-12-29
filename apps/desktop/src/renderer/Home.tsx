@@ -49,6 +49,7 @@ export function ProvidersPane({host,tab,setTab}:Props&{tab:ProvidersTab;setTab:(
   const prefix=hostKey(host),now=useNow();
   const [target,setTarget]=useState<ProviderTarget|null>(null);
   const [permissions,setPermissions]=useState<BackendKind|null>(null);
+  const [managementTab,setManagementTab]=useState<"agents"|"decision">("agents");
   const operations=useQuery({queryKey:[...prefix,"provider-operations"],queryFn:()=>window.nexus.call(host.serverId,"listProviderOperations").then(unwrap),refetchInterval:q=>q.state.data?.some(o=>o.state==="running")?2000:15000,retry:false});
   const providers=useQuery({queryKey:[...prefix,"providers"],queryFn:()=>window.nexus.call(host.serverId,"getProviderManagement").then(unwrap),refetchInterval:15000,retry:false});
   const usage=useQuery({queryKey:[...prefix,"usage"],queryFn:()=>window.nexus.call(host.serverId,"getUnifiedUsage").then(unwrap),retry:false,refetchInterval:60000});
@@ -58,25 +59,28 @@ export function ProvidersPane({host,tab,setTab}:Props&{tab:ProvidersTab;setTab:(
       <div className="inline-actions"><span className="meta" role="status">{(tab==="usage"?usage.isError:providers.isError||operations.isError)?"Unconfirmed":" "}</span><button className="icon-button" aria-label="Refresh providers" title="Refresh providers" onClick={()=>{if(tab==="usage")void usage.refetch();else{void providers.refetch();void operations.refetch();}}}><RefreshCw size={15}/></button></div>
     </div>
     {tab==="usage"&&!usage.isError&&<UsageCalendar backends={usage.data?.backends??[]} now={now}/>}
-    {tab==="management"?<>{!providers.data&&providers.isLoading&&<p className="meta">Loading providers…</p>}{!providers.data&&providers.isError&&<p className="error">Provider status unavailable.</p>}
-    <h2>Agents</h2>
-    {providers.data?.map(p=><section className="ui-card" key={p.backend}>
-      <div className="ui-card-header">
-        <div className="ui-card-header-main"><h3>{BACKEND_LABELS[p.backend].full}</h3><span className={"ui-badge "+(!p.configured?"":p.auth==="required"?"is-error":p.auth==="unknown"?"":"is-success")}>{!p.configured?"Not configured":p.auth==="required"?"Sign-in required":p.auth==="unknown"?"Configured · not verified":"Configured"}</span></div>
-        <span className="meta">{p.version??"Version unknown"}{p.latestVersion&&p.latestVersion!==p.version?" → "+p.latestVersion:""}</span>
+    {tab==="management"?<>
+      <div className="workspace-tabs providers-subtabs" role="tablist" aria-label="Management sections">
+        <button role="tab" aria-selected={managementTab==="agents"} onClick={()=>setManagementTab("agents")}>Agents</button>
+        <button role="tab" aria-selected={managementTab==="decision"} onClick={()=>setManagementTab("decision")}>Decision</button>
       </div>
-      <div className="ui-card-body">
-        <div className="ui-kv-grid">
-          <div className="ui-kv-item"><span className="ui-kv-label">Auth</span><span className="ui-kv-value">{p.auth.replaceAll("_"," ")}</span></div>
-          <div className="ui-kv-item"><span className="ui-kv-label">Runtime</span><span className="ui-kv-value">{p.runtime}</span></div>
-          {p.updateState&&<div className="ui-kv-item"><span className="ui-kv-label">Update</span><span className="ui-kv-value">{p.updateState.replaceAll("_"," ")}</span></div>}
+      {managementTab==="agents"?<>{!providers.data&&providers.isLoading&&<p className="meta">Loading providers…</p>}{!providers.data&&providers.isError&&<p className="error">Provider status unavailable.</p>}
+      {providers.data?.map(p=><section className="ui-card" key={p.backend}>
+        <div className="ui-card-header">
+          <div className="ui-card-header-main"><h3>{BACKEND_LABELS[p.backend].full}</h3><span className={"ui-badge "+(!p.configured?"":p.auth==="required"?"is-error":p.auth==="unknown"?"":"is-success")}>{!p.configured?"Not configured":p.auth==="required"?"Sign-in required":p.auth==="unknown"?"Configured · not verified":"Configured"}</span></div>
+          <span className="meta">{p.version??"Version unknown"}{p.latestVersion&&p.latestVersion!==p.version?" → "+p.latestVersion:""}</span>
         </div>
-        {p.configurationBlocker&&<div className="ui-banner is-error">{p.configurationBlocker}</div>}
-        <ProviderControls host={host} provider={p} operations={operations.data??[]} ready={providers.isSuccess&&!providers.isError&&operations.isSuccess&&!operations.isError&&!target&&!permissions} open={setTarget} permissions={()=>setPermissions(p.backend)}/>
-      </div>
-    </section>)}
-    <h2>Decision</h2>
-    <DecisionModelCard key={host.serverId+":"+host.deviceId} host={host}/></>:(()=>{
+        <div className="ui-card-body">
+          <div className="ui-kv-grid">
+            <div className="ui-kv-item"><span className="ui-kv-label">Auth</span><span className="ui-kv-value">{p.auth.replaceAll("_"," ")}</span></div>
+            <div className="ui-kv-item"><span className="ui-kv-label">Runtime</span><span className="ui-kv-value">{p.runtime}</span></div>
+            {p.updateState&&<div className="ui-kv-item"><span className="ui-kv-label">Update</span><span className="ui-kv-value">{p.updateState.replaceAll("_"," ")}</span></div>}
+          </div>
+          {p.configurationBlocker&&<div className="ui-banner is-error">{p.configurationBlocker}</div>}
+          <ProviderControls host={host} provider={p} operations={operations.data??[]} ready={providers.isSuccess&&!providers.isError&&operations.isSuccess&&!operations.isError&&!target&&!permissions} open={setTarget} permissions={()=>setPermissions(p.backend)}/>
+        </div>
+      </section>)}</>:<DecisionModelCard key={host.serverId+":"+host.deviceId} host={host}/>}
+    </>:(()=>{
       const backends=usage.data?.backends??[];
       const active=backends.filter(b=>b.windows.length>0||b.available);
       const unavailable=backends.filter(b=>b.windows.length===0&&!b.available);
@@ -135,13 +139,13 @@ type OpenHostThread=(host:HostStatus,id:string)=>void;
 export function ProvidersView({hosts,hostId,setHostId,picker,tab,setTab,openThread,openHosts}:HostChoice&{picker:boolean;tab:ProvidersTab;setTab:(tab:ProvidersTab)=>void;openThread:OpenHostThread;openHosts:()=>void}){
  const host=hosts.find(h=>h.serverId===hostId);
  return <div className="page-view">
-  <header className="page-header"><div><h1>Providers</h1>{host&&<p className="meta">{host.name}</p>}</div>{picker&&<HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Providers host"/>}</header>
+  <header className="page-header"><div><h1>Providers</h1></div>{picker&&<HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Providers host"/>}</header>
   <div className="page-body">{host?.state==="connected"?<div key={host.serverId+":"+host.deviceId} className="page-stack"><ProvidersPane host={host} tab={tab} setTab={setTab} openThread={id=>openThread(host,id)}/></div>:
    <div className="page-stack"><p className="meta">{hosts.length?"Choose a connected host.":"Connect a host to manage providers."}</p>{!hosts.length&&<button className="primary" onClick={openHosts}>Connect a host</button>}</div>}</div>
  </div>;
 }
 
-export function AutomationView({hosts,hostId,setHostId,openThread}:HostChoice&{openThread:OpenHostThread}){
+export function AutomationView({hosts,hostId,setHostId,picker=false,openThread}:HostChoice&{picker?:boolean;openThread:OpenHostThread}){
  const host=hosts.find(h=>h.serverId===hostId);
  // A dropped connection must not unmount an editor with unsaved input.
  const seen=useRef("");
@@ -149,21 +153,25 @@ export function AutomationView({hosts,hostId,setHostId,openThread}:HostChoice&{o
  if(host?.state==="connected")seen.current=key;
  const retained=!!host&&seen.current===key&&(host.state==="offline"||host.state==="unverified");
  return <div className="page-view">
-  <header className="page-header"><div><h1>Automations</h1></div><HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Automation host"/></header>
+  <header className="page-header"><div><h1>Automations</h1></div>{picker&&<HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Automation host"/>}</header>
   <div className="page-body">{host&&(host.state==="connected"||retained)?<div className="page-stack" key={key}>{retained&&<p className="meta" role="status">{host.name} is not connected. Showing last known data.</p>}<AutomationPane host={host} hideTitle openThread={threadId=>openThread(host,threadId)}/></div>:<p className="meta">Choose a connected host.</p>}</div>
  </div>;
 }
 
-export function SettingsView({page,hosts,hostId,setHostId,openProviders,notifications,setNotifications,notificationTitles,setNotificationTitles,theme,setTheme,autoOpenMode,setAutoOpenMode,openThread}:HostChoice&{page:SettingsPage;openProviders:()=>void;notifications:boolean;setNotifications:(enabled:boolean)=>Promise<void>;notificationTitles:boolean;setNotificationTitles:(include:boolean)=>Promise<void>;theme:Theme;setTheme:(theme:Theme)=>void;autoOpenMode:AutoOpenMode;setAutoOpenMode:(mode:AutoOpenMode)=>void;openThread:OpenHostThread}){
+export function SettingsView({page,hosts,hostId,setHostId,picker=false,openProviders,notifications,setNotifications,notificationTitles,setNotificationTitles,theme,setTheme,autoOpenMode,setAutoOpenMode,openThread}:HostChoice&{page:SettingsPage;picker?:boolean;openProviders:()=>void;notifications:boolean;setNotifications:(enabled:boolean)=>Promise<void>;notificationTitles:boolean;setNotificationTitles:(include:boolean)=>Promise<void>;theme:Theme;setTheme:(theme:Theme)=>void;autoOpenMode:AutoOpenMode;setAutoOpenMode:(mode:AutoOpenMode)=>void;openThread:OpenHostThread}){
  const [error,setError]=useState("");
- if(page==="automations")return <AutomationView hosts={hosts} hostId={hostId} setHostId={setHostId} openThread={openThread}/>;
+ if(page==="automations")return <AutomationView hosts={hosts} hostId={hostId} setHostId={setHostId} picker={picker} openThread={openThread}/>;
  const host=hosts.find(h=>h.serverId===hostId);
  const scoped=page==="context"||page==="hosts"&&hosts.length>0;
  return <div className="page-view">
-  <header className="page-header"><div><h1>{page==="hosts"?"Hosts":page==="context"?"Context":"Appearance"}</h1></div>{scoped&&<HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Settings host"/>}</header>
+  <header className="page-header"><div><h1>{page==="hosts"?"Hosts":page==="context"?"Context":"Appearance"}</h1></div>{picker&&scoped&&<HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Settings host"/>}</header>
   <div className="page-body">{page==="hosts"?<>
-    {hosts.length>0&&<div className="page-stack" key={"manage:"+host?.serverId+":"+host?.deviceId}>{host?.state==="connected"?<><HostManagementPane host={host}/><HostHistory host={host} openThread={id=>openThread(host,id)}/></>:<p className="meta">Choose a connected host.</p>}</div>}
+    {hosts.length>0&&<div className="page-stack" key={"manage:"+host?.serverId+":"+host?.deviceId}>{host?.state==="connected"?<HostManagementPane host={host}/>:<p className="meta">Choose a connected host.</p>}</div>}
     <Connections hosts={hosts} onOpenProviders={openProviders}/>
+    {host?.state==="connected"&&<details className="ui-card settings-history-details" key={"history:"+host.serverId+":"+host.deviceId}>
+      <summary>Activity history · {host.name}</summary>
+      <div className="ui-card-body"><HostHistory host={host} openThread={id=>openThread(host,id)}/></div>
+    </details>}
    </>:page==="context"?host?.state==="connected"?<div key={host.serverId+":"+host.deviceId} className="page-stack"><ContextPane host={host} scope={{kind:"shared"}}/></div>:<p className="meta">Choose a connected host.</p>:
    <div className="page-stack settings-general-grid"><div className="settings-card"><h2>Appearance & tabs</h2><label className="field">Appearance<select value={theme} onChange={e=>setTheme(e.target.value as Theme)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><label className="field">Agent-spawned child threads<select aria-label="Agent-spawned child threads" value={autoOpenMode} onChange={e=>setAutoOpenMode(e.target.value as AutoOpenMode)}><option value="off">Do not auto-open</option><option value="background-tab">Open in background tab</option><option value="split">Open in split pane beside parent</option></select><small className="meta">Automatically opens new threads whose parent thread is currently open in a tab. Closed threads will not re-open automatically.</small></label></div><AppearanceSettings/><div className="settings-card"><h2>Desktop notifications</h2><p className="meta">Only while Nexus Desktop is open and not focused. Notifications never contain conversation content. macOS notification permission is also required.</p><label className="ui-switch-row"><span>Notify when a thread finishes or needs attention</span><input type="checkbox" className="ui-switch-input" checked={notifications} onChange={e=>{setError("");void setNotifications(e.target.checked).catch(e=>setError(e.message));}}/></label><label className="ui-switch-row"><span>Include thread names<small className="meta">Names appear in Notification Center and on the lock screen.</small></span><input type="checkbox" className="ui-switch-input" checked={notificationTitles} disabled={!notifications} onChange={e=>{setError("");void setNotificationTitles(e.target.checked).catch(e=>setError(e.message));}}/></label>{error&&<p role="alert" className="error">{error}</p>}</div></div>}
   </div>

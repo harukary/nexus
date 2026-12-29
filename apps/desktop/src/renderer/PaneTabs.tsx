@@ -23,9 +23,9 @@ function ThreadTabLabel({host,target,rows,reads}:{host:HostStatus|undefined;targ
   return <><span className={"thread-dot "+state} aria-hidden="true"/><span className="pane-tab-label" title={title}>{title}</span></>;
 }
 
-/** Every tab names the host it works on, so two hosts side by side stay apart. */
+/** When several hosts are registered, every tab names its host so two side by side stay apart. */
 export function TabLabel({tab,context}:{tab:WorkspaceTab;context:TabContext}){
-  const host=context.hosts.find(h=>sameHost(tab.target,h));
+  const host=context.hosts.length>1?context.hosts.find(h=>sameHost(tab.target,h)):undefined;
   return <><TabTitle tab={tab} context={context}/>{host&&<small className="pane-tab-host" title={"Host: "+host.name}>{host.name}</small>}</>;
 }
 
@@ -63,12 +63,17 @@ export function PaneTabBar({pane,isSplit,current,canSplit,context,select,close,t
 }){
   const strip=useRef<HTMLDivElement>(null);
   const [overflowing,setOverflowing]=useState(false),[menu,setMenu]=useState(false),[marker,setMarker]=useState<string|null|undefined>(undefined);
+  const [fade,setFade]=useState<{left:boolean;right:boolean}>({left:false,right:false});
   useEffect(()=>{
     const node=strip.current;if(!node)return;
-    const measure=()=>setOverflowing(node.scrollWidth>node.clientWidth+1);
+    const measure=()=>{
+      setOverflowing(node.scrollWidth>node.clientWidth+1);
+      setFade({left:node.scrollLeft>1,right:node.scrollLeft+node.clientWidth<node.scrollWidth-1});
+    };
     const observer=new ResizeObserver(measure);observer.observe(node);
     for(const child of node.children)observer.observe(child);
-    measure();return()=>observer.disconnect();
+    node.addEventListener("scroll",measure,{passive:true});
+    measure();return()=>{observer.disconnect();node.removeEventListener("scroll",measure);};
   },[pane.tabs.length]);
   useEffect(()=>{if(!overflowing)setMenu(false);},[overflowing]);
   /** The tab the dragged one would land before; null is the end of the strip. */
@@ -83,7 +88,7 @@ export function PaneTabBar({pane,isSplit,current,canSplit,context,select,close,t
       const raw=e.dataTransfer.getData(DRAG);setMarker(undefined);if(!raw)return;
       e.preventDefault();const [from,tabId]=JSON.parse(raw) as [PaneId,string];drop(from,tabId,target(e));
     }}>
-    <div className="pane-tabs" ref={strip}>
+    <div className="pane-tabs" ref={strip} data-scroll-left={fade.left||undefined} data-scroll-right={fade.right||undefined}>
       {pane.tabs.map(tab=>{
         const active=tab.id===current?.id,labelId="pane-tab-"+pane.id+"-"+tab.id;
         return <div key={tab.id} data-tab={tab.id} draggable className={"pane-tab "+(active?"active":"")+(marker===tab.id?" drop-before":"")} role="presentation"

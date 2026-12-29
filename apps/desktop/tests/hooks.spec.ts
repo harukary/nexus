@@ -34,7 +34,7 @@ test("Hooks in Context distinguish selected Host and publication state without g
     await connect(page,alpha!);await connect(page,beta!);
     // Pairing leaves the window on Settings.
     await page.locator(".sidebar").getByRole("button",{name:"Context",exact:true}).click();
-    await page.getByLabel("Settings host").selectOption(alpha!.serverId);
+    await page.locator(".sidebar").getByRole("group",{name:"Hosts"}).getByRole("button",{name:alpha!.name,exact:true}).click();
     await page.getByRole("tab",{name:"Hooks",exact:true}).click();
     await expect(page.getByRole("button",{name:/alpha-shared/})).toBeVisible();
     await expect(page.getByRole("button",{name:/beta-shared/})).toHaveCount(0);
@@ -79,7 +79,7 @@ test("Hooks in Context distinguish selected Host and publication state without g
     await review.getByRole("button",{name:"Close dialog",exact:true}).click();
     await page.getByRole("button",{name:"Lock",exact:true}).click();
     await expect(page.getByRole("button",{name:"Review source",exact:true})).toHaveCount(0);
-    await page.getByLabel("Settings host").selectOption(beta!.serverId);
+    await page.locator(".sidebar").getByRole("group",{name:"Hosts"}).getByRole("button",{name:beta!.name,exact:true}).click();
     await page.getByRole("tab",{name:"Hooks",exact:true}).click();
     await expect(page.getByRole("button",{name:/beta-shared/})).toBeVisible();
     await expect(page.getByRole("button",{name:/alpha-shared/})).toHaveCount(0);

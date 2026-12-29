@@ -109,11 +109,21 @@ function CloudInbox({hosts,openThread}:{hosts:HostStatus[];openThread:(host:Host
   }
   return <div className="cloud-inbox">
     {status.isError&&<p role="alert" className="error">{status.error.message}</p>}
-    {status.data&&!status.data.configured&&<div className="inbox-setup">
-      <p>Cloud notifications come from Nexus Connect. It needs your own Connect settings on this Mac.</p>
-      <p>Save <code>origin</code>, <code>firebaseApiKey</code>, <code>googleClientId</code> and <code>googleClientSecret</code> (a “Desktop app” OAuth client) as JSON in:</p>
-      <code className="inbox-path">{status.data.configPath}</code>
-      <p className="meta">Setup steps are in the Desktop README.</p>
+    {status.data&&!status.data.configured&&<div className="inbox-setup ui-card">
+      <div className="ui-card-body">
+        <strong>Connect cloud notifications</strong>
+        <p className="meta">Cloud notifications require your own Nexus Connect configuration file on this Mac.</p>
+        <div className="inbox-fields">
+          <span className="meta">Required JSON keys</span>
+          <div className="inbox-keys"><code>origin</code><code>firebaseApiKey</code><code>googleClientId</code><code>googleClientSecret</code></div>
+          <span className="meta">Use a “Desktop app” OAuth client.</span>
+        </div>
+        <div className="inbox-fields">
+          <span className="meta">Config file path</span>
+          <code className="inbox-path">{status.data.configPath}</code>
+        </div>
+        <p className="meta">See the Desktop README for step-by-step setup instructions.</p>
+      </div>
     </div>}
     {status.data?.configured&&!status.data.signedIn&&<div className="inbox-setup">
       <p>Sign in with the Google account you use in the mobile app. Your browser opens.</p>

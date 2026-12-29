@@ -27,16 +27,28 @@ test("closes a Bot question without answering and keeps memory undo only in Setu
     await page.getByRole("button",{name:"Connect host",exact:true}).click();
     await page.getByRole("button",{name:"Projects",exact:true}).click();
     await page.getByRole("button",{name:"Bots",exact:true}).click();
-    const needs=page.getByRole("region",{name:"Needs you"}),view=page.locator(".bots-view");
+    const nav=page.locator(".sidebar"),needs=page.getByRole("region",{name:"Needs you"}),view=page.locator(".bots-view");
+    await expect(view.getByRole("button",{name:"Open chat",exact:true})).toHaveCount(0);
+    await expect(view.getByRole("tab",{name:"Work",exact:true})).toHaveCount(0);
+    await expect(view.getByRole("tab",{name:"Threads",exact:true})).toBeVisible();
+    await expect(view.getByRole("tab",{name:"Automations",exact:true})).toBeVisible();
+    await expect(nav.getByRole("button",{name:"Chat",exact:true})).toBeVisible();
+    await expect(nav.getByRole("button",{name:"Threads",exact:true})).toBeVisible();
+    await expect(nav.getByRole("button",{name:"Automations",exact:true})).toBeVisible();
+    await expect(nav.getByRole("button",{name:"Setup",exact:true})).toBeVisible();
+    await expect(view.getByLabel("Message",{exact:true})).toBeVisible();
     await needs.getByRole("button",{name:/Needs you · 1/}).click();
     await expect(needs.getByRole("button",{name:"Keep the old page"})).toBeVisible();
     await expect(view.getByText("Memory was updated")).toHaveCount(0);
     if(shots)await page.screenshot({path:join(shots,"bots-open.png")});
 
-    await view.getByRole("tab",{name:"Setup"}).click();
+    await nav.getByRole("button",{name:"Setup",exact:true}).click();
     await expect(view.getByText("Memory was updated")).toBeVisible();
+    await view.getByRole("tab",{name:"Threads"}).click();
+    await expect(view.getByRole("heading",{name:"Active threads",exact:true})).toBeVisible();
     await view.getByRole("tab",{name:"Chat"}).click();
     await expect(view.getByText("Memory was updated")).toHaveCount(0);
+    await expect(view.getByLabel("Message",{exact:true})).toBeVisible();
 
     await needs.getByRole("button",{name:"Close without answering"}).click();
     await expect(needs).toHaveCount(0);

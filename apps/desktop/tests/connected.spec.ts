@@ -83,10 +83,10 @@ test("connected Electron: worktree-scoped references, queue, forks and reconnect
     await expect(page.locator(".pane")).toHaveCount(1);
     await page.getByRole("button",{name:"Settings",exact:true}).click();
     await page.locator(".sidebar").getByRole("button",{name:"Automations",exact:true}).click();
-    await page.getByLabel("Automation host").selectOption(alpha.serverId);
+    await page.locator(".sidebar").getByRole("group",{name:"Hosts"}).getByRole("button",{name:alpha.name,exact:true}).click();
     await expect(page.getByRole("heading",{name:"Definitions",exact:true})).toBeVisible();
     await page.locator(".sidebar").getByRole("button",{name:"Context",exact:true}).click();
-    await page.getByLabel("Settings host").selectOption(alpha.serverId);
+    await page.locator(".sidebar").getByRole("group",{name:"Hosts"}).getByRole("button",{name:alpha.name,exact:true}).click();
     // The real host owns and publishes the selected external package. Use a
     // disposable local source on Alpha and check canonical state from another client.
     const collection=join(alpha.allowed,"external-skills");
@@ -156,7 +156,7 @@ test("connected Electron: worktree-scoped references, queue, forks and reconnect
     await expect(page.getByRole("heading",{name:alpha.name,exact:true})).toBeVisible();
     await expect(page.getByRole("button",{name:"Restart",exact:true})).toBeVisible();
     // Do not actually request restart or change power on the test machine.
-    await page.getByLabel("Settings host").selectOption(beta.serverId);
+    await page.locator(".sidebar").getByRole("group",{name:"Hosts"}).getByRole("button",{name:beta.name,exact:true}).click();
     await expect(page.locator(".ui-card").first()).toContainText(beta.origin);
     await expect(page.getByRole("heading",{name:"Connected devices",exact:true})).toBeVisible();
     await page.getByRole("button",{name:"Providers",exact:true}).click();
@@ -479,7 +479,7 @@ test("connected Electron: worktree-scoped references, queue, forks and reconnect
 
     await page.getByRole("button",{name:"Settings",exact:true}).click();
     await page.locator(".sidebar").getByRole("button",{name:"Automations",exact:true}).click();
-    await page.getByLabel("Automation host").selectOption(alpha.serverId);
+    await page.locator(".sidebar").getByRole("group",{name:"Hosts"}).getByRole("button",{name:alpha.name,exact:true}).click();
     await page.getByRole("button",{name:"New schedule",exact:true}).click();
     await page.getByLabel("Task name",{exact:true}).fill("Desktop schedule fixture");
     await page.getByLabel("Target thread").selectOption(threadId);
@@ -567,12 +567,12 @@ test("connected Electron: worktree-scoped references, queue, forks and reconnect
     await expect(page.getByRole("dialog").last()).not.toContainText("printf harmless");
     await expect(page.getByRole("dialog").last().getByRole("button",{name:"Delete automation",exact:true})).toHaveCount(0);
     await page.getByRole("button",{name:"Close dialog"}).last().click();
-    await page.getByLabel("Automation host").selectOption(beta.serverId);
+    await page.locator(".sidebar").getByRole("group",{name:"Hosts"}).getByRole("button",{name:beta.name,exact:true}).click();
     await expect(hookRow).toHaveCount(0);
     await expect(commandRow).toHaveCount(0);
     await second.deleteAutomation(hook.id,hook.revision);
     await second.deleteAutomation(command.id,command.revision);
-    await page.getByLabel("Automation host").selectOption(alpha.serverId);
+    await page.locator(".sidebar").getByRole("group",{name:"Hosts"}).getByRole("button",{name:alpha.name,exact:true}).click();
     await page.getByRole("button",{name:"Projects",exact:true}).click();
     await page.getByRole("button",{name:"Desktop QA thread",exact:true}).click();
     await expect(page.locator(".pane.active .thread-header")).toContainText("Desktop QA thread");
