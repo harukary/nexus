@@ -379,6 +379,81 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
     answerBotAsk: (botId, askId, answer) => client.answerBotAsk(text(botId,128), text(askId,128), text(answer,4000)),
     dismissBotAsk: (botId, askId) => client.dismissBotAsk(text(botId,128), text(askId,128)),
     listBotNeedsYou: () => client.listBotNeedsYou(),
+    getBotMessagingRoutes: () => client.getBotMessagingRoutes(),
+    updateBotMessagingRoutes: raw => {
+      const value = object(raw);
+      const action = value.action === undefined ? "replace" : text(value.action, 16);
+      const requestId = text(value.requestId, 128);
+      const expectedRevision = number(value.expectedRevision);
+      if (value.dryRun !== undefined && typeof value.dryRun !== "boolean") throw new Error("Invalid dryRun flag.");
+      const dryRun = value.dryRun === true ? true : undefined;
+      const kinds = (items: unknown) => {
+        if (!Array.isArray(items) || items.length < 1 || items.length > 3) throw new Error("Invalid message kinds.");
+        const valid = items.map(item => {
+          if (item !== "info" && item !== "question" && item !== "handoff") throw new Error("Invalid message kind.");
+          return item;
+        });
+        if (new Set(valid).size !== valid.length) throw new Error("Duplicate message kinds.");
+        return valid;
+      };
+      if (action === "allow") {
+        keys(value, ["action", "requestId", "expectedRevision", "dryRun", "from", "to", "kinds", "allowReply"]);
+        if (value.allowReply !== undefined && typeof value.allowReply !== "boolean") throw new Error("Invalid allowReply flag.");
+        return client.updateBotMessagingRoutes({
+          action: "allow", requestId, expectedRevision, ...(dryRun ? { dryRun } : {}),
+          from: text(value.from, 128), to: text(value.to, 128), kinds: kinds(value.kinds),
+          ...(value.allowReply !== undefined ? { allowReply: value.allowReply } : {})
+        });
+      }
+      if (action === "deny") {
+        keys(value, ["action", "requestId", "expectedRevision", "dryRun", "from", "to"]);
+        return client.updateBotMessagingRoutes({
+          action: "deny", requestId, expectedRevision, ...(dryRun ? { dryRun } : {}),
+          from: text(value.from, 128), to: text(value.to, 128)
+        });
+      }
+      if (action === "replace") {
+        keys(value, ["action", "requestId", "expectedRevision", "dryRun", "enabled", "defaultAction", "routes"]);
+        if (value.enabled !== undefined && typeof value.enabled !== "boolean") throw new Error("Invalid enabled flag.");
+        if (value.defaultAction !== undefined && value.defaultAction !== "deny") throw new Error("Invalid defaultAction.");
+        if (!Array.isArray(value.routes) || value.routes.length > 90) throw new Error("Invalid routes.");
+        const routes = value.routes.map(item => {
+          const entry = object(item);
+          keys(entry, ["from", "to", "enabled", "kinds", "allowReply"]);
+          if (entry.enabled !== undefined && typeof entry.enabled !== "boolean") throw new Error("Invalid route enabled flag.");
+          if (entry.allowReply !== undefined && typeof entry.allowReply !== "boolean") throw new Error("Invalid route allowReply flag.");
+          return {
+            from: text(entry.from, 128), to: text(entry.to, 128), kinds: kinds(entry.kinds),
+            ...(entry.enabled !== undefined ? { enabled: entry.enabled } : {}),
+            ...(entry.allowReply !== undefined ? { allowReply: entry.allowReply } : {})
+          };
+        });
+        return client.updateBotMessagingRoutes({
+          action: "replace", requestId, expectedRevision, ...(dryRun ? { dryRun } : {}),
+          ...(value.enabled !== undefined ? { enabled: value.enabled } : {}),
+          ...(value.defaultAction !== undefined ? { defaultAction: "deny" } : {}),
+          routes
+        });
+      }
+      throw new Error("Invalid messaging route action.");
+    },
+    listBotMessagingChanges: () => client.listBotMessagingChanges(),
+    approveBotMessageProposal: (proposalId, raw) => {
+      const value = object(raw);
+      keys(value, ["expectedRevision", "requestId"]);
+      return client.approveBotMessageProposal(text(proposalId, 128), {
+        expectedRevision: number(value.expectedRevision),
+        requestId: text(value.requestId, 128)
+      });
+    },
+    revertBotMessageChange: (changeId, raw) => {
+      const value = object(raw);
+      keys(value, ["expectedRevision", "requestId"]);
+      return client.revertBotMessageChange(text(changeId, 128), {
+        expectedRevision: number(value.expectedRevision),
+        requestId: text(value.requestId, 128)
+      });
+    },
     listBotThreads: () => client.listConversations({botFilter:"bots",limit:100}),
     listProjects: () => client.listProjects(),
     searchMessages: (id, q) => client.searchMessages(text(id), text(q,200)),

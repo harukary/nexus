@@ -1815,8 +1815,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "191218cb179c2ff186d9d18532f59286d51c6762",
-      "fingerprint": "a39984c43813cd21916ae9ec1469930b3d1c2cd98f497f68f08c4c004fdb1835"
+      "reviewedCommit": "d4266557fd41869091a496a41ba55d6329eb19a8",
+      "fingerprint": "f7d8e72cbffa88021117900bb269f242c3d36ca445ce2d07bf6e3ecafac34b31"
     },
     {
       "id": "release-handoff",

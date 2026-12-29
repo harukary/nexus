@@ -48,6 +48,11 @@ export type ApiMethods = {
   answerBotAsk: (botId:string,askId:string,answer:string) => ClientMethod<"answerBotAsk">;
   dismissBotAsk: (botId:string,askId:string) => ClientMethod<"dismissBotAsk">;
   listBotNeedsYou: () => ClientMethod<"listBotNeedsYou">;
+  getBotMessagingRoutes: () => ClientMethod<"getBotMessagingRoutes">;
+  updateBotMessagingRoutes: (input: import("@nexus/client/bots").BotMessageRouteUpdate) => ClientMethod<"updateBotMessagingRoutes">;
+  listBotMessagingChanges: () => ClientMethod<"listBotMessagingChanges">;
+  approveBotMessageProposal: (proposalId: string, confirmation: import("@nexus/client/bots").BotMessagingConfirmation) => ClientMethod<"approveBotMessageProposal">;
+  revertBotMessageChange: (changeId: string, confirmation: import("@nexus/client/bots").BotMessagingConfirmation) => ClientMethod<"revertBotMessageChange">;
   listBotThreads: () => ClientMethod<"listConversations">;
   listProjects: () => ReturnType<NexusApiClient["listProjects"]>;
   searchMessages: (id:string,q:string) => ReturnType<NexusApiClient["searchMessages"]>;
@@ -211,7 +216,7 @@ export type StreamNotice = { subscriptionId: string; serverId: string; threadId:
   | { kind: "state"; state: SseConnectionState }
   | { kind: "event"; event: ConversationEvent }
 );
-export type BridgeResult<T> = { ok: true; value: T } | { ok: false; kind: string; message: string };
+export type BridgeResult<T> = { ok: true; value: T } | { ok: false; kind: string; message: string; code?: string };
 export interface DesktopBridge {
   listHosts(): Promise<BridgeResult<HostStatus[]>>;
   configureNotifications(enabled:boolean,includeTitle?:boolean):Promise<BridgeResult<{enabled:boolean;supported:boolean}>>;
@@ -253,5 +258,5 @@ declare global { interface Window { nexus: DesktopBridge } }
 
 export function unwrap<T>(result: BridgeResult<T>): T {
   if (result.ok) return result.value;
-  throw Object.assign(new Error(result.message), { kind: result.kind });
+  throw Object.assign(new Error(result.message), { kind: result.kind, ...(result.code ? { code: result.code } : {}) });
 }

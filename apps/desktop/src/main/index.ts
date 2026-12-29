@@ -148,7 +148,8 @@ function handle<T>(channel: string, fn: (...args: any[]) => T | Promise<T>) {
         validation: "The host rejected the supplied values.",
         unsupported: "This operation is not supported by the host."
       } as Record<string,string>)[kind] ?? "The host rejected the request." : "The operation could not be completed. Check the input or host connection.";
-      return { ok: false, kind, message };
+      const code = error instanceof NexusApiError && error.code && /^[a-z][a-z0-9_]{1,63}$/.test(error.code) ? error.code : undefined;
+      return { ok: false, kind, message, ...(code ? { code } : {}) };
     }
   });
 }

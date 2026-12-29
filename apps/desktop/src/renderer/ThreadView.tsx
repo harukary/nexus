@@ -2,7 +2,7 @@ import { useAppearance } from "./appearance";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import {hostKey,navigationRows} from "./Navigation";
-import { ArrowUp, ArrowDown, ArrowDownToLine, ChevronDown, Square, MoreHorizontal, Gauge, Plus, Paperclip, GitBranch, Pencil, RotateCcw, CircleAlert } from "lucide-react";
+import { ArrowUp, ArrowDown, ArrowDownToLine, Bot, ChevronDown, Square, MoreHorizontal, Gauge, Plus, Paperclip, GitBranch, Pencil, RotateCcw, CircleAlert } from "lucide-react";
 import type { ActivityVisit } from "./ActivityView";
 import { Message, CopyText, ThreadLinkContext } from "./Markdown";
 import type {OpenThreadLink} from "@nexus/client/threadLink";
@@ -21,7 +21,7 @@ import {
   shouldSuppressPendingBanner,
   type PendingMessageBubble
 } from "@nexus/client/pendingMessage";
-import { automatedInputLabel } from "@nexus/client/automatedInput";
+import { automatedInputLabel, parseBotWakeMessages } from "@nexus/client/automatedInput";
 import {useThreadHistory} from "./useThreadHistory";
 import {ApprovalFacts,InteractionHistory} from "./InteractionHistory";
 import { extractArtifactRefIds } from "@nexus/client/artifactRef";
@@ -79,10 +79,27 @@ function WorkLog({entry,host,threadId,reveal,names,openFile}:{entry:WorkEntry;ho
   })}</div>;
 }
 const en=(_ja:string,value:string)=>value;
-/** An input the Host wrote. One quiet line until the reader opens its full text. */
+/** An input the Host wrote. Peer Bot messages show sender and trust boundary apart from user bubbles. */
 function AutomatedInput({message,revealed,children}:{message:ConversationMessage;revealed:boolean;children:ReactNode}){
   const [open,setOpen]=useState(revealed);
   useEffect(()=>{if(revealed)setOpen(true);},[revealed]);
+  const peerMessages=message.automated==="bot_wake"?parseBotWakeMessages(message.text):[];
+  if(peerMessages.length){
+    return <div className="peer-bot-batch">
+      {peerMessages.map(peer=><div key={peer.messageId} className="peer-bot-card" data-trust={peer.trust} data-peer-kind={peer.kind}>
+        <div className="peer-bot-head">
+          <span className="peer-bot-sender"><Bot size={14} aria-hidden="true"/><strong>@{peer.from.slug}</strong></span>
+          <span className="peer-bot-pill">{peer.inReplyTo?`reply · ${peer.kind}`:peer.kind}</span>
+          <span className="peer-bot-pill is-trust">peer_bot · untrusted</span>
+          {message.createdAt&&<time className="message-time peer-bot-time" dateTime={message.createdAt}>{formatMonthDayTime(message.createdAt)}</time>}
+        </div>
+        {peer.subject&&<div className="peer-bot-subject">{peer.subject}</div>}
+        <div className="peer-bot-body">{peer.text}</div>
+      </div>)}
+      <button className="work-summary" aria-expanded={open} onClick={()=>setOpen(!open)}><ChevronDown size={14} className={open?"":"collapsed"}/><span>Raw wake</span></button>
+      {open&&<><div className="automated-text">{message.text}</div>{children}</>}
+    </div>;
+  }
   return <><button className="work-summary" aria-expanded={open} onClick={()=>setOpen(!open)}><ChevronDown size={14} className={open?"":"collapsed"}/><span>{automatedInputLabel(message,en)}</span></button>
     {open&&<><div className="automated-text">{message.text}</div>{children}</>}</>;
 }

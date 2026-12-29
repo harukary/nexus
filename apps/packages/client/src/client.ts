@@ -597,6 +597,29 @@ export class NexusApiClient {
   listBotNeedsYou(botId?: string, signal?: AbortSignal): Promise<import("./bots").BotNeedsYou> {
     return this.request("GET", "/api/bots/needs-you" + (botId === undefined ? "" : "?botId=" + encodeURIComponent(botId)), { signal });
   }
+  getBotMessagingRoutes(signal?: AbortSignal): Promise<import("./bots").BotMessagingSettings> {
+    return this.request("GET", "/api/bots/messaging/routes", { signal });
+  }
+  updateBotMessagingRoutes(input: Extract<import("./bots").BotMessageRouteUpdate, { dryRun: true }>): Promise<import("./bots").BotMessageRouteDryRunResult>;
+  updateBotMessagingRoutes(input: import("./bots").BotMessageRouteUpdate): Promise<import("./bots").BotMessageRouteUpdateResult>;
+  updateBotMessagingRoutes(input: import("./bots").BotMessageRouteUpdate): Promise<import("./bots").BotMessageRouteUpdateResult> {
+    return this.request("PUT", "/api/bots/messaging/routes", { body: input });
+  }
+  listBotMessagingChanges(signal?: AbortSignal): Promise<import("./bots").BotMessagingChangesResponse> {
+    return this.request("GET", "/api/bots/messaging/changes", { signal });
+  }
+  approveBotMessageProposal(
+    proposalId: string,
+    confirmation: import("./bots").BotMessagingConfirmation
+  ): Promise<import("./bots").BotMessageRouteCommitResult> {
+    return this.request("POST", "/api/bots/messaging/proposals/" + encodeURIComponent(proposalId) + "/approve", { body: confirmation });
+  }
+  revertBotMessageChange(
+    changeId: string,
+    confirmation: import("./bots").BotMessagingConfirmation
+  ): Promise<import("./bots").BotMessageRouteCommitResult> {
+    return this.request("POST", "/api/bots/messaging/changes/" + encodeURIComponent(changeId) + "/revert", { body: confirmation });
+  }
 
   /** Pass `compact` only to a Host that advertises `capabilities.activityCompact`. */
   getSystemActivity(signal?:AbortSignal,options:{compact?:boolean}={}): Promise<SystemActivityResponse> {
