@@ -2,7 +2,7 @@ import {useCallback,useEffect,useMemo,useState} from "react";
 import {AppState} from "react-native";
 import {useQuery,useQueryClient,replaceEqualDeep} from "@tanstack/react-query";
 import {ConversationSseClient,type SseConnectionState} from "@nexus/client/sse";
-import {applyConversationSync,mergeConversationSnapshot,mergeQueue} from "@nexus/client/conversationSync";
+import {applyConversationSync,mergeConversationSnapshot,mergeQueue,readConversationSync} from "@nexus/client/conversationSync";
 import {NexusApiError} from "@nexus/client/client";
 import type {ConversationSnapshot,ConversationQueue} from "@nexus/client/types";
 import {useAuth} from "../../state/authStore";
@@ -49,7 +49,9 @@ export function useThreadSync(conversationId:string){
         for (;;) {
           const current = queryClient.getQueryData<ConversationSnapshot>(snapshotKey);
           if (!current) break;
-          const response = await apiClient.getConversationSync(conversationId, current.latestSeq,abort.signal);
+          const response = await readConversationSync(conversationId,
+            ()=>queryClient.getQueryData<ConversationSnapshot>(snapshotKey)?.extrasBasis,
+            revision=>apiClient.getConversationSync(conversationId, current.latestSeq,abort.signal,revision));
           if (disposed) return;
           if (response.resetRequired) {
             // Only the still-current request may invalidate its cursor basis.

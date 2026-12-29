@@ -809,6 +809,30 @@ export interface ConversationSnapshot {
 
   workTarget?: ConversationWorkTarget | null;
   goal?: ConversationGoal | null;
+  /** The extras of the last timeline sync, kept so that the Host may omit them while unchanged. */
+  extrasBasis?: ConversationExtrasBasis;
+}
+
+/** Current state that a cursor delta carries besides its events. */
+export type ConversationSyncExtras = Pick<ConversationSnapshot,
+  "aiSettings"|"executionContext"|"recoveryRequired"|"queue"|"turnSteer"|"project"|"interactions"|"workTarget"|"goal">;
+
+export interface ConversationExtrasBasis {
+  conversationId: string;
+  extrasRevision: string;
+  extras: ConversationSyncExtras;
+}
+
+/** A timeline sync whose extras equal the revision the reader sent: none are repeated. */
+export interface ConversationSyncUnchanged {
+  resetRequired: false;
+  cursor: number;
+  latestSeq: number;
+  hasMore: boolean;
+  conversation: ConversationSummary;
+  messages: ConversationMessage[];
+  turns: ConversationTurn[];
+  extrasRevision: string;
 }
 
 export type ConversationSyncResponse =
@@ -836,6 +860,8 @@ export type ConversationSyncResponse =
 
       workTarget?: ConversationWorkTarget | null;
       goal?: ConversationGoal | null;
+      /** Sent by Hosts that can omit unchanged extras. */
+      extrasRevision?: string;
     };
 
 export interface ConversationEvent {

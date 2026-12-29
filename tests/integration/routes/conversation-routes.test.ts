@@ -1651,4 +1651,64 @@ describe("common conversation routes",()=>{
     const history=(await ctx.app.inject({method:"GET",url:base+"/interactions/history?kind=question",headers:auth})).json();
     expect(history.interactions).toEqual(snapshot.interactions);
   });
+
+  it("omits timeline sync extras only while the Host state they describe is unchanged",async()=>{
+    const list=async()=>({nextCursor:null,data:[{id:ctx.store.getSettings().model||"catalog-default",
+      model:ctx.store.getSettings().model||"catalog-default",displayName:"Fixture",description:"",isDefault:true,supportedReasoningEfforts:[]}]});
+    const ctx:TestAppContext=fresh({backend:{sendUserMessage:async()=>({threadId:"extras-native",turnId:"extras-turn"}),
+      listModels:list,listConfiguredBackends:()=>["codex"],getThreadRunState:async()=>({running:true})}});
+    const id=await create(ctx),repo=ctx.store.conversations,base="/api/conversations/"+id;
+    const post=async(url:string,payload:Record<string,unknown>)=>{
+      const response=await ctx.app.inject({method:"POST",url,headers:auth,payload});
+      expect(response.statusCode,response.body).toBeLessThan(300);
+    };
+    await post(base+"/messages",{clientRequestId:"start",text:"Start"});
+    const read=async(revision?:string)=>(await ctx.app.inject({method:"GET",
+      url:base+"/sync?view=timeline&after="+repo.latestSeq("default",id),
+      headers:{...auth,...(revision===undefined?{}:{"x-nexus-extras-revision":revision})}})).json();
+    const keys=["aiSettings","executionContext","goal","interactions","project","queue","recoveryRequired","turnSteer","workTarget"];
+    let held=await read();
+    expect(Object.keys(held)).toEqual(expect.arrayContaining(keys));
+    // Cleared values are sent as null; only an unchanged revision omits the keys.
+    expect(held).toMatchObject({goal:null,project:null,extrasRevision:expect.stringMatching(/^[0-9a-f]{32}$/)});
+    const unchanged=await read(held.extrasRevision);
+    expect(Object.keys(unchanged).sort()).toEqual(
+      ["conversation","cursor","extrasRevision","hasMore","latestSeq","messages","resetRequired","turns"]);
+    expect(unchanged.extrasRevision).toBe(held.extrasRevision);
+    for(const invalid of ["","nope",held.extrasRevision+"0"]){
+      expect(await read(invalid),invalid).toEqual(held);
+    }
+
+    const changes:[string,()=>unknown][]=[
+      ["approval",()=>ctx.store.addPendingApproval({requestKey:"extras-approval",workspaceId:"default",threadId:"extras-native",
+        turnId:"extras-turn",backendKind:"codex",method:"command",payloadJson:JSON.stringify({command:"echo hi"})})],
+      ["approval forwarding",()=>ctx.store.beginApprovalForwarding("extras-approval","accept")],
+      ["question",()=>repo.ensureQuestion({workspaceId:"default",conversationId:id,requestId:"extras-question",
+        backendKind:"codex",backendSessionId:"extras-native",
+        prompts:[{header:"Pick",question:"Which?",options:[{label:"A",description:"alpha"}]}]})],
+      ["queue",()=>post(base+"/queue",{clientRequestId:"queued",input:{text:"Next"}})],
+      ["executionContext",()=>repo.recordTurnMetadata({workspaceId:"default",backendKind:"codex",backendSessionId:"extras-native",
+        turnId:"extras-turn",fact:{kind:"selection",model:"observed-model"}})]
+    ];
+    for(const [name,change] of changes){
+      await change();
+      const next=await read(held.extrasRevision);
+      expect(next.extrasRevision,name).not.toBe(held.extrasRevision);
+      expect(Object.keys(next),name).toEqual(expect.arrayContaining(keys));
+      held=next;
+    }
+    expect(held.interactions).toHaveLength(2);
+    expect(held.queue.items).toHaveLength(1);
+    expect(held.executionContext).toMatchObject({model:"observed-model"});
+
+    // Without view=timeline the delta keeps its previous shape.
+    const plain=(await ctx.app.inject({method:"GET",url:base+"/sync?after=0",
+      headers:{...auth,"x-nexus-extras-revision":held.extrasRevision}})).json();
+    expect(plain).not.toHaveProperty("extrasRevision");
+    expect(plain.interactions).toHaveLength(2);
+    const expired=await ctx.app.inject({method:"GET",url:base+"/sync?view=timeline&after="+(repo.latestSeq("default",id)+1000),
+      headers:{...auth,"x-nexus-extras-revision":held.extrasRevision}});
+    expect(expired.json()).toMatchObject({resetRequired:true});
+    expect(expired.json()).not.toHaveProperty("extrasRevision");
+  });
 });

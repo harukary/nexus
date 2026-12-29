@@ -33,6 +33,7 @@ import type {
   ConversationMessage,
   ConversationSnapshot,
   ConversationSyncResponse,
+  ConversationSyncUnchanged,
   TimelineCursor,
   TimelinePage,
   TimelineWorkPage,
@@ -942,10 +943,12 @@ export class NexusApiClient {
     return this.request("GET", `/api/conversations/${encodeURIComponent(id)}/snapshot?view=timeline`,{signal});
   }
 
-  getConversationSync(id: string, after: number,signal?:AbortSignal): Promise<ConversationSyncResponse> {
+  /** With `extrasRevision`, the Host may omit the extras; see `readConversationSync`. */
+  getConversationSync(id: string, after: number,signal?:AbortSignal,extrasRevision?:string): Promise<ConversationSyncResponse|ConversationSyncUnchanged> {
     return this.request(
       "GET",
-      `/api/conversations/${encodeURIComponent(id)}/sync?after=${encodeURIComponent(String(after))}&view=timeline`,{signal}
+      `/api/conversations/${encodeURIComponent(id)}/sync?after=${encodeURIComponent(String(after))}&view=timeline`,
+      {signal,...(extrasRevision?{headers:{"X-Nexus-Extras-Revision":extrasRevision}}:{})}
     );
   }
 

@@ -975,13 +975,18 @@ export function registerConversationRoutes(secured: FastifyInstance, deps: {
       .filter((message): message is ConversationMessage=>Boolean(message));
     const turns=[...turnIds].flatMap((turnId)=>repo.findConversationTurnsById(ws,id,turnId));
     const conversation=repo.get(ws,id)!;
-    const extras=snapshotExtras(id);
-    return {
+    // Interactions, queue and context change without events, so they are read on every call.
+    const extras={...snapshotExtras(id),
+      executionContext:readConversationExecutionContext(conversation,repo.listTurns(ws,id,100))};
+    const delta={
       resetRequired:false,cursor,latestSeq,hasMore:cursor<latestSeq,
-      conversation:publicConversation(conversation),messages:messages.map(toMessageDto),turns:turns.map(toTurnDto),
-      ...extras,
-      executionContext:readConversationExecutionContext(conversation,repo.listTurns(ws,id,100))
+      conversation:publicConversation(conversation),messages:messages.map(toMessageDto),turns:turns.map(toTurnDto)
     };
+    if(query.data.view!=="timeline")return {...delta,...extras};
+    const extrasRevision=createHash("sha256").update(JSON.stringify(extras)).digest("hex").slice(0,32);
+    // An absent or malformed header never equals the digest and is answered in full.
+    return request.headers["x-nexus-extras-revision"]===extrasRevision
+      ?{...delta,extrasRevision}:{...delta,...extras,extrasRevision};
   });
   secured.get("/api/conversations/:id/events", async (request,reply) => {
     const {id}=conversationIdParams.parse(request.params);

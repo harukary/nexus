@@ -1,8 +1,10 @@
 import type {
+  ConversationExtrasBasis,
   ConversationMessage,
   ConversationQueue,
   ConversationSnapshot,
   ConversationSyncResponse,
+  ConversationSyncUnchanged,
   ConversationTurn
 } from "./types";
 
@@ -51,6 +53,34 @@ export function mergeConversationSnapshot(current:ConversationSnapshot|undefined
   return {...incoming,queue:mergeQueue(current.queue,incoming.queue)};
 }
 
+function extrasBasisOf(sync:Extract<ConversationSyncResponse,{resetRequired:false}>):ConversationExtrasBasis|undefined{
+  if(!sync.extrasRevision)return undefined;
+  const {aiSettings,executionContext,recoveryRequired,queue,turnSteer,project,interactions,workTarget,goal}=sync;
+  return {conversationId:sync.conversation.conversationId,extrasRevision:sync.extrasRevision,
+    extras:{aiSettings,executionContext,recoveryRequired,queue,turnSteer,project,interactions,workTarget,goal}};
+}
+
+/** Reads a cursor delta, restoring omitted extras from the basis held now. The basis
+ * lives in the cache of one Host, device and Thread. If it was replaced while the
+ * request was in flight, the delta is read once more without a revision.
+ */
+export async function readConversationSync(
+  conversationId:string,
+  basis:()=>ConversationExtrasBasis|undefined,
+  read:(extrasRevision?:string)=>Promise<ConversationSyncResponse|ConversationSyncUnchanged>
+):Promise<ConversationSyncResponse>{
+  const held=()=>{const value=basis();return value?.conversationId===conversationId?value:undefined;};
+  const unchanged=(value:ConversationSyncResponse|ConversationSyncUnchanged):value is ConversationSyncUnchanged=>
+    !value.resetRequired&&value.extrasRevision!==undefined&&!("aiSettings" in value);
+  const response=await read(held()?.extrasRevision);
+  if(!unchanged(response))return response;
+  const current=held();
+  if(current?.extrasRevision===response.extrasRevision)return {...response,...current.extras};
+  const full=await read();
+  if(unchanged(full))throw new Error("The host omitted conversation state that was not held");
+  return full;
+}
+
 /** Applies a cursor delta only to the bounded live cache. Historical pages remain separately owned. */
 export function applyConversationSync(
   current: ConversationSnapshot,
@@ -74,6 +104,7 @@ export function applyConversationSync(
     queue:mergeQueue(current.queue,sync.queue),
     turnSteer:sync.turnSteer??current.turnSteer,
     workTarget: sync.workTarget,
-    goal: sync.goal
+    goal: sync.goal,
+    extrasBasis: extrasBasisOf(sync)
   };
 }
