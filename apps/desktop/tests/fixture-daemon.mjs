@@ -237,6 +237,117 @@ async function create(name) {
     fs.writeFileSync(path.join(files,"MEMORY.md"),after);
     fs.writeFileSync(path.join(files,".memory-undo.json"),JSON.stringify({undo:{previousContent:before,previousHash:hash(before),afterHash:hash(after),changedAt:new Date().toISOString()}}));
   }
+  if(process.env.NEXUS_ANALYTICS_FIXTURE==="1"&&name==="Alpha"){
+    const coreRoot=path.join(allowed,"nexus-core");
+    fs.mkdirSync(coreRoot,{recursive:true});
+    ctx.store.createProject({workspaceId:"default",id:"nexus-core",name:"Nexus Core",primaryRoot:coreRoot});
+    const [leaderBot]=(await ctx.app.inject({method:"GET",url:"/api/bots",headers})).json().bots;
+    const opsCreated=await ctx.app.inject({method:"POST",url:"/api/bots",headers,payload:{slug:"ops-monitor",name:"Ops Monitor"}});
+    const opsBot=opsCreated.statusCode===201?opsCreated.json().bot:leaderBot;
+    const makeConv=async(title,pId,bot,role)=>{
+      const res=await ctx.app.inject({method:"POST",url:"/api/conversations",headers,payload:{title,...(pId?{projectId:pId}:{})}});
+      const id=res.json().conversationId;
+      if(bot&&role)ctx.store.conversations.assignBot("default",id,{id:bot.id,role});
+      return id;
+    };
+    const convBotHome=leaderBot?.homeConversationId??await makeConv("Nex Home",null,leaderBot,"home");
+    const convBotThread=await makeConv("Release readiness triage","nexus-core",leaderBot,"work");
+    const convOpsThread=await makeConv("Nightly telemetry digest",null,opsBot,"work");
+    const convCore=await makeConv("Desktop shell layout refactor","nexus-core",null,null);
+    const convFeature=await makeConv("Dashboard 2-layer telemetry",projectId,null,null);
+    const convAg=await makeConv("Architecture design review",projectId,null,null);
+    const nowMs=Date.now();
+    const isoDaysAgo=(daysAgo,hourUtc)=>{
+      if(daysAgo===0)return new Date(nowMs-(Math.max(1,hourUtc%6))*1_200_000).toISOString();
+      const d=new Date(nowMs-daysAgo*86_400_000);
+      d.setUTCHours(hourUtc,15,0,0);
+      return new Date(Math.min(d.getTime(),nowMs-60_000)).toISOString();
+    };
+    const insertTurn=ctx.store.db.prepare(`
+      INSERT INTO usage_turn_ledger (
+        workspace_id, backend_kind, backend_session_id, turn_id,
+        conversation_id, project_id, bot_id, bot_role,
+        input_origin, causal_origin, model, reasoning_effort,
+        started_at, updated_at, prev_turn_gap_sec, token_metrics_kind,
+        uncached_input_tokens, cache_read_tokens, cache_write_5m_tokens, cache_write_1h_tokens, cache_write_other_tokens,
+        output_tokens, reasoning_tokens, weighted_tokens,
+        step_count, peak_context_used, context_window, sum_step_context, tool_calls, has_cumulative_usage
+      ) VALUES (
+        'default', ?, ?, ?,
+        ?, ?, ?, ?,
+        ?, ?, ?, ?,
+        ?, ?, ?, ?,
+        ?, ?, ?, ?, ?,
+        ?, ?, ?,
+        ?, ?, ?, ?, ?, 1
+      )
+    `);
+    let seq=0;
+    const addExact=({backend,conv,pId,bot,role,origin,model,daysAgo,hour,gap,inTok,readTok,w5,w1,outTok,reasonTok,peak,ctxWin,tools})=>{
+      const id=`fx-turn-${++seq}`,ts=isoDaysAgo(daysAgo,hour);
+      const weighted=Math.round(inTok+readTok*0.1+(w5+w1)*1.25+outTok*5);
+      insertTurn.run(
+        backend,`fx-sess-${conv}`,id,conv,pId??null,bot?.id??null,role??null,
+        origin,origin,model,"high",ts,ts,gap,"exact",
+        inTok,readTok,w5,w1,0,outTok,reasonTok,weighted,
+        Math.max(1,Math.round(tools/2)+1),peak,ctxWin,peak*2,tools
+      );
+    };
+    const addContextOnly=({conv,pId,daysAgo,hour,gap,peak,ctxWin,sumCtx,tools})=>{
+      const id=`fx-turn-${++seq}`,ts=isoDaysAgo(daysAgo,hour);
+      insertTurn.run(
+        "antigravity",`fx-sess-${conv}`,id,conv,pId??null,null,null,
+        "human","human","gemini-2.5-pro",null,ts,ts,gap,"context_only",
+        null,null,null,null,null,null,null,null,
+        4,peak,ctxWin,sumCtx,tools
+      );
+    };
+    const claudeDays=[
+      {d:6,h:9,conv:convCore,pId:"nexus-core",bot:null,role:null,o:"human",inT:42000,r:620000,w5:120000,w1:40000,out:28000,rs:4000,gap:null,tools:9},
+      {d:5,h:11,conv:convBotHome,pId:null,bot:leaderBot,role:"home",o:"cron",inT:36000,r:480000,w5:95000,w1:55000,out:22000,rs:3200,gap:7200,tools:6},
+      {d:5,h:16,conv:convFeature,pId:projectId,bot:null,role:null,o:"human",inT:54000,r:790000,w5:160000,w1:30000,out:34000,rs:6000,gap:180,tools:12},
+      {d:4,h:10,conv:convBotThread,pId:"nexus-core",bot:leaderBot,role:"work",o:"bot",inT:48000,r:710000,w5:140000,w1:60000,out:31000,rs:5100,gap:4200,tools:10},
+      {d:3,h:8,conv:convCore,pId:"nexus-core",bot:null,role:null,o:"human",inT:62000,r:940000,w5:190000,w1:75000,out:41000,rs:8400,gap:210,tools:14},
+      {d:2,h:13,conv:convOpsThread,pId:null,bot:opsBot,role:"work",o:"cron",inT:31000,r:420000,w5:85000,w1:45000,out:19000,rs:2100,gap:14400,tools:5},
+      {d:1,h:10,conv:convFeature,pId:projectId,bot:null,role:null,o:"human",inT:78000,r:1180000,w5:240000,w1:90000,out:52000,rs:9600,gap:150,tools:16},
+      {d:1,h:15,conv:convBotThread,pId:"nexus-core",bot:leaderBot,role:"work",o:"human",inT:45000,r:680000,w5:110000,w1:35000,out:27000,rs:4500,gap:420,tools:8},
+      {d:0,h:2,conv:convFeature,pId:projectId,bot:null,role:null,o:"human",inT:58000,r:890000,w5:155000,w1:25000,out:36000,rs:6200,gap:240,tools:11},
+      {d:0,h:3,conv:convBotHome,pId:null,bot:leaderBot,role:"home",o:"cron",inT:28000,r:390000,w5:72000,w1:38000,out:18000,rs:2800,gap:4800,tools:4}
+    ];
+    for(const t of claudeDays){
+      addExact({backend:"claude",conv:t.conv,pId:t.pId,bot:t.bot,role:t.role,origin:t.o,model:"claude-sonnet-4-6",daysAgo:t.d,hour:t.h,gap:t.gap,inTok:t.inT,readTok:t.r,w5:t.w5,w1:t.w1,outTok:t.out,reasonTok:t.rs,peak:142000,ctxWin:200000,tools:t.tools});
+    }
+    const codexDays=[
+      {d:6,h:14,conv:convCore,pId:"nexus-core",model:"gpt-5.4",inT:38000,r:460000,w5:40000,out:26000,rs:7200,gap:null,tools:7},
+      {d:4,h:16,conv:convFeature,pId:projectId,model:"gpt-5.4",inT:51000,r:640000,w5:55000,out:33000,rs:9100,gap:310,tools:10},
+      {d:3,h:14,conv:convCore,pId:"nexus-core",model:"gpt-5.4",inT:46000,r:590000,w5:48000,out:29000,rs:8400,gap:195,tools:8},
+      {d:2,h:11,conv:convOpsThread,pId:null,model:"gpt-5.4",inT:29000,r:340000,w5:28000,out:18000,rs:4200,gap:5400,tools:4},
+      {d:1,h:12,conv:convFeature,pId:projectId,model:"gpt-5.4",inT:64000,r:780000,w5:62000,out:42000,rs:11500,gap:160,tools:13},
+      {d:0,h:1,conv:convCore,pId:"nexus-core",model:"codex-preview-unpriced",inT:24000,r:210000,w5:18000,out:14000,rs:3600,gap:900,tools:5}
+    ];
+    for(const t of codexDays){
+      addExact({backend:"codex",conv:t.conv,pId:t.pId,bot:t.conv===convOpsThread?opsBot:null,role:t.conv===convOpsThread?"work":null,origin:"human",model:t.model,daysAgo:t.d,hour:t.h,gap:t.gap,inTok:t.inT,readTok:t.r,w5:t.w5,w1:0,outTok:t.out,reasonTok:t.rs,peak:168000,ctxWin:272000,tools:t.tools});
+    }
+    for(const d of [5,3,1,0]){
+      addContextOnly({conv:convAg,pId:projectId,daysAgo:d,hour:17,gap:d===5?null:6400,peak:185000,ctxWin:1000000,sumCtx:420000,tools:6});
+    }
+    const nextWeekReset=new Date(nowMs+4*86_400_000).toISOString();
+    const prevWeekReset=new Date(nowMs-3*86_400_000).toISOString();
+    const nextFiveHourReset=new Date(nowMs+3*3_600_000).toISOString();
+    const recordQ=(backend,daysAgo,hour,windows)=>ctx.store.usageAnalytics.recordQuotaObservation({
+      backend,available:true,accountScopeId:"fixture-acct",fetchedAt:isoDaysAgo(daysAgo,hour),error:null,windows
+    },isoDaysAgo(daysAgo,hour));
+    // Claude weekly reset on day -3 and 5h cap hit on day -1
+    recordQ("claude",5,12,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:68,resetsAt:prevWeekReset},{label:"5h",bucketId:"5h",durationMinutes:300,usedPercent:42,resetsAt:isoDaysAgo(5,17)}]);
+    recordQ("claude",4,18,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:89,resetsAt:prevWeekReset},{label:"5h",bucketId:"5h",durationMinutes:300,usedPercent:64,resetsAt:isoDaysAgo(4,22)}]);
+    recordQ("claude",3,9,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:14,resetsAt:nextWeekReset},{label:"5h",bucketId:"5h",durationMinutes:300,usedPercent:28,resetsAt:isoDaysAgo(3,14)}]);
+    recordQ("claude",1,14,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:44,resetsAt:nextWeekReset},{label:"5h",bucketId:"5h",durationMinutes:300,usedPercent:100,resetsAt:isoDaysAgo(1,18)}]);
+    recordQ("claude",0,3,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:56,resetsAt:nextWeekReset},{label:"5h",bucketId:"5h",durationMinutes:300,usedPercent:38,resetsAt:nextFiveHourReset}]);
+    // Codex weekly quota history
+    recordQ("codex",4,12,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:18,resetsAt:nextWeekReset}]);
+    recordQ("codex",1,16,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:31,resetsAt:nextWeekReset}]);
+    recordQ("codex",0,3,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:37,resetsAt:nextWeekReset}]);
+  }
   const backendOrigin=await ctx.app.listen({host:"127.0.0.1",port:0});
   const origin=acceptance?await acceptanceRelay(name,ctx.app,backendOrigin):backendOrigin;
   for(const route of ["/","/ui/app.js"]){

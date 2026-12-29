@@ -13,6 +13,19 @@ import type {
 import { operations } from "../src/main/operations";
 import type { SendReceipts } from "../src/main/send-receipts";
 import {
+  AnalyticsView,
+  buildDailyChartModel,
+  buildDashboardQuery,
+  buildDashboardThreadQuery,
+  buildNeutralTelemetryJson,
+  computeBreakdownShares,
+  formatBotRoleLabel,
+  formatDashboardAmount,
+  isUnsupportedDashboardError,
+  resolveProviderQuota,
+  summarizeMeasurementCoverage
+} from "../src/renderer/AnalyticsView";
+import {
   UsageAnalyticsPane,
   buildAnalyticsQuery,
   buildThreadAnalyticsQuery,
@@ -575,6 +588,310 @@ describe("UsageAnalyticsPane rendering", () => {
       expect(threadsHtml).toContain("1.5h");
       expect(threadsHtml).toContain("57.1%");
       expect(threadsHtml).toContain("65%");
+    } finally {
+      qc.clear();
+    }
+  });
+});
+
+describe("AnalyticsView (Neon 2-layer Dashboard)", () => {
+  const scope = ["host", HOST.serverId, HOST.deviceId];
+
+  it("exposes honest coverage, role, quota resolution, daily chart, and neutral JSON helpers", () => {
+    expect(isUnsupportedDashboardError({ statusCode: 404 })).toBe(true);
+    expect(isUnsupportedDashboardError({ kind: "unsupported" })).toBe(true);
+    expect(isUnsupportedDashboardError(new Error("timeout"))).toBe(false);
+
+    expect(buildDashboardQuery("30d", "codex")).toEqual({ range: "30d", backend: "codex" });
+    expect(buildDashboardThreadQuery("7d", "all", "turns", 20)).toEqual({
+      range: "7d",
+      sort: "turns",
+      limit: 20
+    });
+
+    // Never use "Work" terminology for Bot roles.
+    expect(formatBotRoleLabel("home")).toBe("Home");
+    expect(formatBotRoleLabel("work")).toBe("Thread");
+    expect(formatBotRoleLabel(null)).toBeNull();
+
+    const mixed = makeTotals({
+      turns: 20,
+      exactTokenTurns: 16,
+      contextOnlyTurns: 4,
+      pricedTurns: 14,
+      unpricedModelTurns: 2,
+      estimatedUsd: 12.4
+    });
+    expect(formatDashboardAmount(mixed)).toBe("$12.40*");
+    expect(summarizeMeasurementCoverage(mixed).summaryText).toBe("70% priced · 2 unpriced · 4 context-only");
+
+    // Live quota takes precedence over history; absent quota degrades cleanly to source "none".
+    const liveQuota = resolveProviderQuota(
+      "claude",
+      [
+        {
+          backend: "claude",
+          available: true,
+          fetchedAt: "2026-12-28T07:00:00Z",
+          error: null,
+          windows: [{ label: "week", durationMinutes: 10080, usedPercent: 42, resetsAt: "2027-01-03T00:00:00Z" }]
+        }
+      ],
+      undefined
+    );
+    expect(liveQuota.source).toBe("live");
+    expect(liveQuota.windows[0]?.usedPercent).toBe(42);
+    expect(resolveProviderQuota("antigravity", [], []).source).toBe("none");
+
+    // Breakdown share bars never mix USD and context-only token units in the same scale.
+    const shares = computeBreakdownShares([
+      { totals: makeTotals({ estimatedUsd: 8.0, pricedTurns: 5 }) },
+      { totals: makeTotals({ estimatedUsd: 2.0, pricedTurns: 2 }) },
+      {
+        totals: makeTotals({
+          estimatedUsd: null,
+          pricedTurns: 0,
+          exactTokenTurns: 0,
+          contextOnlyTurns: 4,
+          sumStepContext: 1_700_000
+        })
+      }
+    ]);
+    expect(shares.mode).toBe("usd");
+    expect(shares.values[0]?.sharePercent).toBe(80);
+    expect(shares.values[0]?.barPercent).toBe(100);
+    expect(shares.values[1]?.sharePercent).toBe(20);
+    expect(shares.values[2]?.sharePercent).toBeNull();
+    expect(shares.values[2]?.barPercent).toBe(0);
+  });
+
+  it("renders Layer 1 scan, weekly reset + 5h cap markers, neutral breakdowns, Layer 2 drill-down, JSON drawer, and empty state", () => {
+    const qc = new QueryClient();
+    const summary: UsageAnalyticsSummaryResponse = {
+      generatedAt: "2026-12-28T07:00:00Z",
+      window: { range: "7d", from: "2026-12-21T07:00:00Z", to: "2026-12-28T07:00:00Z" },
+      pricingVersion: "api-rates-2026-04-est",
+      totals: makeTotals({
+        turns: 14,
+        exactTokenTurns: 10,
+        contextOnlyTurns: 4,
+        pricedTurns: 10,
+        unpricedModelTurns: 0,
+        estimatedUsd: 18.5
+      }),
+      cacheGapBuckets: [],
+      byBackend: [
+        { backend: "claude", totals: makeTotals({ turns: 10, exactTokenTurns: 10, pricedTurns: 10, estimatedUsd: 18.5 }) },
+        {
+          backend: "antigravity",
+          totals: makeTotals({
+            turns: 4,
+            exactTokenTurns: 0,
+            contextOnlyTurns: 4,
+            pricedTurns: 0,
+            estimatedUsd: null,
+            uncachedInputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            outputTokens: 0,
+            weightedTokens: null,
+            cacheHitRate: null,
+            sumStepContext: 320_000,
+            peakContextUsed: 150_000,
+            contextWindow: 1_000_000
+          })
+        }
+      ],
+      byOrigin: [],
+      byProject: [{ projectId: "proj-1", projectName: "Nexus Core", totals: makeTotals({ estimatedUsd: 18.5, pricedTurns: 10 }) }],
+      byModel: [
+        { backend: "claude", model: "claude-sonnet-4-6", priced: true, totals: makeTotals({ estimatedUsd: 18.5, pricedTurns: 10 }) }
+      ],
+      attribution: [],
+      daily: [
+        {
+          date: "2026-12-27",
+          turns: 6,
+          exactTokenTurns: 4,
+          contextOnlyTurns: 2,
+          pricedTurns: 4,
+          unpricedModelTurns: 0,
+          estimatedUsd: 7.5,
+          uncachedInputTokens: 800,
+          cacheReadTokens: 30_000,
+          cacheWriteTokens: 7_000,
+          outputTokens: 1_500,
+          weightedTokens: 22_000,
+          sumStepContext: 140_000
+        },
+        {
+          date: "2026-12-28",
+          turns: 8,
+          exactTokenTurns: 6,
+          contextOnlyTurns: 2,
+          pricedTurns: 6,
+          unpricedModelTurns: 0,
+          estimatedUsd: 11.0,
+          uncachedInputTokens: 1_200,
+          cacheReadTokens: 50_000,
+          cacheWriteTokens: 11_000,
+          outputTokens: 2_500,
+          weightedTokens: 35_000,
+          sumStepContext: 180_000
+        }
+      ],
+      dailyByBackend: [
+        {
+          date: "2026-12-27",
+          backend: "claude",
+          turns: 4,
+          exactTokenTurns: 4,
+          contextOnlyTurns: 0,
+          pricedTurns: 4,
+          unpricedModelTurns: 0,
+          estimatedUsd: 7.5,
+          uncachedInputTokens: 800,
+          cacheReadTokens: 30_000,
+          cacheWriteTokens: 7_000,
+          outputTokens: 1_500,
+          weightedTokens: 22_000,
+          sumStepContext: 140_000
+        },
+        {
+          date: "2026-12-28",
+          backend: "claude",
+          turns: 6,
+          exactTokenTurns: 6,
+          contextOnlyTurns: 0,
+          pricedTurns: 6,
+          unpricedModelTurns: 0,
+          estimatedUsd: 11.0,
+          uncachedInputTokens: 1_200,
+          cacheReadTokens: 50_000,
+          cacheWriteTokens: 11_000,
+          outputTokens: 2_500,
+          weightedTokens: 35_000,
+          sumStepContext: 180_000
+        }
+      ],
+      quotaHistory: [
+        {
+          backend: "claude",
+          windows: [
+            {
+              windowKey: "shared::week",
+              label: "week",
+              quotaGroupId: "shared",
+              quotaGroupLabel: null,
+              bucketId: "week",
+              durationMinutes: 10080,
+              latestUsedPercent: 52,
+              latestResetsAt: "2027-01-03T00:00:00Z",
+              latestObservedAt: "2026-12-28T06:00:00Z",
+              peakUsedPercent: 88,
+              consumedDeltaPercent: 64,
+              resetEvents: ["2026-12-27T01:00:00Z"],
+              capHitCount: 0,
+              capHitDates: [],
+              points: []
+            },
+            {
+              windowKey: "shared::5h",
+              label: "5h",
+              quotaGroupId: "shared",
+              quotaGroupLabel: null,
+              bucketId: "5h",
+              durationMinutes: 300,
+              latestUsedPercent: 36,
+              latestResetsAt: "2026-12-28T11:00:00Z",
+              latestObservedAt: "2026-12-28T06:00:00Z",
+              peakUsedPercent: 100,
+              consumedDeltaPercent: 80,
+              resetEvents: [],
+              capHitCount: 1,
+              capHitDates: ["2026-12-28"],
+              points: []
+            }
+          ]
+        }
+      ],
+      insights: [{ code: "over_1h_cache_writes", severity: "warn", title: "Hidden insight", detail: "Excluded from neutral telemetry" }]
+    };
+
+    const chart = buildDailyChartModel(summary);
+    expect(chart.hasWeeklyReset).toBe(true);
+    expect(chart.hasFiveHourCap).toBe(true);
+
+    const neutralPayload = buildNeutralTelemetryJson(summary);
+    expect("insights" in neutralPayload).toBe(false);
+
+    qc.setQueryData([...scope, "usage-analytics", "summary", "7d", "all"], summary);
+
+    try {
+      const html = renderToStaticMarkup(
+        createElement(
+          QueryClientProvider,
+          { client: qc },
+          createElement(AnalyticsView, {
+            hosts: [HOST],
+            hostId: HOST.serverId,
+            setHostId: () => {},
+            picker: false,
+            openThread: () => {},
+            initialBreakdown: "projects",
+            initialSelectedKey: "project:proj-1",
+            initialJsonOpen: true
+          })
+        )
+      );
+      expect(html).toContain("Dashboard");
+      expect(html).toContain("$18.50*");
+      expect(html).toContain("71.4% priced · 4 context-only");
+      expect(html).toContain("Nexus API equiv.");
+      expect(html).toContain("Account quota");
+      expect(html).toContain("Weekly reset");
+      expect(html).toContain("5h cap");
+      expect(html).toContain("Nexus Core");
+      expect(html).toContain("Raw telemetry JSON");
+      expect(html).not.toContain("Hidden insight");
+      expect(html).not.toContain("Home+Work");
+      expect(html).not.toContain("Home + Work");
+      expect(html).not.toContain("Skills");
+
+      // Empty state rendering
+      qc.setQueryData([...scope, "usage-analytics", "summary", "7d", "all"], {
+        ...summary,
+        totals: makeTotals({
+          turns: 0,
+          exactTokenTurns: 0,
+          contextOnlyTurns: 0,
+          pricedTurns: 0,
+          unpricedModelTurns: 0,
+          estimatedUsd: null,
+          cacheHitRate: null,
+          outputTokens: 0
+        }),
+        byBackend: [],
+        byProject: [],
+        byModel: [],
+        daily: [],
+        dailyByBackend: [],
+        quotaHistory: []
+      });
+      const emptyHtml = renderToStaticMarkup(
+        createElement(
+          QueryClientProvider,
+          { client: qc },
+          createElement(AnalyticsView, {
+            hosts: [HOST],
+            hostId: HOST.serverId,
+            setHostId: () => {},
+            picker: false,
+            openThread: () => {}
+          })
+        )
+      );
+      expect(emptyHtml).toContain("No recorded turns in this window");
     } finally {
       qc.clear();
     }
