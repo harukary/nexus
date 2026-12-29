@@ -1815,8 +1815,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "fef3ab6cad5228826d9847a05a8c0d8e8f67deee",
-      "fingerprint": "885058a7bc2f7ed17e77e7925e33af4ae86e87262b211c9ccefee0cf05c25981"
+      "reviewedCommit": "bfaee2f837cb45d3a205e1e615aa0f0b42fde145",
+      "fingerprint": "c52bb03d95dfd5b16a8c09b4ccda9d51262dff2a1be4289cdb0c190279244c3a"
     },
     {
       "id": "release-handoff",
@@ -2039,8 +2039,8 @@
           "property": "CurrentScrollOwner"
         }
       ],
-      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
-      "fingerprint": "98cc856d9d2d3857e9e8ff53f0586cd8acfb2290f75afd08e828dff46d0c731e"
+      "reviewedCommit": "bfaee2f837cb45d3a205e1e615aa0f0b42fde145",
+      "fingerprint": "afdd02f6db858ea87c73b7de75db813af1875911a3746234b530eaab7562b6d1"
     },
     {
       "id": "task-runner",
