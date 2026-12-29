@@ -37,6 +37,18 @@ test("closes a Bot question without answering and keeps memory undo only in Setu
     await expect(nav.getByRole("button",{name:"Automations",exact:true})).toBeVisible();
     await expect(nav.getByRole("button",{name:"Setup",exact:true})).toBeVisible();
     await expect(view.getByLabel("Message",{exact:true})).toBeVisible();
+    const report=view.locator(".bots-notices");
+    await expect(report.locator("strong",{hasText:"Release check"})).toBeVisible();
+    await expect(report.locator("li code")).toHaveText("\\n");
+    const more=report.getByRole("button",{name:"Read more",exact:true}),clip=report.locator(".bots-report-clip");
+    const folded=(await clip.boundingBox())!.height;
+    if(shots)await page.screenshot({path:join(shots,"bots-report-folded.png")});
+    await more.click();
+    expect((await clip.boundingBox())!.height).toBeGreaterThan(folded);
+    if(shots)await page.screenshot({path:join(shots,"bots-report-open.png")});
+    await report.getByRole("button",{name:"Show less",exact:true}).click();
+    await expect(more).toBeVisible();
+
     await needs.getByRole("button",{name:/Needs you · 1/}).click();
     await expect(needs.getByRole("button",{name:"Keep the old page"})).toBeVisible();
     await expect(view.getByText("Memory was updated")).toHaveCount(0);
@@ -53,6 +65,9 @@ test("closes a Bot question without answering and keeps memory undo only in Setu
     await needs.getByRole("button",{name:"Close without answering"}).click();
     await expect(needs).toHaveCount(0);
     if(shots)await page.screenshot({path:join(shots,"bots-closed.png")});
+    await more.click();
+    await report.getByRole("link",{name:"Open report thread",exact:true}).click();
+    await expect(page.getByRole("heading",{name:/report target/}).first()).toBeVisible();
   }finally{
     await app?.close();
     fixture.kill();

@@ -930,6 +930,12 @@ mark{background:color-mix(in srgb,#ffd54a 55%,transparent);color:inherit;border-
 .bots-notices{display:grid;gap:8px;padding:10px 24px 0;flex:none}
 .bots-card{display:grid;gap:8px;padding:12px 14px;justify-items:stretch}
 .bots-card>header{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:26px}
+.bots-report{display:grid;gap:4px;justify-items:start;min-width:0}
+.bots-report-clip{width:100%;max-height:calc(14px * 1.65 * 3);overflow:clip}
+.bots-report-clip.is-folded{mask-image:linear-gradient(#000 65%,transparent)}
+.bots-report-clip.is-expanded{max-height:40vh;overflow:auto}
+.bots-report .markdown p{white-space:pre-wrap}
+.bots-report-more{padding:2px 0;font-size:12px;font-weight:600;color:var(--running)}
 .bots-card-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;width:100%;padding-top:2px}
 .bots-card-options{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .bots-card-options .secondary{font-weight:560}

@@ -336,9 +336,9 @@ export function App(){
    openTarget({kind:"thread",...threadLocation(host,id)},"new-tab",{visit});
  };
 
- const openFromBots=(host:HostStatus,id:string)=>{
+ const openFromBots=(host:HostStatus,id:string,messageId?:number)=>{
    const beside=computeShellWidths(room,sidebar,wantsInspector,true,preferredWidths).splitActive;
-   openTarget({kind:"thread",...threadLocation(host,id)},beside?"split":"new-tab");
+   openTarget({kind:"thread",...threadLocation(host,id)},beside?"split":"new-tab",messageId===undefined?undefined:{jump:{messageId,query:"",token:crypto.randomUUID()}});
  };
  // The request joins any unsent input; the operator reviews and sends it.
  const requestBot=(host:HostStatus,id:string,prompt:string)=>{

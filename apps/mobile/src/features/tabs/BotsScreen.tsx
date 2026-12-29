@@ -18,6 +18,7 @@ import { useKeyboardVisible } from "../../components/keyboard";
 import { useI18n } from "../../i18n/I18nProvider";
 import { ScreenTabs } from "../../components/ScreenTabs";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
+import { MarkdownContent } from "../../components/MarkdownContent";
 import type { TimelineEntry } from "@nexus/client/timeline";
 import type { ConversationTarget } from "../../utils/conversationNavigation";
 import { useBotNeedsYou } from "./botQueries";
@@ -109,18 +110,18 @@ function Line({ title, sub, onPress }: { title: string; sub?: string; onPress?: 
 
 const ASK_LINE_HEIGHT = 22;
 
-/** Three lines until opened, so the options below stay on screen. */
-function AskText({ text }: { text: string }) {
+/** Three lines until opened, so what follows stays on screen. Clips by height, so Markdown is never cut mid-syntax. */
+function FoldedText({ lineHeight, children }: { lineHeight: number; children: React.ReactNode }) {
   const { theme: { colors } } = useTheme();
   const L = useL();
   const { fontScale, height } = useWindowDimensions();
   const [expanded, setExpanded] = useState(false);
   const [natural, setNatural] = useState(0);
-  const clamped = ASK_LINE_HEIGHT * fontScale * 3;
+  const clamped = lineHeight * fontScale * 3;
   return <View>
     <ScrollView style={{ flexGrow: 0, maxHeight: expanded ? height * 0.3 : clamped }} scrollEnabled={expanded} nestedScrollEnabled
       keyboardShouldPersistTaps="handled" onContentSizeChange={(_width, size) => setNatural(size)}>
-      <Text style={[styles.askText, { color: colors.fg.primary }]}>{text}</Text>
+      {children}
     </ScrollView>
     {natural > clamped + 1 ? <Pressable accessibilityRole="button" accessibilityState={{ expanded }} hitSlop={{ top: 6, bottom: 6 }}
       onPress={() => setExpanded(value => !value)} style={styles.more}>
@@ -149,7 +150,7 @@ function AskCard({ host, ask, homeId, title, onCollapse }: {
         <X size={18} color={colors.fg.secondary} />
       </Pressable>
     </View>
-    {onCollapse ? <AskText text={ask.text} /> : <Text style={[styles.askText, { color: colors.fg.primary }]}>{ask.text}</Text>}
+    {onCollapse ? <FoldedText lineHeight={ASK_LINE_HEIGHT}><Text style={[styles.askText, { color: colors.fg.primary }]}>{ask.text}</Text></FoldedText> : <Text style={[styles.askText, { color: colors.fg.primary }]}>{ask.text}</Text>}
     {ask.scope === "rule_candidate" ? <Text style={{ color: colors.fg.secondary, fontSize: 12 }}>{L("今後のルール候補です", "May become a standing rule")}</Text> : null}
     {ask.options.length ? <View style={[styles.wrap, { paddingRight: 14 }]}>
       {ask.options.map((option, index) => <Pressable key={index} accessibilityRole="button" disabled={busy || !host.client}
@@ -208,7 +209,7 @@ function MemoryUndo({ host, detail, onClose }: { host: HostConnection; detail: B
 
 /** The newest report the person has not written past. Closing it also closes the topic for a week. */
 function NoticeCard({ host, notice }: { host: HostConnection; notice: NonNullable<BotDetail["notices"]>[number] }) {
-  const { theme: { colors } } = useTheme();
+  const { theme: { colors, typography } } = useTheme();
   const L = useL();
   const { locale } = useI18n();
   const { busy, run } = useBotAction(host.profile.serverId);
@@ -220,7 +221,9 @@ function NoticeCard({ host, notice }: { host: HostConnection; notice: NonNullabl
         <X size={18} color={colors.fg.secondary} />
       </Pressable>
     </View>
-    <AskText text={botNoticeText(notice, locale === "ja")} />
+    <FoldedText lineHeight={typography.bodyLineHeight}>
+      <View style={styles.report}><MarkdownContent text={botNoticeText(notice, locale === "ja")} allowHtmlPreview={false} /></View>
+    </FoldedText>
   </View>;
 }
 
@@ -945,6 +948,7 @@ const styles = StyleSheet.create({
   askHeader: { flexDirection: "row", alignItems: "center" },
   askToggle: { flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 4 },
   askText: { fontSize: 15, lineHeight: ASK_LINE_HEIGHT, fontWeight: "500", paddingRight: 14 },
+  report: { paddingRight: 14 },
   askLine: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, borderWidth: StyleSheet.hairlineWidth, borderRadius: 14 },
   more: { alignSelf: "flex-start", minHeight: 32, justifyContent: "center" },
   card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 14, gap: 10 },

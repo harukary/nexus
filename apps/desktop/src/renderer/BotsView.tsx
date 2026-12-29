@@ -12,6 +12,8 @@ import {HostList} from "./SectionNavigators";
 import {unwrap,type HostStatus} from "../shared/bridge";
 import {hostKey} from "./Navigation";
 import {Modal} from "./Modal";
+import {BotReport} from "./BotReport";
+import {ThreadLinkContext} from "./Markdown";
 
 export const botsKey=(host:HostStatus)=>[...hostKey(host),"bots"];
 
@@ -25,7 +27,7 @@ export function useBotNeedsYou(hosts:HostStatus[]){
   return {queries,totalCount:hosts.reduce((sum,host,i)=>sum+(host.state==="connected"?queries[i]?.data?.totalCount??0:0),0)};
 }
 
-type OpenThread=(host:HostStatus,threadId:string)=>void;
+type OpenThread=(host:HostStatus,threadId:string,messageId?:number)=>void;
 type RenderChat=(host:HostStatus,threadId:string)=>ReactNode;
 type Act=(operation:()=>Promise<unknown>)=>Promise<boolean>;
 export type BotSegment="chat"|"threads"|"automations"|"setup";
@@ -98,14 +100,14 @@ function MemoryUndo({host,detail}:{host:HostStatus;detail:BotDetail}){
 }
 
 /** What the Bot reported. Closing one also keeps it from raising that topic again for a week. */
-function Notices({host,detail}:{host:HostStatus;detail:BotDetail}){
+function Notices({host,detail,openThread}:{host:HostStatus;detail:BotDetail;openThread:OpenThread}){
   const action=useBotAction(host);
   if(!detail.notices?.length)return null;
-  return <div className="bots-notices">{detail.notices.map(notice=><article className="ui-card bots-card" key={notice.id}>
+  return <ThreadLinkContext.Provider value={(id,messageId)=>openThread(host,id,messageId)}><div className="bots-notices">{detail.notices.map(notice=><article className="ui-card bots-card" key={notice.id}>
     <header><strong>Report · {botAgo(notice.createdAt)}</strong>
       <button className="icon-button" aria-label="Close this topic" title="Close this topic" disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"dismissBotAsk",detail.bot.id,notice.id)))}><X size={15}/></button></header>
-    <p>{botNoticeText(notice,false)}</p>
-  </article>)}{action.error&&<p className="error" role="alert">{action.error}</p>}</div>;
+    <BotReport text={botNoticeText(notice,false)}/>
+  </article>)}{action.error&&<p className="error" role="alert">{action.error}</p>}</div></ThreadLinkContext.Provider>;
 }
 
 const THREAD_STATES:Record<BotWorkRow["state"],string>={attention:"Needs attention",running:"Running",failed:"Failed",done:"Finished",unknown:"Unconfirmed"};
@@ -252,7 +254,7 @@ function BotPane({host,botId,segment,setSegment,openThread,renderChat,deleted}:{
       {data?.bot.pausedAt&&<p className={isChat?"meta bots-chat-meta":"meta"}>Paused</p>}
       {data&&detail.isError&&<p className={isChat?"error bots-chat-meta":"error"}>Unconfirmed · showing last known</p>}
       {!data?<div className={isChat?"bots-body":undefined}>{detail.isError?<p className="error">Bot unavailable. <button onClick={()=>void detail.refetch()}>Retry</button></p>:<p className="meta">Loading Bot…</p>}</div>:
-        segment==="chat"?<><Notices host={host} detail={data}/>{homeId?<div className="bots-chat-frame">{renderChat(host,homeId)}</div>:<div className="bots-body"><p className="meta">The Bot chat is not ready yet.</p></div>}</>:
+        segment==="chat"?<><Notices host={host} detail={data} openThread={openThread}/>{homeId?<div className="bots-chat-frame">{renderChat(host,homeId)}</div>:<div className="bots-body"><p className="meta">The Bot chat is not ready yet.</p></div>}</>:
         segment==="threads"?<BotThreads host={host} detail={data} openThread={openThread} openChat={()=>setSegment("chat")}/>:
         segment==="automations"?<BotAutomations host={host} detail={data}/>:
         <Setup host={host} detail={data} deleted={deleted}/>}

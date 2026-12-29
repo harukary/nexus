@@ -232,6 +232,10 @@ async function create(name) {
   if(process.env.NEXUS_BOTS_FIXTURE==="1"){
     const [bot]=(await ctx.app.inject({method:"GET",url:"/api/bots",headers})).json().bots;
     ctx.store.bots.createNotice({id:"ask_fixture",botId:bot.id,kind:"ask",topicKey:"fixture-top-page",text:"Publish the new top page?",scope:"once",optionsJson:JSON.stringify(["Publish","Keep the old page"])});
+    const linked=(await ctx.app.inject({method:"POST",url:"/api/conversations",headers,payload:{title:name+" report target",projectId}})).json().conversationId;
+    ctx.store.bots.createNotice({id:"notice_fixture",botId:bot.id,kind:"notify",topicKey:"fixture-release",text:[
+      "**Release check** finished with `pnpm test`.","","- build passed","- literal `\\n` stays","",`[Open report thread](nexus://thread/${linked})`,"",
+      "```sh","printf 'a\\nb'","```"].join("\n")});
     const files=path.join(ctx.env.NEXUS_HOME,".nexus","agents",bot.slug),hash=text=>createHash("sha256").update(text).digest("hex");
     const before="# Memory\n",after="# Memory\n- The new page is ready.\n";
     fs.writeFileSync(path.join(files,"MEMORY.md"),after);
