@@ -194,6 +194,9 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
   const allowed=streamState!=="revoked"&&retainsData(snapshot.error)&&retainsData(timeline.error);
   const data=allowed?snapshot.data:undefined,page=allowed?timeline.data:undefined,activeTurn=currentRunningTurn(data),running=!!activeTurn;
   useBotHomeSeen(serverId,data?.conversation.botRole==="home"?data.conversation.botId??null:null,data?.turns.at(-1)?.updatedAt??"");
+  // A replaced Home is archived. Refetch the Bot so its chat moves to the new one.
+  const replacedHome=data?.conversation.botRole==="home"&&!!data.conversation.archivedAt;
+  useEffect(()=>{if(replacedHome)void qc.invalidateQueries({queryKey:[...hostKey(host),"bots"]});},[replacedHome,serverId,threadId,qc]);
   const offlineFloor=useRef<number|null>(null);
   if(host.state!=="connected")offlineFloor.current=Math.max(offlineFloor.current??0,snapshot.dataUpdatedAt);
   const writeReady=host.state==="connected"&&allowed&&snapshot.isSuccess&&(offlineFloor.current===null||snapshot.dataUpdatedAt>offlineFloor.current);

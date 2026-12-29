@@ -287,6 +287,9 @@ export function ConversationShell({
     openedBotHomeRef.current=botHomeId;
     void apiClient.markBotSeen(botHomeId,passive).catch(()=>undefined);
   },[apiClient,screenActive,botHomeId,readBoundaryMs]);
+  // A replaced Home is archived. Refetch the Bot so its chat moves to the new one.
+  const replacedHome=snapshot?.conversation.botRole==="home"&&Boolean(snapshot.conversation.archivedAt);
+  useEffect(()=>{if(replacedHome)void queryClient.invalidateQueries({queryKey:["bots"]});},[replacedHome,conversationId,queryClient]);
   const unreadQuery = useQuery({
     queryKey: [...cloudQueryScope, "unread"],
     enabled: Boolean(cloudClient && plusActive && screenActive),
