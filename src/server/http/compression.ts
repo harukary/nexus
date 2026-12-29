@@ -48,7 +48,9 @@ export function registerResponseCompression(app: FastifyInstance): void {
   app.addHook("onSend", async (request: FastifyRequest, reply: FastifyReply, payload: unknown) => {
     if (request.method === "HEAD") return payload;
     if (reply.statusCode < 200 || reply.statusCode === 204 || reply.statusCode === 304) return payload;
-    if (reply.getHeader("content-encoding") || reply.getHeader("content-range") || reply.getHeader("etag")) {
+    // A strong ETag names exact bytes; only weak validators survive re-encoding.
+    const etag = reply.getHeader("etag");
+    if (reply.getHeader("content-encoding") || reply.getHeader("content-range") || (etag && !String(etag).startsWith("W/"))) {
       return payload;
     }
     const contentType = reply.getHeader("content-type");

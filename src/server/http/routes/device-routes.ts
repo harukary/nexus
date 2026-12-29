@@ -4,6 +4,7 @@ import type { BackendKind } from "../../../backends/port.js";
 import type { SqliteStore } from "../../../storage/sqlite.js";
 import { PAIRING_MAX_TTL_MS, PAIRING_MIN_TTL_MS } from "../../../storage/device-repository.js";
 import { getRequestActor, type DeviceStreamRegistry } from "../device-auth.js";
+import { sendJsonWithWeakETag } from "../etag.js";
 
 const pairConsumeSchema = z
   .object({
@@ -185,9 +186,9 @@ export function registerSecuredDeviceRoutes(
     enabledFeatures: () => Record<string, boolean>;
   }
 ): void {
-  secured.get("/api/client/info", async (request) => {
+  secured.get("/api/client/info", async (request, reply) => {
     const actor = getRequestActor(request);
-    return {
+    return sendJsonWithWeakETag(request, reply, {
       serverId: deps.store.devices.getOrCreateServerId(),
       apiVersion: "1",
       serverVersion: deps.serverVersion,
@@ -215,7 +216,7 @@ export function registerSecuredDeviceRoutes(
         projectIcon: true
       },
       features: deps.enabledFeatures()
-    };
+    });
   });
 
   secured.post("/api/devices/pairing", async (request, reply) => {

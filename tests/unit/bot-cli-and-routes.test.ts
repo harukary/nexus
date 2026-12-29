@@ -33,7 +33,7 @@ function setup() {
   };
   const dispatch = (home: string, requestId: string) =>
     agent("dispatch", home, { requestId, projectId: "p", title: requestId, prompt: "work", backend: "codex", model: "test-model" });
-  return { ...harness, leader, call, agent, create, newBot, dispatch };
+  return { ...harness, app, leader, call, agent, create, newBot, dispatch };
 }
 
 describe("nexus bot routes", () => {
@@ -53,6 +53,19 @@ describe("nexus bot routes", () => {
     }
     expect(h.bots.ensureLeaderBot()).toMatchObject({ id: h.leader.id, name: "Nova" });
     expect(h.bots.detail(h.leader.id).agentsMd).toBe(instructions);
+  });
+
+  it("answers 304 for an unchanged Bot detail and work Thread list", async () => {
+    const h = setup();
+    for (const url of ["/api/bots/" + h.leader.id, "/api/bots/" + h.leader.id + "/work-threads"]) {
+      const first = await h.app.inject(url);
+      expect(first.statusCode, url).toBe(200);
+      const unchanged = await h.app.inject({ url, headers: { "if-none-match": String(first.headers.etag) } });
+      expect(unchanged.statusCode, url).toBe(304);
+      expect(unchanged.body, url).toBe("");
+    }
+    const missing = await h.app.inject({ url: "/api/bots/missing", headers: { "if-none-match": "*" } });
+    expect(missing.statusCode).toBe(404);
   });
 
   it("lets any Bot update another Bot's profile by id or slug", async () => {

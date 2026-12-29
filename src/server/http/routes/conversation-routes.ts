@@ -10,6 +10,7 @@ import {ContextTargetError} from "../../../context/markdown-context-target.js";
 import { AntigravityPolicyError, antigravityErrorBody } from "../../../backends/antigravity/policy.js";
 import { BACKEND_KINDS } from "../../../backends/contract.js";
 import { getRequestActor } from "../device-auth.js";
+import { sendJsonWithWeakETag } from "../etag.js";
 import fs from "node:fs";
 import {createHash} from "node:crypto";
 import path from "node:path";
@@ -616,7 +617,7 @@ export function registerConversationRoutes(secured: FastifyInstance, deps: {
     try{
       const page=repo.listNavigation({workspaceId:ws,limit,...(cursor?{cursor}:{}),...(q?{q}:{}),...(projectId?{projectId}:{}),
         unassigned:unassigned==="true",archived:archived==="true",activity:activity==="true"});
-      return {...page,conversations:page.conversations.map(row=>({...row,backend:row.backend??deps.defaultBackend}))};
+      return sendJsonWithWeakETag(request,reply,{...page,conversations:page.conversations.map(row=>({...row,backend:row.backend??deps.defaultBackend}))});
     }catch(error){
       if(error instanceof Error&&error.message==="invalid_navigation_cursor")return reply.code(400).send({error:error.message});
       throw error;
@@ -864,7 +865,7 @@ export function registerConversationRoutes(secured: FastifyInstance, deps: {
   secured.get("/api/conversations/:id/branches", async (request, reply) => {
     const {id} = conversationIdParams.parse(request.params);
     if (!load(id)) return reply.code(404).send({error: "conversation_not_found"});
-    return { branches: repo.listBranches(ws, id) };
+    return sendJsonWithWeakETag(request, reply, { branches: repo.listBranches(ws, id) });
   });
   secured.get("/api/conversations/:id/send-requests/:clientRequestId", async (request, reply) => {
     const {id, clientRequestId} = sendRequestParams.parse(request.params);

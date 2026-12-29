@@ -6,6 +6,7 @@ import type { CronRuntime } from "../../../runtime/cron-runtime.js";
 import {projectCronRun} from "../../../runtime/cron-run-view.js";
 import { APP_WORKSPACE_ID } from "../../../config/workspace.js";
 import { actorIdFromRequest } from "../device-auth.js";
+import { sendJsonWithWeakETag } from "../etag.js";
 import {HostPowerError,type HostPowerController} from "../../../runtime/host-power.js";
 import {HostMaintenanceError,type HostMaintenance} from "../../../runtime/host-maintenance.js";
 import {RestartDrainFailure,type createHostRestart} from "../../../runtime/host-restart.js";
@@ -186,13 +187,13 @@ export function registerSystemActivityRoutes(secured: FastifyInstance, deps: {
         return {id:event.id,title,status,category,createdAt:event.createdAt,conversationId:sourceId,sourceConversationId:null,detail:null,...(operationId?{operationId}:{})};
       });
     const nextBeforeId=records.length>historyLimit?page.at(-1)?.id??null:null;
-    if(mode==="history")return {history,nextBeforeId};
+    if(mode==="history")return sendJsonWithWeakETag(request,reply,{history,nextBeforeId});
     const restart=deps.store.host.refreshRestartRuntimeState();
     const scheduledRuns=[...new Map([
       ...deps.store.listCronRuns({workspaceId:ws,limit:100,activeOnly:true}),
       ...deps.store.listCronRuns({workspaceId:ws,limit:30})
     ].map(run=>[run.id,run])).values()].sort((a,b)=>b.seq-a.seq).map(run=>projectCronRun(deps.store,run));
-    return {
+    return sendJsonWithWeakETag(request,reply,{
       startedAt:deps.startedAt,
       serverVersion:deps.serverVersion??null,
       providerMaintenanceActive:deps.providerMaintenanceActive?.()??false,
@@ -207,7 +208,7 @@ export function registerSystemActivityRoutes(secured: FastifyInstance, deps: {
       ].map(task=>execution.project(task)),
       scheduledRuns,
       history
-    };
+    });
   });
   secured.post("/api/system/activity/restart", async (request,reply)=>{
     const body=z.object({force:z.boolean().default(false)}).strict().safeParse(request.body ?? {});

@@ -22,6 +22,10 @@ describe("registerResponseCompression", () => {
       reply.header("ETag", '"abcdef0123456789"');
       return big;
     });
+    app.get("/weak-etag", async (_req, reply) => {
+      reply.header("ETag", 'W/"abcdef0123456789"');
+      return big;
+    });
     await app.ready();
     return { app, big };
   };
@@ -45,7 +49,19 @@ describe("registerResponseCompression", () => {
     await app.close();
   });
 
-  it("skips small payloads, SSE, binary images, and ETag responses", async () => {
+  it("compresses weakly tagged JSON and keeps its validator", async () => {
+    const { app, big } = await build();
+    for (const encoding of ["gzip", "br"]) {
+      const res = await app.inject({ url: "/weak-etag", headers: { "accept-encoding": encoding } });
+      expect(res.headers["content-encoding"]).toBe(encoding);
+      expect(res.headers.etag).toBe('W/"abcdef0123456789"');
+      const decode = encoding === "gzip" ? zlib.gunzipSync : zlib.brotliDecompressSync;
+      expect(JSON.parse(decode(res.rawPayload).toString("utf8"))).toEqual(big);
+    }
+    await app.close();
+  });
+
+  it("skips small payloads, SSE, binary images, and strong ETag responses", async () => {
     const { app } = await build();
     for (const url of ["/small", "/sse", "/png", "/etag"]) {
       const res = await app.inject({ url, headers: { "accept-encoding": "gzip, br" } });

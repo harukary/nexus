@@ -5,6 +5,7 @@ import type { BotService } from "../../../bots/service.js";
 import type { BotRecord } from "../../../bots/types.js";
 import { WorkTargetError } from "../../../projects/worktrees.js";
 import { cronScheduleSchema } from "../../../runtime/automation-contract.js";
+import { sendJsonWithWeakETag } from "../etag.js";
 
 const params = z.object({ id: z.string().min(1).max(128) });
 const patchSchema = z.object({
@@ -224,11 +225,11 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
   });
   secured.get("/api/bots/:id", async (request, reply) => {
     const { id } = params.parse(request.params);
-    try { return { ...deps.service.detail(id), ...(deps.cronEnabled ? { cronEnabled: deps.cronEnabled() } : {}) }; } catch (error) { return sendError(reply, error); }
+    try { return sendJsonWithWeakETag(request, reply, { ...deps.service.detail(id), ...(deps.cronEnabled ? { cronEnabled: deps.cronEnabled() } : {}) }); } catch (error) { return sendError(reply, error); }
   });
   secured.get("/api/bots/:id/work-threads", async (request, reply) => {
     const { id } = params.parse(request.params);
-    try { return { threads: deps.service.workThreadStates(id) }; } catch (error) { return sendError(reply, error); }
+    try { return sendJsonWithWeakETag(request, reply, { threads: deps.service.workThreadStates(id) }); } catch (error) { return sendError(reply, error); }
   });
   secured.post("/api/bots/:id/reset-home", async (request, reply) => {
     const { id } = params.parse(request.params);
