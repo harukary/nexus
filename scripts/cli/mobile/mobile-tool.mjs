@@ -27,6 +27,7 @@ function usage() {
     '  nexus mobile tap --device <id-or-name> --x <n> --y <n> [--look-id <id> for roamrunctl]',
     '  nexus mobile swipe --device <id-or-name> --direction <up|down|left|right> [--x <n> --y <n> --distance <n>] [--look-id <id> for roamrunctl]',
     '  nexus mobile double-tap|long-press --device <id-or-name> --x <n> --y <n>',
+    '      long-press also accepts [--duration-ms <n>] on iOS Simulator (default 900) and Android (default 700)',
     '  nexus mobile type --device <id-or-name> --text <text> [--look-id <id> for roamrunctl] [--submit true]',
     '  nexus mobile press-button --device <id-or-name> --button <name>',
     '  nexus mobile list-elements|list-apps|get-screen-size --device <id-or-name>',

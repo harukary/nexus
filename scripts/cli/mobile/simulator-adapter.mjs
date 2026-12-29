@@ -91,6 +91,11 @@ function yamlText(value) {
   return JSON.stringify(text);
 }
 
+// Maestro's longPressOn has no duration property, so hold with a swipe that does not move.
+export function longPressStatements(target, durationMs) {
+  return ['- swipe:', '    start: ' + target, '    end: ' + target, '    duration: ' + Math.round(number(durationMs, 'duration-ms', 900))];
+}
+
 function maestroFlow(device, app, commands) {
   if (!commandExists('maestro')) throw new Error('Maestro is required for interactive iOS Simulator commands; run nexus mobile setup --platform ios-simulator --install true.');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-mobile-maestro-'));
@@ -140,7 +145,7 @@ function interaction(command, device, flags, config) {
     const selector = '    point: ' + point(x, y, image);
     if (command === 'tap') statements = ['- tapOn:', selector];
     if (command === 'double-tap') statements = ['- doubleTapOn:', selector];
-    if (command === 'long-press') statements = ['- longPressOn:', selector, '    duration: ' + number(flags['duration-ms'], 'duration-ms', 900)];
+    if (command === 'long-press') statements = longPressStatements(point(x, y, image), flags['duration-ms']);
   } else if (command === 'swipe') {
     const direction = String(flags.direction ?? '').toUpperCase();
     if (!['UP', 'DOWN', 'LEFT', 'RIGHT'].includes(direction)) throw new Error('--direction must be up|down|left|right');
