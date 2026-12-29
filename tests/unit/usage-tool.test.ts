@@ -111,6 +111,19 @@ describe("usage-tool CLI parsing and query building", () => {
     });
   });
 
+  it("forwards cost ordering and reports truncation and priced coverage", () => {
+    expect(buildUsageRequest(["skills", "--project", "p1"]).endpoint).toContain("projectId=p1");
+    expect(buildUsageRequest(["threads", "--sort", "cost"])).toMatchObject({
+      endpoint: expect.stringContaining("sort=cost")
+    });
+    const rendered = renderThreads({ sort: "cost", totalCount: 51, items: [{
+      conversationId: "sample", title: "sample", totals: { ...sampleTotals(), estimatedUsd: 1, turns: 3, pricedTurns: 1 }
+    }] });
+    expect(rendered).toContain("total=51, omitted=50");
+    expect(rendered).toContain("$1.0000 (1/3 priced)");
+    expect(renderSummary({ totals: sampleTotals() })).toContain("API equivalent (not billed)");
+  });
+
   it("builds bots, threads, and thread detail requests", () => {
     expect(buildUsageRequest(["bots", "--range", "7d", "--backend", "codex", "--pretty"])).toEqual({
       help: false,
@@ -206,7 +219,7 @@ describe("usage-tool CLI parsing and query building", () => {
       [["thread", "conv-1", "--backend", "claude"], "Unknown flag for usage thread"],
       [["summary", "--range", "90d"], "--range must be one of"],
       [["summary", "--backend", "gemini"], "--backend must be one of"],
-      [["threads", "--sort", "cost"], "--sort must be one of"],
+      [["threads", "--sort", "bill"], "--sort must be one of"],
       [["threads", "--limit", "0"], "--limit must be an integer between 1 and 200"],
       [["threads", "--limit", "201"], "--limit must be an integer between 1 and 200"],
       [["threads", "--limit", "abc"], "--limit must be an integer between 1 and 200"],
@@ -216,7 +229,7 @@ describe("usage-tool CLI parsing and query building", () => {
       [["summary", "--project"], "Flag --project requires a value"],
       [["summary", "--json=maybe"], "--json expects true or false"],
       [["skills", "extra"], "Unexpected positional argument"],
-      [["skills", "--project", "p1"], "Unknown flag for usage skills"],
+      [["skills", "--bot", "b1"], "Unknown flag for usage skills"],
       [["summary", "--scope", "common"], "Unknown flag for usage summary"],
       [["summary", "--unused-only"], "Unknown flag for usage summary"],
       [["skills", "--scope", "global"], "--scope must be one of"],
@@ -309,12 +322,12 @@ describe("usage-tool formatting and rendering", () => {
     };
 
     const output = renderSummary(summary);
-    expect(output).toContain("Usage Analytics Summary (range=7d, 2026-12-21..2026-12-28)");
+    expect(output).toContain("Usage Analytics Summary (range=7d, 2026-12-21T07:00:00Z..2026-12-28T07:00:00Z)");
     expect(output).toContain("weighted=205k");
     expect(output).toContain("cache-hit=84.2%");
     expect(output).toContain("cache-write=45k (30k/15k)");
     expect(output).toContain("output=18k");
-    expect(output).toContain(">1h-cold=2");
+    expect(output).toContain(">1h-gap=2");
     expect(output).toContain("antigravity");
     expect(output).toContain("95k (ctx)");
     expect(output).toContain("[WARN] Cold 1h cache rewrites dominate (over_1h_cache_writes) [thread=conv-1]");
@@ -568,7 +581,7 @@ describe("usage-tool formatting and rendering", () => {
     };
 
     const output = renderSkills(skillsResponse);
-    expect(output).toContain("Skill Usage Analytics (range=30d, 2026-11-28..2026-12-28, count=2)");
+    expect(output).toContain("Skill Usage Analytics (range=30d, 2026-11-28T07:00:00Z..2026-12-28T07:00:00Z, count=2)");
     expect(output).toContain("skills=10 (auto=6, manual=3, disabled=1)  auto-fm=10 KB");
     expect(output).toContain("zero-use-auto=2 (3.5 KB, 35.0%)");
     expect(output).toContain("rare-auto=1 (1.5 KB, 15.0%)");

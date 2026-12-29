@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { NexusApiClient, NexusApiError } from "@nexus/client/client";
 import {
   contextPeakPercent,
@@ -45,7 +46,8 @@ vi.mock("../src/components/BottomSheetModal", () => ({
   BottomSheetModal: () => null
 }));
 
-vi.mock("@tanstack/react-query", () => ({
+vi.mock("@tanstack/react-query", async importOriginal => ({
+  ...await importOriginal<typeof import("@tanstack/react-query")>(),
   useQuery: vi.fn(),
   useQueryClient: vi.fn()
 }));
@@ -80,6 +82,7 @@ import {
   isUnsupportedAnalyticsError,
   orderedCacheGapBuckets,
   originDisplayLabel,
+  refreshUsageAnalytics,
   usageAnalyticsBotsKey,
   usageAnalyticsHostKey,
   usageAnalyticsSummaryKey,
@@ -122,7 +125,14 @@ describe("Usage Analytics client endpoints", () => {
 import {
   buildDailyChartModel,
   buildMeceBotsRows,
-  buildMeceProjectsRows,
+  buildProjectsRows,
+  buildDetailedJsonSnapshot,
+  breakdownShareMetric,
+  dashboardLoadState,
+  DASHBOARD_THREAD_DISPLAY_LIMIT,
+  shareForItem,
+  threadListCoverage,
+  threadTurnCoverage,
   buildModelRows,
   buildNeutralJsonSnapshot,
   formatQuotaLine,
@@ -132,6 +142,9 @@ import {
   formatEstimatedUsd,
   pricingCoveragePercent,
   type UsageAnalyticsSummaryResponse,
+  type ThreadUsageAnalyticsListResponse,
+  type ThreadUsageAnalyticsItem,
+  type ThreadUsageTurnItem,
   type UsageMetricsTotals
 } from "@nexus/client/usageAnalytics";
 
@@ -172,7 +185,7 @@ function sampleTotals(overrides: Partial<UsageMetricsTotals> = {}): UsageMetrics
 }
 
 describe("Dashboard primary-data view model", () => {
-  it("builds MECE Bots and Projects slices, daily chart with reset/cap markers, and neutral JSON", () => {
+  it("separates Bot attribution from all project usage and builds a UTC daily chart", () => {
     const summary: UsageAnalyticsSummaryResponse = {
       generatedAt: "2026-12-28T12:00:00Z",
       window: { range: "7d", from: "2026-12-21T12:00:00Z", to: "2026-12-28T12:00:00Z" },
@@ -198,7 +211,10 @@ describe("Dashboard primary-data view model", () => {
         }
       ],
       byOrigin: [],
-      byProject: [],
+      byProject: [
+        { projectId: "proj-api", projectName: "API", totals: sampleTotals({ turns: 14, estimatedUsd: 18 }) },
+        { projectId: null, projectName: "Unassigned", totals: sampleTotals({ turns: 2, estimatedUsd: 2 }) }
+      ],
       byModel: [
         { backend: "claude", model: "claude-sonnet-4-6", priced: true, totals: sampleTotals({ turns: 10, pricedTurns: 10, estimatedUsd: 14.0 }) },
         { backend: "codex", model: "local/custom", priced: false, totals: sampleTotals({ turns: 2, pricedTurns: 0, unpricedModelTurns: 2, estimatedUsd: null }) }
@@ -268,11 +284,13 @@ describe("Dashboard primary-data view model", () => {
     };
 
     const botsRows = buildMeceBotsRows(summary, "en");
-    expect(botsRows.map(r => r.label)).toEqual(["Ops Bot", "Direct threads (non-Bot)"]);
+    expect(botsRows.map(r => r.label)).toEqual(["Ops Bot", "Direct threads (with project)", "Direct threads (no project)"]);
     expect(botsRows.reduce((s, r) => s + r.totals.turns, 0)).toBe(summary.totals.turns);
 
-    const projRows = buildMeceProjectsRows(summary, "en");
-    expect(projRows.map(r => r.label)).toEqual(["API", "No project", "Bots (1 combined)"]);
+    const projRows = buildProjectsRows(summary, "en");
+    expect(projRows.map(r => r.label)).toEqual(["API", "No project"]);
+    expect(projRows[0]).toMatchObject({ sharePercent: 90, totals: { turns: 14 } });
+    expect(buildMeceBotsRows({ ...summary, attribution: undefined }, "en")).toEqual([]);
     expect(projRows.reduce((s, r) => s + r.totals.turns, 0)).toBe(summary.totals.turns);
 
     const modelRows = buildModelRows(summary, "en");
@@ -291,9 +309,8 @@ describe("Dashboard primary-data view model", () => {
     expect(formatQuotaLine(quota, "en")).toBe("Wk +68% · cap 1x");
     expect(formatQuotaLine(null, "en")).toBe("No quota history");
 
-    const rawJson = buildNeutralJsonSnapshot(summary);
-    expect(rawJson).toContain("api-rates-2026-04-est");
-    expect(rawJson).not.toContain("insights");
+    expect(buildDailyChartModel({ ...summary, dailyByBackend: undefined }).bars[0]?.segments[0]?.backend)
+      .toBeNull();
   });
 });
 
@@ -400,4 +417,152 @@ describe("UsageAnalyticsPane helpers", () => {
     expect(contextPeakPercent(85_000, 100_000)).toBe(85);
     expect(contextPeakPercent(null, 100_000)).toBeNull();
   });
+});
+
+const period = {
+  range: "7d",
+  from: "2026-12-21T12:00:00.000Z",
+  to: "2026-12-28T12:00:00.000Z"
+} as const;
+
+function sampleSummary(): UsageAnalyticsSummaryResponse {
+  const totals = sampleTotals({ turns: 100, estimatedUsd: 200, unpricedModels: ["private model"] });
+  return {
+    generatedAt: period.to,
+    window: period,
+    totals,
+    pricingNote: "private note",
+    byBackend: [{ backend: "claude", totals }],
+    byProject: [{ projectId: "private project id", projectName: "private project", totals }],
+    byOrigin: [],
+    daily: [],
+    cacheGapBuckets: [],
+    insights: []
+  };
+}
+
+const sampleThread: ThreadUsageAnalyticsItem = {
+  conversationId: "private thread id",
+  title: "private thread title",
+  projectId: "private project id",
+  projectName: "private project",
+  botId: "private bot id",
+  botName: "private bot name",
+  botSlug: "private-bot-slug",
+  botRole: "home",
+  backends: ["claude"],
+  models: ["private model"],
+  totals: sampleTotals({ turns: 51, estimatedUsd: 10 }),
+  lastActivityAt: period.to
+};
+
+function sampleThreads(): ThreadUsageAnalyticsListResponse & { totalCount: number } {
+  return {
+    generatedAt: period.to,
+    window: period,
+    sort: "cost",
+    totalCount: 61,
+    items: Array.from({ length: 30 }, (_, i) => ({ ...sampleThread, conversationId: `private thread id ${i}` }))
+  };
+}
+
+describe("Dashboard usage coverage and export", () => {
+  it("shows top 12 of 61 filtered threads and uses summary-wide cost or turn denominators", () => {
+    const data = sampleThreads();
+    expect(threadListCoverage(data, DASHBOARD_THREAD_DISPLAY_LIMIT))
+      .toEqual({ loaded: 30, shown: 12, total: 61, omitted: 49 });
+    expect(threadListCoverage({ ...data, totalCount: undefined }, DASHBOARD_THREAD_DISPLAY_LIMIT))
+      .toEqual({ loaded: 30, shown: 12, total: null, omitted: null });
+    expect(threadListCoverage({ ...data, totalCount: 12 }, DASHBOARD_THREAD_DISPLAY_LIMIT).total).toBeNull();
+
+    const grand = sampleSummary().totals;
+    expect(breakdownShareMetric(grand)).toBe("usd");
+    expect(shareForItem(sampleThread.totals, grand).sharePercent).toBe(5);
+    expect(shareForItem(sampleTotals({ estimatedUsd: null }), grand).sharePercent).toBeNull();
+    expect(shareForItem(sampleTotals({ estimatedUsd: 0 }), grand).sharePercent).toBe(0);
+    const turnsGrand = { ...grand, estimatedUsd: null };
+    expect(breakdownShareMetric(turnsGrand)).toBe("turns");
+    expect(shareForItem(sampleThread.totals, turnsGrand).sharePercent).toBe(51);
+  });
+
+  it("distinguishes a truncated turn list from a successful empty result", () => {
+    const turns = Array.from({ length: 45 }, (_, i) => ({ turnId: String(i) }) as ThreadUsageTurnItem);
+    expect(threadTurnCoverage({ generatedAt: period.to, window: period, thread: sampleThread, turns }))
+      .toEqual({ loaded: 45, shown: 20, total: 51, omitted: 31 });
+    expect(threadTurnCoverage({ generatedAt: period.to, window: period, thread: null, turns: [] }))
+      .toEqual({ loaded: 0, shown: 0, total: 0, omitted: 0 });
+  });
+
+  it("whitelists aggregate fields and ignores unexpected free text in runtime data", () => {
+    const summary = sampleSummary();
+    const totals = { ...summary.totals, turns: "private malformed total", name: "private extra field" } as unknown as UsageMetricsTotals;
+    const raw = buildNeutralJsonSnapshot({
+      ...summary,
+      totals,
+      byBackend: [
+        { backend: "claude", totals },
+        { backend: "private provider" as "claude", totals }
+      ]
+    });
+    expect(raw).not.toContain("private");
+    expect(JSON.parse(raw)).toMatchObject({
+      window: period,
+      totals: { turns: null, estimatedUsd: 200 },
+      byBackend: [{ backend: "claude", totals: { turns: null } }]
+    });
+    expect(Object.keys(JSON.parse(raw))).toEqual(["window", "totals", "byBackend"]);
+  });
+
+  it("marks partial export when Bots fail and Threads are stale and truncated", () => {
+    const bots = { isError: true, isFetching: false, error: new Error("private network error") };
+    const threads = { data: sampleThreads(), isError: true, isFetching: false };
+    const raw = buildDetailedJsonSnapshot(sampleSummary(), bots, threads, "ready");
+    expect(raw).not.toContain("private network error");
+    const data = JSON.parse(raw);
+    expect(data.coverage).toEqual({
+      summary: "ready",
+      bots: { state: "error", exported: 0 },
+      threads: { state: "stale", loaded: 30, shown: 30, total: 61, omitted: 31, exported: 30 },
+      turnDetailsIncluded: false
+    });
+    expect(data.threads).toHaveLength(30);
+    expect(data.threads[0].conversationId).toBe("private thread id 0");
+    const unloaded = { isError: false, isFetching: false };
+    expect(dashboardLoadState(unloaded)).toBe("unloaded");
+    expect(dashboardLoadState({ ...unloaded, isFetching: true })).toBe("loading");
+    expect(dashboardLoadState({ ...unloaded, data: { items: [] } })).toBe("ready");
+    expect(JSON.parse(buildDetailedJsonSnapshot(sampleSummary(), unloaded, unloaded, "stale")).coverage)
+      .toMatchObject({ summary: "stale", threads: { state: "unloaded", total: null, omitted: null } });
+  });
+});
+
+it("refreshes visible Dashboard queries for the selected host and keeps unopened lists lazy", async () => {
+  const queryClient = new QueryClient();
+  const host = { profile: { serverId: "host", deviceId: "device" }, epoch: 1 };
+  const byHost = usageAnalyticsHostKey(host);
+  const specs = [
+    { key: usageAnalyticsSummaryKey(host, "7d"), visible: true },
+    { key: [...byHost, "skills", "7d"], visible: true },
+    { key: usageAnalyticsThreadDetailKey(host, "one", "7d"), visible: true },
+    { key: usageAnalyticsBotsKey(host, "7d"), visible: false },
+    { key: usageAnalyticsThreadsKey(host, "30d", "cost"), visible: false },
+    { key: usageAnalyticsSummaryKey({ ...host, epoch: 2 }, "7d"), visible: true }
+  ];
+
+  const observed = specs.map(({ key, visible }) => {
+    const fetch = vi.fn(async () => ({ updated: true }));
+    queryClient.setQueryData(key, { updated: false });
+    const observer = new QueryObserver(queryClient, {
+      queryKey: key, queryFn: fetch, enabled: visible, staleTime: Infinity
+    });
+    return { fetch, unsubscribe: observer.subscribe(() => {}) };
+  });
+
+  try {
+    await refreshUsageAnalytics(queryClient, host);
+    expect(observed.map(({ fetch }) => fetch.mock.calls.length)).toEqual([1, 1, 1, 0, 0, 0]);
+  } finally {
+    observed.forEach(({ unsubscribe }) => unsubscribe());
+    queryClient.clear();
+  }
 });

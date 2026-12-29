@@ -85,11 +85,11 @@ Common query parameters:
 
 Endpoints:
 1. `GET /api/monitoring/analytics/summary`
-   - Overall KPIs (`totals`), cache-gap buckets (`first_turn`, `within_5m`, `5m_to_1h`, `over_1h`), breakdowns (`byBackend`, `byOrigin`, `byProject`), `daily` trend buckets, and automated `insights` (1h TTL cold-write dominance, low cache-hit Bot threads, long-context threads).
+   - Overall KPIs (`totals`), cache-gap buckets (`first_turn`, `within_5m`, `5m_to_1h`, `over_1h`), breakdowns (`byBackend`, `byOrigin`, `byProject`), `daily` trend buckets, `resumption`, `recovery`, and an empty `insights` array.
 2. `GET /api/monitoring/analytics/bots`
-   - Per-Bot summary combining `home` vs `work` breakdowns, wake counts from `bot_wakes`, cache hit rate, >1h cold-resume turns, and associated Bot threads ordered by load.
+   - Per-Bot summary combining `home` vs `work` breakdowns, wake counts from `bot_wakes`, cache hit rate, turns following a gap over one hour, and associated Bot threads ordered by load.
 3. `GET /api/monitoring/analytics/threads`
-   - Ranked Thread list with `sort` (`weighted` | `cache_write` | `cache_read` | `context_load` | `turns` | `recent`) and `limit` (default 50, max 200).
+   - Ranked Thread list with `sort` (`weighted` | `cost` | `cache_write` | `cache_read` | `context_load` | `turns` | `recent`) and `limit` (default 50, max 200). `totalCount` counts all matching conversations before the limit.
 4. `GET /api/monitoring/analytics/threads/:conversationId`
    - Thread summary plus chronological per-turn breakdown (`turns[]`) showing context growth, cache hit rate, gap since previous turn, and token composition.
 5. `GET /api/monitoring/analytics/skills`
@@ -105,12 +105,25 @@ Endpoints:
   - Adds `getUsageAnalyticsSummary`, `listBotUsageAnalytics`, `listThreadUsageAnalytics`, `getThreadUsageAnalytics`, and `listSkillUsageAnalytics` to `NexusApiClient`.
 - **CLI (`nexusctl usage`)**:
   - `nexusctl usage summary|bots|threads|thread <conversation-id>|skills` with `--range`, `--backend`, `--project`, `--bot`, `--origin`, `--scope`, `--mode`, `--unused-only`, `--sort`, `--limit`, and `--json` / `--pretty`.
-- **Desktop (`apps/desktop`)**:
-  - Dedicated top-level **Analytics** workspace tab in the sidebar (alongside `Activity`, `Bots`, and `Automation`) via `AnalyticsView.tsx` + `UsageAnalyticsPane.tsx` (`Overview` / `Bots` / `Threads` / `Skills`), with inline per-turn drilldown, `Open thread`, and one-click `auto`/`manual`/`disabled` Skill mode updates via `updateSharedSkill`.
-  - Kept strictly separate from `Settings → Providers` (`Usage` / `Management`).
-- **Mobile (`apps/mobile`)**:
-  - Replaces the redundant `2/2` host status badge in `TabHeader` with a dedicated **Analytics** dashboard icon button beside notifications, opening a standalone `/analytics` screen (`app/analytics.tsx` + `UsageAnalyticsPane.tsx`) with `Overview` / `Bots` / `Threads` / `Skills` and one-click Skill mode updates.
-  - Bottom tab bar stays at 5 slots (`Home` / `Projects` / `Bots` / `Providers` / `Settings`), and `Providers` (`UsageScreen`) stays focused solely on provider quotas and management.
+- **Desktop and Mobile** open Skill usage directly from Dashboard. Failed refreshes retain a stale warning, and errors on detail queries have independent retries. Mobile loads the summary first, Thread ranks when selected and Bot details on demand. Refresh refetches visible queries. The Thread list shows up to 50 on Desktop and 12 of up to 30 retrieved on Mobile. Missing totals from older Hosts are unknown.
+- Projects use `byProject`, including Bot work. Actor attribution separates Bot Home and Work combined, direct work on projects, and direct unassigned work. These are two views of the same turns. Shares use the filtered summary's priced USD, falling back to turns if the period has no positive price total. The displayed subset never supplies the denominator. Zero and missing estimates are distinct. The priced count may be smaller than the number of turns with tokens.
+- Clipboard JSON defaults to the UTC period, allowlisted numeric totals and known provider aggregates. Detail export requires opt-in and can include identifiers, Thread titles, models, quota information and provider errors. Check coverage and omissions before sharing. CLI `--json` is the full API response and can contain private data.
+
+## Result boundaries, windows and resumption
+
+Migration `056_usage_observations.sql` preserves existing totals and flags historical Claude result aggregates without reliable segment boundaries. A Claude CLI process has one segment ID. Store numeric counters for each result with its native UUID when present and its process-local sequence number. Ignore repeated identity within a ledger turn. Sum separate process totals. Within one process, keep the latest report by sequence and flag multiple results because cumulative semantics may vary. Identity-free history retains last-report behavior. Assistant step telemetry measures context and is never added to result token totals. `exact` distinguishes provider counters from context-only telemetry. Always read `uncertainUsageTurns` and per-turn `usageUncertain` and `resultCount` alongside it. Neither the ledger nor price estimates establish provider billing.
+
+Thread and summary windows use the ledger update time. The 24h range rolls back exactly 24 hours. Daily buckets use UTC. Explicit endpoints are inclusive, so for adjacent millisecond-resolution windows use the next start minus 1 ms as the previous end. Skill reads use indexed UTC timestamps normalized on migration and ingestion. Explicit Skill invocations are compared as instants without rewriting messages. `nexusctl usage skills --project <id>` filters both kinds of observation by current project binding. Catalog sizes still describe the Host.
+
+`resumption` compares an observed turn to its preceding ledger turn in the same conversation, including preceding turns outside the filter. The groups distinguish same native session, backend change, new native session, retained Claude, Codex or OpenCode compaction on the previous turn, and unknown. Absent evidence cannot establish a cache hit, expiry, or a reason to split a Thread.
+
+## Quota recovery
+
+Dashboard shows currently running and quota-stopped regular Threads by provider, scoped to the selected window and filters. Bot, system, archived and superseded turns are excluded. The Host checks retained terminal provider errors on failed turns. It sends status and history pointers without raw error text. OpenCode marks known quota failures on the terminal lifecycle event. Older failures without that evidence can be missing from the list. A provider may have several independent accounts or quota groups. Check recent quota readings before parallel work. In a Thread the recovery panel requires matching terminal execution evidence in the loaded history. The latest completed turn and recent completed tool entry are checkpoints only. Check artifacts and unresolved external actions before continuing. A reset time requires an explicit dated provider indication. Model choice and resumption are manual.
+
+## Offline checks
+
+Run `node --import tsx scripts/analysis/usage-benchmark.mjs 1000 2 10` from this repository for a synthetic in-memory Host with 1,000 rows, two in-flight requests per batch and ten batches per route. Output includes response bytes, request latency percentiles and sampled process RSS including the harness. Compare under the same runtime and machine load. This measures local request processing only. See [Automation outcomes](../automation-outcomes.md) for authorized offline attribution and evidence requirements.
 
 ## Skill usage observation limits
 

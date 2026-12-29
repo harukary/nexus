@@ -43,14 +43,29 @@ export function SkillUsageList({ host, active, range, queryKey }: {
   };
 
   const secondary = { fontSize: 12, color: colors.fg.secondary };
-  if (!data) return <Text style={secondary}>{skills.isError ? L("Skillの利用状況を取得できません。", "Skill usage unavailable.") : L("読み込み中…", "Loading…")}</Text>;
+  const warning = skills.isError ? (
+    <View style={{ gap: 4 }}>
+      <Text style={secondary}>{data
+        ? L("更新に失敗しました。前回の結果を表示しています。", "Refresh failed. Showing previously loaded data.")
+        : L("Skill の利用状況を取得できません。", "Skill usage unavailable.")}</Text>
+      <Pressable accessibilityRole="button" onPress={() => void skills.refetch()}>
+        <Text style={{ ...secondary, color: colors.accent.text }}>{L("再試行", "Retry")}</Text>
+      </Pressable>
+    </View>
+  ) : null;
+  if (!data) return warning ?? <Text style={secondary}>{L("読み込み中…", "Loading…")}</Text>;
   const tax = data.catalogTax;
   const items = data.items.filter(item => filter === "all" || item.flags.includes(filter === "zero" ? "zero_use" : "rare_use"));
-  const filters: readonly [Filter, string][] = [["all", L("すべて", "All")], ["zero", L("利用なし", "No use")], ["rare", L("低頻度", "Rare")]];
+  const filters: readonly [Filter, string][] = [["all", L("すべて", "All")], ["zero", L("観測なし", "None observed")], ["rare", L("低頻度", "Rare")]];
   return <View style={{ gap: 8 }}>
+    {warning}
     <Text style={secondary}>
-      {L(`自動Skill ${tax.autoSkillCount}件の説明文 ${formatByteSize(tax.totalAutoFrontmatterBytes)} が毎回読み込まれます。利用なし ${tax.zeroUseAutoCount}件、低頻度 ${tax.rareAutoCount}件。古い履歴は読み込みを拾えない場合があります。`,
-        `${tax.autoSkillCount} auto Skills list ${formatByteSize(tax.totalAutoFrontmatterBytes)} of descriptions in each session. No use: ${tax.zeroUseAutoCount}, rare: ${tax.rareAutoCount}. Older history can miss reads.`)}
+      {L(`自動 Skill ${tax.autoSkillCount}件の説明文は合計 ${formatByteSize(tax.totalAutoFrontmatterBytes)}。観測なし ${tax.zeroUseAutoCount}件、低頻度 ${tax.rareAutoCount}件。`,
+        `${tax.autoSkillCount} auto Skills list ${formatByteSize(tax.totalAutoFrontmatterBytes)} of descriptions. None observed: ${tax.zeroUseAutoCount}, rare: ${tax.rareAutoCount}.`)}
+    </Text>
+    <Text style={secondary}>
+      {L("選択期間に記録された読み込み・明示指定・参照の件数です。古い履歴や記録対象外の操作は集計できず、観測なしでも利用されている場合があります。",
+        "Counts reflect recorded reads, explicit mentions and references in the selected period. Older history and untracked actions can be missing, so zero observations may still include actual use.")}
     </Text>
     <View style={styles.filters}>
       {filters.map(([id, label]) => <Pressable key={id} accessibilityRole="button" accessibilityState={{ selected: filter === id }} onPress={() => setFilter(id)}

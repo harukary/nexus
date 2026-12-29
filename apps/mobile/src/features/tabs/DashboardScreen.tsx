@@ -8,7 +8,7 @@ import { useTheme } from "../../theme";
 import { useI18n } from "../../i18n/I18nProvider";
 import { resolveHostIndex } from "../../utils/hostSelection";
 import type { ConversationTarget } from "../../utils/conversationNavigation";
-import { UsageAnalyticsPane, usageAnalyticsHostKey } from "./UsageAnalyticsPane";
+import { UsageAnalyticsPane, refreshUsageAnalytics } from "./UsageAnalyticsPane";
 
 export function DashboardScreen({
   onSelectConversation
@@ -30,7 +30,7 @@ export function DashboardScreen({
     if (!host) return;
     setRefreshing(true);
     try {
-      await queryClient.invalidateQueries({ queryKey: usageAnalyticsHostKey(host) });
+      await refreshUsageAnalytics(queryClient, host);
     } finally {
       setRefreshing(false);
     }

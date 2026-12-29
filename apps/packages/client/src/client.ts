@@ -1668,6 +1668,7 @@ export class NexusApiClient {
     if (query?.from) params.set("from", query.from);
     if (query?.to) params.set("to", query.to);
     if (query?.backend) params.set("backend", query.backend);
+    if (query?.projectId) params.set("projectId", query.projectId);
     if (query?.scope) params.set("scope", query.scope);
     if (query?.mode) params.set("mode", query.mode);
     if (query?.unusedOnly) params.set("unusedOnly", "true");

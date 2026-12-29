@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowUpRight,
   Braces,
@@ -25,6 +25,7 @@ import {
 } from "@nexus/client/usageCalendar";
 import {
   contextPeakPercent,
+  aggregateTotals, breakdownShareMetric, buildNeutralTelemetryJson, exportPeriod, shareForItem,
   formatCacheHitRate,
   formatEstimatedUsd,
   formatGapDuration,
@@ -34,12 +35,14 @@ import {
   totalExactTokens,
   type BotUsageAnalyticsItem,
   type ThreadUsageAnalyticsItem,
+  type ThreadUsageAnalyticsListResponse,
   type ThreadUsageAnalyticsQuery,
   type ThreadUsageTurnItem,
   type UsageAnalyticsQuery,
   type UsageAnalyticsRange,
   type UsageAnalyticsSummaryResponse,
   type UsageAnalyticsThreadSort,
+  type UsageAnalyticsWindow,
   type UsageDailyPoint,
   type UsageMetricsTotals,
   type UsageModelBreakdown,
@@ -49,12 +52,13 @@ import {
 import { unwrap, type HostStatus } from "../shared/bridge";
 import { BackendIcon } from "./BackendIcon";
 import { hostKey } from "./Navigation";
+import { SkillUsageView } from "./SkillUsageView";
 
 export type DashboardBackendFilter = "all" | BackendKind;
 export type DashboardBreakdownTab = "bots" | "projects" | "models" | "threads";
 
 export const DASHBOARD_RANGES: readonly [UsageAnalyticsRange, string][] = [
-  ["24h", "Today"],
+  ["24h", "Rolling 24h"],
   ["7d", "7d"],
   ["30d", "30d"],
   ["all", "All"]
@@ -118,7 +122,7 @@ export function buildDashboardThreadQuery(
 }
 
 export function formatDashboardAmount(totals: UsageMetricsTotals): string {
-  const unpriced = (totals.unpricedModelTurns ?? 0) + totals.contextOnlyTurns;
+  const unpriced = totals.turns - (totals.pricedTurns ?? 0);
   const partial = unpriced > 0 && (totals.pricedTurns ?? 0) > 0;
   return formatEstimatedUsd(totals.estimatedUsd, { partial });
 }
@@ -147,7 +151,7 @@ export function summarizeMeasurementCoverage(totals: UsageMetricsTotals): {
 } {
   const coveragePercent = pricingCoveragePercent(totals);
   const pricedTurns = totals.pricedTurns ?? 0;
-  const unpricedModelTurns = totals.unpricedModelTurns ?? 0;
+  const unpricedModelTurns = Math.max(0, totals.turns - pricedTurns - totals.contextOnlyTurns);
   const contextOnlyTurns = totals.contextOnlyTurns;
   const exactTokenTurns = totals.exactTokenTurns;
 
@@ -455,93 +459,49 @@ export function buildDailyChartModel(summary: UsageAnalyticsSummaryResponse): Da
   };
 }
 
-export function buildNeutralTelemetryJson(
-  summary: UsageAnalyticsSummaryResponse,
-  unifiedUsage?: UnifiedUsageResponse
-): Record<string, unknown> {
-  return {
-    generatedAt: summary.generatedAt,
-    window: summary.window,
-    pricingVersion: summary.pricingVersion ?? null,
-    pricingSource: summary.pricingSource ?? null,
-    totals: summary.totals,
-    byBackend: summary.byBackend,
-    byProject: summary.byProject,
-    byModel: summary.byModel ?? [],
-    attribution: summary.attribution ?? [],
-    daily: summary.daily,
-    dailyByBackend: summary.dailyByBackend ?? [],
-    quotaHistory: summary.quotaHistory ?? [],
-    cacheGapBuckets: summary.cacheGapBuckets,
-    ...(unifiedUsage
-      ? {
-          accountQuotaSnapshot: {
-            fetchedAt: unifiedUsage.fetchedAt,
-            backends: unifiedUsage.backends.map(b => ({
-              backend: b.backend,
-              available: b.available,
-              windows: b.windows,
-              error: b.error
-            }))
-          }
-        }
-      : {})
-  };
-}
+export { buildNeutralTelemetryJson };
 
-function resolveBreakdownMetricMode(
-  items: ReadonlyArray<{ totals: UsageMetricsTotals }>
-): "usd" | "weighted" | "context" | "turns" {
-  if (items.some(i => (i.totals.estimatedUsd ?? 0) > 0)) return "usd";
-  if (items.some(i => i.totals.exactTokenTurns > 0 && (i.totals.weightedTokens ?? 0) > 0)) {
-    return "weighted";
-  }
-  if (items.some(i => i.totals.sumStepContext > 0)) return "context";
-  return "turns";
-}
+type DashboardJson = {
+  title: string;
+  totals: UsageMetricsTotals | null;
+  details: unknown;
+  window?: UsageAnalyticsWindow;
+  coverage?: string;
+};
 
-function breakdownMetricValue(
-  totals: UsageMetricsTotals,
-  mode: "usd" | "weighted" | "context" | "turns"
-): number | null {
-  if (mode === "usd") {
-    return totals.estimatedUsd !== null && totals.estimatedUsd !== undefined && totals.estimatedUsd > 0
-      ? totals.estimatedUsd
-      : null;
-  }
-  if (mode === "weighted") {
-    return totals.exactTokenTurns > 0 && totals.weightedTokens !== null && totals.weightedTokens > 0
-      ? totals.weightedTokens
-      : null;
-  }
-  if (mode === "context") {
-    return totals.sumStepContext > 0 ? totals.sumStepContext : null;
-  }
-  return totals.turns > 0 ? totals.turns : null;
-}
+type InspectJson = (entry: DashboardJson) => void;
+
+const BREAKDOWN_METRIC_LABELS = {
+  usd: "priced API equivalent",
+  turns: "recorded turns"
+} as const;
 
 export function computeBreakdownShares(
-  items: ReadonlyArray<{ totals: UsageMetricsTotals }>
-): {
-  mode: "usd" | "weighted" | "context" | "turns";
-  values: Array<{ value: number | null; sharePercent: number | null; barPercent: number }>;
-} {
-  const mode = resolveBreakdownMetricMode(items);
-  const raw = items.map(item => breakdownMetricValue(item.totals, mode));
-  const numeric = raw.filter((v): v is number => v !== null && v > 0);
-  const sum = numeric.reduce((acc, v) => acc + v, 0);
-  const max = Math.max(0, ...numeric);
-  const values = raw.map(value => {
-    if (value === null || value <= 0 || max <= 0 || sum <= 0) {
-      return { value: null, sharePercent: null, barPercent: 0 };
-    }
-    return {
-      value,
-      sharePercent: Math.max(1, Math.min(100, Math.round((value / sum) * 100))),
-      barPercent: Math.max(4, Math.round((value / max) * 100))
-    };
-  });
+  items: ReadonlyArray<{ totals: UsageMetricsTotals }>,
+  totals: UsageMetricsTotals
+) {
+  const mode = breakdownShareMetric(totals);
+  const values = items.map(item => shareForItem(item.totals, totals));
   return { mode, values };
+}
+
+function formatBreakdownShare(percent: number | null): string {
+  if (percent === null) return "—";
+  if (percent === 0) return "0%";
+  if (percent < 0.1) return "<0.1%";
+  return `${Math.round(percent * 10) / 10}%`;
+}
+
+export function describeThreadCoverage(
+  list: ThreadUsageAnalyticsListResponse,
+  limit: number
+): string {
+  const shown = list.items.length;
+  if (list.totalCount === undefined) {
+    return `Showing ${shown} (up to ${limit}) · Total matching threads unknown`;
+  }
+  const omitted = Math.max(0, list.totalCount - shown);
+  return `Showing ${omitted ? "top " : ""}${shown} of ${list.totalCount} matching threads${omitted ? ` · ${omitted} omitted` : ""}`;
 }
 
 function formatTurnTime(iso: string): string {
@@ -561,11 +521,14 @@ function formatWindowSpan(summary: UsageAnalyticsSummaryResponse): string {
   const fmt = (iso: string) => {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-    return d.toLocaleDateString([], { month: "short", day: "numeric" });
+    return d.toLocaleString([], {
+      month: "short", day: "numeric", timeZone: "UTC",
+      ...(range === "24h" ? { hour: "2-digit", minute: "2-digit" } : {})
+    });
   };
-  if (from && to) return `${fmt(from)} – ${fmt(to)}`;
-  if (from) return `Since ${fmt(from)}`;
-  return `Until ${fmt(to!)}`;
+  if (from && to) return `${fmt(from)} – ${fmt(to)} UTC`;
+  if (from) return `Since ${fmt(from)} UTC`;
+  return `Until ${fmt(to!)} UTC`;
 }
 
 function HeroSummaryRow({
@@ -635,7 +598,7 @@ function HeroSummaryRow({
         </div>
         <div className="dashboard-hero-figure">{amountText}</div>
         <div className="dashboard-coverage-row">
-          <span className="meta">{coverage.summaryText}</span>
+          <span className="meta">{coverage.summaryText} · {coverage.pricedTurns}/{totals.turns} priced · API estimate only</span>
           {totals.turns > 0 && (
             <div
               className="dashboard-coverage-bar"
@@ -921,7 +884,7 @@ function DailyStackedChartCard({ summary }: { summary: UsageAnalyticsSummaryResp
     <section className="ui-card dashboard-daily-card" aria-label="Daily trend">
       <div className="ui-card-header">
         <div className="ui-card-header-main">
-          <h2>Daily trend</h2>
+          <h2>Daily trend (UTC)</h2>
           <span className="meta">{model.unitLabel}</span>
         </div>
         <div className="dashboard-chart-legend">
@@ -1166,7 +1129,7 @@ function ThreadDrilldownPanel({
   range: UsageAnalyticsRange;
   backend: DashboardBackendFilter;
   openThread: (id: string) => void;
-  onInspectJson: (title: string, payload: unknown) => void;
+  onInspectJson: InspectJson;
 }) {
   const prefix = hostKey(host);
   const query = buildDashboardQuery(range, backend);
@@ -1195,12 +1158,24 @@ function ThreadDrilldownPanel({
 
   const turns = detail.data?.turns ?? [];
   const summaryThread = detail.data?.thread;
+  const totalTurns = summaryThread?.totals.turns;
+  const turnCoverage = totalTurns === undefined
+    ? `${turns.length} turn rows returned · Total unknown`
+    : `${turns.length} of ${totalTurns} recorded turns${totalTurns > turns.length
+      ? ` · ${totalTurns - turns.length} omitted`
+      : ""}`;
 
   return (
     <div className="dashboard-drilldown" aria-label="Turn-by-turn telemetry">
+      {detail.isError && (
+        <DashboardQueryNotice
+          message="Turn telemetry refresh failed. Showing stale data."
+          retry={() => void detail.refetch()}
+        />
+      )}
       <div className="dashboard-drilldown-head">
         <span className="meta">
-          {turns.length} turn{turns.length === 1 ? "" : "s"}
+          {turnCoverage}
           {summaryThread?.models.length ? ` · ${summaryThread.models.join(", ")}` : ""}
           {summaryThread ? ` · ${summaryThread.totals.toolCalls} tool calls` : ""}
         </span>
@@ -1210,7 +1185,13 @@ function ThreadDrilldownPanel({
               type="button"
               className="secondary"
               onClick={() =>
-                onInspectJson(summaryThread?.title || "Thread telemetry", detail.data)
+                onInspectJson({
+                  title: summaryThread?.title || "Thread telemetry",
+                  totals: summaryThread?.totals ?? null,
+                  details: detail.data,
+                  window: detail.data?.window,
+                  coverage: turnCoverage
+                })
               }
             >
               <Braces size={13} />
@@ -1225,7 +1206,9 @@ function ThreadDrilldownPanel({
       </div>
 
       {turns.length === 0 ? (
-        <p className="meta">No turns recorded in this window.</p>
+        <p className="meta">
+          {totalTurns ? "No turn rows were returned." : "No turns recorded in this window."}
+        </p>
       ) : (
         <div className="dashboard-turns-scroll">
           <div className="dashboard-turns-table">
@@ -1252,7 +1235,7 @@ function ThreadDrilldownPanel({
                     {formatTurnTime(turn.startedAt)}
                   </span>
                   <span>
-                    <span className="ui-badge">
+                    <span className="ui-badge" title={(turn.resumption ?? "unknown").replaceAll("_", " ")}>
                       {turn.prevTurnGapSec === null
                         ? "First"
                         : formatGapDuration(turn.prevTurnGapSec)}
@@ -1264,7 +1247,9 @@ function ThreadDrilldownPanel({
                     <span>{turn.model ?? "—"}</span>
                     {isCtxOnly && <span className="ui-badge">Context-only</span>}
                   </span>
-                  <span className="is-num">{formatEstimatedUsd(turn.estimatedUsd)}</span>
+                  <span className="is-num" title={turn.usageUncertain ? "Uncertain result boundaries" : undefined}>
+                    {turn.usageUncertain ? "≈ " : ""}{formatEstimatedUsd(turn.estimatedUsd)}
+                  </span>
                   <span className="is-num">
                     {isCtxOnly ? "—" : formatCacheHitRate(turn.cacheHitRate)}
                   </span>
@@ -1305,7 +1290,7 @@ function BreakdownSection({
   selectedKey: string | null;
   setSelectedKey: (key: string | null) => void;
   openThread: (id: string) => void;
-  onInspectJson: (title: string, payload: unknown) => void;
+  onInspectJson: InspectJson;
 }) {
   const prefix = hostKey(host);
   const [threadSort, setThreadSort] = useState<UsageAnalyticsThreadSort>("cost");
@@ -1339,10 +1324,12 @@ function BreakdownSection({
   const modelItems: UsageModelBreakdown[] = summary.byModel ?? [];
   const threadItems: ThreadUsageAnalyticsItem[] = threads.data?.items ?? [];
 
-  const botShares = useMemo(() => computeBreakdownShares(botItems), [botItems]);
-  const projectShares = useMemo(() => computeBreakdownShares(projectItems), [projectItems]);
-  const modelShares = useMemo(() => computeBreakdownShares(modelItems), [modelItems]);
-  const threadShares = useMemo(() => computeBreakdownShares(threadItems), [threadItems]);
+  const items = { bots: botItems, projects: projectItems, models: modelItems, threads: threadItems }[tab];
+  const shares = useMemo(() => computeBreakdownShares(items, summary.totals), [items, summary.totals]);
+  const directTurnsByProject = useMemo(() => new Map(summary.attribution?.flatMap(item => {
+    if (item.kind === "bot") return [];
+    return [[item.id, item.totals.turns] as const];
+  })), [summary.attribution]);
 
   const toggleRow = (key: string) => {
     setSelectedKey(selectedKey === key ? null : key);
@@ -1368,14 +1355,16 @@ function BreakdownSection({
         </div>
 
         <div className="dashboard-breakdown-right">
-          {tab === "bots" && <span className="meta">Home and Bot-owned Threads combined</span>}
           {tab === "threads" && (
             <label className="dashboard-sort-label">
               <span className="meta">Sort</span>
               <select
                 aria-label="Sort threads"
                 value={threadSort}
-                onChange={e => setThreadSort(e.target.value as UsageAnalyticsThreadSort)}
+                onChange={e => {
+                  setThreadSort(e.target.value as UsageAnalyticsThreadSort);
+                  setSelectedKey(null);
+                }}
               >
                 {DASHBOARD_THREAD_SORTS.map(([id, label]) => (
                   <option key={id} value={id}>
@@ -1388,22 +1377,35 @@ function BreakdownSection({
         </div>
       </div>
 
+      <div className="dashboard-breakdown-note meta">
+        <span>Share of all {BREAKDOWN_METRIC_LABELS[shares.mode]} in the selected period and provider filter.</span>
+        {tab === "bots" && <span>Bot totals include Home and Work. Direct work and unassigned threads are listed separately.</span>}
+        {tab === "projects" && <span>All work by project, including direct and Bot-attributed work.</span>}
+        {tab === "threads" && threads.data && (
+          <span>{describeThreadCoverage(threads.data, threadQuery.limit ?? 50)}</span>
+        )}
+      </div>
       <div className="ui-card-body is-flush">
         {/* BOTS TAB */}
         {tab === "bots" && (
           <>
+            {summary.attribution?.filter(row => row.kind !== "bot").map(row => (
+              <div className="dashboard-breakdown-note meta" key={JSON.stringify([row.kind, row.id])}>
+                <span>{row.kind === "unassigned" ? "Direct · No project" : "Direct · " + row.label}</span>
+                <span>{row.totals.turns} turns · {formatDashboardAmount(row.totals)} · {formatBreakdownShare(shareForItem(row.totals, summary.totals).sharePercent)}</span>
+              </div>
+            ))}
             {bots.isLoading && !bots.data && (
               <div className="ui-empty">Loading Bot telemetry…</div>
             )}
-            {bots.isError && !bots.data && (
-              <div className="ui-empty">
-                <span>Bot telemetry unavailable.</span>
-                <button type="button" className="secondary" onClick={() => void bots.refetch()}>
-                  Retry
-                </button>
-              </div>
+            {bots.isError && (
+              <DashboardQueryNotice
+                message={bots.data ? "Bot telemetry refresh failed. Showing stale data."
+                  : "Partial dashboard: Bot telemetry unavailable."}
+                retry={() => void bots.refetch()}
+              />
             )}
-            {bots.data && botItems.length === 0 && (
+            {bots.data && !bots.isError && botItems.length === 0 && (
               <div className="ui-empty">No Bot turns recorded for this filter.</div>
             )}
             {botItems.length > 0 && (
@@ -1411,7 +1413,7 @@ function BreakdownSection({
                 {botItems.map((bot, idx) => {
                   const key = `bot:${bot.botId}`;
                   const expanded = selectedKey === key;
-                  const share = botShares.values[idx]!;
+                  const share = shares.values[idx]!;
                   const exactTok = totalExactTokens(bot.totals);
 
                   return (
@@ -1440,7 +1442,7 @@ function BreakdownSection({
                             <span className="dashboard-breakdown-stats">
                               <strong>{formatDashboardAmount(bot.totals)}</strong>
                               <span className="meta dashboard-share-pct">
-                                {share.sharePercent === null ? "—" : `${share.sharePercent}%`}
+                                {formatBreakdownShare(share.sharePercent)}
                               </span>
                               <span className="meta dashboard-turn-stat">{bot.totals.turns}t</span>
                               <span className="meta dashboard-tok-stat">
@@ -1474,7 +1476,7 @@ function BreakdownSection({
                             <button
                               type="button"
                               className="secondary"
-                              onClick={() => onInspectJson(`Bot: ${bot.name}`, bot)}
+                              onClick={() => onInspectJson({ title: `Bot: ${bot.name}`, totals: bot.totals, details: bot, window: bots.data?.window })}
                             >
                               <Braces size={13} />
                               <span>JSON</span>
@@ -1540,9 +1542,12 @@ function BreakdownSection({
                 {projectItems.map((item, idx) => {
                   const key = `project:${item.projectId ?? "__unassigned__"}`;
                   const expanded = selectedKey === key;
-                  const share = projectShares.values[idx]!;
+                  const share = shares.values[idx]!;
                   const exactTok = totalExactTokens(item.totals);
                   const label = item.projectName || "No project";
+                  const directTurns = summary.attribution?.length
+                    ? directTurnsByProject.get(item.projectId) ?? 0
+                    : null;
 
                   return (
                     <div
@@ -1561,11 +1566,16 @@ function BreakdownSection({
                             <span className="dashboard-breakdown-name">
                               <strong>{label}</strong>
                               {!item.projectId && <span className="ui-badge">Unassigned</span>}
+                              <span className="meta">
+                                {directTurns !== null && directTurns <= item.totals.turns
+                                  ? `${directTurns} direct · ${item.totals.turns - directTurns} Bot turns`
+                                  : "Turn attribution unavailable"}
+                              </span>
                             </span>
                             <span className="dashboard-breakdown-stats">
                               <strong>{formatDashboardAmount(item.totals)}</strong>
                               <span className="meta dashboard-share-pct">
-                                {share.sharePercent === null ? "—" : `${share.sharePercent}%`}
+                                {formatBreakdownShare(share.sharePercent)}
                               </span>
                               <span className="meta dashboard-turn-stat">{item.totals.turns}t</span>
                               <span className="meta dashboard-tok-stat">
@@ -1587,7 +1597,7 @@ function BreakdownSection({
                         <TotalsDetailPanel
                           totals={item.totals}
                           title={label}
-                          onViewJson={() => onInspectJson(`Project: ${label}`, item)}
+                          onViewJson={() => onInspectJson({ title: `Project: ${label}`, totals: item.totals, details: item })}
                         />
                       )}
                     </div>
@@ -1608,7 +1618,7 @@ function BreakdownSection({
                 {modelItems.map((item, idx) => {
                   const key = `model:${item.backend}:${item.model ?? "unknown"}`;
                   const expanded = selectedKey === key;
-                  const share = modelShares.values[idx]!;
+                  const share = shares.values[idx]!;
                   const exactTok = totalExactTokens(item.totals);
                   const isCtxOnly =
                     item.totals.exactTokenTurns === 0 && item.totals.contextOnlyTurns > 0;
@@ -1640,7 +1650,7 @@ function BreakdownSection({
                             <span className="dashboard-breakdown-stats">
                               <strong>{formatDashboardAmount(item.totals)}</strong>
                               <span className="meta dashboard-share-pct">
-                                {share.sharePercent === null ? "—" : `${share.sharePercent}%`}
+                                {formatBreakdownShare(share.sharePercent)}
                               </span>
                               <span className="meta dashboard-turn-stat">{item.totals.turns}t</span>
                               <span className="meta dashboard-tok-stat">
@@ -1662,7 +1672,7 @@ function BreakdownSection({
                         <TotalsDetailPanel
                           totals={item.totals}
                           title={label}
-                          onViewJson={() => onInspectJson(`Model: ${label}`, item)}
+                          onViewJson={() => onInspectJson({ title: `Model: ${label}`, totals: item.totals, details: item })}
                         />
                       )}
                     </div>
@@ -1679,15 +1689,14 @@ function BreakdownSection({
             {threads.isLoading && !threads.data && (
               <div className="ui-empty">Loading Thread telemetry…</div>
             )}
-            {threads.isError && !threads.data && (
-              <div className="ui-empty">
-                <span>Thread telemetry unavailable.</span>
-                <button type="button" className="secondary" onClick={() => void threads.refetch()}>
-                  Retry
-                </button>
-              </div>
+            {threads.isError && (
+              <DashboardQueryNotice
+                message={threads.data ? "Thread telemetry refresh failed. Showing stale data."
+                  : "Partial dashboard: Thread telemetry unavailable."}
+                retry={() => void threads.refetch()}
+              />
             )}
-            {threads.data && threadItems.length === 0 && (
+            {threads.data && !threads.isError && threadItems.length === 0 && (
               <div className="ui-empty">No Threads recorded for this filter.</div>
             )}
             {threadItems.length > 0 && (
@@ -1695,7 +1704,7 @@ function BreakdownSection({
                 {threadItems.map((item, idx) => {
                   const key = `thread:${item.conversationId}`;
                   const expanded = selectedKey === key;
-                  const share = threadShares.values[idx]!;
+                  const share = shares.values[idx]!;
                   const exactTok = totalExactTokens(item.totals);
                   const roleLabel = formatBotRoleLabel(item.botRole);
 
@@ -1720,12 +1729,12 @@ function BreakdownSection({
                               {item.projectName && (
                                 <span className="ui-badge">{item.projectName}</span>
                               )}
-                              {item.botName && (
+                              {item.botId ? (
                                 <span className="ui-badge">
-                                  {item.botName}
+                                  {item.botName || "Bot-attributed"}
                                   {roleLabel ? ` · ${roleLabel}` : ""}
                                 </span>
-                              )}
+                              ) : <span className="ui-badge">Direct</span>}
                               <span className="dashboard-backend-icons">
                                 {item.backends.map(b => (
                                   <BackendIcon key={b} backend={b} size={12} />
@@ -1735,7 +1744,7 @@ function BreakdownSection({
                             <span className="dashboard-breakdown-stats">
                               <strong>{formatDashboardAmount(item.totals)}</strong>
                               <span className="meta dashboard-share-pct">
-                                {share.sharePercent === null ? "—" : `${share.sharePercent}%`}
+                                {formatBreakdownShare(share.sharePercent)}
                               </span>
                               <span className="meta dashboard-turn-stat">{item.totals.turns}t</span>
                               <span className="meta dashboard-tok-stat">
@@ -1776,19 +1785,43 @@ function BreakdownSection({
   );
 }
 
+function DashboardQueryNotice({ message, retry }: { message: string; retry: () => void }) {
+  return (
+    <div className="ui-banner is-error" role="status">
+      <span>{message}</span>
+      <button type="button" className="secondary" onClick={retry}>Retry</button>
+    </div>
+  );
+}
+
 function JsonDrawer({
-  title,
-  subtitle,
-  payload,
+  summary,
+  detail,
+  unifiedUsage,
   onClose
 }: {
-  title: string;
-  subtitle?: string;
-  payload: unknown;
+  summary: UsageAnalyticsSummaryResponse;
+  detail: DashboardJson | null;
+  unifiedUsage?: UnifiedUsageResponse;
   onClose: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
-  const formatted = useMemo(() => JSON.stringify(payload, null, 2), [payload]);
+  const [includeDetails, setIncludeDetails] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
+  const title = detail?.title ?? "Telemetry JSON";
+  const coverage = detail
+    ? detail.coverage ?? "This export contains the data returned for the selected breakdown row."
+    : "This export contains the summary and available quota snapshots. Thread lists and turn details are excluded.";
+  const formatted = useMemo(() => {
+    if (includeDetails) {
+      const telemetry = detail?.details ?? { summary, accountQuotaSnapshot: unifiedUsage };
+      return JSON.stringify({ coverage, telemetry }, null, 2);
+    }
+    const aggregate = detail ? {
+      window: exportPeriod(detail.window ?? summary.window),
+      totals: detail.totals ? aggregateTotals(detail.totals) : null
+    } : buildNeutralTelemetryJson(summary);
+    return JSON.stringify(aggregate, null, 2);
+  }, [coverage, detail, includeDetails, summary, unifiedUsage]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1801,11 +1834,13 @@ function JsonDrawer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
-  const copyJson = () => {
-    void navigator.clipboard?.writeText(formatted).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1800);
-    });
+  const copyJson = async () => {
+    try {
+      await navigator.clipboard.writeText(formatted);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("failed");
+    }
   };
 
   return (
@@ -1825,12 +1860,12 @@ function JsonDrawer({
         <header className="dashboard-json-head">
           <div>
             <h2>{title}</h2>
-            {subtitle && <p className="meta">{subtitle}</p>}
+            <p className="meta">{includeDetails ? "Detailed telemetry" : "Aggregate-only telemetry"}</p>
           </div>
           <div className="inline-actions">
             <button type="button" className="secondary" onClick={copyJson}>
-              {copied ? <Check size={13} /> : <Copy size={13} />}
-              <span>{copied ? "Copied" : "Copy"}</span>
+              {copyStatus === "copied" ? <Check size={13} /> : <Copy size={13} />}
+              <span>{copyStatus === "copied" ? "Copied" : "Copy"}</span>
             </button>
             <button
               type="button"
@@ -1843,6 +1878,18 @@ function JsonDrawer({
             </button>
           </div>
         </header>
+        <div className="dashboard-json-options">
+          <label>
+            <input type="checkbox" checked={includeDetails} onChange={event => {
+              setIncludeDetails(event.target.checked);
+              setCopyStatus("idle");
+            }} />
+            Include details with identifiers
+          </label>
+          <p className="meta">Details may contain identifiers, names, labels, session IDs, and provider error text.</p>
+          {includeDetails && <p className="meta">{coverage}</p>}
+          {copyStatus === "failed" && <p className="error" role="status">Clipboard copy failed.</p>}
+        </div>
         <pre className="dashboard-json-pre">{formatted}</pre>
       </aside>
     </div>
@@ -1882,9 +1929,13 @@ export function AnalyticsView({
   const [backend, setBackend] = useState<DashboardBackendFilter>(initialBackend);
   const [breakdown, setBreakdown] = useState<DashboardBreakdownTab>(initialBreakdown);
   const [selectedKey, setSelectedKey] = useState<string | null>(initialSelectedKey);
-  const [jsonModal, setJsonModal] = useState<{ title: string; payload: unknown } | null>(
-    initialJsonOpen ? { title: "Raw telemetry JSON", payload: null } : null
+  const [jsonModal, setJsonModal] = useState<DashboardJson | "summary" | null>(
+    initialJsonOpen ? "summary" : null
   );
+  const [showSkills, setShowSkills] = useState(false);
+  const queryClient = useQueryClient();
+  const hostScope = host ? hostKey(host).join(":") : null;
+  const previousHostScope = useRef(hostScope);
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
@@ -1894,16 +1945,18 @@ export function AnalyticsView({
 
   // Reset drill-down selection when host changes.
   useEffect(() => {
+    if (previousHostScope.current === hostScope) return;
+    previousHostScope.current = hostScope;
     setSelectedKey(null);
     setJsonModal(null);
-  }, [host?.serverId]);
+  }, [hostScope]);
 
   const prefix = host ? hostKey(host) : ["host", "none", "none"];
   const query = buildDashboardQuery(range, backend);
 
   const summary = useQuery({
     queryKey: [...prefix, "usage-analytics", "summary", range, backend],
-    enabled: Boolean(host && host.state === "connected"),
+    enabled: Boolean(host && !showSkills),
     retry: false,
     staleTime: 30_000,
     queryFn: () =>
@@ -1913,39 +1966,25 @@ export function AnalyticsView({
   // Share the exact cache key used by SidebarUsage / ProvidersPane for zero extra traffic.
   const unifiedUsage = useQuery({
     queryKey: [...prefix, "usage"],
-    enabled: Boolean(host && host.state === "connected" && host.info?.capabilities.usage !== false),
+    enabled: Boolean(host && !showSkills && host.info?.capabilities.usage !== false),
     retry: false,
     staleTime: 60_000,
     queryFn: () => window.nexus.call(host!.serverId, "getUnifiedUsage").then(unwrap)
   });
 
-  const unsupported = isUnsupportedDashboardError(summary.error);
-
-  const neutralJsonPayload = useMemo(
-    () => (summary.data ? buildNeutralTelemetryJson(summary.data, unifiedUsage.data) : null),
-    [summary.data, unifiedUsage.data]
-  );
-
-  const toggleRootJson = () => {
-    if (jsonModal) {
-      setJsonModal(null);
-    } else if (neutralJsonPayload) {
-      setJsonModal({ title: "Raw telemetry JSON", payload: neutralJsonPayload });
-    }
-  };
+  const unsupported = !summary.data && isUnsupportedDashboardError(summary.error);
+  const hasQuotaErrors = unifiedUsage.data?.backends.some(item =>
+    item.error && summary.data?.byBackend.some(row => row.backend === item.backend)
+  ) ?? false;
 
   const refresh = () => {
     if (!host) return;
-    void summary.refetch();
-    if (host.info?.capabilities.usage !== false) void unifiedUsage.refetch();
+    void queryClient.refetchQueries({
+      queryKey: [...prefix, "usage-analytics", ...(showSkills ? ["skills"] : [])],
+      type: "active"
+    });
+    if (!showSkills && host.info?.capabilities.usage !== false) void unifiedUsage.refetch();
   };
-
-  const activeJsonPayload =
-    jsonModal && jsonModal.payload !== null
-      ? jsonModal.payload
-      : jsonModal
-        ? neutralJsonPayload
-        : null;
 
   return (
     <div className="page-view dashboard-view">
@@ -1979,6 +2018,7 @@ export function AnalyticsView({
                   onClick={() => {
                     setRange(id);
                     setSelectedKey(null);
+                    setJsonModal(null);
                   }}
                 >
                   {label}
@@ -1987,15 +2027,26 @@ export function AnalyticsView({
             </div>
             <button
               type="button"
-              className="secondary dashboard-json-btn"
-              aria-pressed={Boolean(jsonModal)}
-              disabled={!summary.data}
-              title="Open raw telemetry JSON"
-              onClick={toggleRootJson}
+              className="secondary"
+              onClick={() => {
+                setShowSkills(value => !value);
+                setJsonModal(null);
+              }}
             >
-              <Braces size={13} />
-              <span>JSON</span>
+              {showSkills ? "Back to overview" : "Skill usage"}
             </button>
+            {!showSkills && (
+              <button
+                type="button"
+                className="secondary dashboard-json-btn"
+                aria-pressed={Boolean(jsonModal)}
+                disabled={!summary.data}
+                onClick={() => setJsonModal(jsonModal ? null : "summary")}
+              >
+                <Braces size={13} />
+                <span>JSON</span>
+              </button>
+            )}
             <button
               type="button"
               className="icon-button"
@@ -2030,6 +2081,7 @@ export function AnalyticsView({
                     onClick={() => {
                       setBackend(id);
                       setSelectedKey(null);
+                      setJsonModal(null);
                     }}
                   >
                     {id !== "all" && <BackendIcon backend={id} size={12} />}
@@ -2038,24 +2090,24 @@ export function AnalyticsView({
                 ))}
               </div>
               <div className="dashboard-filter-meta">
-                {summary.isError && !unsupported && (
-                  <span className="meta" role="status">
-                    Unconfirmed
-                  </span>
-                )}
-                {summary.data && (
+                {!showSkills && summary.data && (
                   <span className="meta dashboard-tabular">{formatWindowSpan(summary.data)}</span>
                 )}
               </div>
             </div>
 
-            {unsupported ? (
+            {showSkills ? (
+              <section aria-label="Skill usage">
+                <SkillUsageView key={hostScope} host={host} range={range} backend={backend} />
+              </section>
+            ) : unsupported ? (
               <section className="ui-card">
                 <div className="ui-empty">
                   <strong>Update host to view telemetry</strong>
                   <span className="meta">
-                    This host does not expose usage telemetry endpoints yet. Update Nexus Host and refresh.
+                    This host does not expose usage telemetry endpoints yet.
                   </span>
+                  <button type="button" className="secondary" onClick={refresh}>Retry</button>
                 </div>
               </section>
             ) : (
@@ -2063,17 +2115,33 @@ export function AnalyticsView({
                 {summary.isLoading && !summary.data && (
                   <p className="meta">Loading telemetry…</p>
                 )}
-                {summary.isError && !summary.data && (
-                  <div className="ui-banner is-error">
-                    <span>Telemetry unavailable.</span>
-                    <button type="button" className="secondary" onClick={refresh}>
-                      Retry
-                    </button>
-                  </div>
+                {summary.isError && (
+                  <DashboardQueryNotice
+                    message={summary.data ? "Telemetry refresh failed. Showing stale data." : "Telemetry unavailable."}
+                    retry={() => void summary.refetch()}
+                  />
                 )}
 
                 {summary.data && (
                   <>
+                    {(summary.data.recovery?.length ?? 0) > 0 && (
+                      <section className="ui-card" aria-label="Thread recovery">
+                        <strong>Active threads and quota stops</strong>
+                        <p className="meta">Grouped by provider. A shared quota is possible. Check history, artifacts and pending actions before resuming or choosing another model.</p>
+                        {summary.data.recovery?.map(item => (
+                          <div key={item.conversationId}>
+                            <button type="button" className="secondary" onClick={() => openThread(host, item.conversationId)}>
+                              {item.backend} · {item.status === "running" ? "Running" : "Quota stopped"} · {item.title || item.conversationId}
+                            </button>
+                            <span className="meta"> {item.model ?? "Model unknown"} · {item.toolCalls ?? "?"} tools · last completed turn {item.lastCompletedAt ?? "unknown"}
+                              {item.status === "quota_stopped" && ` · reset ${item.resetAt ?? "unknown"}`}</span>
+                          </div>
+                        ))}
+                      </section>
+                    )}
+                    {!!summary.data.totals.uncertainUsageTurns && (
+                      <p className="meta">{summary.data.totals.uncertainUsageTurns} turns have uncertain result boundaries. Token totals and API equivalents may be incomplete.</p>
+                    )}
                     <HeroSummaryRow
                       totals={summary.data.totals}
                       pricingVersion={summary.data.pricingVersion}
@@ -2096,6 +2164,16 @@ export function AnalyticsView({
                       </section>
                     ) : (
                       <>
+                        {(unifiedUsage.isError || hasQuotaErrors) && (
+                          <DashboardQueryNotice
+                            message={unifiedUsage.isError
+                              ? unifiedUsage.data
+                                ? "Account quota refresh failed. Showing stale quota data where available."
+                                : "Partial dashboard: Account quota unavailable. Showing recorded quota where available."
+                              : "Partial dashboard: Live account quota unavailable for some providers. Showing recorded quota where available."}
+                            retry={() => void unifiedUsage.refetch()}
+                          />
+                        )}
                         <ProviderCardsSection
                           summary={summary.data}
                           unifiedUsage={unifiedUsage.data}
@@ -2114,7 +2192,7 @@ export function AnalyticsView({
                           selectedKey={selectedKey}
                           setSelectedKey={setSelectedKey}
                           openThread={id => openThread(host, id)}
-                          onInspectJson={(title, payload) => setJsonModal({ title, payload })}
+                          onInspectJson={setJsonModal}
                         />
                       </>
                     )}
@@ -2126,15 +2204,11 @@ export function AnalyticsView({
         )}
       </div>
 
-      {jsonModal && activeJsonPayload !== null && (
+      {jsonModal && summary.data && previousHostScope.current === hostScope && (
         <JsonDrawer
-          title={jsonModal.title}
-          subtitle={
-            host
-              ? `${host.name} · ${DASHBOARD_RANGES.find(([id]) => id === range)?.[1] ?? range}${backend !== "all" ? ` · ${BACKEND_LABELS[backend]?.full ?? backend}` : ""}`
-              : undefined
-          }
-          payload={activeJsonPayload}
+          summary={summary.data}
+          detail={jsonModal === "summary" ? null : jsonModal}
+          unifiedUsage={unifiedUsage.data}
           onClose={() => setJsonModal(null)}
         />
       )}

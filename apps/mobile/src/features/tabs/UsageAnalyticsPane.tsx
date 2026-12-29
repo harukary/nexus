@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { useQuery } from "@tanstack/react-query";
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import * as Clipboard from "expo-clipboard";
 import Svg, { Circle, Line, Rect, Text as SvgText } from "react-native-svg";
 import { ChevronRight, Code2, Copy, Check, Info, RefreshCw } from "lucide-react-native";
@@ -15,7 +15,6 @@ import {
   pricingCoveragePercent,
   tokenCompositionShares,
   totalExactTokens,
-  type BotUsageAnalyticsItem,
   type ThreadUsageAnalyticsItem,
   type ThreadUsageTurnItem,
   type UsageAnalyticsRange,
@@ -31,13 +30,24 @@ import { useI18n } from "../../i18n/I18nProvider";
 import type { Locale } from "../../i18n/messages";
 import { BackendName } from "../../components/BackendIcon";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
+import { SkillUsageList } from "./SkillUsageList";
 import { StatusBadge } from "../../components/StatusBadge";
 import {
   buildDailyChartModel,
   buildMeceBotsRows,
-  buildMeceProjectsRows,
+  buildProjectsRows,
+  breakdownShareMetric,
+  buildDetailedJsonSnapshot,
   buildModelRows,
   buildNeutralJsonSnapshot,
+  DASHBOARD_THREAD_DISPLAY_LIMIT,
+  DASHBOARD_THREAD_FETCH_LIMIT,
+  DASHBOARD_TURN_DISPLAY_LIMIT,
+  DASHBOARD_BOT_THREAD_DISPLAY_LIMIT,
+  dashboardLoadState,
+  shareForItem,
+  threadListCoverage,
+  threadTurnCoverage,
   formatQuotaLine,
   formatTotalsAmount,
   providerChartColor,
@@ -49,7 +59,7 @@ import {
 type Localize = (ja: string, en: string) => string;
 
 const RANGE_OPTIONS: readonly { id: UsageAnalyticsRange; ja: string; en: string }[] = [
-  { id: "24h", ja: "Today", en: "Today" },
+  { id: "24h", ja: "直近24h", en: "Last 24h" },
   { id: "7d", ja: "7d", en: "7d" },
   { id: "30d", ja: "30d", en: "30d" },
   { id: "all", ja: "All", en: "All" }
@@ -75,6 +85,10 @@ export type HostIdentity = Pick<HostConnection, "epoch"> & {
 
 export function usageAnalyticsHostKey(host: HostIdentity) {
   return ["usage-analytics", host.profile.serverId, host.profile.deviceId, host.epoch] as const;
+}
+
+export function refreshUsageAnalytics(queryClient: QueryClient, host: HostIdentity) {
+  return queryClient.invalidateQueries({ queryKey: usageAnalyticsHostKey(host), refetchType: "active" });
 }
 
 export function usageAnalyticsSummaryKey(host: HostIdentity, range: UsageAnalyticsRange) {
@@ -194,9 +208,10 @@ export function orderedCacheGapBuckets(buckets: readonly UsageCacheGapBucket[]):
 type DrilldownTarget =
   | { kind: "summary" }
   | { kind: "provider"; backend: BackendKind; totals: UsageMetricsTotals }
-  | { kind: "breakdown"; item: BreakdownRowItem; bot?: BotUsageAnalyticsItem }
+  | { kind: "breakdown"; item: BreakdownRowItem }
   | { kind: "thread"; thread: ThreadUsageAnalyticsItem }
-  | { kind: "json" };
+  | { kind: "json" }
+  | { kind: "skills" };
 
 function ErrorFallback({
   error,
@@ -264,6 +279,27 @@ function ErrorFallback({
   );
 }
 
+function QueryWarning({ query, L }: {
+  query: { data?: unknown; isError: boolean; isFetching: boolean; refetch: () => Promise<unknown> };
+  L: Localize;
+}) {
+  const { theme: { colors } } = useTheme();
+  const state = dashboardLoadState(query);
+  if (state !== "error" && state !== "stale") return null;
+  return (
+    <View style={{ gap: 4 }}>
+      <Text style={{ fontSize: 12, color: colors.fg.secondary }}>
+        {state === "stale"
+          ? L("更新に失敗しました。前回の結果を表示しています。", "Refresh failed. Showing previously loaded data.")
+          : L("一部のデータを取得できませんでした。", "This section could not be loaded.")}
+      </Text>
+      <Pressable accessibilityRole="button" onPress={() => void query.refetch()}>
+        <Text style={{ fontSize: 12, color: colors.accent.text }}>{L("再試行", "Retry")}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 function DailyStackedChart({
   summary,
   L
@@ -309,7 +345,7 @@ function DailyStackedChart({
         width="100%"
         height={height}
         accessibilityRole="image"
-        accessibilityLabel={L("日別消費推移グラフ", "Daily usage stacked chart")}
+        accessibilityLabel={L("日別消費推移グラフ（UTC）", "Daily usage stacked chart (UTC)")}
       >
         {/* Horizontal guide lines */}
         <Line x1={leftPad} y1={topPad} x2={width - rightPad} y2={topPad} stroke={colors.border.subtle} strokeWidth={1} strokeDasharray="2,2" />
@@ -361,7 +397,7 @@ function DailyStackedChart({
                     width={barW}
                     height={segH}
                     rx={1.5}
-                    fill={providerChartColor(seg.backend, colorScheme)}
+                    fill={seg.backend ? providerChartColor(seg.backend, colorScheme) : colors.fg.muted}
                   />
                 );
               })}
@@ -401,6 +437,12 @@ function DailyStackedChart({
             <Text style={{ fontSize: 10.5, color: colors.fg.muted }}>{BACKEND_LABELS[bk]?.short ?? bk}</Text>
           </View>
         ))}
+        {model.bars.some(bar => bar.segments.some(segment => segment.backend === null && segment.value > 0)) ? (
+          <View style={styles.legendItem}>
+            <View style={[styles.legendSwatch, { backgroundColor: colors.fg.muted }]} />
+            <Text style={{ fontSize: 10.5, color: colors.fg.muted }}>{L("Provider 内訳なし", "Provider split unavailable")}</Text>
+          </View>
+        ) : null}
         {model.hasResetEvents ? (
           <View style={styles.legendItem}>
             <Text style={{ fontSize: 10.5, color: colors.fg.muted }}>┆ {L("週リセット", "Wk reset")}</Text>
@@ -571,34 +613,38 @@ function ThreadDetailContent({
   host,
   thread,
   range,
+  active,
   L,
   onOpenThread
 }: {
   host: HostConnection;
   thread: ThreadUsageAnalyticsItem;
   range: UsageAnalyticsRange;
+  active: boolean;
   L: Localize;
   onOpenThread?: (conversationId: string) => void;
 }) {
   const { theme: { colors, radius } } = useTheme();
   const detailQuery = useQuery({
     queryKey: usageAnalyticsThreadDetailKey(host, thread.conversationId, range),
-    enabled: Boolean(host.client),
+    enabled: active && Boolean(host.client),
     queryFn: () => host.client!.getThreadUsageAnalytics(thread.conversationId, { range }),
     staleTime: 30_000,
     retry: false
   });
 
   const turns: readonly ThreadUsageTurnItem[] = detailQuery.data?.turns ?? [];
+  const turnCoverage = detailQuery.data ? threadTurnCoverage(detailQuery.data) : null;
 
   return (
     <View style={{ gap: 12 }}>
-      <TokenCompositionSection totals={thread.totals} L={L} />
+      {detailQuery.data?.thread ? <TokenCompositionSection totals={detailQuery.data.thread.totals} L={L} />
+        : !detailQuery.data ? <TokenCompositionSection totals={thread.totals} L={L} /> : null}
 
       <View style={[styles.detailBox, { backgroundColor: colors.bg.subtle, borderColor: colors.border.subtle, borderRadius: radius.md }]}>
         <View style={styles.sectionHeadRow}>
           <Text style={[styles.detailHead, { color: colors.fg.secondary }]}>
-            {L("ターン明細", "Turns")} ({turns.length})
+            {L("ターン明細", "Turns")}
           </Text>
           {onOpenThread ? (
             <Pressable accessibilityRole="button" onPress={() => onOpenThread(thread.conversationId)}>
@@ -608,12 +654,19 @@ function ThreadDetailContent({
             </Pressable>
           ) : null}
         </View>
+        <QueryWarning query={detailQuery} L={L} />
+        {turnCoverage && turnCoverage.omitted > 0 ? (
+          <Text style={{ fontSize: 12, color: colors.fg.secondary }}>
+            {L(`全${turnCoverage.total}件のうち直近${turnCoverage.shown}件を表示。省略 ${turnCoverage.omitted}件。`,
+              `Showing latest ${turnCoverage.shown} of ${turnCoverage.total} turns. ${turnCoverage.omitted} omitted.`)}
+          </Text>
+        ) : null}
         {detailQuery.isLoading ? (
           <ActivityIndicator size="small" color={colors.fg.secondary} style={{ paddingVertical: 12 }} />
-        ) : turns.length === 0 ? (
+        ) : !detailQuery.data ? null : turns.length === 0 ? (
           <Text style={{ fontSize: 12, color: colors.fg.muted }}>{L("ターン履歴なし", "No turns in range")}</Text>
         ) : (
-          turns.slice(-20).reverse().map((turn, idx) => {
+          turns.slice(-DASHBOARD_TURN_DISPLAY_LIMIT).reverse().map((turn, idx) => {
             const peakPct = contextPeakPercent(turn.peakContextUsed, turn.contextWindow);
             return (
               <View
@@ -632,6 +685,12 @@ function ThreadDetailContent({
                       ? L("トークン未取得", "no tokens")
                       : `Hit ${formatCacheHitRate(turn.cacheHitRate)} · CW ${formatTokenCount(turn.cacheWriteTokens)}`}
                     {` · Gap ${formatGapDuration(turn.prevTurnGapSec)}`}
+                    {turn.resumption ? " · " + ({
+                      after_compaction: L("圧縮後", "after compaction"), same_session: L("同一セッション", "same session"),
+                      backend_change: L("提供元変更", "provider change"), new_session: L("新規セッション", "new session"),
+                      unknown: L("再開区分不明", "unknown resumption")
+                    })[turn.resumption] : ""}
+                    {turn.usageUncertain ? L(" · 計測区間不明", " · uncertain result boundaries") : ""}
                     {peakPct !== null ? ` · Peak ${peakPct}%` : ""}
                   </Text>
                 </View>
@@ -660,10 +719,14 @@ export function UsageAnalyticsPane({
   const { locale } = useI18n();
   const L: Localize = (ja, en) => (locale === "ja" ? ja : en);
 
+  const queryClient = useQueryClient();
+  const [refreshing, setRefreshing] = useState(false);
   const [range, setRange] = useState<UsageAnalyticsRange>("7d");
   const [breakdownTab, setBreakdownTab] = useState<DashboardBreakdownTab>("bots");
   const [drilldown, setDrilldown] = useState<DrilldownTarget | null>(null);
+  const [detailedJson, setDetailedJson] = useState(false);
   const [copiedJson, setCopiedJson] = useState(false);
+  const botId = drilldown?.kind === "breakdown" && drilldown.item.kind === "bot" ? drilldown.item.id : null;
 
   const summaryQuery = useQuery({
     queryKey: host ? usageAnalyticsSummaryKey(host, range) : ["usage-analytics", "none", "summary", range],
@@ -675,7 +738,7 @@ export function UsageAnalyticsPane({
 
   const botsQuery = useQuery({
     queryKey: host ? usageAnalyticsBotsKey(host, range) : ["usage-analytics", "none", "bots", range],
-    enabled: Boolean(host?.client && active),
+    enabled: Boolean(host?.client && active && botId),
     queryFn: () => host!.client!.listBotUsageAnalytics({ range }),
     staleTime: 30_000,
     retry: false
@@ -683,11 +746,15 @@ export function UsageAnalyticsPane({
 
   const threadsQuery = useQuery({
     queryKey: host ? usageAnalyticsThreadsKey(host, range, "cost") : ["usage-analytics", "none", "threads", range, "cost"],
-    enabled: Boolean(host?.client && active),
-    queryFn: () => host!.client!.listThreadUsageAnalytics({ range, sort: "cost", limit: 30 }),
+    enabled: Boolean(host?.client && active && (breakdownTab === "threads" || drilldown?.kind === "thread")),
+    queryFn: () => host!.client!.listThreadUsageAnalytics({ range, sort: "cost", limit: DASHBOARD_THREAD_FETCH_LIMIT }),
     staleTime: 30_000,
     retry: false
   });
+
+  const aggregateJson = useMemo(() => summaryQuery.data && drilldown?.kind === "json" && !detailedJson
+    ? buildNeutralJsonSnapshot(summaryQuery.data)
+    : "", [summaryQuery.data, drilldown?.kind, detailedJson]);
 
   if (!host?.client) {
     return (
@@ -701,16 +768,36 @@ export function UsageAnalyticsPane({
   const botsData = botsQuery.data;
   const threadsData = threadsQuery.data;
 
-  const botsRows = summary ? buildMeceBotsRows(summary, locale) : [];
-  const projectsRows = summary ? buildMeceProjectsRows(summary, locale) : [];
-  const modelRows = summary ? buildModelRows(summary, locale) : [];
-  const neutralJson = summary ? buildNeutralJsonSnapshot(summary, botsData, threadsData) : "";
+  const rows = summary
+    ? breakdownTab === "bots" ? buildMeceBotsRows(summary, locale)
+      : breakdownTab === "projects" ? buildProjectsRows(summary, locale)
+        : breakdownTab === "models" ? buildModelRows(summary, locale) : []
+    : [];
+  const threadCoverage = threadsData ? threadListCoverage(threadsData, DASHBOARD_THREAD_DISPLAY_LIMIT) : null;
+  const selectedBot = botId ? botsData?.items.find(bot => bot.botId === botId) : undefined;
+  const summaryState = dashboardLoadState(summaryQuery);
+
+  const refreshDetails = async () => {
+    setRefreshing(true);
+    try {
+      await refreshUsageAnalytics(queryClient, host);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  const detailRefresh = <RefreshControl refreshing={refreshing} onRefresh={() => void refreshDetails()} tintColor={colors.fg.secondary} />;
 
   const copyJson = async () => {
-    if (!neutralJson) return;
-    await Clipboard.setStringAsync(neutralJson);
-    setCopiedJson(true);
-    setTimeout(() => setCopiedJson(false), 1800);
+    if (!summary) return;
+    try {
+      await Clipboard.setStringAsync(detailedJson
+        ? buildDetailedJsonSnapshot(summary, botsQuery, threadsQuery, summaryState)
+        : aggregateJson);
+      setCopiedJson(true);
+
+    } catch {
+      Alert.alert(L("コピーできませんでした", "Could not copy JSON"));
+    }
   };
 
   return (
@@ -725,7 +812,10 @@ export function UsageAnalyticsPane({
                 key={opt.id}
                 accessibilityRole="button"
                 accessibilityState={{ selected }}
-                onPress={() => setRange(opt.id)}
+                onPress={() => {
+                  setDrilldown(null);
+                  setRange(opt.id);
+                }}
                 style={[
                   styles.rangePill,
                   selected && { backgroundColor: colors.bg.canvas, borderRadius: radius.xs }
@@ -748,7 +838,11 @@ export function UsageAnalyticsPane({
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={L("一次データ JSON を開く", "Inspect primary JSON")}
-            onPress={() => setDrilldown({ kind: "json" })}
+            onPress={() => {
+              setDetailedJson(false);
+              setCopiedJson(false);
+              setDrilldown({ kind: "json" });
+            }}
             style={[
               styles.jsonBtn,
               { backgroundColor: colors.bg.subtle, borderColor: colors.border.subtle, borderRadius: radius.sm }
@@ -762,6 +856,15 @@ export function UsageAnalyticsPane({
         ) : null}
       </View>
 
+      <Pressable accessibilityRole="button" onPress={() => setDrilldown({ kind: "skills" })}
+        style={[styles.retryButton, { borderRadius: radius.sm, borderColor: colors.border.subtle, backgroundColor: colors.bg.subtle }]}>
+        <Text style={{ fontSize: 12, fontWeight: "600", color: colors.accent.text }}>
+          {L("Skill 利用状況", "Skill usage")}
+        </Text>
+        <ChevronRight size={13} color={colors.accent.text} />
+      </Pressable>
+
+      {summary ? <QueryWarning query={summaryQuery} L={L} /> : null}
       {summaryQuery.isLoading && !summary ? (
         <View style={{ paddingVertical: 32, alignItems: "center" }}>
           <ActivityIndicator color={colors.fg.secondary} />
@@ -772,13 +875,47 @@ export function UsageAnalyticsPane({
         (() => {
           const { totals } = summary;
           const coverage = pricingCoveragePercent(totals);
-          const unpricedTotal = (totals.unpricedModelTurns ?? 0) + totals.contextOnlyTurns;
+          const unpricedTotal = Math.max(0, totals.turns - (totals.pricedTurns ?? 0));
           const heroAmount = formatTotalsAmount(totals);
           const totalTok = totalExactTokens(totals);
           const pricedUsdTotal = summary.byBackend.reduce((acc, b) => acc + (b.totals.estimatedUsd ?? 0), 0);
 
           return (
             <View style={styles.stack}>
+              {summary.recovery?.length ? (
+                <View style={styles.stack}>
+                  <Text style={{ color: colors.fg.primary, fontWeight: "600" }}>
+                    {L("実行中と利用上限で停止したスレッド", "Active threads and quota stops")}
+                  </Text>
+                  <Text style={{ color: colors.fg.secondary }}>
+                    {L("同じ提供元でも枠の共有は未確認です。再開やモデル変更の前に履歴・成果物・未確認の操作を確認してください。",
+                      "A shared quota is possible. Check history, artifacts and pending actions before resuming or switching models.")}
+                  </Text>
+                  {summary.recovery.map(item => (
+                    <Pressable key={item.conversationId} accessibilityRole="button" disabled={!onOpenThread}
+                      onPress={() => onOpenThread?.(item.conversationId)}>
+                      <Text style={{ color: colors.accent.text }}>
+                        {item.backend} · {item.status === "running" ? L("実行中", "Running") : L("上限停止", "Quota stopped")} · {item.title || item.conversationId}
+                      </Text>
+                      <Text style={{ color: colors.fg.secondary }}>
+                        {item.model ?? "?"} · {item.toolCalls ?? "?"} tools · {L("前回完了", "Last completed")} {item.lastCompletedAt ?? "?"}
+                        {item.status === "quota_stopped" ? ` · ${L("枠の回復", "Reset")} ${item.resetAt ?? "?"}` : ""}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+              {totals.uncertainUsageTurns ? (
+                <Text style={{ color: colors.fg.secondary }}>
+                  {L(`区間不明の報告を含む ${totals.uncertainUsageTurns} ターンはトークン・API換算額に誤差があり得ます。`,
+                    `${totals.uncertainUsageTurns} turns have uncertain result boundaries. Token totals and API equivalents may be incomplete.`)}
+                </Text>
+              ) : null}
+              {totals.turns === 0 ? (
+                <Text style={[styles.tabularSmall, { color: colors.fg.secondary }]}>
+                  {L("この期間の利用記録はありません。", "No recorded usage in this range.")}
+                </Text>
+              ) : null}
               {/* 1. Hero Spend Card */}
               <Pressable
                 accessibilityRole="button"
@@ -905,7 +1042,7 @@ export function UsageAnalyticsPane({
               <View style={[styles.card, { backgroundColor: colors.bg.subtle, borderColor: colors.border.subtle, borderRadius: radius.md }]}>
                 <View style={styles.sectionHeadRow}>
                   <Text style={[styles.sectionTitle, { color: colors.fg.secondary }]}>
-                    {L("日別消費と枠イベント", "Daily Spend & Quota Events")}
+                    {L("日別消費と枠イベント（UTC）", "Daily Spend & Quota Events (UTC)")}
                   </Text>
                   <Text style={{ fontSize: 11, color: colors.fg.muted }}>
                     {L("積み上げ / 週リセット / 上限", "Stacked / Reset / Cap")}
@@ -920,8 +1057,10 @@ export function UsageAnalyticsPane({
                   <Text style={[styles.sectionTitle, { color: colors.fg.secondary }]}>
                     {L("消費の内訳", "Breakdown")}
                   </Text>
-                  <Text style={{ fontSize: 11, color: colors.fg.muted }}>
-                    {L("タップで詳細 ›", "Tap for detail ›")}
+                  <Text style={{ fontSize: 11, flexShrink: 1, textAlign: "right", color: colors.fg.muted }}>
+                    {breakdownShareMetric(totals) === "usd"
+                      ? L("期間の算出済 USD に対する割合", "Share of period priced USD")
+                      : L("期間の全ターンに対する割合", "Share of all period turns")}
                   </Text>
                 </View>
 
@@ -953,22 +1092,33 @@ export function UsageAnalyticsPane({
                   })}
                 </View>
 
+                {breakdownTab === "projects" || breakdownTab === "bots" ? (
+                  <Text style={[styles.tabularSmall, { color: colors.fg.secondary }]}>
+                    {breakdownTab === "projects"
+                      ? L("Project ごとの全利用（Bot と直接スレッド）", "All work by project (Bot and direct threads)")
+                      : L("Bot への帰属（Home + Work）と直接スレッド", "Attribution to Bots (Home + Work) and direct threads")}
+                  </Text>
+                ) : null}
+                {breakdownTab === "threads" ? <QueryWarning query={threadsQuery} L={L} /> : null}
+                {breakdownTab === "threads" && threadCoverage && threadCoverage.shown > 0 ? (
+                  <Text style={[styles.tabularSmall, { color: colors.fg.secondary }]}>
+                    {L(`コスト順の上位 ${threadCoverage.shown}件を表示。`, `Showing top ${threadCoverage.shown} by cost ranking. `)}
+                    {threadCoverage.total === null
+                      ? L(`取得 ${threadCoverage.loaded}件・全件数と省略件数は不明。`, `${threadCoverage.loaded} loaded. Total and omitted counts unknown.`)
+                      : L(`全 ${threadCoverage.total}件・省略 ${threadCoverage.omitted}件。`, `${threadCoverage.total} matching, ${threadCoverage.omitted} omitted.`)}
+                  </Text>
+                ) : null}
                 {breakdownTab === "threads" ? (
                   threadsQuery.isLoading && !threadsData ? (
                     <ActivityIndicator size="small" color={colors.fg.secondary} style={{ paddingVertical: 14 }} />
-                  ) : (threadsData?.items.length ?? 0) === 0 ? (
+                  ) : !threadsData ? null : threadsData.items.length === 0 ? (
                     <Text style={{ fontSize: 12, color: colors.fg.muted, paddingVertical: 8 }}>
                       {L("該当スレッドはありません。", "No threads in this range.")}
                     </Text>
                   ) : (
-                    threadsData!.items.slice(0, 12).map((thread, idx) => {
+                    threadsData.items.slice(0, DASHBOARD_THREAD_DISPLAY_LIMIT).map((thread, idx) => {
                       const amount = formatTotalsAmount(thread.totals);
-                      const pct =
-                        totals.estimatedUsd && totals.estimatedUsd > 0 && thread.totals.estimatedUsd
-                          ? Math.round((thread.totals.estimatedUsd / totals.estimatedUsd) * 1000) / 10
-                          : totals.turns > 0
-                            ? Math.round((thread.totals.turns / totals.turns) * 1000) / 10
-                            : 0;
+                      const { sharePercent, barPercent } = shareForItem(thread.totals, totals);
                       return (
                         <Pressable
                           key={thread.conversationId}
@@ -984,15 +1134,17 @@ export function UsageAnalyticsPane({
                               <Text numberOfLines={1} style={{ fontSize: 13, fontWeight: "600", color: colors.fg.primary, flexShrink: 1 }}>
                                 {thread.title?.trim() || L("無題スレッド", "Untitled")}
                               </Text>
-                              {thread.botName ? <StatusBadge compact kind="neutral" label={thread.botName} /> : null}
+                              <StatusBadge compact kind="neutral" label={thread.botId
+                                ? thread.botName || L("Bot 帰属", "Bot")
+                                : L("直接", "Direct")} />
                             </View>
                             <Text style={[styles.tabularMed, { color: colors.fg.primary }]}>
                               {amount.text}
-                              <Text style={{ fontSize: 11, fontWeight: "400", color: colors.fg.muted }}> {pct}%</Text>
+                              {sharePercent !== null ? <Text style={{ fontSize: 11, fontWeight: "400", color: colors.fg.muted }}> {sharePercent}%</Text> : null}
                             </Text>
                           </View>
                           <View style={[styles.barTrack, { backgroundColor: colors.bg.canvas }]}>
-                            <View style={[styles.barFill, { width: `${Math.max(2, Math.min(100, Math.round(pct)))}%`, backgroundColor: colors.accent.solid }]} />
+                            <View style={[styles.barFill, { width: `${barPercent}%`, backgroundColor: colors.accent.solid }]} />
                           </View>
                           <Text style={[styles.tabularSmall, { color: colors.fg.muted }]}>
                             {`${thread.projectName ?? L("Project なし", "No project")} · ${thread.totals.turns}t`}
@@ -1003,33 +1155,25 @@ export function UsageAnalyticsPane({
                   )
                 ) : (
                   (() => {
-                    const list =
-                      breakdownTab === "bots"
-                        ? botsRows
-                        : breakdownTab === "projects"
-                          ? projectsRows
-                          : modelRows;
-                    if (list.length === 0) {
+                    if (rows.length === 0) {
                       return (
                         <Text style={{ fontSize: 12, color: colors.fg.muted, paddingVertical: 8 }}>
-                          {L("データはありません。", "No entries in this range.")}
+                          {totals.turns > 0 && breakdownTab === "bots"
+                            ? L("Bot と直接スレッドへの帰属データを取得できません。", "Bot and direct attribution data is unavailable.")
+                            : L("データはありません。", "No entries in this range.")}
                         </Text>
                       );
                     }
-                    return list.map((item, idx) => {
+                    return rows.map((item, idx) => {
                       const amount = formatTotalsAmount(item.totals);
                       const barColor = item.backend
                         ? providerChartColor(item.backend, colorScheme)
                         : colors.accent.solid;
-                      const matchedBot =
-                        item.kind === "bot" && item.id
-                          ? botsData?.items.find(b => b.botId === item.id)
-                          : undefined;
                       return (
                         <Pressable
                           key={item.key}
                           accessibilityRole="button"
-                          onPress={() => setDrilldown({ kind: "breakdown", item, bot: matchedBot })}
+                          onPress={() => setDrilldown({ kind: "breakdown", item })}
                           style={[
                             styles.bdRow,
                             idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border.subtle }
@@ -1086,7 +1230,14 @@ export function UsageAnalyticsPane({
       ) : null}
 
       {/* ==================== LAYER 2: DRILLDOWN MODAL ==================== */}
-      {drilldown && summary ? (
+      {drilldown?.kind === "skills" ? (
+        <BottomSheetModal visible title={L("Skill 利用状況", "Skill usage")} onClose={() => setDrilldown(null)}>
+          <ScrollView style={{ maxHeight: 520 }} contentContainerStyle={{ paddingBottom: 16 }} refreshControl={detailRefresh}>
+            <SkillUsageList host={host} active={active} range={range} queryKey={[...usageAnalyticsHostKey(host), "skills"]} />
+          </ScrollView>
+        </BottomSheetModal>
+      ) : null}
+      {drilldown && drilldown.kind !== "skills" && summary ? (
         <BottomSheetModal
           visible
           title={
@@ -1102,38 +1253,48 @@ export function UsageAnalyticsPane({
           }
           onClose={() => setDrilldown(null)}
         >
-          <ScrollView style={{ maxHeight: 520 }} contentContainerStyle={{ gap: 12, paddingBottom: 16 }}>
+          <ScrollView style={{ maxHeight: 520 }} contentContainerStyle={{ gap: 12, paddingBottom: 16 }} refreshControl={detailRefresh}>
             {drilldown.kind === "json" ? (
               <>
-                <View style={styles.sectionHeadRow}>
-                  <Text style={{ fontSize: 12, color: colors.fg.secondary }}>
-                    {L("評価ラベルなしの中立一次スナップショット", "Neutral primary-data snapshot")}
+                <Text style={{ fontSize: 12, color: colors.fg.secondary }}>
+                  {detailedJson
+                    ? L("詳細には名前・タイトル・識別子が含まれます。共有先を確認してください。取得済みの一覧のみを含み、省略件数（不明の場合あり）を記録します。ターン明細は含みません。",
+                        "Details include names, titles and identifiers. Check who will receive them. The export includes loaded lists only and reports omitted counts where known. Turn details are excluded.")
+                    : L("期間と数値集計のみをコピーします。", "Copy the period and numeric aggregates.")}
+                </Text>
+                {summaryState === "stale" ? <QueryWarning query={summaryQuery} L={L} /> : null}
+                <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: detailedJson }}
+                  onPress={() => { setDetailedJson(value => !value); setCopiedJson(false); }}>
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: colors.accent.text }}>
+                    {detailedJson ? "☑ " : "☐ "}{L("識別子を含む詳細を追加", "Include details with identifiers")}
                   </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => void copyJson()}
-                    style={[
-                      styles.retryButton,
-                      { borderRadius: radius.sm, borderColor: colors.accent.border, backgroundColor: colors.bg.canvas }
-                    ]}
-                  >
-                    {copiedJson ? <Check size={13} color={colors.status.success} /> : <Copy size={13} color={colors.accent.text} />}
-                    <Text style={{ fontSize: 12, fontWeight: "600", color: copiedJson ? colors.status.success : colors.accent.text }}>
-                      {copiedJson ? L("コピー済", "Copied") : L("JSON をコピー", "Copy JSON")}
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => void copyJson()}
+                  style={[styles.retryButton, { borderRadius: radius.sm, borderColor: colors.accent.border, backgroundColor: colors.bg.canvas }]}
+                >
+                  {copiedJson ? <Check size={13} color={colors.status.success} /> : <Copy size={13} color={colors.accent.text} />}
+                  <Text style={{ fontSize: 12, fontWeight: "600", color: copiedJson ? colors.status.success : colors.accent.text }}>
+                    {copiedJson ? L("コピー済", "Copied") : detailedJson
+                      ? L("詳細 JSON をコピー", "Copy detailed JSON")
+                      : L("集計 JSON をコピー", "Copy aggregate JSON")}
+                  </Text>
+                </Pressable>
+                {aggregateJson ? (
+                  <View style={[styles.jsonBox, { backgroundColor: colors.code.bg, borderColor: colors.border.subtle, borderRadius: radius.sm }]}>
+                    <Text selectable style={{ fontFamily: MONO_FONT_FAMILY, fontSize: 11, color: colors.fg.primary, lineHeight: 16 }}>
+                      {aggregateJson}
                     </Text>
-                  </Pressable>
-                </View>
-                <View style={[styles.jsonBox, { backgroundColor: colors.code.bg, borderColor: colors.border.subtle, borderRadius: radius.sm }]}>
-                  <Text selectable style={{ fontFamily: MONO_FONT_FAMILY, fontSize: 11, color: colors.fg.primary, lineHeight: 16 }}>
-                    {neutralJson}
-                  </Text>
-                </View>
+                  </View>
+                ) : null}
               </>
             ) : drilldown.kind === "thread" ? (
               <ThreadDetailContent
                 host={host}
                 thread={drilldown.thread}
                 range={range}
+                active={active}
                 L={L}
                 onOpenThread={
                   onOpenThread
@@ -1150,8 +1311,8 @@ export function UsageAnalyticsPane({
                   drilldown.kind === "summary"
                     ? summary.totals
                     : drilldown.kind === "provider"
-                      ? drilldown.totals
-                      : drilldown.item.totals;
+                      ? summary.byBackend.find(entry => entry.backend === drilldown.backend)?.totals ?? drilldown.totals
+                      : rows.find(row => row.key === drilldown.item.key)?.totals ?? drilldown.item.totals;
                 const peakPct = contextPeakPercent(targetTotals.peakContextUsed, targetTotals.contextWindow);
                 const amount = formatTotalsAmount(targetTotals);
 
@@ -1181,17 +1342,28 @@ export function UsageAnalyticsPane({
                     ) : null}
 
                     {/* Bot combined threads (Home + Work flat by spend) */}
-                    {drilldown.kind === "breakdown" && drilldown.bot ? (
+                    {botId ? <QueryWarning query={botsQuery} L={L} /> : null}
+                    {botId && botsQuery.isLoading ? <ActivityIndicator size="small" color={colors.fg.secondary} /> : null}
+                    {botId && botsData && !selectedBot ? (
+                      <Text style={[styles.tabularSmall, { color: colors.fg.secondary }]}>
+                        {L("この Bot の詳細はありません。", "No detail for this Bot in this range.")}
+                      </Text>
+                    ) : null}
+                    {selectedBot ? (
                       <View style={[styles.detailBox, { backgroundColor: colors.bg.subtle, borderColor: colors.border.subtle, borderRadius: radius.md }]}>
                         <View style={styles.sectionHeadRow}>
                           <Text style={[styles.detailHead, { color: colors.fg.secondary }]}>
                             {L("所属スレッド（Home + Work 統合）", "Threads (Home + Work combined)")}
                           </Text>
                           <Text style={[styles.tabularSmall, { color: colors.fg.muted }]}>
-                            {drilldown.bot.wakeCount} wakes
+                            {selectedBot.wakeCount} wakes
                           </Text>
                         </View>
-                        {drilldown.bot.threads.slice(0, 10).map((th, i) => (
+                        <Text style={[styles.tabularSmall, { color: colors.fg.secondary }]}>
+                          {L(`取得 ${selectedBot.threads.length}件のうち ${Math.min(selectedBot.threads.length, DASHBOARD_BOT_THREAD_DISPLAY_LIMIT)}件を表示。`,
+                            `Showing ${Math.min(selectedBot.threads.length, DASHBOARD_BOT_THREAD_DISPLAY_LIMIT)} of ${selectedBot.threads.length} loaded threads.`)}
+                        </Text>
+                        {selectedBot.threads.slice(0, DASHBOARD_BOT_THREAD_DISPLAY_LIMIT).map((th, i) => (
                           <Pressable
                             key={th.conversationId}
                             accessibilityRole="button"
@@ -1259,6 +1431,7 @@ const styles = StyleSheet.create({
   stack: { gap: 12 },
   topControls: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     justifyContent: "space-between",
     gap: 8

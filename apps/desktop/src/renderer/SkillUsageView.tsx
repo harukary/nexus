@@ -40,15 +40,25 @@ export function SkillUsageView({ host, range, backend }: { host: HostStatus; ran
     }
   };
 
-  if (!data) return <p className={skills.isError ? "error" : "meta"}>{skills.isError ? "Skill usage unavailable." : "Loading Skill usage…"}</p>;
-  const tax = data.catalogTax;
-  const items = data.items.filter(item => matches(item, filter));
+  const tax = data?.catalogTax;
+  const items = data?.items.filter(item => matches(item, filter)) ?? [];
+  if (!data && !skills.isError) return <p className="meta">Loading Skill usage…</p>;
   return <div className="usage-analytics-stack">
     <p className="meta">
+      Counts reflect recorded reads and mentions in the selected period and provider filter.
+      Older or uninstrumented sessions can miss activity. “No use” means no observed use.
+    </p>
+    {skills.isError && (
+      <div className="ui-banner is-error" role="status">
+        <span>{data ? "Skill usage refresh failed. Showing stale data." : "Skill usage unavailable."}</span>
+        <button type="button" className="secondary" onClick={() => void skills.refetch()}>Retry</button>
+      </div>
+    )}
+    {tax && <p className="meta">
       {tax.autoSkillCount} auto Skills list {formatByteSize(tax.totalAutoFrontmatterBytes)} of descriptions in each session.
       No use: {tax.zeroUseAutoCount} ({formatByteSize(tax.zeroUseAutoFrontmatterBytes)}) · Rare: {tax.rareAutoCount} ({formatByteSize(tax.rareAutoFrontmatterBytes)}).
-      Older history can miss reads.
-    </p>
+    </p>}
+    {data && <>
     <div className="filter-chips usage-analytics-chips-tight" role="group" aria-label="Filter Skills">
       {FILTERS.map(([id, label]) => <button key={id} aria-pressed={filter === id} onClick={() => setFilter(id)}>{label}</button>)}
     </div>
@@ -62,12 +72,15 @@ export function SkillUsageView({ host, range, backend }: { host: HostStatus; ran
             <small>{item.scope}{item.totalBytes === null ? "" : ` · description ${formatByteSize(item.frontmatterBytes)} · SKILL.md ${formatByteSize(item.totalBytes)}`}{item.lastUsedAt ? " · last " + new Date(item.lastUsedAt).toLocaleDateString() : ""}</small>
           </span>
         </span>
-        {item.mode && <select aria-label={"Mode for " + item.name} value={item.mode} disabled={saving || !item.mutable}
+        {item.mode && <select aria-label={"Mode for " + item.name} value={item.mode} disabled={saving || skills.isError || !item.mutable}
           onChange={event => void changeMode(item, event.target.value as SharedSkillMode)}>
           <option value="auto">Auto</option><option value="manual">Manual</option><option value="disabled">Disabled</option>
         </select>}
       </div>)}
-      {!items.length && <div className="ui-empty">No Skills match this filter.</div>}
+      {!items.length && !skills.isError && <div className="ui-empty">
+        {data.items.length ? "No Skills match this filter." : "No Skill usage or catalog entries available for this filter."}
+      </div>}
     </div></div></section>
+    </>}
   </div>;
 }

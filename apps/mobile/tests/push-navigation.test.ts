@@ -119,6 +119,12 @@ describe("Bot notification routes for push and inbox", () => {
     expect(listBots).toHaveBeenCalledOnce();
   });
 
+  it("keeps the original target after an archived Home has been replaced", async () => {
+    const { cache, hosts } = setup();
+    await expect(resolveNotificationRoute(cache, hosts, { ...notification, targetId: "archived-home" }))
+      .resolves.toEqual({kind: "thread", serverId: "s", conversationId: "archived-home"});
+  });
+
   it.each(["ordinary", "work"])("keeps %s Threads on the conversation route", async targetId => {
     const { cache, hosts } = setup();
     await expect(resolveNotificationRoute(cache, hosts, { ...notification, targetId })).resolves.toEqual({

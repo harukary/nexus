@@ -1,3 +1,4 @@
+import { BACKEND_DISPLAY_ORDER } from "./types";
 import type { BackendKind, SharedSkillMode } from "./types";
 
 export type UsageAnalyticsRange = "24h" | "7d" | "30d" | "all";
@@ -48,6 +49,7 @@ export interface UsageAnalyticsWindow {
 
 export interface UsageMetricsTotals {
   turns: number;
+  uncertainUsageTurns?: number;
   exactTokenTurns: number;
   contextOnlyTurns: number;
   pricedTurns?: number;
@@ -190,7 +192,32 @@ export interface UsageAnalyticsInsight {
   botId?: string;
 }
 
+export type ResumptionKind = "same_session" | "backend_change" | "new_session" | "after_compaction" | "unknown";
+export interface UsageResumption {
+  kind: ResumptionKind;
+  turns: number;
+  tokenTurns: number;
+  uncachedInputTokens: number | null;
+  cacheWriteTokens: number | null;
+  toolCalls: number;
+  over1hTurns: number;
+}
+
+export interface UsageRecoveryItem {
+  title: string | null;
+  backend: BackendKind;
+  conversationId: string;
+  status: "running" | "quota_stopped";
+  updatedAt: string;
+  model: string | null;
+  toolCalls: number | null;
+  lastCompletedAt: string | null;
+  resetAt: string | null;
+}
+
 export interface UsageAnalyticsSummaryResponse {
+  recovery?: UsageRecoveryItem[];
+  resumption?: UsageResumption[];
   generatedAt: string;
   window: UsageAnalyticsWindow;
   pricingVersion?: string;
@@ -256,10 +283,12 @@ export interface ThreadUsageAnalyticsListResponse {
   generatedAt: string;
   window: UsageAnalyticsWindow;
   sort: UsageAnalyticsThreadSort;
+  totalCount?: number;
   items: ThreadUsageAnalyticsItem[];
 }
 
 export interface ThreadUsageTurnItem {
+  resumption?: ResumptionKind;
   backend: BackendKind;
   backendSessionId: string;
   turnId: string;
@@ -270,6 +299,8 @@ export interface ThreadUsageTurnItem {
   startedAt: string;
   updatedAt: string;
   prevTurnGapSec: number | null;
+  usageUncertain?: boolean;
+  resultCount?: number | null;
   tokenMetricsKind: UsageTokenMetricsKind;
   pricingStatus?: UsageTurnPricingStatus;
   estimatedUsd?: number | null;
@@ -298,6 +329,7 @@ export interface ThreadUsageAnalyticsDetailResponse {
 }
 
 export interface SkillUsageAnalyticsQuery {
+  projectId?: string;
   range?: UsageAnalyticsRange;
   from?: string;
   to?: string;
@@ -463,5 +495,57 @@ export function tokenCompositionShares(
     cacheWrite: totals.cacheWriteTokens / sum,
     uncachedInput: totals.uncachedInputTokens / sum,
     output: totals.outputTokens / sum
+  };
+}
+
+// Overview shares and the privacy boundary for clipboard exports are shared by both clients.
+export function breakdownShareMetric(grand: UsageMetricsTotals): "usd" | "turns" {
+  return (grand.estimatedUsd ?? 0) > 0 ? "usd" : "turns";
+}
+
+export function shareForItem(item: UsageMetricsTotals, grand: UsageMetricsTotals) {
+  const useUsd = breakdownShareMetric(grand) === "usd";
+  const total = useUsd ? grand.estimatedUsd : grand.turns;
+  const value = useUsd ? item.estimatedUsd : item.turns;
+  const sharePercent = total && value != null ? Math.round(value / total * 1000) / 10 : null;
+  return { sharePercent, barPercent: Math.max(0, Math.min(100, sharePercent ?? 0)) };
+}
+
+export function aggregateTotals(totals: UsageMetricsTotals) {
+  const keys = [
+    "turns", "exactTokenTurns", "contextOnlyTurns", "pricedTurns", "unpricedModelTurns", "uncertainUsageTurns",
+    "estimatedUsd", "uncachedInputTokens", "cacheReadTokens", "cacheWriteTokens",
+    "cacheWrite5mTokens", "cacheWrite1hTokens", "cacheWriteOtherTokens", "outputTokens",
+    "reasoningTokens", "weightedTokens", "cacheHitRate", "over1hTurns", "stepCount",
+    "peakContextUsed", "contextWindow", "sumStepContext", "toolCalls"
+  ] as const;
+  return Object.fromEntries(keys.map(key => {
+    const value = totals[key];
+    return [key, typeof value === "number" && Number.isFinite(value) ? value : null];
+  }));
+}
+
+function safeTimestamp(value: string | null) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)
+    ? value
+    : null;
+}
+
+export function exportPeriod({ range, from, to }: UsageAnalyticsWindow) {
+  return {
+    range: ["24h", "7d", "30d", "all"].includes(range) ? range : null,
+    from: safeTimestamp(from),
+    to: safeTimestamp(to)
+  };
+}
+
+export function buildNeutralTelemetryJson(summary: UsageAnalyticsSummaryResponse) {
+  return {
+    window: exportPeriod(summary.window),
+    totals: aggregateTotals(summary.totals),
+    byBackend: BACKEND_DISPLAY_ORDER.flatMap(backend => {
+      const entry = summary.byBackend.find(item => item.backend === backend);
+      return entry ? [{ backend, totals: aggregateTotals(entry.totals) }] : [];
+    })
   };
 }

@@ -19,6 +19,7 @@ import {
   buildDashboardThreadQuery,
   buildNeutralTelemetryJson,
   computeBreakdownShares,
+  describeThreadCoverage,
   formatBotRoleLabel,
   formatDashboardAmount,
   isUnsupportedDashboardError,
@@ -656,11 +657,11 @@ describe("AnalyticsView (Neon 2-layer Dashboard)", () => {
           sumStepContext: 1_700_000
         })
       }
-    ]);
+    ], makeTotals({ estimatedUsd: 20 }));
     expect(shares.mode).toBe("usd");
-    expect(shares.values[0]?.sharePercent).toBe(80);
-    expect(shares.values[0]?.barPercent).toBe(100);
-    expect(shares.values[1]?.sharePercent).toBe(20);
+    expect(shares.values[0]?.sharePercent).toBe(40);
+    expect(shares.values[0]?.barPercent).toBe(40);
+    expect(shares.values[1]?.sharePercent).toBe(10);
     expect(shares.values[2]?.sharePercent).toBeNull();
     expect(shares.values[2]?.barPercent).toBe(0);
   });
@@ -707,7 +708,10 @@ describe("AnalyticsView (Neon 2-layer Dashboard)", () => {
       byModel: [
         { backend: "claude", model: "claude-sonnet-4-6", priced: true, totals: makeTotals({ estimatedUsd: 18.5, pricedTurns: 10 }) }
       ],
-      attribution: [],
+      attribution: [
+        { kind: "project", id: "proj-1", label: "Direct-only result", slug: null, threadCount: 1,
+          backends: ["claude"], totals: makeTotals({ turns: 3 }) }
+      ],
       daily: [
         {
           date: "2026-12-27",
@@ -822,8 +826,14 @@ describe("AnalyticsView (Neon 2-layer Dashboard)", () => {
     expect(chart.hasWeeklyReset).toBe(true);
     expect(chart.hasFiveHourCap).toBe(true);
 
-    const neutralPayload = buildNeutralTelemetryJson(summary);
-    expect("insights" in neutralPayload).toBe(false);
+    const neutralPayload = buildNeutralTelemetryJson({
+      ...summary,
+      totals: { ...summary.totals, unpricedModels: ["private-model"] }
+    });
+    expect(Object.keys(neutralPayload)).toEqual(["window", "totals", "byBackend"]);
+    expect(neutralPayload.totals).toMatchObject({ turns: 14, pricedTurns: 10, contextOnlyTurns: 4 });
+    expect(neutralPayload.byBackend).toHaveLength(2);
+    expect(JSON.stringify(neutralPayload)).not.toMatch(/private-model|proj-1|Nexus Core|claude-sonnet|shared::5h|Hidden insight/);
 
     qc.setQueryData([...scope, "usage-analytics", "summary", "7d", "all"], summary);
 
@@ -852,11 +862,17 @@ describe("AnalyticsView (Neon 2-layer Dashboard)", () => {
       expect(html).toContain("Weekly reset");
       expect(html).toContain("5h cap");
       expect(html).toContain("Nexus Core");
-      expect(html).toContain("Raw telemetry JSON");
+      expect(html).toContain("Telemetry JSON");
+      expect(html).toContain("Aggregate-only telemetry");
+      expect(html).toContain("Include details with identifiers");
+      expect(html).toContain("3 direct · 7 Bot turns");
+      expect(html).toContain("Share of all priced API equivalent");
+      expect(html).toContain("Rolling 24h");
+      expect(html).toContain("Daily trend (UTC)");
       expect(html).not.toContain("Hidden insight");
       expect(html).not.toContain("Home+Work");
       expect(html).not.toContain("Home + Work");
-      expect(html).not.toContain("Skills");
+      expect(html).toContain("Skill usage");
 
       // Empty state rendering
       qc.setQueryData([...scope, "usage-analytics", "summary", "7d", "all"], {
@@ -896,4 +912,79 @@ describe("AnalyticsView (Neon 2-layer Dashboard)", () => {
       qc.clear();
     }
   });
+  it("reports capped and unknown thread counts while sharing against all filtered work", () => {
+    const items = Array.from({ length: 50 }, (_, index) => ({
+      conversationId: `private-thread-${index}`,
+      title: `Thread ${index}`,
+      projectId: null, projectName: null, botId: null, botName: null, botSlug: null, botRole: null,
+      backends: [], models: [], totals: makeTotals({ turns: 1, estimatedUsd: 1 }),
+      lastActivityAt: "2026-12-28T07:00:00Z"
+    }));
+    const list = {
+      generatedAt: "2026-12-28T07:00:00Z",
+      window: { range: "7d", from: null, to: null },
+      sort: "cost",
+      items
+    } satisfies ThreadUsageAnalyticsListResponse;
+    expect(describeThreadCoverage({ ...list, totalCount: 80 }, 50)).toBe("Showing top 50 of 80 matching threads · 30 omitted");
+    expect(describeThreadCoverage(list, 50)).toBe("Showing 50 (up to 50) · Total matching threads unknown");
+    expect(describeThreadCoverage({ ...list, totalCount: 50 }, 50)).toBe("Showing 50 of 50 matching threads");
+    const shares = computeBreakdownShares(items, makeTotals({ turns: 80, estimatedUsd: 100 }));
+    expect(shares.values.every(value => value.sharePercent === 1 && value.barPercent === 1)).toBe(true);
+  });
+
+  it("retains summary and stale thread rows on partial failure, with scoped retries", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
+    const window = { range: "7d", from: null, to: null } as const;
+    const totals = makeTotals({ turns: 1, estimatedUsd: 1 });
+    const item = {
+      conversationId: "private-thread", title: "Cached thread", totals,
+      projectId: null, projectName: null, botId: null, botName: null, botSlug: null, botRole: null,
+      backends: [], models: [], lastActivityAt: "2026-12-28T07:00:00Z"
+    };
+    const generatedAt = "2026-12-28T07:00:00Z";
+    const threadsKey = [...scope, "usage-analytics", "threads", "7d", "all", "cost"];
+    const summaryKey = [...scope, "usage-analytics", "summary", "7d", "all"];
+    const failure = new Error("private provider error");
+    const fail = async () => { throw failure; };
+    qc.setQueryData(summaryKey, {
+      generatedAt, window, totals: { ...totals, turns: 2, estimatedUsd: 2 },
+      byProject: [], byOrigin: [], byBackend: [{ backend: "claude", totals }],
+      daily: [], cacheGapBuckets: [], insights: []
+    } satisfies UsageAnalyticsSummaryResponse);
+    const render = () => renderToStaticMarkup(createElement(
+      QueryClientProvider, { client: qc },
+      createElement(AnalyticsView, {
+        hosts: [HOST], hostId: HOST.serverId, setHostId: () => {}, picker: false,
+        openThread: () => {}, initialBreakdown: "threads", initialSelectedKey: "thread:private-thread"
+      })
+    ));
+    try {
+      await expect(qc.fetchQuery({ queryKey: threadsKey, queryFn: fail })).rejects.toBe(failure);
+      let html = render();
+      expect(html).toContain("Partial dashboard: Thread telemetry unavailable.");
+      expect(html).toContain("Retry");
+      expect(html).toContain("Providers");
+      expect(html).not.toContain("No Threads recorded");
+
+      qc.setQueryData(threadsKey, { generatedAt, window, sort: "cost", items: [item], totalCount: 2 });
+      qc.setQueryData([...scope, "usage-analytics", "thread-detail", item.conversationId, "7d", "all"], {
+        generatedAt, window, thread: item, turns: []
+      } satisfies ThreadUsageAnalyticsDetailResponse);
+      await expect(qc.fetchQuery({ queryKey: threadsKey, queryFn: fail })).rejects.toBe(failure);
+      await expect(qc.fetchQuery({ queryKey: [...scope, "usage"], queryFn: fail })).rejects.toBe(failure);
+      html = render();
+      expect(html).toContain("Partial dashboard: Account quota unavailable.");
+      expect(html).toContain("Thread telemetry refresh failed. Showing stale data.");
+      expect(html).toContain("Showing top 1 of 2 matching threads · 1 omitted");
+      expect(html).toContain("Cached thread");
+      expect(html).toContain("0 of 1 recorded turns · 1 omitted");
+      expect(html).not.toContain(failure.message);
+      await expect(qc.fetchQuery({ queryKey: summaryKey, queryFn: fail })).rejects.toBe(failure);
+      expect(render()).toContain("Telemetry refresh failed. Showing stale data.");
+    } finally {
+      qc.clear();
+    }
+  });
+
 });

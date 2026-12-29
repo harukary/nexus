@@ -127,12 +127,17 @@ test("Dashboard Neon 2-layer telemetry: populated, light/dark, responsive 960px,
     await breakdown.scrollIntoViewIfNeeded();
     await shot(page, "04-dashboard-breakdowns.png");
 
-    // Open Layer 2 raw JSON drawer, verify payload and Escape-to-close.
+    // Verify aggregate defaults, explicit details, and Escape-to-close.
     await page.locator(".dashboard-json-btn").click();
-    const drawer = page.getByRole("dialog", { name: "Raw telemetry JSON" });
+    const drawer = page.getByRole("dialog", { name: "Telemetry JSON" });
     await expect(drawer).toBeVisible();
     await expect(drawer.locator(".dashboard-json-pre")).toContainText('"byBackend"');
+    await expect(drawer.locator(".dashboard-json-pre")).not.toContainText('"quotaHistory"');
+    await expect(drawer.locator(".dashboard-json-pre")).not.toContainText("Nexus Core");
+    await drawer.getByRole("checkbox", { name: "Include details with identifiers" }).check();
     await expect(drawer.locator(".dashboard-json-pre")).toContainText('"quotaHistory"');
+    await expect(drawer).toContainText("Thread lists and turn details are excluded");
+    await drawer.getByRole("checkbox", { name: "Include details with identifiers" }).uncheck();
     await expect(drawer.locator(".dashboard-json-pre")).not.toContainText('"insights"');
     await shot(page, "05-dashboard-json.png");
     await page.keyboard.press("Escape");
@@ -141,10 +146,16 @@ test("Dashboard Neon 2-layer telemetry: populated, light/dark, responsive 960px,
     // Filter by provider and range, then reset.
     await page.getByRole("group", { name: "Provider filter" }).getByRole("button", { name: "Claude" }).click();
     await expect(page.locator(".dashboard-provider-card")).toHaveCount(1);
-    await page.getByRole("group", { name: "Time range" }).getByRole("button", { name: "Today" }).click();
+    await page.getByRole("group", { name: "Time range" }).getByRole("button", { name: "Rolling 24h" }).click();
     await expect(page.locator(".dashboard-hero-figure")).toContainText("$");
     await page.getByRole("group", { name: "Provider filter" }).getByRole("button", { name: "All" }).click();
     await page.getByRole("group", { name: "Time range" }).getByRole("button", { name: "7d" }).click();
+
+    await page.getByRole("button", { name: "Skill usage", exact: true }).click();
+    await expect(page.getByRole("region", { name: "Skill usage" })).toContainText("no observed use");
+    await page.getByRole("button", { name: "Refresh dashboard" }).click();
+    await page.getByRole("button", { name: "Back to overview" }).click();
+    await expect(page.locator(".dashboard-hero")).toBeVisible();
 
     // Switch to Beta host (zero recorded turns) for empty state screenshot.
     await page.locator(".sidebar").getByRole("button", { name: "Beta", exact: true }).click();

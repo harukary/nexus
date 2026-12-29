@@ -1172,6 +1172,7 @@ mark{background:color-mix(in srgb,#ffd54a 55%,transparent);color:inherit;border-
 .dashboard-breakdown-right{display:flex;align-items:center;gap:8px;flex:none}
 .dashboard-sort-label{display:inline-flex;align-items:center;gap:6px}
 .dashboard-sort-label select{width:auto;min-height:26px;padding:2px 26px 2px 8px;font-size:12px}
+.dashboard-breakdown-note{display:flex;gap:4px 14px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid var(--border-subtle)}
 .dashboard-breakdown-list{display:grid}
 .dashboard-breakdown-item{border-bottom:1px solid var(--border-subtle)}
 .dashboard-breakdown-item:last-child{border-bottom:0}
@@ -1217,6 +1218,8 @@ mark{background:color-mix(in srgb,#ffd54a 55%,transparent);color:inherit;border-
 .dashboard-json-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid var(--border);flex:none}
 .dashboard-json-head>div:first-child{min-width:0}
 .dashboard-json-head h2{font-size:14.5px;font-weight:640}
+.dashboard-json-options{display:grid;gap:5px;padding:10px 18px;border-bottom:1px solid var(--border-subtle)}
+.dashboard-json-options label{display:flex;align-items:center;gap:8px}
 .dashboard-json-pre{flex:1;min-height:0;overflow:auto;margin:0;padding:14px 18px;font:12px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg);background:var(--chrome);white-space:pre;tab-size:2}
 
 /* Responsive adaptation inside stage container (e.g. 960px window width) */

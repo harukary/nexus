@@ -1,12 +1,13 @@
 import { BACKEND_DISPLAY_ORDER, type BackendKind } from "@nexus/client/types";
 import {
+  breakdownShareMetric, buildNeutralTelemetryJson, shareForItem,
   formatEstimatedUsd,
   formatTokenCount,
   totalExactTokens,
   type BotUsageAnalyticsResponse,
   type ThreadUsageAnalyticsListResponse,
   type UsageAnalyticsSummaryResponse,
-  type UsageAttributionItem,
+  type ThreadUsageAnalyticsDetailResponse,
   type UsageDailyBackendPoint,
   type UsageMetricsTotals,
   type UsageModelBreakdown,
@@ -32,7 +33,7 @@ export interface DailyStackedBar {
   totalValue: number;
   turns: number;
   estimatedUsd: number | null;
-  segments: Array<{ backend: BackendKind; value: number; estimatedUsd: number | null; turns: number }>;
+  segments: Array<{ backend: BackendKind | null; value: number; estimatedUsd: number | null; turns: number }>;
   resetBackends: BackendKind[];
   capHitBackends: BackendKind[];
 }
@@ -48,7 +49,7 @@ export interface DailyChartModel {
 
 export interface BreakdownRowItem {
   key: string;
-  kind: "bot" | "project" | "unassigned" | "non_bot_total" | "bots_total" | "model";
+  kind: "bot" | "project" | "unassigned" | "non_bot_total" | "model";
   id: string | null;
   label: string;
   sublabel: string;
@@ -331,7 +332,7 @@ export function buildDailyChartModel(summary: UsageAnalyticsSummaryResponse): Da
     } else if (fallbackDay) {
       const val = metric === "usd" ? (fallbackDay.estimatedUsd ?? 0) : fallbackDay.turns;
       segments.push({
-        backend: "claude",
+        backend: null,
         value: val,
         estimatedUsd: fallbackDay.estimatedUsd ?? null,
         turns: fallbackDay.turns
@@ -371,17 +372,7 @@ export function buildDailyChartModel(summary: UsageAnalyticsSummaryResponse): Da
   };
 }
 
-function shareForItem(item: UsageMetricsTotals, grand: UsageMetricsTotals): { sharePercent: number | null; barPercent: number } {
-  if (grand.estimatedUsd && grand.estimatedUsd > 0 && item.estimatedUsd !== null && item.estimatedUsd !== undefined) {
-    const pct = Math.round((item.estimatedUsd / grand.estimatedUsd) * 1000) / 10;
-    return { sharePercent: pct, barPercent: Math.max(2, Math.min(100, Math.round(pct))) };
-  }
-  if (grand.turns > 0) {
-    const pct = Math.round((item.turns / grand.turns) * 1000) / 10;
-    return { sharePercent: pct, barPercent: Math.max(2, Math.min(100, Math.round(pct))) };
-  }
-  return { sharePercent: null, barPercent: 0 };
-}
+export { breakdownShareMetric, shareForItem };
 
 function formatTurnsAndTokens(totals: UsageMetricsTotals, locale: "ja" | "en", threadCount?: number): string {
   const parts: string[] = [];
@@ -398,27 +389,13 @@ function formatTurnsAndTokens(totals: UsageMetricsTotals, locale: "ja" | "en", t
   return parts.join(" · ");
 }
 
-function fallbackAttribution(summary: UsageAnalyticsSummaryResponse): UsageAttributionItem[] {
-  if (summary.attribution && summary.attribution.length > 0) return summary.attribution;
-  return summary.byProject.map(p => ({
-    kind: p.projectId ? "project" : "unassigned",
-    id: p.projectId,
-    label: p.projectId ? p.projectName : "No project",
-    slug: null,
-    threadCount: 0,
-    backends: [],
-    totals: p.totals
-  }));
-}
-
-/** MECE breakdown centered on Bots (each Bot Home+Work merged) + non-Bot threads row = 100% of totals. */
 export function buildMeceBotsRows(
   summary: UsageAnalyticsSummaryResponse,
   locale: "ja" | "en"
 ): BreakdownRowItem[] {
-  const items = fallbackAttribution(summary);
+  const items = summary.attribution ?? [];
   const botItems = items.filter(i => i.kind === "bot");
-  const nonBotItems = items.filter(i => i.kind !== "bot");
+  const nonBotItems = items.filter(i => i.kind === "project");
 
   const rows: BreakdownRowItem[] = botItems.map(item => {
     const { sharePercent, barPercent } = shareForItem(item.totals, summary.totals);
@@ -444,7 +421,7 @@ export function buildMeceBotsRows(
       key: "non-bot-total",
       kind: "non_bot_total",
       id: null,
-      label: locale === "ja" ? "直接スレッド（Bot外）" : "Direct threads (non-Bot)",
+      label: locale === "ja" ? "直接スレッド（Project あり）" : "Direct threads (with project)",
       sublabel: formatTurnsAndTokens(merged, locale, threadCount),
       tag: null,
       sharePercent,
@@ -454,53 +431,31 @@ export function buildMeceBotsRows(
     });
   }
 
+  for (const item of items.filter(i => i.kind === "unassigned")) {
+    rows.push({
+      key: "direct-no-project", kind: "unassigned", id: null,
+      label: locale === "ja" ? "直接スレッド（Project なし）" : "Direct threads (no project)",
+      sublabel: formatTurnsAndTokens(item.totals, locale, item.threadCount), tag: null,
+      ...shareForItem(item.totals, summary.totals), totals: item.totals, threadCount: item.threadCount
+    });
+  }
   return rows;
 }
 
-/** MECE breakdown: non-Bot Projects + non-Bot No project + Bots (Home+Work merged) = 100% of totals. */
-export function buildMeceProjectsRows(
+export function buildProjectsRows(
   summary: UsageAnalyticsSummaryResponse,
   locale: "ja" | "en"
 ): BreakdownRowItem[] {
-  const items = fallbackAttribution(summary);
-  const nonBotItems = items.filter(i => i.kind !== "bot");
-  const botItems = items.filter(i => i.kind === "bot");
-
-  const rows: BreakdownRowItem[] = nonBotItems.map(item => {
-    const { sharePercent, barPercent } = shareForItem(item.totals, summary.totals);
-    return {
-      key: `${item.kind}:${item.id ?? "none"}`,
-      kind: item.kind === "project" ? "project" : "unassigned",
-      id: item.id,
-      label: item.kind === "unassigned" ? (locale === "ja" ? "Project なし" : "No project") : item.label,
-      sublabel: formatTurnsAndTokens(item.totals, locale, item.threadCount),
-      tag: null,
-      sharePercent,
-      barPercent,
-      totals: item.totals,
-      threadCount: item.threadCount
-    };
-  });
-
-  if (botItems.length > 0) {
-    const merged = mergeTotals(botItems.map(i => i.totals));
-    const threadCount = botItems.reduce((sum, i) => sum + i.threadCount, 0);
-    const { sharePercent, barPercent } = shareForItem(merged, summary.totals);
-    rows.push({
-      key: "bots-total",
-      kind: "bots_total",
-      id: null,
-      label: locale === "ja" ? `Bots（${botItems.length}件合算）` : `Bots (${botItems.length} combined)`,
-      sublabel: formatTurnsAndTokens(merged, locale, threadCount),
-      tag: "Home+Work",
-      sharePercent,
-      barPercent,
-      totals: merged,
-      threadCount
-    });
-  }
-
-  return rows;
+  return summary.byProject.map(project => ({
+    key: JSON.stringify(["project", project.projectId]),
+    kind: project.projectId === null ? "unassigned" : "project",
+    id: project.projectId,
+    label: project.projectId === null ? (locale === "ja" ? "Project なし" : "No project") : project.projectName,
+    sublabel: formatTurnsAndTokens(project.totals, locale),
+    tag: null,
+    totals: project.totals,
+    ...shareForItem(project.totals, summary.totals)
+  }));
 }
 
 export function buildModelRows(
@@ -533,7 +488,7 @@ export function buildModelRows(
 }
 
 export function formatTotalsAmount(totals: UsageMetricsTotals): { text: string; partial: boolean } {
-  const unpricedCount = (totals.unpricedModelTurns ?? 0) + totals.contextOnlyTurns;
+  const unpricedCount = totals.turns - (totals.pricedTurns ?? 0);
   const partial = unpricedCount > 0 && (totals.pricedTurns ?? 0) > 0;
   return {
     text: formatEstimatedUsd(totals.estimatedUsd, { partial }),
@@ -541,56 +496,64 @@ export function formatTotalsAmount(totals: UsageMetricsTotals): { text: string; 
   };
 }
 
-/** Neutral, machine-readable primary-data snapshot for AI operational review (zero evaluative fields). */
-export function buildNeutralJsonSnapshot(
+export const DASHBOARD_THREAD_FETCH_LIMIT = 30;
+export const DASHBOARD_THREAD_DISPLAY_LIMIT = 12;
+export const DASHBOARD_TURN_DISPLAY_LIMIT = 20;
+export const DASHBOARD_BOT_THREAD_DISPLAY_LIMIT = 10;
+
+// Accept the optional count while supporting clients and hosts that predate it.
+type CountedThreads = ThreadUsageAnalyticsListResponse & { totalCount?: number };
+
+export function threadListCoverage(data: CountedThreads, displayLimit: number) {
+  const loaded = data.items.length;
+  const shown = Math.min(loaded, displayLimit);
+  const reported = data.totalCount;
+  const total = typeof reported === "number" && Number.isSafeInteger(reported) && reported >= loaded
+    ? reported
+    : null;
+  return { loaded, shown, total, omitted: total === null ? null : total - shown };
+}
+
+export function threadTurnCoverage(data: ThreadUsageAnalyticsDetailResponse) {
+  const loaded = data.turns.length;
+  const total = data.thread?.totals.turns ?? loaded;
+  const shown = Math.min(loaded, DASHBOARD_TURN_DISPLAY_LIMIT);
+  return { loaded, shown, total, omitted: Math.max(0, total - shown, loaded - shown) };
+}
+
+export type DashboardLoadState = "unloaded" | "loading" | "error" | "stale" | "ready";
+
+export function dashboardLoadState(query: { data?: unknown; isError: boolean; isFetching: boolean }): DashboardLoadState {
+  if (query.isError) return query.data === undefined ? "error" : "stale";
+  if (query.data !== undefined) return "ready";
+  return query.isFetching ? "loading" : "unloaded";
+}
+
+export function buildNeutralJsonSnapshot(summary: UsageAnalyticsSummaryResponse): string {
+  return JSON.stringify(buildNeutralTelemetryJson(summary), null, 2);
+}
+
+export function buildDetailedJsonSnapshot(
   summary: UsageAnalyticsSummaryResponse,
-  bots?: BotUsageAnalyticsResponse,
-  threads?: ThreadUsageAnalyticsListResponse
+  bots: { data?: BotUsageAnalyticsResponse; isError: boolean; isFetching: boolean },
+  threads: { data?: CountedThreads; isError: boolean; isFetching: boolean },
+  summaryState: DashboardLoadState
 ): string {
-  const snapshot = {
-    generatedAt: summary.generatedAt,
-    window: summary.window,
-    pricingVersion: summary.pricingVersion ?? null,
-    pricingNote: summary.pricingNote ?? null,
-    totals: summary.totals,
-    byBackend: summary.byBackend,
-    byModel: summary.byModel ?? [],
-    attributionMece: summary.attribution ?? [],
-    cacheGapBuckets: summary.cacheGapBuckets,
-    dailyByBackend: summary.dailyByBackend ?? [],
-    quotaHistory: (summary.quotaHistory ?? []).map(b => ({
-      backend: b.backend,
-      windows: b.windows.map(w => ({
-        windowKey: w.windowKey,
-        label: w.label,
-        durationMinutes: w.durationMinutes,
-        latestUsedPercent: w.latestUsedPercent,
-        latestResetsAt: w.latestResetsAt,
-        peakUsedPercent: w.peakUsedPercent,
-        consumedDeltaPercent: w.consumedDeltaPercent,
-        resetEvents: w.resetEvents,
-        capHitCount: w.capHitCount,
-        capHitDates: w.capHitDates,
-        pointCount: w.points.length
-      }))
-    })),
-    botsCombined: (bots?.items ?? []).map(b => ({
-      botId: b.botId,
-      slug: b.slug,
-      name: b.name,
-      wakeCount: b.wakeCount,
-      threadCount: b.threads.length,
-      totals: b.totals
-    })),
-    topThreads: (threads?.items ?? []).slice(0, 15).map(t => ({
-      conversationId: t.conversationId,
-      title: t.title,
-      projectName: t.projectName,
-      botName: t.botName,
-      backends: t.backends,
-      models: t.models,
-      totals: t.totals
-    }))
-  };
-  return JSON.stringify(snapshot, null, 2);
+  return JSON.stringify({
+    coverage: {
+      summary: summaryState,
+      bots: { state: dashboardLoadState(bots), exported: bots.data?.items.length ?? 0 },
+      threads: {
+        state: dashboardLoadState(threads),
+        ...(threads.data ? threadListCoverage(threads.data, threads.data.items.length) : {
+          loaded: 0, shown: 0, total: null, omitted: null
+        }),
+        exported: threads.data?.items.length ?? 0
+      },
+      turnDetailsIncluded: false
+    },
+    summary,
+    bots: bots.data?.items ?? [],
+    threads: threads.data?.items ?? []
+  }, null, 2);
 }

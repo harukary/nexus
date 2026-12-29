@@ -4,26 +4,26 @@ import { buildGatewayEnv, CliInputError, loadNexusDotenv, requestJson } from "..
 
 export const VALID_RANGES = ["24h", "7d", "30d", "all"];
 export const VALID_BACKENDS = ["codex", "claude", "opencode", "antigravity"];
-export const VALID_SORTS = ["weighted", "cache_write", "cache_read", "context_load", "turns", "recent"];
+export const VALID_SORTS = ["weighted", "cost", "cache_write", "cache_read", "context_load", "turns", "recent"];
 export const VALID_SCOPES = ["common", "user", "repository", "unlisted"];
 export const VALID_MODES = ["auto", "manual", "disabled"];
 
 export const usage = `Usage:
   nexusctl usage summary [--range 24h|7d|30d|all] [--from ISO] [--to ISO] [--backend codex|claude|opencode|antigravity] [--project <id>] [--bot <id>] [--origin <origin>] [--json] [--pretty]
   nexusctl usage bots [--range 24h|7d|30d|all] [--from ISO] [--to ISO] [--backend codex|claude|opencode|antigravity] [--json] [--pretty]
-  nexusctl usage threads [--range 24h|7d|30d|all] [--from ISO] [--to ISO] [--backend codex|claude|opencode|antigravity] [--project <id>] [--bot <id>] [--origin <origin>] [--sort weighted|cache_write|cache_read|context_load|turns|recent] [--limit N] [--json] [--pretty]
+  nexusctl usage threads [--range 24h|7d|30d|all] [--from ISO] [--to ISO] [--backend codex|claude|opencode|antigravity] [--project <id>] [--bot <id>] [--origin <origin>] [--sort weighted|cost|cache_write|cache_read|context_load|turns|recent] [--limit N] [--json] [--pretty]
   nexusctl usage thread <conversation-id> [--range 24h|7d|30d|all] [--from ISO] [--to ISO] [--json] [--pretty]
-  nexusctl usage skills [--range 24h|7d|30d|all] [--from ISO] [--to ISO] [--backend codex|claude|opencode|antigravity] [--scope common|user|repository|unlisted] [--mode auto|manual|disabled] [--unused-only] [--json] [--pretty]
+  nexusctl usage skills [--range 24h|7d|30d|all] [--from ISO] [--to ISO] [--backend codex|claude|opencode|antigravity] [--project <id>] [--scope common|user|repository|unlisted] [--mode auto|manual|disabled] [--unused-only] [--json] [--pretty]
 
 Options:
-  --range        Time window: 24h, 7d (default), 30d, or all
+  --range        Rolling time window (UTC): 24h, 7d (default), 30d, or all
   --from         ISO-8601 start timestamp override
   --to           ISO-8601 end timestamp override
   --backend      Filter by backend: codex, claude, opencode, or antigravity
   --project      Filter by project ID
   --bot          Filter by bot ID
   --origin       Filter by trigger origin (e.g. human, cron, system, task, goal)
-  --sort         Thread sort order: weighted, cache_write, cache_read, context_load, turns, recent
+  --sort         Thread sort order: weighted, cost (API equivalent), cache_write, cache_read, context_load, turns, recent
   --limit        Max threads to return (1-200)
   --scope        Filter skills by scope: common, user, repository, or unlisted
   --mode         Filter skills by mode: auto, manual, or disabled
@@ -36,7 +36,7 @@ const ALLOWED_FLAGS = {
   bots: ["range", "from", "to", "backend", "json", "pretty"],
   threads: ["range", "from", "to", "backend", "project", "bot", "origin", "sort", "limit", "json", "pretty"],
   thread: ["range", "from", "to", "json", "pretty"],
-  skills: ["range", "from", "to", "backend", "scope", "mode", "unused-only", "json", "pretty"]
+  skills: ["range", "from", "to", "backend", "project", "scope", "mode", "unused-only", "json", "pretty"]
 };
 
 const BOOLEAN_FLAGS = new Set(["json", "pretty", "unused-only"]);
@@ -297,8 +297,8 @@ function formatWindow(window) {
   if (!window) return "range=—";
   const range = `range=${window.range ?? "—"}`;
   if (window.from || window.to) {
-    const from = window.from ? String(window.from).slice(0, 10) : "…";
-    const to = window.to ? String(window.to).slice(0, 10) : "now";
+    const from = window.from ? String(window.from) : "…";
+    const to = window.to ? String(window.to) : "now";
     return `${range}, ${from}..${to}`;
   }
   return range;
@@ -352,6 +352,11 @@ function formatTable(headers, rows, rightAlign = []) {
   return [renderRow(headers), ...rows.map(renderRow)];
 }
 
+function apiEquivalent(totals) {
+  const usd = Number.isFinite(totals.estimatedUsd) ? "$" + totals.estimatedUsd.toFixed(4) : "—";
+  return usd + " (" + (totals.pricedTurns ?? "?") + "/" + totals.turns + " priced)";
+}
+
 function formatTotalsBlock(totals) {
   if (!totals) return ["  (no totals)"];
   const ctxOnly = isContextOnlyTotals(totals);
@@ -369,7 +374,8 @@ function formatTotalsBlock(totals) {
   const reasoning = ctxOnly ? "—" : formatTokenCount(totals.reasoningTokens);
 
   return [
-    `  weighted=${weighted}  turns=${totals.turns} (exact=${totals.exactTokenTurns}, ctx-only=${totals.contextOnlyTurns})  cache-hit=${cacheHit}  >1h-cold=${totals.over1hTurns}`,
+    `  API equivalent (not billed): ${apiEquivalent(totals)}  uncertain usage turns=${totals.uncertainUsageTurns ?? "?"}`,
+    `  weighted=${weighted}  turns=${totals.turns} (exact=${totals.exactTokenTurns}, ctx-only=${totals.contextOnlyTurns})  cache-hit=${cacheHit}  >1h-gap=${totals.over1hTurns}`,
     `  input=${input}  cache-read=${cacheRead}  cache-write=${cacheWrite}  output=${output}  reasoning=${reasoning}`,
     `  context-load=${formatContextLoad(totals.sumStepContext, { contextOnly: ctxOnly })}  steps=${totals.stepCount}  peak-ctx=${formatPeakContext(totals.peakContextUsed, totals.contextWindow)}  tools=${totals.toolCalls}`
   ];
@@ -377,6 +383,12 @@ function formatTotalsBlock(totals) {
 
 export function renderSummary(data) {
   const lines = [`Usage Analytics Summary (${formatWindow(data?.window)})`];
+  if (data?.recovery?.length) {
+    lines.push("Active Threads and quota stops by backend (shared quota unconfirmed). Check history before retrying.");
+    for (const item of data.recovery) {
+      lines.push(`  ${item.backend} ${item.status} ${item.conversationId} last-completed=${item.lastCompletedAt ?? "?"} reset=${item.resetAt ?? "?"} tools=${item.toolCalls ?? "?"}`);
+    }
+  }
   const totals = data?.totals;
   if (!totals || totals.turns === 0) {
     lines.push("No usage turns recorded for this window.");
@@ -385,6 +397,9 @@ export function renderSummary(data) {
 
   lines.push("Totals:", ...formatTotalsBlock(totals));
 
+  for (const group of data.resumption ?? []) {
+    lines.push(`  ${group.kind}: ${group.turns} turns, uncached=${group.uncachedInputTokens ?? "—"}, tools=${group.toolCalls}`);
+  }
   const buckets = Array.isArray(data.cacheGapBuckets) ? data.cacheGapBuckets.filter((b) => b.turns > 0) : [];
   if (buckets.length > 0) {
     lines.push(
@@ -459,6 +474,13 @@ export function renderSummary(data) {
     );
   }
 
+  if (data.attribution?.length) {
+    lines.push("", "By actor (Bot Home + Work, direct by project, direct unassigned):",
+      ...formatTable(["ACTOR", "TURNS", "API EQUIV."], data.attribution.map(item => [
+        item.kind === "bot" ? "Bot " + item.label : item.kind === "project" ? "Direct " + item.label : "Direct (no project)",
+        item.totals.turns, apiEquivalent(item.totals)
+      ]), [1]));
+  }
   const byProject = Array.isArray(data.byProject) ? data.byProject : [];
   if (byProject.length > 0) {
     lines.push(
@@ -583,7 +605,7 @@ export function renderBots(data) {
 export function renderThreads(data) {
   const items = Array.isArray(data?.items) ? data.items : [];
   const sort = data?.sort ?? "weighted";
-  const lines = [`Thread Usage Analytics (${formatWindow(data?.window)}, sort=${sort}, count=${items.length})`];
+  const lines = [`Thread Usage Analytics (${formatWindow(data?.window)}, sort=${sort}, count=${items.length}, total=${data?.totalCount ?? "?"}, omitted=${Number.isInteger(data?.totalCount) ? Math.max(0, data.totalCount - items.length) : "?"})`];
   if (items.length === 0) {
     lines.push("No thread usage recorded for this window.");
     return lines.join("\n");
@@ -591,7 +613,7 @@ export function renderThreads(data) {
 
   lines.push(
     ...formatTable(
-      ["THREAD ID", "TITLE", "BACKENDS", "SCOPE", "TURNS", "WEIGHTED", "CACHE HIT", "CACHE WRITE (5m/1h)", "OUTPUT", ">1H", "CONTEXT LOAD", "PEAK CTX"],
+      ["THREAD ID", "TITLE", "BACKENDS", "SCOPE", "TURNS", "API EQUIV.", "WEIGHTED", "CACHE HIT", "CACHE WRITE (5m/1h)", "OUTPUT", ">1H", "CONTEXT LOAD", "PEAK CTX"],
       items.map((item) => {
         const t = item.totals;
         const ctxOnly = isContextOnlyTotals(t);
@@ -605,6 +627,7 @@ export function renderThreads(data) {
           backends,
           clip(scope, 20),
           t.turns,
+          apiEquivalent(t),
           ctxOnly ? "—" : formatTokenCount(t.weightedTokens),
           ctxOnly ? "—" : formatCacheHitRate(t.cacheHitRate),
           formatCacheWritePair(t.cacheWriteTokens, t.cacheWrite5mTokens, t.cacheWrite1hTokens, ctxOnly),
@@ -649,7 +672,7 @@ export function renderThreadDetail(data) {
     "",
     `Turns (${turns.length}):`,
     ...formatTable(
-      ["#", "STARTED", "BACKEND", "ORIGIN", "GAP", "KIND", "WEIGHTED", "CACHE HIT", "CACHE WRITE (5m/1h)", "OUTPUT", "CONTEXT LOAD", "PEAK CTX", "MODEL"],
+      ["#", "STARTED", "BACKEND", "ORIGIN", "GAP", "KIND", "WEIGHTED", "CACHE HIT", "CACHE WRITE (5m/1h)", "OUTPUT", "CONTEXT LOAD", "PEAK CTX", "MODEL", "RESUMPTION", "RESULTS"],
       turns.map((turn, idx) => {
         const ctxOnly = turn.tokenMetricsKind === "context_only";
         const origin = turn.causalOrigin || turn.inputOrigin || "—";
@@ -666,7 +689,9 @@ export function renderThreadDetail(data) {
           ctxOnly ? "—" : formatTokenCount(turn.outputTokens),
           formatContextLoad(turn.sumStepContext, { contextOnly: ctxOnly, stepCount: turn.stepCount }),
           formatPeakContext(turn.peakContextUsed, turn.contextWindow),
-          clip(turn.model || "—", 24)
+          clip(turn.model || "—", 24),
+          turn.resumption ?? "unknown",
+          String(turn.resultCount ?? "—") + (turn.usageUncertain ? " (uncertain)" : "")
         ];
       }),
       [0, 4, 6, 7, 9]
@@ -681,6 +706,7 @@ export function renderSkills(data) {
   const lines = [`Skill Usage Analytics (${formatWindow(data?.window)}, count=${items.length})`];
 
   const tax = data?.catalogTax;
+  lines.push("Observed loads only. Older or redacted events may be missing. Catalog sizes cover the host.");
   if (tax) {
     const shareDenom = tax.totalAutoFrontmatterBytes > 0 ? tax.totalAutoFrontmatterBytes : tax.autoSkillCount;
     const zeroUseNum = tax.totalAutoFrontmatterBytes > 0 ? tax.zeroUseAutoFrontmatterBytes : tax.zeroUseAutoCount;

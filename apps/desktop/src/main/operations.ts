@@ -91,8 +91,9 @@ function threadUsageAnalyticsQuery(raw: unknown): ThreadUsageAnalyticsQuery | un
 function skillUsageAnalyticsQuery(raw: unknown): SkillUsageAnalyticsQuery | undefined {
   if (raw === undefined) return undefined;
   const value = object(raw);
-  keys(value, ["range", "backend"]);
+  keys(value, ["range", "backend", "projectId"]);
   return {
+    ...(value.projectId !== undefined ? { projectId: text(value.projectId, 128) } : {}),
     ...(value.range !== undefined ? { range: usageAnalyticsRange(value.range) } : {}),
     ...(value.backend !== undefined ? { backend: backend(value.backend) } : {})
   };
