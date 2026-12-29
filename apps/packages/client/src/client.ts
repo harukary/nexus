@@ -24,6 +24,7 @@ import type {
   ApiErrorKind,
   ArtifactUploadResponse,
   AuthenticatedBinary,
+  RevalidatedBinaryResult,
   BackendKind,
   BackendModelEntry,
   BackendUsageSummary,
@@ -1488,14 +1489,10 @@ export class NexusApiClient {
     };
   }
 
-  /**
-   * Downloads a same-origin binary with the device token. Cross-origin URLs and redirects are
-   * rejected so the Bearer token never leaves the paired origin.
-   */
-  async fetchAuthenticatedBinary(
+  private async requestAuthenticatedBinary(
     urlOrPath: string,
-    options: { fallbackMimeType?: string; maxBytes?: number;signal?:AbortSignal } = {}
-  ): Promise<AuthenticatedBinary> {
+    options: { fallbackMimeType?: string; maxBytes?: number; signal?: AbortSignal; ifNoneMatch?: string } = {}
+  ): Promise<RevalidatedBinaryResult> {
     const maxBytes = options.maxBytes ?? MAX_BINARY_BYTES;
     let target: URL;
     try {
@@ -1508,6 +1505,7 @@ export class NexusApiClient {
     }
     const headers: Record<string, string> = {};
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
+    if (options.ifNoneMatch) headers["If-None-Match"] = options.ifNoneMatch;
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 60_000);
@@ -1529,6 +1527,10 @@ export class NexusApiClient {
     }
 
     try {
+      const etag = response.headers.get("etag")?.trim() || undefined;
+      if (options.ifNoneMatch && response.status === 304) {
+        return { status: "not_modified", ...(etag ? { etag } : {}) };
+      }
       if (isRedirectResponse(response)) {
         throw new NexusApiError("tls", "Unexpected redirect rejected for security", response.status, "redirect_blocked");
       }
@@ -1549,14 +1551,44 @@ export class NexusApiClient {
       }
       const headerMime = (response.headers.get("content-type") ?? "").split(";")[0]?.trim() ?? "";
       return {
-        bytes: new Uint8Array(buffer),
-        mimeType: headerMime || options.fallbackMimeType || "application/octet-stream",
-        sizeBytes: buffer.byteLength
+        status: "ok",
+        binary: {
+          bytes: new Uint8Array(buffer),
+          mimeType: headerMime || options.fallbackMimeType || "application/octet-stream",
+          sizeBytes: buffer.byteLength,
+          ...(etag ? { etag } : {})
+        }
       };
     } finally {
       clearTimeout(timer);
       options.signal?.removeEventListener("abort",abort);
     }
+  }
+
+  /**
+   * Downloads a same-origin binary with the device token. Cross-origin URLs and redirects are
+   * rejected so the Bearer token never leaves the paired origin.
+   */
+  async fetchAuthenticatedBinary(
+    urlOrPath: string,
+    options: { fallbackMimeType?: string; maxBytes?: number; signal?: AbortSignal } = {}
+  ): Promise<AuthenticatedBinary> {
+    const result = await this.requestAuthenticatedBinary(urlOrPath, options);
+    if (result.status !== "ok") {
+      throw new NexusApiError(classifyHttpStatus(304), "HTTP 304", 304);
+    }
+    return result.binary;
+  }
+
+  /**
+   * Revalidates a same-origin binary with the device token and optional `If-None-Match` validator.
+   * Returns `{ status: "not_modified" }` only when the authenticated Host confirms `304`.
+   */
+  revalidateAuthenticatedBinary(
+    urlOrPath: string,
+    options: { ifNoneMatch?: string; fallbackMimeType?: string; maxBytes?: number; signal?: AbortSignal } = {}
+  ): Promise<RevalidatedBinaryResult> {
+    return this.requestAuthenticatedBinary(urlOrPath, options);
   }
 
   isSameOrigin(url: string): boolean {

@@ -10,7 +10,7 @@ import {inputActions,type ComposerAction} from "@nexus/client/queueUi";
 import type {PendingMessageBubble} from "@nexus/client/pendingMessage";
 import {useAuth} from "../../state/authStore";
 import {useI18n} from "../../i18n/I18nProvider";
-import {previewExists,previewGeneration,writePreview} from "../../state/previewCache";
+import {previewExists,previewGeneration,previewScopeFromProfile,writePreview} from "../../state/previewCache";
 import {createPendingSend,pendingQueueRequest,transitionPendingSend,type PendingForkRequest,type PendingSendRecord,type useConversationLocalStore} from "../../state/localStore";
 
 import {MAX_INLINE_IMAGE_BYTES,isPreviewableImageMime,seedThumbnailCacheFromBase64} from "../../components/AttachmentThumbnail";
@@ -117,7 +117,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
       if(Object.keys(names).length)setArtifactNameMap(prev=>({...names,...prev}));
       if(Object.keys(previews).length)setArtifactPreviewMap(prev=>({...previews,...prev}));
       if(!apiClient||!activeProfile)return;
-      const scope={serverId:activeProfile.serverId,deviceId:activeProfile.deviceId};
+      const scope=previewScopeFromProfile(activeProfile);
       const generation=previewGeneration(scope.serverId);
       for(const id of ids){
         if(previews[id]||hydratedArtifactsRef.current.has(id))continue;
@@ -128,7 +128,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
           maxBytes:MAX_INLINE_IMAGE_BYTES,
           ...(entry?.mimeType?{fallbackMimeType:entry.mimeType}:{})
         }).then(binary=>{
-          if(!alive||!isPreviewableImageMime(binary.mimeType))return;
+          if(!alive||generation!==previewGeneration(scope.serverId)||!isPreviewableImageMime(binary.mimeType))return;
           const fileName=entry?.name??`artifact-${id.slice(0,8)}.png`;
           const file=writePreview(binary,fileName,scope,generation);
           setArtifactPreviewMap(prev=>({...prev,[id]:file.uri}));
@@ -140,7 +140,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
       }
     }).catch(()=>undefined);
     return()=>{alive=false;};
-  },[isHydrated,activeArtifactKey,metaStorageKey,apiClient,activeProfile?.serverId,activeProfile?.deviceId]);
+  },[isHydrated,activeArtifactKey,metaStorageKey,apiClient,activeProfile?.serverId,activeProfile?.deviceId,activeProfile?.pairedAt]);
   const showError=(title:string,error:unknown)=>{
     if(operation.isActive())Alert.alert(title,error instanceof Error?error.message:String(error));
   };
@@ -451,11 +451,12 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
       let previewUri:string|null=null;
       if(activeProfile){
         previewUri=seedThumbnailCacheFromBase64(
-          {serverId:activeProfile.serverId,deviceId:activeProfile.deviceId},
+          previewScopeFromProfile(activeProfile),
           uploaded.artifactId,
           uploaded.fileName,
           payload.mimeType,
-          payload.contentBase64
+          payload.contentBase64,
+          uploaded.sha256 ? { etag: `"${uploaded.sha256}"` } : undefined
         );
         if(previewUri)setArtifactPreviewMap(prev=>({...prev,[uploaded.artifactId]:previewUri!}));
       }

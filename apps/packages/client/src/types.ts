@@ -1311,7 +1311,12 @@ export interface AuthenticatedBinary {
   bytes: Uint8Array;
   mimeType: string;
   sizeBytes: number;
+  etag?: string;
 }
+
+export type RevalidatedBinaryResult =
+  | { status: "not_modified"; etag?: string }
+  | { status: "ok"; binary: AuthenticatedBinary };
 
 export interface ArtifactUploadResponse {
   artifactId: string;

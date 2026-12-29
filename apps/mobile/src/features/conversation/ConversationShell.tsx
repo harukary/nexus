@@ -22,7 +22,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useScreenActive } from "../../state/screenActivity";
 import {BRANCHES_POLL_MS,BRANCHES_STALE_MS,CLIENT_INFO_STALE_MS} from "../../utils/pollingPolicy";
-import {previewGeneration} from "../../state/previewCache";
+import { previewGeneration, previewScopeFromProfile } from "../../state/previewCache";
 import * as Clipboard from "expo-clipboard";
 import {
   Archive,
@@ -598,7 +598,7 @@ export function ConversationShell({
   const renderArtifactItem = (msg: ConversationMessage, id: string, onAccent: boolean, compact: boolean, fallbackLabel?: string) => {
     const meta = (msg.artifacts ?? []).find((item) => item.id === id);
     const name = meta?.fileName ?? fallbackLabel?.trim() ?? artifactNameMap[id] ?? `artifact ${id.slice(0, 8)}`;
-    const scope = activeProfile ? { serverId: activeProfile.serverId, deviceId: activeProfile.deviceId } : null;
+    const scope = activeProfile ? previewScopeFromProfile(activeProfile) : null;
     const openAudioShare = async (title: string, cachedUri?: string) => {
       if (!apiClient || !activeProfile) return;
       const generation = previewGeneration(activeProfile.serverId);

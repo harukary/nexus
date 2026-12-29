@@ -3,7 +3,20 @@ import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from "rea
 import { Paperclip } from "lucide-react-native";
 import type { NexusApiClient } from "@nexus/client/client";
 import type { ConversationArtifactMeta } from "@nexus/client/types";
-import { previewExists, previewGeneration, writePreview, writePreviewBase64, type PreviewScope } from "../state/previewCache";
+import {
+  buildPreviewCacheKey,
+  pinPreview,
+  previewGeneration,
+  writeIndexedPreviewBase64,
+  type PreviewCacheKeyInput,
+  type PreviewScope
+} from "../state/previewCache";
+import {
+  invalidatePreviewEntry,
+  loadVerifiedPreviewUri,
+  markPreviewSessionVerified,
+  readSessionVerifiedPreviewUri
+} from "../state/previewLoader";
 import { useTheme } from "../theme";
 
 const PREVIEWABLE_IMAGE_MIMES = new Set([
@@ -38,73 +51,40 @@ export function seedThumbnailCacheFromBase64(
   artifactId: string,
   fileName: string,
   mimeType: string | undefined,
-  contentBase64: string
+  contentBase64: string,
+  options?: { contentDigest?: string | null; etag?: string | null }
 ): string | null {
   if (!isPreviewableImageMime(mimeType)) return null;
   const estimated = estimateBase64Bytes(contentBase64);
   if (estimated <= 0 || estimated > MAX_INLINE_IMAGE_BYTES) return null;
   try {
     const generation = previewGeneration(scope.serverId);
-    const file = writePreviewBase64(contentBase64, fileName, scope, generation);
-    thumbnailCache.set(cacheKey(scope, artifactId), { uri: file.uri, generation });
+    const keyInput: PreviewCacheKeyInput = {
+      scope,
+      artifactId,
+      contentDigest: options?.contentDigest ?? null,
+      variant: "thumbnail"
+    };
+    const file = writeIndexedPreviewBase64({
+      ...keyInput,
+      contentBase64,
+      fileName,
+      mimeType: mimeType!,
+      etag: options?.etag ?? null,
+      generation
+    });
+    markPreviewSessionVerified(keyInput, file.uri, generation);
     return file.uri;
   } catch {
     return null;
   }
 }
 
-const thumbnailCache = new Map<string, { uri: string; generation: number }>();
-const inFlightLoads = new Map<string, Promise<string | null>>();
-
-function cacheKey(scope: PreviewScope, artifactId: string): string {
-  return `${scope.serverId}:${scope.deviceId}:${artifactId}`;
-}
-
-function readCachedUri(scope: PreviewScope, artifactId: string): string | null {
-  const key = cacheKey(scope, artifactId);
-  const entry = thumbnailCache.get(key);
-  if (!entry) return null;
-  if (entry.generation !== previewGeneration(scope.serverId) || !previewExists(entry.uri)) {
-    thumbnailCache.delete(key);
-    return null;
-  }
-  return entry.uri;
-}
-
-function loadThumbnailUri(
-  apiClient: NexusApiClient,
-  scope: PreviewScope,
-  artifactId: string,
-  meta: ConversationArtifactMeta
-): Promise<string | null> {
-  const cached = readCachedUri(scope, artifactId);
-  if (cached) return Promise.resolve(cached);
-  const key = cacheKey(scope, artifactId);
-  const existing = inFlightLoads.get(key);
-  if (existing) return existing;
-  const generation = previewGeneration(scope.serverId);
-  const url = apiClient.getArtifactContentUrl(artifactId);
-  const task = apiClient
-    .fetchAuthenticatedBinary(url, { maxBytes: MAX_INLINE_IMAGE_BYTES, fallbackMimeType: meta.mimeType })
-    .then((binary) => {
-      const baseMime = (binary.mimeType.split(";", 1)[0] ?? "").trim().toLowerCase();
-      if (!PREVIEWABLE_IMAGE_MIMES.has(baseMime)) return null;
-      const file = writePreview(binary, meta.fileName, scope, generation);
-      thumbnailCache.set(key, { uri: file.uri, generation });
-      return file.uri;
-    })
-    .catch(() => null)
-    .finally(() => {
-      inFlightLoads.delete(key);
-    });
-  inFlightLoads.set(key, task);
-  return task;
-}
-
 export function AttachmentThumbnail({
   apiClient,
   scope,
   artifactId,
+  contentDigest,
   meta,
   displayName,
   onAccent,
@@ -114,6 +94,7 @@ export function AttachmentThumbnail({
   apiClient: NexusApiClient | null;
   scope: PreviewScope | null;
   artifactId: string;
+  contentDigest?: string | null;
   meta?: ConversationArtifactMeta;
   displayName: string;
   onAccent: boolean;
@@ -124,25 +105,62 @@ export function AttachmentThumbnail({
   const { colors, radius } = theme;
   const serverId = scope?.serverId ?? null;
   const deviceId = scope?.deviceId ?? null;
-  const targetKey = serverId && deviceId ? `${serverId}:${deviceId}:${artifactId}` : "";
-  const canPreview = Boolean(apiClient && serverId && deviceId && isPreviewableImageMeta(meta));
-  const cachedUri = canPreview && serverId && deviceId ? readCachedUri({ serverId, deviceId }, artifactId) : null;
+  const pairingGeneration = scope?.pairingGeneration;
+  const keyInput: PreviewCacheKeyInput | null =
+    serverId && deviceId
+      ? {
+          scope: {
+            serverId,
+            deviceId,
+            ...(pairingGeneration !== undefined ? { pairingGeneration } : {})
+          },
+          artifactId,
+          contentDigest: contentDigest ?? null,
+          variant: "thumbnail"
+        }
+      : null;
+  const targetKey = keyInput ? buildPreviewCacheKey(keyInput) : "";
+  const canPreview = Boolean(apiClient && keyInput && isPreviewableImageMeta(meta));
+  const cachedUri = canPreview && keyInput ? readSessionVerifiedPreviewUri(keyInput) : null;
   const [loaded, setLoaded] = useState<{ key: string; uri: string | null; failed: boolean } | null>(null);
   const current = loaded?.key === targetKey ? loaded : null;
   const uri = cachedUri ?? current?.uri ?? null;
   const failed = Boolean(current?.failed);
 
   useEffect(() => {
+    if (!uri) return;
+    return pinPreview(uri);
+  }, [uri]);
+
+  useEffect(() => {
     if (!canPreview || !apiClient || !serverId || !deviceId || !meta || cachedUri) return;
     let mounted = true;
-    void loadThumbnailUri(apiClient, { serverId, deviceId }, artifactId, meta).then((resolved) => {
-      if (!mounted) return;
+    const generation = previewGeneration(serverId);
+    const requestKeyInput: PreviewCacheKeyInput = {
+      scope: {
+        serverId,
+        deviceId,
+        ...(pairingGeneration !== undefined ? { pairingGeneration } : {})
+      },
+      artifactId,
+      contentDigest: contentDigest ?? null,
+      variant: "thumbnail"
+    };
+    void loadVerifiedPreviewUri({
+      apiClient,
+      keyInput: requestKeyInput,
+      fileName: meta.fileName,
+      maxBytes: MAX_INLINE_IMAGE_BYTES,
+      fallbackMimeType: meta.mimeType,
+      isAllowedMime: isPreviewableImageMime
+    }).then((resolved) => {
+      if (!mounted || generation !== previewGeneration(serverId)) return;
       setLoaded({ key: targetKey, uri: resolved, failed: !resolved });
     });
     return () => {
       mounted = false;
     };
-  }, [apiClient, artifactId, cachedUri, canPreview, deviceId, meta, serverId, targetKey]);
+  }, [apiClient, artifactId, cachedUri, canPreview, contentDigest, deviceId, meta, pairingGeneration, serverId, targetKey]);
 
   if (canPreview && !failed) {
     const frameSize = compact ? styles.thumbCompact : styles.thumbSingle;
@@ -168,7 +186,10 @@ export function AttachmentThumbnail({
             resizeMode="cover"
             style={styles.thumbImage}
             accessibilityLabel={displayName}
-            onError={() => setLoaded({ key: targetKey, uri: null, failed: true })}
+            onError={() => {
+              if (keyInput) invalidatePreviewEntry(keyInput);
+              setLoaded({ key: targetKey, uri: null, failed: true });
+            }}
           />
         ) : (
           <View style={styles.thumbLoading}>

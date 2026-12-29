@@ -14,7 +14,14 @@ import { FileAudio, Pause, Play, RotateCcw, Share2 } from "lucide-react-native";
 import type { NexusApiClient } from "@nexus/client/client";
 import type { ConversationArtifactMeta } from "@nexus/client/types";
 import { useI18n } from "../i18n/I18nProvider";
-import { previewExists, previewGeneration, writePreview, type PreviewScope } from "../state/previewCache";
+import {
+  buildPreviewCacheKey,
+  pinPreview,
+  previewGeneration,
+  type PreviewCacheKeyInput,
+  type PreviewScope
+} from "../state/previewCache";
+import { loadVerifiedPreviewUri, readSessionVerifiedPreviewUri } from "../state/previewLoader";
 import { TABULAR_NUMS, useTheme } from "../theme";
 import {
   clampSeekRatio,
@@ -26,53 +33,7 @@ import {
 
 const TOUCH_SIZE = Platform.OS === "android" ? 48 : 44;
 
-const audioFileCache = new Map<string, { uri: string; generation: number }>();
-const inFlightAudioLoads = new Map<string, Promise<string | null>>();
 let activePauseCallback: (() => void) | null = null;
-
-function cacheKey(scope: PreviewScope, artifactId: string): string {
-  return `${scope.serverId}:${scope.deviceId}:audio:${artifactId}`;
-}
-
-function readCachedAudioUri(scope: PreviewScope, artifactId: string): string | null {
-  const key = cacheKey(scope, artifactId);
-  const entry = audioFileCache.get(key);
-  if (!entry) return null;
-  if (entry.generation !== previewGeneration(scope.serverId) || !previewExists(entry.uri)) {
-    audioFileCache.delete(key);
-    return null;
-  }
-  return entry.uri;
-}
-
-function loadAudioUri(
-  apiClient: NexusApiClient,
-  scope: PreviewScope,
-  artifactId: string,
-  meta: ConversationArtifactMeta
-): Promise<string | null> {
-  const cached = readCachedAudioUri(scope, artifactId);
-  if (cached) return Promise.resolve(cached);
-  const key = cacheKey(scope, artifactId);
-  const existing = inFlightAudioLoads.get(key);
-  if (existing) return existing;
-  const generation = previewGeneration(scope.serverId);
-  const url = apiClient.getArtifactContentUrl(artifactId);
-  const task = apiClient
-    .fetchAuthenticatedBinary(url, { maxBytes: MAX_INLINE_AUDIO_BYTES, fallbackMimeType: meta.mimeType })
-    .then((binary) => {
-      if (!isPlayableAudioMime(binary.mimeType)) return null;
-      const file = writePreview(binary, meta.fileName, scope, generation);
-      audioFileCache.set(key, { uri: file.uri, generation });
-      return file.uri;
-    })
-    .catch(() => null)
-    .finally(() => {
-      inFlightAudioLoads.delete(key);
-    });
-  inFlightAudioLoads.set(key, task);
-  return task;
-}
 
 function AudioPlayerControls({
   uri,
@@ -228,6 +189,7 @@ export function AudioAttachmentCard({
   apiClient,
   scope,
   artifactId,
+  contentDigest,
   meta,
   displayName,
   onAccent,
@@ -236,6 +198,7 @@ export function AudioAttachmentCard({
   apiClient: NexusApiClient | null;
   scope: PreviewScope | null;
   artifactId: string;
+  contentDigest?: string | null;
   meta: ConversationArtifactMeta;
   displayName: string;
   onAccent: boolean;
@@ -247,24 +210,61 @@ export function AudioAttachmentCard({
   const [attempt, setAttempt] = useState(0);
   const serverId = scope?.serverId ?? null;
   const deviceId = scope?.deviceId ?? null;
-  const targetKey = serverId && deviceId ? `${serverId}:${deviceId}:${artifactId}:${attempt}` : "";
-  const cachedUri = serverId && deviceId ? readCachedAudioUri({ serverId, deviceId }, artifactId) : null;
+  const pairingGeneration = scope?.pairingGeneration;
+  const keyInput: PreviewCacheKeyInput | null =
+    serverId && deviceId
+      ? {
+          scope: {
+            serverId,
+            deviceId,
+            ...(pairingGeneration !== undefined ? { pairingGeneration } : {})
+          },
+          artifactId,
+          contentDigest: contentDigest ?? null,
+          variant: "audio"
+        }
+      : null;
+  const targetKey = keyInput ? `${buildPreviewCacheKey(keyInput)}:${attempt}` : "";
+  const cachedUri = keyInput ? readSessionVerifiedPreviewUri(keyInput) : null;
   const [loaded, setLoaded] = useState<{ key: string; uri: string | null; failed: boolean } | null>(null);
   const current = loaded?.key === targetKey ? loaded : null;
   const uri = cachedUri ?? current?.uri ?? null;
   const failed = Boolean(current?.failed);
 
   useEffect(() => {
+    if (!uri) return;
+    return pinPreview(uri);
+  }, [uri]);
+
+  useEffect(() => {
     if (!apiClient || !serverId || !deviceId || cachedUri) return;
     let mounted = true;
-    void loadAudioUri(apiClient, { serverId, deviceId }, artifactId, meta).then((resolved) => {
-      if (!mounted) return;
+    const generation = previewGeneration(serverId);
+    const requestKeyInput: PreviewCacheKeyInput = {
+      scope: {
+        serverId,
+        deviceId,
+        ...(pairingGeneration !== undefined ? { pairingGeneration } : {})
+      },
+      artifactId,
+      contentDigest: contentDigest ?? null,
+      variant: "audio"
+    };
+    void loadVerifiedPreviewUri({
+      apiClient,
+      keyInput: requestKeyInput,
+      fileName: meta.fileName,
+      maxBytes: MAX_INLINE_AUDIO_BYTES,
+      fallbackMimeType: meta.mimeType,
+      isAllowedMime: isPlayableAudioMime
+    }).then((resolved) => {
+      if (!mounted || generation !== previewGeneration(serverId)) return;
       setLoaded({ key: targetKey, uri: resolved, failed: !resolved });
     });
     return () => {
       mounted = false;
     };
-  }, [apiClient, artifactId, cachedUri, deviceId, meta, serverId, targetKey]);
+  }, [apiClient, artifactId, cachedUri, contentDigest, deviceId, meta, pairingGeneration, serverId, targetKey]);
 
   const lightOnAccent = colors.fg.onAccent.toUpperCase() === "#FFFFFF";
   const onAccentAlpha = (alpha: number) => lightOnAccent ? `rgba(255,255,255,${alpha})` : `rgba(0,0,0,${alpha})`;
