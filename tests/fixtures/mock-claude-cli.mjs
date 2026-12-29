@@ -45,6 +45,9 @@ process.stdin.on("end", () => {
     return;
   }
   if (input.trim() === "COMPACT_BOUNDARY_TEST") {
+    for (const uuid of ["first", "second"]) {
+      process.stdout.write(JSON.stringify({type: "result", uuid, usage: {output_tokens: 42}}) + "\n");
+    }
     process.stdout.write(JSON.stringify({
       type: "system", subtype: "compact_boundary", session_id: sessionId,
       compact_metadata: { trigger: "auto", pre_tokens: 80_000 }

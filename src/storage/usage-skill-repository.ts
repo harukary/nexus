@@ -59,7 +59,7 @@ export class UsageSkillRepository {
     const statement = this.db.prepare(
       `INSERT OR IGNORE INTO usage_skill_events
        (workspace_id, backend_kind, conversation_id, item_id, skill_name, reference_path, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', ?))`
     );
     for (const access of found.accesses) {
       statement.run(input.workspaceId, input.backend, input.conversationId!, found.itemId, access.name, access.reference ?? "", input.createdAt ?? new Date().toISOString());
@@ -97,27 +97,36 @@ export class UsageSkillRepository {
     }, "ensureUsageSkillBackfilled");
   }
 
-  listReads(input: { workspaceId: string; from: string | null; to: string | null; backend?: BackendKind }): SkillUsageRow[] {
+  listReads(input: { workspaceId: string; from: string | null; to: string | null; backend?: BackendKind; projectId?: string }): SkillUsageRow[] {
     this.ensureBackfilled();
     return this.db.prepare(
       `SELECT skill_name AS name, reference_path AS reference, backend_kind AS backend,
               conversation_id AS conversationId, created_at AS usedAt
-       FROM usage_skill_events
-       WHERE workspace_id = ? AND (? IS NULL OR created_at >= ?) AND (? IS NULL OR created_at <= ?)
-         AND (? IS NULL OR backend_kind = ?)`
-    ).all(input.workspaceId, input.from, input.from, input.to, input.to, input.backend ?? null, input.backend ?? null) as unknown as SkillUsageRow[];
+       FROM usage_skill_events e
+       WHERE workspace_id = ? AND created_at >= COALESCE(?, '') AND created_at <= COALESCE(?, '9999-12-31T23:59:59.999Z')
+         AND created_at GLOB '????-??-??T??:??:??.???Z'
+         AND (? IS NULL OR e.backend_kind = ?)
+         AND (? IS NULL OR EXISTS (SELECT 1 FROM conversation_project_bindings p
+           WHERE p.workspace_id = e.workspace_id AND p.conversation_id = e.conversation_id AND p.project_id = ?))`
+    ).all(input.workspaceId, input.from, input.to, input.backend ?? null, input.backend ?? null,
+      input.projectId ?? null, input.projectId ?? null) as unknown as SkillUsageRow[];
   }
 
   /** `/skill` mentions the user attached to a sent message. */
-  listExplicit(input: { workspaceId: string; from: string | null; to: string | null; backend?: BackendKind }): SkillUsageRow[] {
+  listExplicit(input: { workspaceId: string; from: string | null; to: string | null; backend?: BackendKind; projectId?: string }): SkillUsageRow[] {
     return this.db.prepare(
       `SELECT json_extract(j.value, '$.name') AS name, '' AS reference, m.backend_kind AS backend,
-              m.conversation_id AS conversationId, m.created_at AS usedAt
+              m.conversation_id AS conversationId, strftime('%Y-%m-%dT%H:%M:%fZ', m.created_at) AS usedAt
        FROM conversation_messages m, json_each(m.invocations_json) j
        WHERE m.workspace_id = ? AND m.invocations_json IS NOT NULL AND m.direction = 'inbound'
          AND json_extract(j.value, '$.kind') = 'skill'
-         AND (? IS NULL OR m.created_at >= ?) AND (? IS NULL OR m.created_at <= ?)
-         AND (? IS NULL OR m.backend_kind = ?)`
-    ).all(input.workspaceId, input.from, input.from, input.to, input.to, input.backend ?? null, input.backend ?? null) as unknown as SkillUsageRow[];
+         AND julianday(m.created_at) IS NOT NULL
+         AND (? IS NULL OR julianday(m.created_at) >= julianday(?))
+         AND (? IS NULL OR julianday(m.created_at) <= julianday(?))
+         AND (? IS NULL OR m.backend_kind = ?)
+         AND (? IS NULL OR EXISTS (SELECT 1 FROM conversation_project_bindings p
+           WHERE p.workspace_id = m.workspace_id AND p.conversation_id = m.conversation_id AND p.project_id = ?))`
+    ).all(input.workspaceId, input.from, input.from, input.to, input.to, input.backend ?? null, input.backend ?? null,
+      input.projectId ?? null, input.projectId ?? null) as unknown as SkillUsageRow[];
   }
 }

@@ -345,11 +345,19 @@ describe("usage analytics HTTP routes", () => {
       eventType: "backend.claude.work_item",
       payloadJson: JSON.stringify({ item: { id: "tool-1", kind: "tool", status, preview: { name: "Skill", skills: [{ name: "not-in-catalog" }] } } })
     });
+    ctx.store.createProject({workspaceId:"default", id:"skills-project", name:"Skills", primaryRoot:"/tmp/test-skills"});
+    ctx.store.conversations.ensure("default","conv-skill");
+    ctx.store.bindConversationProject({workspaceId:"default",conversationId:"conv-skill",projectId:"skills-project",workingDir:"/tmp/test-skills"});
     ctx.store.addClaudeBackendEvent(event("in_progress"));
     ctx.store.addClaudeBackendEvent(event("completed"));
 
     const res = await ctx.app.inject({ method: "GET", url: "/api/monitoring/analytics/skills?scope=unlisted", headers: auth });
     expectJsonOk(res);
+    const filtered = async (projectId: string) => (await ctx.app.inject({
+      method: "GET", url: "/api/monitoring/analytics/skills?scope=unlisted&projectId=" + projectId, headers: auth
+    })).json().items;
+    expect(await filtered("skills-project")).toEqual(res.json().items);
+    expect(await filtered("other")).toEqual([]);
     expect(res.json().items).toMatchObject([{ name: "not-in-catalog", readCount: 1, conversationCount: 1, mutable: false }]);
   });
 });

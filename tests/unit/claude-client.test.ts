@@ -198,6 +198,9 @@ describe("ClaudeCliClient", () => {
       await client.waitUntilThreadIdle({ threadId: sent.threadId, timeoutMs: 10_000 });
       const boundaries = lifecycleEvents.filter((event) => event.eventType === "backend.claude.compaction_completed");
       expect(boundaries).toHaveLength(1);
+      const reports = lifecycleEvents.filter(e => e.eventType === "backend.claude.usage").map(e => JSON.parse(e.payloadJson));
+      expect(reports[0]).toMatchObject({ resultIndex: 1, resultId: "first", segmentId: expect.any(String) });
+      expect(reports[1]).toMatchObject({ resultIndex: 2, resultId: "second", segmentId: reports[0].segmentId });
       expect(JSON.parse(boundaries[0]!.payloadJson)).toMatchObject({
         workspaceId: "default", conversationId: "dm:claude", threadId: sent.threadId
       });

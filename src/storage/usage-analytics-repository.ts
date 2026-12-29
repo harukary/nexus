@@ -1,3 +1,4 @@
+import { usageRecovery, type UsageRecoveryItem } from "./usage-recovery.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { BackendKind } from "../backends/contract.js";
 import type { BackendUsageDto } from "../backends/usage-service.js";
@@ -51,6 +52,7 @@ export interface UsageAnalyticsWindow {
 
 export interface UsageMetricsTotals {
   turns: number;
+  uncertainUsageTurns: number;
   exactTokenTurns: number;
   contextOnlyTurns: number;
   pricedTurns: number;
@@ -193,7 +195,20 @@ export interface UsageAnalyticsInsight {
   botId?: string;
 }
 
+export type ResumptionKind = "same_session" | "backend_change" | "new_session" | "after_compaction" | "unknown";
+export interface UsageResumption {
+  kind: ResumptionKind;
+  turns: number;
+  tokenTurns: number;
+  uncachedInputTokens: number | null;
+  cacheWriteTokens: number | null;
+  toolCalls: number;
+  over1hTurns: number;
+}
+
 export interface UsageAnalyticsSummaryResponse {
+  recovery: UsageRecoveryItem[];
+  resumption: UsageResumption[];
   generatedAt: string;
   window: UsageAnalyticsWindow;
   pricingVersion: string;
@@ -259,10 +274,12 @@ export interface ThreadUsageAnalyticsListResponse {
   generatedAt: string;
   window: UsageAnalyticsWindow;
   sort: UsageAnalyticsThreadSort;
+  totalCount: number;
   items: ThreadUsageAnalyticsItem[];
 }
 
 export interface ThreadUsageTurnItem {
+  resumption: ResumptionKind;
   backend: BackendKind;
   backendSessionId: string;
   turnId: string;
@@ -273,6 +290,8 @@ export interface ThreadUsageTurnItem {
   startedAt: string;
   updatedAt: string;
   prevTurnGapSec: number | null;
+  usageUncertain: boolean;
+  resultCount: number | null;
   tokenMetricsKind: UsageTokenMetricsKind;
   pricingStatus: UsageTurnPricingStatus;
   estimatedUsd: number | null;
@@ -333,7 +352,64 @@ interface WatermarkRow {
   latest_reasoning_tokens: number;
 }
 
+interface ClaudeResult {
+  segment: string | null;
+  id: string | null;
+  index: number | null;
+  uncached: number;
+  cacheRead: number;
+  cw5m: number;
+  cw1h: number;
+  cwOther: number;
+  output: number;
+  reasoning: number;
+}
+
+// A result can be replayed. Multiple results within a single CLI process
+// may be cumulative. Only separate processes have independent counters.
+function observeClaudeResult(
+  existing: LedgerRow | null,
+  payload: Record<string, unknown>,
+  usage: Record<string, unknown>
+) {
+  const uncached = nonNegInt(usage.input_tokens) ?? 0;
+  const cacheRead = nonNegInt(usage.cache_read_input_tokens) ?? 0;
+  const cacheCreation = getNestedRecord(usage, "cache_creation");
+  const cw5m = nonNegInt(cacheCreation?.ephemeral_5m_input_tokens) ?? 0;
+  const cw1h = nonNegInt(cacheCreation?.ephemeral_1h_input_tokens) ?? 0;
+  const cwTotal = nonNegInt(usage.cache_creation_input_tokens) ?? cw5m + cw1h;
+  const cwOther = Math.max(0, cwTotal - cw5m - cw1h);
+  const output = nonNegInt(usage.output_tokens) ?? 0;
+  const outputDetails = getNestedRecord(usage, "output_tokens_details");
+  const reasoning = nonNegInt(outputDetails?.thinking_tokens) ?? 0;
+  const segment = pickString(payload, ["segmentId"]);
+  const id = pickString(payload, ["resultId"]);
+  const index = nonNegInt(payload.resultIndex);
+  const results: ClaudeResult[] = JSON.parse(existing?.claude_results_json ?? "[]");
+  if (results.some(r => (id && r.id === id) ||
+      (segment && index !== null && r.segment === segment && r.index === index))) return null;
+  results.push({ segment, id, index, uncached, cacheRead, cw5m, cw1h, cwOther, output, reasoning });
+  const last = new Map<string | null, ClaudeResult>();
+  for (const result of results) {
+    const previous = last.get(result.segment);
+    if (previous?.index != null && result.index != null && previous.index > result.index) continue;
+    last.set(result.segment, result);
+  }
+  const ambiguous = last.has(null) || last.size < results.length;
+  const values = last.has(null) ? results.slice(-1) : [...last.values()];
+  const sum = (key: Exclude<keyof ClaudeResult, "segment" | "index" | "id">) =>
+    values.reduce((total, result) => total + result[key], 0);
+  return {
+    json: JSON.stringify(results),
+    uncertain: ambiguous || existing?.usage_uncertain ? 1 : 0,
+    uncached: sum("uncached"), cacheRead: sum("cacheRead"), cw5m: sum("cw5m"),
+    cw1h: sum("cw1h"), cwOther: sum("cwOther"), output: sum("output"), reasoning: sum("reasoning")
+  };
+}
+
 interface LedgerRow {
+  claude_results_json: string | null;
+  usage_uncertain: number;
   workspace_id: string;
   backend_kind: BackendKind;
   backend_session_id: string;
@@ -367,6 +443,7 @@ interface LedgerRow {
 }
 
 interface JoinedLedgerRow extends LedgerRow {
+  resumption: ResumptionKind;
   live_title: string | null;
   resolved_bot_id: string | null;
   resolved_bot_role: "home" | "work" | null;
@@ -490,6 +567,7 @@ function createEmptyTotals(): UsageMetricsTotals {
   return {
     turns: 0,
     exactTokenTurns: 0,
+    uncertainUsageTurns: 0,
     contextOnlyTurns: 0,
     pricedTurns: 0,
     unpricedModelTurns: 0,
@@ -537,6 +615,7 @@ function aggregateTotals(rows: readonly LedgerRow[], tables: PricingTables): Usa
   }
   let turns = 0;
   let exactTokenTurns = 0;
+  let uncertainUsageTurns = 0;
   let contextOnlyTurns = 0;
   let pricedTurns = 0;
   let unpricedModelTurns = 0;
@@ -564,6 +643,7 @@ function aggregateTotals(rows: readonly LedgerRow[], tables: PricingTables): Usa
 
   for (const row of rows) {
     turns += 1;
+    uncertainUsageTurns += row.usage_uncertain;
     if (row.token_metrics_kind === "exact") {
       exactTokenTurns += 1;
       uncachedInputTokens += row.uncached_input_tokens ?? 0;
@@ -625,6 +705,7 @@ function aggregateTotals(rows: readonly LedgerRow[], tables: PricingTables): Usa
   return {
     turns,
     exactTokenTurns,
+    uncertainUsageTurns,
     contextOnlyTurns,
     pricedTurns,
     unpricedModelTurns,
@@ -1233,16 +1314,10 @@ export class UsageAnalyticsRepository {
       if (!usage) {
         return;
       }
-      const uncached = nonNegInt(usage.input_tokens) ?? 0;
-      const cacheRead = nonNegInt(usage.cache_read_input_tokens) ?? 0;
-      const cacheCreation = getNestedRecord(usage, "cache_creation");
-      const cw5m = nonNegInt(cacheCreation?.ephemeral_5m_input_tokens) ?? 0;
-      const cw1h = nonNegInt(cacheCreation?.ephemeral_1h_input_tokens) ?? 0;
-      const cwTotal = nonNegInt(usage.cache_creation_input_tokens) ?? cw5m + cw1h;
-      const cwOther = Math.max(0, cwTotal - cw5m - cw1h);
-      const output = nonNegInt(usage.output_tokens) ?? 0;
-      const outputDetails = getNestedRecord(usage, "output_tokens_details");
-      const reasoning = nonNegInt(outputDetails?.thinking_tokens) ?? 0;
+      const existing = this.getLedgerRow(input.workspaceId, "claude", backendSessionId, turnId);
+      const observation = observeClaudeResult(existing, payload, usage);
+      if (!observation) return;
+      const { uncached, cacheRead, cw5m, cw1h, cwOther, output, reasoning } = observation;
       const weighted = computeWeightedTokens({
         uncachedInputTokens: uncached,
         cacheReadTokens: cacheRead,
@@ -1252,7 +1327,6 @@ export class UsageAnalyticsRepository {
         outputTokens: output
       });
 
-      const existing = this.getLedgerRow(input.workspaceId, "claude", backendSessionId, turnId);
       const dims = this.resolveDimensions({
         workspaceId: input.workspaceId,
         backend: "claude",
@@ -1297,6 +1371,8 @@ export class UsageAnalyticsRepository {
           contextWindow: dims.contextWindow,
           sumStepContext: 0,
           toolCalls: 0,
+          claudeResultsJson: observation.json,
+          usageUncertain: observation.uncertain,
           hasCumulativeUsage: 1
         });
       } else {
@@ -1323,6 +1399,7 @@ export class UsageAnalyticsRepository {
                  reasoning_effort = COALESCE(?, reasoning_effort),
                  context_window = COALESCE(?, context_window),
                  prev_turn_gap_sec = COALESCE(prev_turn_gap_sec, ?),
+                 claude_results_json = ?, usage_uncertain = ?,
                  token_metrics_kind = 'exact',
                  uncached_input_tokens = ?,
                  cache_read_tokens = ?,
@@ -1347,6 +1424,7 @@ export class UsageAnalyticsRepository {
             dims.reasoningEffort,
             dims.contextWindow,
             nextGap,
+            observation.json, observation.uncertain,
             uncached,
             cacheRead,
             cw5m,
@@ -2423,6 +2501,8 @@ export class UsageAnalyticsRepository {
     contextWindow: number | null;
     sumStepContext: number;
     toolCalls: number;
+    claudeResultsJson?: string;
+    usageUncertain?: number;
     hasCumulativeUsage: number;
   }): void {
     this.db
@@ -2436,8 +2516,8 @@ export class UsageAnalyticsRepository {
            cache_write_5m_tokens, cache_write_1h_tokens, cache_write_other_tokens,
            output_tokens, reasoning_tokens, weighted_tokens,
            step_count, peak_context_used, context_window, sum_step_context,
-           tool_calls, has_cumulative_usage
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           tool_calls, has_cumulative_usage, claude_results_json, usage_uncertain
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         input.workspaceId,
@@ -2469,7 +2549,9 @@ export class UsageAnalyticsRepository {
         input.contextWindow,
         input.sumStepContext,
         input.toolCalls,
-        input.hasCumulativeUsage
+        input.hasCumulativeUsage,
+        input.claudeResultsJson ?? null,
+        input.usageUncertain ?? 0
       );
   }
 
@@ -2887,7 +2969,8 @@ export class UsageAnalyticsRepository {
   private queryJoinedLedgerRows(
     query: UsageAnalyticsQuery,
     window: UsageAnalyticsWindow,
-    conversationIdFilter?: string
+    conversationIdFilter?: string,
+    includeResumption = false
   ): JoinedLedgerRow[] {
     const workspaceId = query.workspaceId ?? "default";
     const where: string[] = ["l.workspace_id = ?"];
@@ -2925,6 +3008,27 @@ export class UsageAnalyticsRepository {
     const sql = `
       SELECT
         l.*,
+        ${includeResumption ? `CASE
+          WHEN prev.turn_id IS NULL OR prev.updated_at > l.started_at THEN 'unknown'
+          WHEN prev.backend_kind <> l.backend_kind THEN 'backend_change'
+          WHEN prev.backend_session_id <> l.backend_session_id THEN 'new_session'
+          WHEN prev.backend_kind = 'codex' AND EXISTS (
+            SELECT 1 FROM codex_backend_events e WHERE e.workspace_id = prev.workspace_id
+              AND e.thread_id = prev.backend_session_id AND e.turn_id = prev.turn_id
+              AND (e.event_method = 'thread/compacted' OR (e.event_method = 'item/completed'
+                AND CASE WHEN json_valid(e.payload_json) THEN json_extract(e.payload_json, '$.item.type') END = 'contextCompaction'))
+          ) THEN 'after_compaction'
+          WHEN prev.backend_kind = 'claude' AND EXISTS (
+            SELECT 1 FROM claude_backend_events e WHERE e.workspace_id = prev.workspace_id
+              AND e.thread_id = prev.backend_session_id AND e.turn_id = prev.turn_id
+              AND e.event_type = 'backend.claude.compaction_completed'
+          ) THEN 'after_compaction'
+          WHEN prev.backend_kind = 'opencode' AND EXISTS (
+            SELECT 1 FROM opencode_backend_events e WHERE e.workspace_id = prev.workspace_id
+              AND e.thread_id = prev.backend_session_id AND e.turn_id = prev.turn_id
+              AND e.event_type = 'backend.opencode.compaction_completed'
+          ) THEN 'after_compaction'
+          ELSE 'same_session' END` : "'unknown'"} AS resumption,
         c.title AS live_title,
         COALESCE(c.bot_id, l.bot_id) AS resolved_bot_id,
         COALESCE(c.bot_role, l.bot_role) AS resolved_bot_role,
@@ -2935,6 +3039,12 @@ export class UsageAnalyticsRepository {
         b.status AS live_bot_status,
         b.is_leader AS live_bot_is_leader
       FROM usage_turn_ledger l
+      ${includeResumption ? `LEFT JOIN usage_turn_ledger prev ON prev.rowid = (
+        SELECT h.rowid FROM usage_turn_ledger h
+        WHERE h.workspace_id = l.workspace_id AND h.conversation_id = l.conversation_id
+          AND h.started_at < l.started_at
+        ORDER BY h.started_at DESC, h.rowid DESC LIMIT 1
+      )` : ""}
       LEFT JOIN conversations c
         ON c.workspace_id = l.workspace_id AND c.conversation_id = l.conversation_id
       LEFT JOIN conversation_project_bindings cpb
@@ -2981,7 +3091,24 @@ export class UsageAnalyticsRepository {
     this.ensureBackfilled();
     const nowMs = Date.now();
     const window = this.resolveWindow(query, nowMs);
-    const rows = this.queryJoinedLedgerRows(query, window);
+    const rows = this.queryJoinedLedgerRows(query, window, undefined, true);
+    const resumed = new Map<ResumptionKind, UsageResumption>();
+    for (const row of rows) {
+      const group = resumed.get(row.resumption) ?? {
+        kind: row.resumption, turns: 0, tokenTurns: 0, toolCalls: 0,
+        uncachedInputTokens: null, cacheWriteTokens: null, over1hTurns: 0
+      };
+      group.turns++;
+      group.toolCalls += row.tool_calls;
+      if ((row.prev_turn_gap_sec ?? 0) > 3600) group.over1hTurns++;
+      if (row.token_metrics_kind === "exact") {
+        group.tokenTurns++;
+        group.uncachedInputTokens = (group.uncachedInputTokens ?? 0) + (row.uncached_input_tokens ?? 0);
+        group.cacheWriteTokens = (group.cacheWriteTokens ?? 0) + (row.cache_write_5m_tokens ?? 0)
+          + (row.cache_write_1h_tokens ?? 0) + (row.cache_write_other_tokens ?? 0);
+      }
+      resumed.set(row.resumption, group);
+    }
     const totals = aggregateTotals(rows, this.pricingProvider().tables);
 
     // Cache gap buckets (exact turns only so cache hit rate and avg cache write stay honest).
@@ -3233,6 +3360,8 @@ export class UsageAnalyticsRepository {
       window,
       pricingVersion: this.pricingProvider().version,
       pricingSource: this.pricingProvider().source,
+      recovery: usageRecovery(this.db, query, window),
+      resumption: [...resumed.values()],
       pricingNote: USAGE_PRICING_NOTE,
       totals,
       cacheGapBuckets,
@@ -3475,6 +3604,7 @@ export class UsageAnalyticsRepository {
       generatedAt: new Date(nowMs).toISOString(),
       window,
       sort,
+      totalCount: items.length,
       items: items.slice(0, limit)
     };
   }
@@ -3487,7 +3617,7 @@ export class UsageAnalyticsRepository {
     const nowMs = Date.now();
     const window = this.resolveWindow(query, nowMs);
     const workspaceId = query.workspaceId ?? "default";
-    const rows = this.queryJoinedLedgerRows(query, window, conversationId);
+    const rows = this.queryJoinedLedgerRows(query, window, conversationId, true);
 
     const turns: ThreadUsageTurnItem[] = rows.map((row) => {
       const isExact = row.token_metrics_kind === "exact";
@@ -3525,6 +3655,9 @@ export class UsageAnalyticsRepository {
         startedAt: row.started_at,
         updatedAt: row.updated_at,
         prevTurnGapSec: row.prev_turn_gap_sec,
+        resumption: row.resumption,
+        usageUncertain: !!row.usage_uncertain,
+        resultCount: row.claude_results_json ? JSON.parse(row.claude_results_json).length : null,
         tokenMetricsKind: row.token_metrics_kind,
         pricingStatus,
         estimatedUsd: cost ? cost.totalUsd : null,

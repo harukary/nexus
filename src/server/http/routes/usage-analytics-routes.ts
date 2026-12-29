@@ -31,6 +31,7 @@ const threadUsageAnalyticsQuerySchema = usageAnalyticsQuerySchema.extend({
 });
 
 const skillUsageQuerySchema = z.object({
+  projectId: z.string().min(1).optional(),
   workspaceId: z.string().min(1).optional(),
   range: z.enum(["24h", "7d", "30d", "all"]).optional(),
   from: isoTimestampSchema.optional(),
@@ -90,8 +91,8 @@ export function registerUsageAnalyticsRoutes(
     const explicitWindow = q.from !== undefined || q.to !== undefined;
     const from = q.from ? new Date(q.from).toISOString()
       : explicitWindow || range === "all" ? null : new Date(now.getTime() - RANGE_MS[range]).toISOString();
-    const to = q.to ? new Date(q.to).toISOString() : null;
-    const scope = { workspaceId: q.workspaceId ?? "default", from, to, ...(q.backend ? { backend: q.backend } : {}) };
+    const to = q.to ? new Date(q.to).toISOString() : explicitWindow || range === "all" ? null : now.toISOString();
+    const scope = { workspaceId: q.workspaceId ?? "default", from, to, ...(q.projectId ? { projectId: q.projectId } : {}), ...(q.backend ? { backend: q.backend } : {}) };
     return {
       generatedAt: now.toISOString(),
       window: { range, from, to },

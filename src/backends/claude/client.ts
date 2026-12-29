@@ -660,6 +660,8 @@ export class ClaudeCliClient implements AgentConversationClient {
     let stdoutBuffer = "";
     let stderrBuffer = "";
     let lastStderrLine = "";
+    const usageSegmentId = randomUUID();
+    let resultIndex = 0;
     let latestAssistant = "";
     let latestCompletedAssistant = "";
     let reportedError: string | undefined;
@@ -895,7 +897,9 @@ export class ClaudeCliClient implements AgentConversationClient {
               if (parsed.type === "result" && parsed.usage && typeof parsed.usage === "object") {
                 this.emitLifecycle("backend.claude.usage", {
                   workspaceId: input.workspaceId, conversationId: input.conversationId,
-                  threadId: input.threadId, turnId: input.turnId, usage: parsed.usage
+                  threadId: input.threadId, turnId: input.turnId, usage: parsed.usage,
+                  segmentId: usageSegmentId, resultIndex: ++resultIndex,
+                  resultId: asString(parsed.uuid) ?? null
                 });
               }
               if (result && result !== latestAssistant) {
