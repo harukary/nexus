@@ -100,6 +100,8 @@ describe("DeviceRepository, pairing, route allowlist, and Tailscale inspection",
     expect(isMobileOperatorRouteAllowed("POST", "/api/conversations/c1/forks")).toBe(true);
     expect(isMobileOperatorRouteAllowed("GET", "/api/projects/p1/git/diff")).toBe(true);
     expect(isMobileOperatorRouteAllowed("GET", "/api/artifacts/art_1/content")).toBe(true);
+    expect(isMobileOperatorRouteAllowed("GET", "/api/artifacts/art_1/thumbnail")).toBe(true);
+    expect(isMobileOperatorRouteAllowed("POST", "/api/artifacts/art_1/thumbnail")).toBe(false);
     expect(isMobileOperatorRouteAllowed("POST", "/api/goals/current")).toBe(true);
     expect(isMobileOperatorRouteAllowed("GET", "/api/system/activity")).toBe(true);
     expect(isMobileOperatorRouteAllowed("GET", "/api/system/activity/tasks/t1")).toBe(true);

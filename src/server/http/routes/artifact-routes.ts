@@ -1,17 +1,28 @@
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { promisify } from "node:util";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type { ArtifactRecord } from "../../../storage/artifact-repository.js";
 import type { SqliteStore } from "../../../storage/sqlite.js";
 import { actorIdFromRequest } from "../device-auth.js";
 import { matchesIfNoneMatch } from "../etag.js";
+import {
+  ARTIFACT_THUMBNAIL_SIZES,
+  ARTIFACT_THUMBNAIL_SPEC,
+  ArtifactThumbnailError,
+  DEFAULT_ARTIFACT_THUMBNAIL_SIZE,
+  getArtifactThumbnail,
+  isThumbnailSourceMime
+} from "../../../projects/artifact-thumbnail.js";
+import { isSipsAvailable } from "../../../projects/sips.js";
 import { detectMimeType } from "../../../projects/workspace-reader.js";
 import { isActiveContentMimeType, parseSingleByteRange } from "./workspace-files-routes.js";
 
 const MAX_ARTIFACT_BYTES = 25 * 1024 * 1024;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+const readFdBytes: (fd: number) => Promise<Buffer> = promisify(fs.readFile);
 
 async function computeFdSha256(fd: number, total: number): Promise<string> {
   const hash = createHash("sha256");
@@ -148,6 +159,46 @@ function resolveStoragePath(uploadsRoot: string, storageKey: string): string | n
   const rootResolved = path.resolve(uploadsRoot);
   const fullPath = path.resolve(uploadsRoot, storageKey);
   return fullPath.startsWith(rootResolved + path.sep) ? fullPath : null;
+}
+
+/**
+ * Opens a stored artifact inside `uploadsRoot` without following symlinks and confirms the fd is
+ * the file that was checked. The caller owns the returned fd.
+ */
+function openStoredArtifact(
+  uploadsRoot: string,
+  storageKey: string
+): { fd: number; realFile: string; fdStat: fs.Stats } | null {
+  const fullPath = resolveStoragePath(uploadsRoot, storageKey);
+  if (!fullPath) return null;
+  let stat: fs.Stats;
+  let realFile: string;
+  try {
+    const realRoot = fs.realpathSync.native(path.resolve(uploadsRoot));
+    realFile = fs.realpathSync.native(fullPath);
+    if (!realFile.startsWith(realRoot + path.sep)) return null;
+    stat = fs.lstatSync(fullPath);
+  } catch {
+    return null;
+  }
+  if (!stat.isFile() || stat.isSymbolicLink()) return null;
+
+  let fd: number;
+  try {
+    fd = fs.openSync(realFile, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+  } catch {
+    return null;
+  }
+  try {
+    const fdStat = fs.fstatSync(fd);
+    if (fdStat.isFile() && fdStat.dev === stat.dev && fdStat.ino === stat.ino) {
+      return { fd, realFile, fdStat };
+    }
+  } catch {
+    // Fall through to close the fd.
+  }
+  fs.closeSync(fd);
+  return null;
 }
 
 /**
@@ -304,41 +355,14 @@ export function registerArtifactRoutes(
     if (!record || record.workspaceId !== ws) {
       return reply.code(404).send({ error: "artifact_not_found" });
     }
-    const fullPath = resolveStoragePath(deps.uploadsRoot, record.storageKey);
-    if (!fullPath) {
+    const opened = openStoredArtifact(deps.uploadsRoot, record.storageKey);
+    if (!opened) {
       return reply.code(404).send({ error: "artifact_file_missing" });
     }
-    let stat: fs.Stats;
-    let realFile: string;
-    try {
-      const realRoot = fs.realpathSync.native(path.resolve(deps.uploadsRoot));
-      realFile = fs.realpathSync.native(fullPath);
-      if (!realFile.startsWith(realRoot + path.sep)) {
-        return reply.code(404).send({ error: "artifact_file_missing" });
-      }
-      stat = fs.lstatSync(fullPath);
-    } catch {
-      return reply.code(404).send({ error: "artifact_file_missing" });
-    }
-    if (!stat.isFile() || stat.isSymbolicLink()) {
-      return reply.code(404).send({ error: "artifact_file_missing" });
-    }
-
-    let fd: number;
-    try {
-      const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
-      fd = fs.openSync(realFile, flags);
-    } catch {
-      return reply.code(404).send({ error: "artifact_file_missing" });
-    }
+    const { fd, realFile, fdStat } = opened;
 
     let handoff = false;
     try {
-      const fdStat = fs.fstatSync(fd);
-      if (!fdStat.isFile() || fdStat.dev !== stat.dev || fdStat.ino !== stat.ino) {
-        return reply.code(404).send({ error: "artifact_file_missing" });
-      }
-
       const active = isActiveContentMimeType(record.mimeType);
       const baseMime = (record.mimeType.split(";", 1)[0] ?? "").trim().toLowerCase();
       if (active) {
@@ -413,6 +437,75 @@ export function registerArtifactRoutes(
           // Best-effort close on error/304/416/empty response.
         }
       }
+    }
+  });
+
+  secured.get("/api/artifacts/:id/thumbnail", async (request, reply) => {
+    const { id } = z.object({ id: z.string().min(1) }).parse(request.params);
+    const record = deps.store.artifacts.getArtifact(id);
+    if (!record || record.workspaceId !== ws) {
+      return reply.code(404).send({ error: "artifact_not_found" });
+    }
+    const requested = (request.query as { size?: unknown }).size;
+    const size =
+      requested === undefined
+        ? DEFAULT_ARTIFACT_THUMBNAIL_SIZE
+        : ARTIFACT_THUMBNAIL_SIZES.find((candidate) => String(candidate) === requested);
+    if (size === undefined) {
+      return reply.code(400).send({ error: "invalid_thumbnail_size", allowed: ARTIFACT_THUMBNAIL_SIZES });
+    }
+
+    const opened = openStoredArtifact(deps.uploadsRoot, record.storageKey);
+    if (!opened) {
+      return reply.code(404).send({ error: "artifact_file_missing" });
+    }
+    let source: Buffer;
+    let sha256: string;
+    const baseMime = (record.mimeType.split(";", 1)[0] ?? "").trim().toLowerCase();
+    try {
+      if (!isThumbnailSourceMime(baseMime)) {
+        return reply.code(415).send({ error: "thumbnail_unsupported_type" });
+      }
+      if (!isSipsAvailable()) {
+        return reply.code(501).send({ error: "thumbnail_unavailable" });
+      }
+      const total = opened.fdStat.size;
+      if (total > MAX_ARTIFACT_BYTES) {
+        return reply.code(413).send({ error: "artifact_too_large", maxBytes: MAX_ARTIFACT_BYTES });
+      }
+      // Hash and transform the same in-memory bytes, so a later file change cannot slip in.
+      source = await readFdBytes(opened.fd);
+      sha256 = createHash("sha256").update(source).digest("hex");
+      if (source.length !== record.sizeBytes || sha256 !== record.sha256.trim().toLowerCase()) {
+        return reply.code(404).send({ error: "artifact_integrity_failed" });
+      }
+    } finally {
+      fs.closeSync(opened.fd);
+    }
+
+    // The bytes must really be the declared raster type before an image decoder sees them.
+    const magic = detectMagicBinaryMime(source);
+    const isHeif = (mime: string | null) => mime === "image/heic" || mime === "image/heif";
+    if (magic !== baseMime && !(isHeif(magic) && isHeif(baseMime))) {
+      return reply.code(415).send({ error: "thumbnail_unsupported_type" });
+    }
+
+    const etag = `"${createHash("sha256").update(`${sha256}:thumb:${size}:${ARTIFACT_THUMBNAIL_SPEC}`).digest("hex")}"`;
+    if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
+      return reply.header("Cache-Control", "private, no-cache").header("ETag", etag).code(304).send();
+    }
+    try {
+      const thumbnail = await getArtifactThumbnail({ source, sha256, baseMime, size });
+      reply.header("Cache-Control", "private, no-cache");
+      reply.header("ETag", etag);
+      reply.header("Content-Type", thumbnail.mimeType);
+      reply.header("X-Content-Type-Options", "nosniff");
+      reply.header("Content-Disposition", "inline");
+      return reply.send(thumbnail.buffer);
+    } catch (error) {
+      if (!(error instanceof ArtifactThumbnailError)) throw error;
+      reply.header("Cache-Control", "private, no-store");
+      return reply.code(error.statusCode).send({ error: error.code });
     }
   });
 }

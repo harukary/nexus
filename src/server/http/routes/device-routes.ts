@@ -5,6 +5,7 @@ import type { SqliteStore } from "../../../storage/sqlite.js";
 import { PAIRING_MAX_TTL_MS, PAIRING_MIN_TTL_MS } from "../../../storage/device-repository.js";
 import { getRequestActor, type DeviceStreamRegistry } from "../device-auth.js";
 import { sendJsonWithWeakETag } from "../etag.js";
+import { isSipsAvailable } from "../../../projects/sips.js";
 
 const pairConsumeSchema = z
   .object({
@@ -214,7 +215,8 @@ export function registerSecuredDeviceRoutes(
         worktreeCreate: true,
         messageSearch: true,
         projectIcon: true,
-        activityCompact: true
+        activityCompact: true,
+        artifactThumbnails: isSipsAvailable()
       },
       features: deps.enabledFeatures()
     });

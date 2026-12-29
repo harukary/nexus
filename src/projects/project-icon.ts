@@ -1,23 +1,18 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import {
   readFileNoFollow,
   resolveWorkspaceFile,
   WorkspaceReadError
 } from "./workspace-reader.js";
-
-const execFileAsync = promisify(execFile);
+import { isSipsAvailable, withSipsJob } from "./sips.js";
 
 export const PROJECT_ICON_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
 const THUMBNAIL_MAX_PX = 128;
 const THUMBNAIL_MIN_BYTES = 64 * 1024;
 const MAX_SOURCE_BYTES = 16 * 1024 * 1024;
 const CACHE_MAX_ENTRIES = 64;
-const SIPS_PATH = "/usr/bin/sips";
 
 export interface ProjectIconResult {
   buffer: Buffer;
@@ -48,27 +43,15 @@ function cacheSet(key: string, value: ProjectIconResult): void {
 }
 
 async function generateMacThumbnail(rawBuffer: Buffer, ext: string): Promise<Buffer | null> {
-  if (process.platform !== "darwin") return null;
-  let tmpDir: string | undefined;
+  if (!isSipsAvailable()) return null;
   try {
-    tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "nexus-icon-"));
-    const safeExt = PROJECT_ICON_EXTS.has(ext) ? ext : ".png";
-    const srcPath = path.join(tmpDir, `src${safeExt}`);
-    const outPath = path.join(tmpDir, "out.png");
-    await fs.promises.writeFile(srcPath, rawBuffer, { mode: 0o600 });
-    await execFileAsync(SIPS_PATH, ["-Z", String(THUMBNAIL_MAX_PX), "-s", "format", "png", srcPath, "--out", outPath], {
-      timeout: 10_000,
-      maxBuffer: 1024 * 1024
+    return await withSipsJob(rawBuffer, ext, async ({ inputPath, outputPath, run }) => {
+      await run(["-s", "format", "png", "-Z", String(THUMBNAIL_MAX_PX), inputPath, "--out", outputPath]);
+      const out = await fs.promises.readFile(outputPath);
+      return out.length > 0 ? out : null;
     });
-    const outBuffer = await fs.promises.readFile(outPath);
-    if (outBuffer.length === 0 || outBuffer.length >= rawBuffer.length) return null;
-    return outBuffer;
   } catch {
     return null;
-  } finally {
-    if (tmpDir) {
-      await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
-    }
   }
 }
 
