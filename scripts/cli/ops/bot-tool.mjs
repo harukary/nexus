@@ -12,7 +12,7 @@ export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot models --backend <name>
   nexus bot create --name <name> --slug <slug> [--projects <id,...>] [--agents-md <text>] [--request-id <id>]
   nexus bot dispatch --thread-id <id> (--prompt <text> | --prompt-file <path> | --stdin) [--request-id <id>]
-  nexus bot dispatch --project-id <id> --title <title> (--prompt <text> | --prompt-file <path> | --stdin) --backend <name> --model <model> [--request-id <id>]
+  nexus bot dispatch --project-id <id> --title <title> (--prompt <text> | --prompt-file <path> | --stdin) --backend <name> --model <model> [--reasoning-effort <effort>] [--request-id <id>]
   nexus bot organize --thread-id <id> --rename <title> | --archive | --resume
   nexus bot automation list [--summary]
   nexus bot automation create --name <name> (--prompt <text> | --prompt-file <path> | --stdin) (--every <seconds> | --at <iso-or-ms> | --hourly <min> | --daily <HH:MM> | --weekly <0-6>@<HH:MM>) [--tz <iana>] [--watch <command> | --watch-file <path> [--decision <prompt> | --decision-file <path>]] [--delete-after-run] [--summary]
@@ -23,6 +23,7 @@ export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot ask --withdraw <notice-id>
   nexus bot profile [--bot <id-or-slug>] --name <name> [--icon <icon>]
 All accept --pretty.
+New work can set --reasoning-effort to a value listed by bot models. Reused work keeps its settings.
 Bot Automations run in this Bot's Home via the canonical Automation engine (up to 10; --every must be 1800s or more).
 history covers this Bot's chat before Home resets. Without a selector it lists recent exchanges with the user.
 ask --text is at most 200 characters and each option at most 60. Put details in your reply.
@@ -39,7 +40,7 @@ overview includes only lightweight metadata for other Bots; never directly acces
 
 const allowed = {
   overview: [], history: ["query","before","message-id","limit"], models: ["backend"], create: ["name","slug","projects","agents-md","request-id"],
-  dispatch: ["thread-id","project-id","title","prompt","prompt-file","stdin","backend","model","request-id"],
+  dispatch: ["thread-id","project-id","title","prompt","prompt-file","stdin","backend","model","reasoning-effort","request-id"],
   organize: ["thread-id","rename","archive","resume"],
   automation: ["id","name","prompt","prompt-file","stdin","every","at","hourly","daily","weekly","tz","watch","watch-file","decision","decision-file","delete-after-run","summary"],
   notify: ["message","thread-id","topic-key","request-id"], ask: ["text","options","option","thread-id","topic-key","scope","withdraw"], profile: ["bot","name","icon"]
@@ -173,11 +174,14 @@ export function buildBotRequest(argv) {
   } else if (command === "dispatch") {
     const prompt = resolvePrompt(flags, command, true);
     if (flags["thread-id"]) {
-      if (["project-id","title","backend","model"].some(key => flags[key] !== undefined))
-        invalid("--thread-id cannot be combined with --project-id, --title, --backend or --model");
-    } else need("project-id","title","backend","model");
+      if (["project-id","title","backend","model","reasoning-effort"].some(key => flags[key] !== undefined))
+        invalid("--thread-id cannot be combined with --project-id, --title, --backend, --model or --reasoning-effort");
+    } else {
+      need("project-id","title","backend","model");
+      if (flags["reasoning-effort"] !== undefined) need("reasoning-effort");
+    }
     body = {requestId: requestId(), prompt, ...optional("thread-id","threadId"), ...optional("project-id","projectId"),
-      ...optional("title"), ...optional("backend"), ...optional("model")};
+      ...optional("title"), ...optional("backend"), ...optional("model"), ...optional("reasoning-effort","reasoningEffort")};
   } else if (command === "organize") {
     need("thread-id");
     const archive = flags.archive === "true", resume = flags.resume === "true";
@@ -260,7 +264,9 @@ async function main() {
   if (argv[0] === "models") {
     await requestJson({method:"POST",endpoint:"/api/bots/agent/overview",env,body:{conversationId:scope.conversationId}});
     const catalog=await requestJson({method:"GET",endpoint,env});
-    console.log(JSON.stringify({backend:catalog.backend,models:catalog.data.map(({model,isDefault})=>({model,isDefault}))},null,pretty?2:undefined));
+    console.log(JSON.stringify({backend:catalog.backend,models:catalog.data.map(({model,isDefault,reasoningEfforts})=>({
+      model,isDefault,reasoningEfforts:(reasoningEfforts ?? []).map(entry=>entry.reasoningEffort)
+    }))},null,pretty?2:undefined));
     return;
   }
   if (body.requestId) console.error(JSON.stringify({requestId: body.requestId}));

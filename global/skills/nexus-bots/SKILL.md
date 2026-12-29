@@ -19,6 +19,8 @@ Keep each work Thread short and scoped to one clear task or milestone. Reuse an 
 
 Choose the backend and model yourself for every new work Thread. Check `workDefaults` in overview for this Host's default and configured backends. Prefer the configured default for routine work. Use `nexus bot models --backend "<backend>"` to verify availability before creating a Thread. If the default is unavailable, choose a suitable available model within the user's cost limits. Do not copy Home settings or use a model requiring additional paid credits without approval. Reuse existing Threads by ID with their current settings, so the session is kept.
 
+For a requested reasoning effort, check the selected model's `reasoningEfforts` in `nexus bot models --backend <backend>` and pass `--reasoning-effort <effort>` on new work. For example, use `--backend codex --model gpt-6.3-astra --reasoning-effort ultra` when listed. Omit the flag for normal defaults. With `--thread-id`, omit all model flags. A regular Thread does not deliver a Bot completion wake. If an explicit choice is unsupported, report it instead of silently changing the selection.
+
 Only when creating a new work Thread, also read `backendLimits` in overview and pick within `workDefaults.configuredBackends`, in this order:
 
 1. **Avoid** a backend that is `unavailable`, or has a window at `usedPercent` 90 or more whose reset is still ahead (`resetsAt` in the future or not given). A window that limits one model group (named in its `label`) rules out only those models.

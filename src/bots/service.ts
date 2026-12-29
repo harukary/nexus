@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentBackendPort } from "../backends/port.js";
 import type { ConversationService } from "../conversations/service.js";
 import type { SqliteStore, ConversationRecord, CronJobEntry } from "../storage/sqlite.js";
+import { validateAutomationAgent } from "../runtime/automation-contract.js";
 import { cronJobConfigVersion } from "../runtime/automation-definition.js";
 import { assertBotFileSize, initializeBotFiles, readBotFile, writeBotFile } from "./files.js";
 import { settleMemoryTurn, undoableMemoryChange, undoMemoryChange } from "./memory-undo.js";
@@ -51,9 +52,9 @@ export interface BotHomeAutoReset {
 /** SQLite's UTC timestamp with an explicit zone, so an agent does not read it as local time. */
 export const utcTime = (value: string) => value.includes("T") ? value : value.replace(" ", "T") + "Z";
 
-/** Host operations needed to stop Bot work. Absent in storage-only callers. */
+/** Host operations needed to validate and stop Bot work. Absent in storage-only callers. */
 export interface BotWorkControl {
-  agent: Pick<AgentBackendPort, "getActiveTurn" | "interruptTurn" | "waitUntilThreadIdle">;
+  agent: Pick<AgentBackendPort, "getActiveTurn" | "interruptTurn" | "waitUntilThreadIdle" | "listModels" | "listConfiguredBackends">;
   pauseQueue: (conversationId: string) => void;
   cancelTask: (taskId: string) => void;
 }
@@ -95,6 +96,11 @@ export class BotService {
     conversations: ConversationService;
     work?: BotWorkControl;
   }) {}
+
+  async validateWorkSettings(settings: Parameters<typeof validateAutomationAgent>[1]): Promise<void> {
+    if (!this.deps.work) throw new Error("backend_models_unavailable");
+    await validateAutomationAgent(this.deps.work.agent, settings);
+  }
 
   private require(botId: string): BotRecord {
     const bot = this.deps.store.bots.getBot(this.deps.workspaceId, botId);

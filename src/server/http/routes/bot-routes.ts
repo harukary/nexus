@@ -4,7 +4,7 @@ import type { BotAgentService, BotAutomationInput } from "../../../bots/agent-se
 import type { BotService } from "../../../bots/service.js";
 import type { BotRecord } from "../../../bots/types.js";
 import { WorkTargetError } from "../../../projects/worktrees.js";
-import { cronScheduleSchema } from "../../../runtime/automation-contract.js";
+import { cronScheduleSchema, effortSchema } from "../../../runtime/automation-contract.js";
 import { sendJsonWithWeakETag } from "../etag.js";
 
 const params = z.object({ id: z.string().min(1).max(128) });
@@ -24,6 +24,7 @@ const STATUS: Record<string, number> = {
   bot_revision_conflict: 409, bot_home_busy: 409, bot_home_unavailable: 409,
   memory_undo_conflict: 409, memory_undo_unavailable: 404,
   conversation_has_pending_work: 409, conversation_has_linked_schedule: 409,
+  backend_unavailable: 400, backend_models_unavailable: 503, invalid_ai_model: 400, invalid_reasoning_effort: 400,
   invalid_bot_request: 400, invalid_bot_slug: 400,
   bot_caller_forbidden: 403, bot_project_not_allowed: 403, bot_leader_undeletable: 409,
   bot_thread_not_found: 404, bot_automation_not_found: 404, bot_message_not_found: 404, bot_ask_not_found: 404,
@@ -66,9 +67,9 @@ const createSchema = z.object({
 const dispatchSchema = z.object({
   ...caller, requestId, threadId: id.optional(), projectId: id.optional(), title: z.string().trim().min(1).max(200).optional(),
   prompt: z.string().trim().min(1).max(100_000), backend: z.enum(["codex", "claude", "opencode", "antigravity"]).optional(),
-  model: z.string().trim().min(1).max(200).optional()
+  model: z.string().trim().min(1).max(200).optional(), reasoningEffort: effortSchema.optional()
 }).strict().refine(body => body.threadId
-  ? !body.projectId && !body.title && !body.backend && !body.model
+  ? !body.projectId && !body.title && !body.backend && !body.model && body.reasoningEffort === undefined
   : !!(body.projectId && body.title && body.backend && body.model),
 "Use threadId alone for existing work, or projectId, title, backend and model for new work");
 const organizeSchema = z.object({

@@ -32,6 +32,7 @@ export function createBotHarness() {
     store, workspaceId: ws, contextHome, conversations,
     work: {
       agent: {
+        listModels: async () => ({ data: [], nextCursor: null }),
         getActiveTurn: async ({ threadId }: { threadId: string }) => {
           const [turnId] = store.bots.runningTurnIds(ws, threadId.slice("native-".length));
           return turnId ? { turnId } : null;

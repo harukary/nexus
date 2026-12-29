@@ -27,6 +27,7 @@ export interface BotDispatchInput {
   prompt: string;
   backend?: BackendKind;
   model?: string;
+  reasoningEffort?: NonNullable<SessionTurnOverrides["reasoningEffort"]>;
   requestId: string;
 }
 
@@ -137,18 +138,33 @@ export class BotAgentService {
     const { store, workspaceId, conversations } = this.deps;
     if (bot.pausedAt) throw new Error("bot_paused");
     const actorId = botDispatchActor(bot.id);
+    // Keep receipts created before effort selection replayable.
+    const identity = [input.projectId, input.title, input.backend, input.model];
+    if (input.reasoningEffort !== undefined) identity.push(input.reasoningEffort);
     const request = {
       actorId, id: input.requestId,
-      hash: createHash("sha256").update(JSON.stringify([input.projectId, input.title, input.backend, input.model])).digest("hex")
+      hash: createHash("sha256").update(JSON.stringify(identity)).digest("hex")
     };
     let threadId = input.threadId;
     if (threadId) {
-      if (input.backend || input.model) throw new Error("invalid_bot_request");
+      if (input.backend || input.model || input.reasoningEffort !== undefined) throw new Error("invalid_bot_request");
       this.requireWorkThread(bot, threadId);
     } else {
       if (!input.projectId || !input.title) throw new Error("invalid_bot_request");
       if (bot.projectIds && !bot.projectIds.includes(input.projectId)) throw new Error("bot_project_not_allowed");
-      threadId = store.conversations.getCreationReceipt(workspaceId, actorId, request.id, request.hash) ?? undefined;
+      const receipt = () => store.conversations.getCreationReceipt(workspaceId, actorId, request.id, request.hash) ?? undefined;
+      threadId = receipt();
+      if (!threadId && input.reasoningEffort !== undefined) {
+        if (!input.backend || !input.model) throw new Error("invalid_bot_request");
+        await this.deps.bots.validateWorkSettings({
+          kind: "agent", backend: input.backend, model: input.model, reasoningEffort: input.reasoningEffort
+        });
+        // Catalog I/O can race a retry, a Home reset, a pause or a scope change.
+        bot = this.resolveCaller(bot.homeConversationId!);
+        if (bot.pausedAt) throw new Error("bot_paused");
+        if (bot.projectIds && !bot.projectIds.includes(input.projectId)) throw new Error("bot_project_not_allowed");
+        threadId = receipt();
+      }
     }
     // Checks, creation and the send reservation run without yielding, so
     // concurrent dispatches cannot pass the same limit.
@@ -159,7 +175,7 @@ export class BotAgentService {
     threadId ??= conversations.create({
       projectId: input.projectId!, title: input.title!, request, bot: { id: bot.id, role: "work" },
       ...(input.backend || input.model
-        ? { aiSettings: { backendKind: input.backend ?? null, model: input.model ?? null, reasoningEffort: null } } : {})
+        ? { aiSettings: { backendKind: input.backend ?? null, model: input.model ?? null, reasoningEffort: input.reasoningEffort ?? null } } : {})
     }).conversationId;
     const backend = this.deps.resolveBackend?.(threadId);
     const overrides = this.deps.resolveOverrides?.(threadId);
