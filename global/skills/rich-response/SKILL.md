@@ -71,8 +71,23 @@ Write the conclusion or key point here, briefly, in plain text.
 - **No external resources**: external images, CDNs, web fonts, `@import`, and external link loading are blocked by CSP. Use **CSS and inline SVG** for shapes, icons, and charts, and system fonts.
 - **No embedding tags**: do not use `<iframe>`, `<object>`, `<embed>`, `<base>`, `<link>`, or `<meta http-equiv=...>`.
 - **Size limit**: up to 200 KB per block (larger blocks fall back to a code block).
-- **Light and dark**: the host injects `data-theme="light" | "dark"` and the CSS variables below, so avoid fixed white or black backgrounds (except intentional dark UI mocks and the like).
-  - `--bg` / `--fg` / `--muted` / `--surface` / `--border`
-  - Choose custom accent colors with contrast in both light and dark, or switch with `html[data-theme="dark"]`.
-- **UI mock tips**: center a rounded frame of about `width: 320px` to `375px` for Mobile UI, build Web UI responsively with `grid` / `flex`. Do not add inner scroll areas or size the layout with `vh`: they trap the conversation's scroll.
-- **SVG tips**: add `<svg viewBox="0 0 W H" role="img" aria-label="...">`, use `fill="var(--fg)"` / `fill="var(--muted)"` for text and `stroke="var(--border)"` for borders. For a lone `<svg>`, you may write just the `<svg>` after `<!-- nexus-preview: title="..." height=... -->`.
+- **Light and dark**: the host injects `data-theme="light" | "dark"` and the semantic CSS variables below, so avoid fixed white or black backgrounds (except intentional dark UI mocks and the like).
+  - Surface & text: `--bg`, `--fg`, `--muted`, `--surface`, `--border`
+  - Accent: `--accent`, `--accent-foreground`, `--accent-soft`
+  - Status: `--success`, `--success-soft`, `--warning`, `--warning-soft`, `--destructive`, `--destructive-soft`
+  - Charts (series 1–6): `--chart-1`, `--chart-2`, `--chart-3`, `--chart-4`, `--chart-5`, `--chart-6`
+  - All semantic and chart tokens are tuned for readable contrast in both light and dark modes; use `html[data-theme="dark"]` only when you need custom overrides.
+- **Responsive sizing (mobile ~390px and desktop ~960px)**: build layouts with fluid `grid` (`repeat(auto-fit, minmax(140px, 1fr))`) or wrapping `flex`, avoid fixed widths wider than `320px` (or wrap them with `max-width: 100%`), and keep tables compact or collapsible so narrow mobile viewports never overflow horizontally. Center a rounded frame of `max-width: 340px` (`width: 100%`) for Mobile UI mocks. Do not add inner scroll areas or size the layout with `vh`: they trap the conversation's scroll.
+- **SVG tips**: add `<svg viewBox="0 0 W H" role="img" aria-label="...">`, use `fill="var(--fg)"` / `fill="var(--muted)"` for text, `stroke="var(--border)"` for borders, and `var(--chart-1)`–`var(--chart-6)` for data series. For a lone `<svg>`, you may write just the `<svg>` after `<!-- nexus-preview: title="..." height=... -->`.
+
+## Pre-publish verification helper
+
+When iterating on a complex `nexus-html` snippet inside this repository, you can validate it through the real `buildSandboxedHtmlDocument` wrapper before posting:
+
+```bash
+node scripts/preview-nexus-html.mjs path/to/snippet.html
+# or from stdin, specifying theme/viewport/output directory:
+node scripts/preview-nexus-html.mjs --theme both --viewport both --out ./preview-out -
+```
+
+It checks for static/CSP hazards (disallowed tags, `<script>`, inline `on*` handlers, external resource URLs, scroll-trapping `vh` / `overflow: auto` / `position: fixed`), writes wrapped light/dark HTML files, and—when Playwright/Chromium is available—captures mobile (`390px`) and desktop (`960px`) screenshots while checking `scrollWidth > clientWidth`. Without Playwright/Chromium, it still emits the wrapped HTML files and static audit report (pass `--no-browser` to skip rendering explicitly).
