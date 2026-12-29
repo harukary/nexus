@@ -18,6 +18,7 @@ import {
   View,
   useWindowDimensions
 } from "react-native";
+import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useScreenActive } from "../../state/screenActivity";
@@ -1790,6 +1791,8 @@ export function ConversationShell({
               <X size={22} color="#FFFFFF" />
             </Pressable>
           </View>
+          {/* The viewer is black in every theme; unmounting on close restores the theme's style. */}
+          {Platform.OS === "android" ? <StatusBar style="light" /> : null}
           {viewer?.uri ? (
             <ZoomableImage key={viewer.uri} uri={viewer.uri} label={viewer.title} />
           ) : (
