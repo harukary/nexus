@@ -55,30 +55,37 @@ function DecisionConnections({host,saved}:{host:HostStatus;saved:DecisionModelSe
     return "Connected. The model answered with valid JSON.";
   });
   if(!profiles)return <p className="meta">Update Nexus on this Host to manage Decision Model connections.</p>;
+  const quickOptions=decisionQuickOptions(saved);
   return <>
     <p className="meta">Judges whether a probe change is worth starting an Automation that has the Decision filter on.</p>
     {saved.disabledReason==="auth_error"&&<p className="error" role="alert">{DECISION_MODEL_AUTH_OFF_MESSAGE}</p>}
-    <p>{active?active.label+" · "+(saved.model||"No model"):"No active model: Automations run on mechanical checks only."}</p>
-    <label className="option"><input type="checkbox" checked={saved.enabled&&Boolean(active)} disabled={busy||!active} onChange={e=>activate({enabled:e.target.checked})}/>Use for Decision filters</label>
-    <div className="inline-actions">
-      <button className="secondary" disabled={busy||!saved.apiKeyConfigured||!saved.model} onClick={test}>Test connection</button>
-      <span className="meta">Makes one call that your provider may bill.</span>
+    <div className="decision-status-block">
+      <p className="decision-active-summary">{active?active.label+" · "+(saved.model||"No model"):"No active model: Automations run on mechanical checks only."}</p>
+      <label className="option"><input type="checkbox" checked={saved.enabled&&Boolean(active)} disabled={busy||!active} onChange={e=>activate({enabled:e.target.checked})}/>Use for Decision filters</label>
+      <div className="inline-actions">
+        <button className="secondary" disabled={busy||!saved.apiKeyConfigured||!saved.model} onClick={test}>Test connection</button>
+        <span className="meta">Makes one call that your provider may bill.</span>
+      </div>
     </div>
 
-    <strong>Saved models</strong>
-    {decisionQuickOptions(saved).map(({profile,model,active:checked})=><label className="option" key={profile.id+"\n"+model}>
-      <input type="radio" name={"decision-model-"+host.serverId} checked={checked} disabled={busy} onChange={()=>activate({profileId:profile.id,model})}/>
-      {model} <span className="meta">{profile.label}{profile.disabledReason?" · API key rejected":!profile.apiKeyConfigured?" · No API key":""}</span>
-    </label>)}
+    <div className="decision-section">
+      <h4>Saved models</h4>
+      {quickOptions.length>0?quickOptions.map(({profile,model,active:checked})=><label className="option" key={profile.id+"\n"+model}>
+        <input type="radio" name={"decision-model-"+host.serverId} checked={checked} disabled={busy} onChange={()=>activate({profileId:profile.id,model})}/>
+        {model} <span className="meta">{profile.label}{profile.disabledReason?" · API key rejected":!profile.apiKeyConfigured?" · No API key":""}</span>
+      </label>):<p className="meta">No saved models yet. Add a connection and list model IDs to switch quickly.</p>}
+    </div>
 
-    <strong>Connections</strong>
-    {profiles.map(profile=><div className="inline-actions" key={profile.id}>
-      <span style={{flex:1,minWidth:0}}>{profile.label} <span className="meta">{decisionPresetLabel(profile.preset)} · {profile.disabledReason?"API key rejected":profile.apiKeyConfigured?"Key saved":"No API key"}</span></span>
-      <button className="secondary" aria-label={"Edit connection "+profile.label} disabled={busy} onClick={()=>openEditor(profile.id)}>Edit</button>
-    </div>)}
-    {editor&&(!editor.id||profiles.some(profile=>profile.id===editor.id))
-      ?<ConnectionForm key={editor.session} host={host} saved={saved} profile={profiles.find(profile=>profile.id===editor.id)} onDone={()=>setEditor(null)} onCreated={id=>setEditor(previous=>previous&&{...previous,id})}/>
-      :<div className="inline-actions"><button className="secondary" onClick={()=>openEditor(null)}>Add connection</button></div>}
+    <div className="decision-section">
+      <h4>Connections</h4>
+      {profiles.length>0?profiles.map(profile=><div className="inline-actions decision-connection-row" key={profile.id}>
+        <span style={{flex:1,minWidth:0}}>{profile.label} <span className="meta">{decisionPresetLabel(profile.preset)} · {profile.disabledReason?"API key rejected":profile.apiKeyConfigured?"Key saved":"No API key"}</span></span>
+        <button className="secondary" aria-label={"Edit connection "+profile.label} disabled={busy} onClick={()=>openEditor(profile.id)}>Edit</button>
+      </div>):<p className="meta">No connections configured yet. Add an API provider connection to enable Decision filters.</p>}
+      {editor&&(!editor.id||profiles.some(profile=>profile.id===editor.id))
+        ?<ConnectionForm key={editor.session} host={host} saved={saved} profile={profiles.find(profile=>profile.id===editor.id)} onDone={()=>setEditor(null)} onCreated={id=>setEditor(previous=>previous&&{...previous,id})}/>
+        :<div className="inline-actions"><button className="secondary" onClick={()=>openEditor(null)}>Add connection</button></div>}
+    </div>
     {notice&&<p role="status">{notice}</p>}{error&&<p className="error" role="alert">{error}</p>}
   </>;
 }

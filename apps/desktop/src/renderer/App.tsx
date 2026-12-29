@@ -452,6 +452,7 @@ export function App(){
    const chatScope=JSON.stringify([chatHost.serverId,chatHost.deviceId]);
    return <ThreadView
      key={"bot:"+chatKey}
+     embedded
      showChanges={()=>{openThread(threadLocation(chatHost,chatThreadId));setChangesRequest({key:chatKey});setInspector(true);}}
      openFile={(rootId,path,line)=>openFileTab(chatHost,{kind:"thread",threadId:chatThreadId,rootId},path,line-5)}
      host={chatHost}

@@ -1,6 +1,6 @@
-import {useRef,useState,type ReactNode} from "react";
+import {useEffect,useRef,useState,type ReactNode} from "react";
 import {useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
-import {CalendarClock,ChevronDown,ChevronRight,CircleAlert,Layers,MessageSquare,Plus,SlidersHorizontal,X} from "lucide-react";
+import {ArrowUpRight,CalendarClock,ChevronDown,ChevronRight,CircleAlert,Layers,MessageSquare,Plus,SlidersHorizontal,X} from "lucide-react";
 import {
   BOT_NEEDS_YOU_LABELS,botAgo,botAutomationLiveness,botCreationPrompt,botNeedsYouText,botNoticeText,botWorkRows,orderBots,selectedBot,
   type BotAutomation,type BotDetail,type BotNeedsYouItem,type BotSummary,type BotWorkRow
@@ -58,22 +58,29 @@ function useBotAction(host:HostStatus){
   return {busy:busy||host.state!=="connected",error,run};
 }
 
-export function NeedsYou({host,items,bots,openThread,expanded=false,title="Needs you"}:{host:HostStatus;items:BotNeedsYouItem[];bots:BotSummary[];openThread:OpenThread;expanded?:boolean;title?:string}){
+export function NeedsYou({host,items,bots,openThread,expanded=false,compact=false,title="Needs you"}:{host:HostStatus;items:BotNeedsYouItem[];bots:BotSummary[];openThread:OpenThread;expanded?:boolean;compact?:boolean;title?:string}){
   const [open,setOpen]=useState(expanded);
+  const rootRef=useRef<HTMLElement>(null);
   const action=useBotAction(host);
+  useEffect(()=>{
+    if(!compact||!open)return;
+    const onKey=(e:KeyboardEvent)=>{if(e.key==="Escape"&&!e.defaultPrevented&&!document.querySelector("dialog[open]")){e.preventDefault();setOpen(false);}};
+    window.addEventListener("keydown",onKey);
+    return()=>{window.removeEventListener("keydown",onKey);};
+  },[compact,open]);
   if(!items.length)return null;
-  return <section className="bots-needs" aria-label={title}>
-    <button className="bots-needs-toggle" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><CircleAlert size={15}/> {title} · {items.length}</button>
-    {open&&<div className="bots-needs-list">{items.map(item=>{
+  return <section ref={rootRef} className={"bots-needs"+(compact?" is-compact":"")+(open?" is-open":"")} aria-label={title}>
+    <button className={"bots-needs-toggle"+(compact?" is-pill":"")} aria-expanded={open} onClick={()=>setOpen(v=>!v)}><CircleAlert size={compact?13:15}/><span>{title} · {items.length}</span></button>
+    {open&&<div className={"bots-needs-list"+(compact?" is-popover":"")}>{items.map(item=>{
       const threadId=item.threadId??bots.find(bot=>bot.id===item.botId)?.homeConversationId;
       return <article className="ui-card bots-card" key={item.kind+":"+item.id}>
         <header><strong>{BOT_NEEDS_YOU_LABELS[item.kind]} · {item.botName}</strong>
           {item.kind==="bot_ask"&&<button className="icon-button" aria-label="Close without answering" title="Close without answering" disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"dismissBotAsk",item.botId,item.id)))}><X size={15}/></button>}</header>
         <p>{botNeedsYouText(item)}</p>
         {item.kind==="bot_ask"&&item.scope==="rule_candidate"&&<p className="meta">May become a standing rule</p>}
-        <div className="inline-actions">
-          {item.kind==="bot_ask"&&item.options.map(option=><button className="secondary" key={option} disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"answerBotAsk",item.botId,item.id,option)))}>{option}</button>)}
-          {threadId&&<button className="secondary" onClick={()=>openThread(host,threadId)}>Open thread</button>}
+        <div className="bots-card-actions">
+          {item.kind==="bot_ask"&&item.options.length>0&&<div className="bots-card-options">{item.options.map(option=><button className="secondary" key={option} disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"answerBotAsk",item.botId,item.id,option)))}>{option}</button>)}</div>}
+          {threadId&&<button className="bots-card-open" onClick={()=>{if(compact)setOpen(false);openThread(host,threadId);}}><span>Open thread</span><ArrowUpRight size={13} aria-hidden="true"/></button>}
         </div>
       </article>;
     })}{action.error&&<p className="error" role="alert">{action.error}</p>}</div>}
@@ -85,7 +92,7 @@ function MemoryUndo({host,detail}:{host:HostStatus;detail:BotDetail}){
   const action=useBotAction(host);
   if(!detail.memoryUndo?.canUndo)return null;
   return <div className="ui-banner bots-undo"><span>Memory was updated</span>
-    <button className="secondary" disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"undoBotMemory",detail.bot.id)))}>戻す</button>
+    <button className="secondary" disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"undoBotMemory",detail.bot.id)))}>Undo</button>
     {action.error&&<span className="error" role="alert">{action.error}</span>}
   </div>;
 }
@@ -103,7 +110,7 @@ function Notices({host,detail}:{host:HostStatus;detail:BotDetail}){
 
 const THREAD_STATES:Record<BotWorkRow["state"],string>={attention:"Needs attention",running:"Running",failed:"Failed",done:"Finished",unknown:"Unconfirmed"};
 
-function BotThreads({host,detail,openThread}:{host:HostStatus;detail:BotDetail;openThread:OpenThread}){
+function BotThreads({host,detail,openThread,openChat}:{host:HostStatus;detail:BotDetail;openThread:OpenThread;openChat?:()=>void}){
   const threads=useQuery({queryKey:[...botsKey(host),"threads"],enabled:host.state==="connected",queryFn:()=>window.nexus.call(host.serverId,"listBotThreads").then(unwrap),refetchInterval:15000});
   const rows=botWorkRows(detail.workThreads,threads.data?.conversations??[]);
   const line=(row:BotWorkRow)=><button className="ui-list-row bots-row" key={row.conversationId} onClick={()=>openThread(host,row.conversationId)}>
@@ -111,7 +118,12 @@ function BotThreads({host,detail,openThread}:{host:HostStatus;detail:BotDetail;o
   </button>;
   return <>
     <h2>Active threads</h2>
-    <div className="ui-card">{rows.active.map(line)}{!rows.active.length&&<div className="ui-empty">No active threads</div>}</div>
+    {rows.active.length?<div className="ui-card">{rows.active.map(line)}</div>:<div className="bots-threads-empty">
+      <Layers size={22} aria-hidden="true"/>
+      <strong>No active threads</strong>
+      <p className="meta">Work threads delegated by {detail.bot.name||"this Bot"} will appear here.</p>
+      {openChat&&<button className="secondary" onClick={openChat}>Go to Chat</button>}
+    </div>}
     {!!rows.completed.length&&<><h2>Recently finished</h2><div className="ui-card">{rows.completed.map(line)}</div></>}
   </>;
 }
@@ -241,7 +253,7 @@ function BotPane({host,botId,segment,setSegment,openThread,renderChat,deleted}:{
       {data&&detail.isError&&<p className={isChat?"error bots-chat-meta":"error"}>Unconfirmed · showing last known</p>}
       {!data?<div className={isChat?"bots-body":undefined}>{detail.isError?<p className="error">Bot unavailable. <button onClick={()=>void detail.refetch()}>Retry</button></p>:<p className="meta">Loading Bot…</p>}</div>:
         segment==="chat"?<><Notices host={host} detail={data}/>{homeId?<div className="bots-chat-frame">{renderChat(host,homeId)}</div>:<div className="bots-body"><p className="meta">The Bot chat is not ready yet.</p></div>}</>:
-        segment==="threads"?<BotThreads host={host} detail={data} openThread={openThread}/>:
+        segment==="threads"?<BotThreads host={host} detail={data} openThread={openThread} openChat={()=>setSegment("chat")}/>:
         segment==="automations"?<BotAutomations host={host} detail={data}/>:
         <Setup host={host} detail={data} deleted={deleted}/>}
     </div>
@@ -362,16 +374,18 @@ export function BotsView({setHostId,picker,openThread,renderChat,requestBot,...p
   const segment=bot?activeSegment(choice,host,bot.id):"chat";
   const setSegment=(next:BotSegment)=>bot&&setChoice(old=>({...old,segments:{...old.segments,[botChoiceKey(host,bot.id)]:next}}));
   return <div className={"bots-view"+(bot&&segment==="chat"?" is-chat":"")}>
-    <header className="page-header">
+    <header className="page-header bots-header">
       <div><h1>{bot?.name??"Bots"}</h1></div>
-      {picker&&connected.length>1&&<select aria-label="Bot host" value={host.serverId} onChange={e=>setHostId(e.target.value)}>{connected.map(item=>{
-        const count=needsYou.queries[hosts.indexOf(item)]?.data?.totalCount;
-        return <option key={item.serverId} value={item.serverId}>{item.name}{count?" ("+count+")":""}</option>;
-      })}</select>}
+      <div className="bots-header-actions">
+        {bot&&<NeedsYou key={host.serverId} host={host} items={items} bots={bots} openThread={openThread} compact/>}
+        {picker&&connected.length>1&&<select aria-label="Bot host" value={host.serverId} onChange={e=>setHostId(e.target.value)}>{connected.map(item=>{
+          const count=needsYou.queries[hosts.indexOf(item)]?.data?.totalCount;
+          return <option key={item.serverId} value={item.serverId}>{item.name}{count?" ("+count+")":""}</option>;
+        })}</select>}
+      </div>
     </header>
     {bot?<>
       {picker&&<div className="bots-pills" role="group" aria-label="Bots"><BotButtons directory={directory} setChoice={setChoice} className="bots-pill"/></div>}
-      <NeedsYou key={host.serverId} host={host} items={items} bots={bots} openThread={openThread}/>
       <BotPane key={host.serverId+":"+bot.id} host={host} botId={bot.id} segment={segment} setSegment={setSegment} openThread={openThread} renderChat={renderChat} deleted={()=>setChoice(old=>({...old,bots:{...old.bots,[host.serverId]:""}}))}/>
     </>:<div className="bots-body">{list.isLoading?<p className="meta">Loading Bots…</p>:unsupported?<p className="meta">This host does not support Bots yet. Update the host.</p>:
       list.isError?<p className="error">Bots unavailable. <button onClick={()=>void list.refetch()}>Retry</button></p>:<p className="meta">No Bots</p>}</div>}

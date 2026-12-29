@@ -65,10 +65,10 @@ export function ProvidersPane({host,tab,setTab}:Props&{tab:ProvidersTab;setTab:(
         <button role="tab" aria-selected={managementTab==="decision"} onClick={()=>setManagementTab("decision")}>Decision</button>
       </div>
       {managementTab==="agents"?<>{!providers.data&&providers.isLoading&&<p className="meta">Loading providers…</p>}{!providers.data&&providers.isError&&<p className="error">Provider status unavailable.</p>}
-      {providers.data?.map(p=><section className="ui-card" key={p.backend}>
+      <div className="providers-agent-grid">{providers.data?.map(p=><section className="ui-card" key={p.backend}>
         <div className="ui-card-header">
           <div className="ui-card-header-main"><h3>{BACKEND_LABELS[p.backend].full}</h3><span className={"ui-badge "+(!p.configured?"":p.auth==="required"?"is-error":p.auth==="unknown"?"":"is-success")}>{!p.configured?"Not configured":p.auth==="required"?"Sign-in required":p.auth==="unknown"?"Configured · not verified":"Configured"}</span></div>
-          <span className="meta">{p.version??"Version unknown"}{p.latestVersion&&p.latestVersion!==p.version?" → "+p.latestVersion:""}</span>
+          <span className="meta provider-version">{p.version??"Version unknown"}{p.latestVersion&&p.latestVersion!==p.version?" → "+p.latestVersion:""}</span>
         </div>
         <div className="ui-card-body">
           <div className="ui-kv-grid">
@@ -79,7 +79,7 @@ export function ProvidersPane({host,tab,setTab}:Props&{tab:ProvidersTab;setTab:(
           {p.configurationBlocker&&<div className="ui-banner is-error">{p.configurationBlocker}</div>}
           <ProviderControls host={host} provider={p} operations={operations.data??[]} ready={providers.isSuccess&&!providers.isError&&operations.isSuccess&&!operations.isError&&!target&&!permissions} open={setTarget} permissions={()=>setPermissions(p.backend)}/>
         </div>
-      </section>)}</>:<DecisionModelCard key={host.serverId+":"+host.deviceId} host={host}/>}
+      </section>)}</div></>:<DecisionModelCard key={host.serverId+":"+host.deviceId} host={host}/>}
     </>:(()=>{
       const backends=usage.data?.backends??[];
       const active=backends.filter(b=>b.windows.length>0||b.available);
@@ -139,7 +139,7 @@ type OpenHostThread=(host:HostStatus,id:string)=>void;
 export function ProvidersView({hosts,hostId,setHostId,picker,tab,setTab,openThread,openHosts}:HostChoice&{picker:boolean;tab:ProvidersTab;setTab:(tab:ProvidersTab)=>void;openThread:OpenHostThread;openHosts:()=>void}){
  const host=hosts.find(h=>h.serverId===hostId);
  return <div className="page-view">
-  <header className="page-header"><div><h1>Providers</h1></div>{picker&&<HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Providers host"/>}</header>
+  <header className="page-header"><div><h1>Providers{host&&<span className="page-header-crumb"> / {host.name}</span>}</h1></div>{picker&&<HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Providers host"/>}</header>
   <div className="page-body">{host?.state==="connected"?<div key={host.serverId+":"+host.deviceId} className="page-stack"><ProvidersPane host={host} tab={tab} setTab={setTab} openThread={id=>openThread(host,id)}/></div>:
    <div className="page-stack"><p className="meta">{hosts.length?"Choose a connected host.":"Connect a host to manage providers."}</p>{!hosts.length&&<button className="primary" onClick={openHosts}>Connect a host</button>}</div>}</div>
  </div>;
@@ -153,7 +153,7 @@ export function AutomationView({hosts,hostId,setHostId,picker=false,openThread}:
  if(host?.state==="connected")seen.current=key;
  const retained=!!host&&seen.current===key&&(host.state==="offline"||host.state==="unverified");
  return <div className="page-view">
-  <header className="page-header"><div><h1>Automations</h1></div>{picker&&<HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Automation host"/>}</header>
+  <header className="page-header"><div><h1>Automations{host&&<span className="page-header-crumb"> / {host.name}</span>}</h1></div>{picker&&<HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Automation host"/>}</header>
   <div className="page-body">{host&&(host.state==="connected"||retained)?<div className="page-stack" key={key}>{retained&&<p className="meta" role="status">{host.name} is not connected. Showing last known data.</p>}<AutomationPane host={host} hideTitle openThread={threadId=>openThread(host,threadId)}/></div>:<p className="meta">Choose a connected host.</p>}</div>
  </div>;
 }
@@ -163,8 +163,9 @@ export function SettingsView({page,hosts,hostId,setHostId,picker=false,openProvi
  if(page==="automations")return <AutomationView hosts={hosts} hostId={hostId} setHostId={setHostId} picker={picker} openThread={openThread}/>;
  const host=hosts.find(h=>h.serverId===hostId);
  const scoped=page==="context"||page==="hosts"&&hosts.length>0;
+ const heading=page==="hosts"?"Hosts":page==="context"?"Context":"Appearance";
  return <div className="page-view">
-  <header className="page-header"><div><h1>{page==="hosts"?"Hosts":page==="context"?"Context":"Appearance"}</h1></div>{picker&&scoped&&<HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Settings host"/>}</header>
+  <header className="page-header"><div><h1>{heading}{scoped&&host&&<span className="page-header-crumb"> / {host.name}</span>}</h1></div>{picker&&scoped&&<HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Settings host"/>}</header>
   <div className="page-body">{page==="hosts"?<>
     {hosts.length>0&&<div className="page-stack" key={"manage:"+host?.serverId+":"+host?.deviceId}>{host?.state==="connected"?<HostManagementPane host={host}/>:<p className="meta">Choose a connected host.</p>}</div>}
     <Connections hosts={hosts} onOpenProviders={openProviders}/>

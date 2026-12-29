@@ -23,10 +23,17 @@ function ThreadTabLabel({host,target,rows,reads}:{host:HostStatus|undefined;targ
   return <><span className={"thread-dot "+state} aria-hidden="true"/><span className="pane-tab-label" title={title}>{title}</span></>;
 }
 
+function shortHostLabel(host:HostStatus,allHosts:HostStatus[]){
+  const name=host.name.trim();
+  const first=name.slice(0,1).toUpperCase();
+  const collides=allHosts.some(h=>h.serverId!==host.serverId&&h.name.trim().slice(0,1).toUpperCase()===first);
+  return collides?name.slice(0,2):first;
+}
+
 /** When several hosts are registered, every tab names its host so two side by side stay apart. */
 export function TabLabel({tab,context}:{tab:WorkspaceTab;context:TabContext}){
   const host=context.hosts.length>1?context.hosts.find(h=>sameHost(tab.target,h)):undefined;
-  return <><TabTitle tab={tab} context={context}/>{host&&<small className="pane-tab-host" title={"Host: "+host.name}>{host.name}</small>}</>;
+  return <><TabTitle tab={tab} context={context}/>{host&&<small className="pane-tab-host" title={"Host: "+host.name} data-short={shortHostLabel(host,context.hosts)}><span className="pane-tab-host-full">{host.name}</span></small>}</>;
 }
 
 function TabTitle({tab,context}:{tab:WorkspaceTab;context:TabContext}){
@@ -76,6 +83,16 @@ export function PaneTabBar({pane,isSplit,current,canSplit,context,select,close,t
     measure();return()=>{observer.disconnect();node.removeEventListener("scroll",measure);};
   },[pane.tabs.length]);
   useEffect(()=>{if(!overflowing)setMenu(false);},[overflowing]);
+  useEffect(()=>{
+    const node=strip.current;
+    if(!node||!current)return;
+    const activeEl=node.querySelector<HTMLElement>(`[data-tab="${CSS.escape(current.id)}"]`);
+    if(!activeEl)return;
+    const stripRect=node.getBoundingClientRect();
+    const tabRect=activeEl.getBoundingClientRect();
+    if(tabRect.left<stripRect.left)node.scrollLeft-=stripRect.left-tabRect.left+6;
+    else if(tabRect.right>stripRect.right)node.scrollLeft+=tabRect.right-stripRect.right+6;
+  },[current?.id,pane.tabs.length]);
   /** The tab the dragged one would land before; null is the end of the strip. */
   const target=(event:React.DragEvent)=>{
     const tabs=[...strip.current!.querySelectorAll<HTMLElement>("[data-tab]")];
@@ -100,7 +117,7 @@ export function PaneTabBar({pane,isSplit,current,canSplit,context,select,close,t
         </div>;
       })}
     </div>
-    <div className="pane-tab-actions">
+    <div className={"pane-tab-actions"+(overflowing?" is-overflowing":"")}>
       {overflowing&&<div className="popover-anchor"><button className="icon-button" title="All tabs" aria-label="All tabs" aria-expanded={menu} onClick={()=>setMenu(v=>!v)}><ChevronsUpDown size={14}/></button>
         {menu&&<AnchoredPanel label="All tabs" className="action-menu tab-menu" close={()=>setMenu(false)}>{pane.tabs.map(tab=><button key={tab.id} aria-current={tab.id===current?.id?"page":undefined} onClick={()=>{setMenu(false);select(tab.id);}}><TabLabel tab={tab} context={context}/></button>)}</AnchoredPanel>}
       </div>}
