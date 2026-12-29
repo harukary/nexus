@@ -97,15 +97,103 @@ export function sanitizeStaticHtml(raw: string): string {
     .replace(/<meta\b[^>]*\bhttp-equiv\s*=[^>]*\/?>/gi, "");
 }
 
+export interface HtmlPreviewThemeTokens {
+  readonly bg: string;
+  readonly fg: string;
+  readonly muted: string;
+  readonly surface: string;
+  readonly border: string;
+  readonly accent: string;
+  readonly accentForeground: string;
+  readonly accentSoft: string;
+  readonly success: string;
+  readonly successSoft: string;
+  readonly warning: string;
+  readonly warningSoft: string;
+  readonly destructive: string;
+  readonly destructiveSoft: string;
+  readonly chart1: string;
+  readonly chart2: string;
+  readonly chart3: string;
+  readonly chart4: string;
+  readonly chart5: string;
+  readonly chart6: string;
+}
+
+/** Semantic CSS variables injected into sandboxed previews, aligned with Desktop/Mobile palettes. */
+export const HTML_PREVIEW_THEME_TOKENS: Record<HtmlPreviewTheme, HtmlPreviewThemeTokens> = {
+  light: {
+    bg: "#ffffff",
+    fg: "#202329",
+    muted: "#5d6470",
+    surface: "#f5f6f7",
+    border: "#e0e3e7",
+    accent: "#2f63b8",
+    accentForeground: "#ffffff",
+    accentSoft: "#eaf1fb",
+    success: "#116a3f",
+    successSoft: "#eaf6ef",
+    warning: "#8a4f04",
+    warningSoft: "#fef6e7",
+    destructive: "#b42318",
+    destructiveSoft: "#fef2f2",
+    chart1: "#2f63b8",
+    chart2: "#0d7d74",
+    chart3: "#ad4e2f",
+    chart4: "#9a6006",
+    chart5: "#6d48b3",
+    chart6: "#5e6875",
+  },
+  dark: {
+    bg: "#191b1e",
+    fg: "#e8ebef",
+    muted: "#a4abb5",
+    surface: "#222428",
+    border: "#383d44",
+    accent: "#8bb4f8",
+    accentForeground: "#141619",
+    accentSoft: "#1b283d",
+    success: "#76d1a0",
+    successSoft: "#132a1e",
+    warning: "#f0be6e",
+    warningSoft: "#2d2312",
+    destructive: "#f69b93",
+    destructiveSoft: "#30191a",
+    chart1: "#7aaaf7",
+    chart2: "#4bc2b7",
+    chart3: "#e89275",
+    chart4: "#f0be6e",
+    chart5: "#b69af2",
+    chart6: "#9aa3b2",
+  },
+};
+
 function baseStylesheet(theme: HtmlPreviewTheme): string {
-  const isDark = theme === "dark";
-  const bg = isDark ? "#191b1e" : "#ffffff";
-  const fg = isDark ? "#e8ebef" : "#202329";
-  const muted = isDark ? "#a4abb5" : "#5d6470";
-  const surface = isDark ? "#222428" : "#f5f6f7";
-  const border = isDark ? "#383d44" : "#e0e3e7";
+  const t = HTML_PREVIEW_THEME_TOKENS[theme];
+  const vars = [
+    `--bg:${t.bg}`,
+    `--fg:${t.fg}`,
+    `--muted:${t.muted}`,
+    `--surface:${t.surface}`,
+    `--border:${t.border}`,
+    `--accent:${t.accent}`,
+    `--accent-foreground:${t.accentForeground}`,
+    `--accent-soft:${t.accentSoft}`,
+    `--success:${t.success}`,
+    `--success-soft:${t.successSoft}`,
+    `--warning:${t.warning}`,
+    `--warning-soft:${t.warningSoft}`,
+    `--destructive:${t.destructive}`,
+    `--destructive-soft:${t.destructiveSoft}`,
+    `--chart-1:${t.chart1}`,
+    `--chart-2:${t.chart2}`,
+    `--chart-3:${t.chart3}`,
+    `--chart-4:${t.chart4}`,
+    `--chart-5:${t.chart5}`,
+    `--chart-6:${t.chart6}`,
+  ].join(";");
   return [
-    `:root{color-scheme:${theme};--bg:${bg};--fg:${fg};--muted:${muted};--surface:${surface};--border:${border};}`,
+    `:root{color-scheme:${theme};${vars};}`,
     `*,*::before,*::after{box-sizing:border-box;}`,
     `html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Hiragino Sans","Noto Sans JP",sans-serif;-webkit-font-smoothing:antialiased;}`,
     `body{padding:16px;}`,

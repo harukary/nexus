@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildSandboxedHtmlDocument,
   HTML_PREVIEW_CSP,
+  HTML_PREVIEW_THEME_TOKENS,
   isAllowedStaticPreviewUrl,
   isHtmlPreviewLanguage,
   parseHtmlPreview,
@@ -42,5 +43,29 @@ describe("mobile htmlPreview integration", () => {
     expect(isAllowedStaticPreviewUrl("file:///etc/passwd")).toBe(false);
     expect(isAllowedStaticPreviewUrl("javascript:alert(1)")).toBe(false);
     expect(isAllowedStaticPreviewUrl("data:text/html,<script>alert(1)</script>")).toBe(false);
+  });
+
+  it("emits expanded semantic tokens for light and dark with strict CSP intact", () => {
+    for (const theme of ["light", "dark"] as const) {
+      const tokens = HTML_PREVIEW_THEME_TOKENS[theme];
+      const doc = buildSandboxedHtmlDocument(
+        `<div style="background:var(--accent-soft);color:var(--accent)">Badge</div>`,
+        theme,
+      );
+      expect(doc).toContain(`data-theme="${theme}"`);
+      expect(doc).toContain(`content="${HTML_PREVIEW_CSP}"`);
+      expect(HTML_PREVIEW_CSP).toContain("script-src 'none'");
+      expect(HTML_PREVIEW_CSP).toContain("connect-src 'none'");
+      expect(HTML_PREVIEW_CSP).toContain("img-src data:");
+      expect(doc).toContain(`--bg:${tokens.bg}`);
+      expect(doc).toContain(`--accent:${tokens.accent}`);
+      expect(doc).toContain(`--accent-foreground:${tokens.accentForeground}`);
+      expect(doc).toContain(`--accent-soft:${tokens.accentSoft}`);
+      expect(doc).toContain(`--success:${tokens.success}`);
+      expect(doc).toContain(`--warning:${tokens.warning}`);
+      expect(doc).toContain(`--destructive:${tokens.destructive}`);
+      expect(doc).toContain(`--chart-1:${tokens.chart1}`);
+      expect(doc).toContain(`--chart-6:${tokens.chart6}`);
+    }
   });
 });

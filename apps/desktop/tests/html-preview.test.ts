@@ -3,11 +3,28 @@ import {
   buildSandboxedHtmlDocument,
   clampPreviewHeight,
   HTML_PREVIEW_CSP,
+  HTML_PREVIEW_THEME_TOKENS,
   isHtmlPreviewLanguage,
   MAX_HTML_PREVIEW_BYTES,
   parseHtmlPreview,
   sanitizeStaticHtml,
 } from "@nexus/client/htmlPreview";
+
+function relativeLuminance(hex: string): number {
+  const clean = hex.replace("#", "");
+  const num = Number.parseInt(clean, 16);
+  const [r, g, b] = [(num >> 16) & 255, (num >> 8) & 255, num & 255].map((v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+function contrastRatio(hexA: string, hexB: string): number {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
 
 describe("htmlPreview", () => {
   it("matches only the nexus-html fence language", () => {
@@ -98,5 +115,80 @@ describe("htmlPreview", () => {
     const realHeadIndex = commentedHeadDoc.indexOf("<head>", commentEnd);
     expect(cspIndex).toBeGreaterThan(realHeadIndex);
     expect(commentedHeadDoc.indexOf("<title>Real</title>")).toBeGreaterThan(cspIndex);
+  });
+
+  it("injects backwards-compatible and expanded semantic CSS tokens for light and dark with WCAG AA contrast", () => {
+    for (const theme of ["light", "dark"] as const) {
+      const tokens = HTML_PREVIEW_THEME_TOKENS[theme];
+      const doc = buildSandboxedHtmlDocument(`<div class="card">Hello</div>`, theme);
+      expect(doc).toContain(`data-theme="${theme}"`);
+      expect(doc).toContain(`content="${HTML_PREVIEW_CSP}"`);
+
+      // Original 5 variables remain intact.
+      expect(doc).toContain(`--bg:${theme === "dark" ? "#191b1e" : "#ffffff"}`);
+      expect(doc).toContain(`--fg:${theme === "dark" ? "#e8ebef" : "#202329"}`);
+      expect(doc).toContain(`--muted:${theme === "dark" ? "#a4abb5" : "#5d6470"}`);
+      expect(doc).toContain(`--surface:${theme === "dark" ? "#222428" : "#f5f6f7"}`);
+      expect(doc).toContain(`--border:${theme === "dark" ? "#383d44" : "#e0e3e7"}`);
+
+      // Expanded accent, status, and chart variables.
+      const expectedVars = [
+        ["--accent", tokens.accent],
+        ["--accent-foreground", tokens.accentForeground],
+        ["--accent-soft", tokens.accentSoft],
+        ["--success", tokens.success],
+        ["--success-soft", tokens.successSoft],
+        ["--warning", tokens.warning],
+        ["--warning-soft", tokens.warningSoft],
+        ["--destructive", tokens.destructive],
+        ["--destructive-soft", tokens.destructiveSoft],
+        ["--chart-1", tokens.chart1],
+        ["--chart-2", tokens.chart2],
+        ["--chart-3", tokens.chart3],
+        ["--chart-4", tokens.chart4],
+        ["--chart-5", tokens.chart5],
+        ["--chart-6", tokens.chart6],
+      ] as const;
+      for (const [name, value] of expectedVars) {
+        expect(doc).toContain(`${name}:${value}`);
+      }
+
+      // WCAG AA text contrast checks.
+      expect(contrastRatio(tokens.fg, tokens.bg)).toBeGreaterThanOrEqual(7.0);
+      expect(contrastRatio(tokens.muted, tokens.bg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(tokens.muted, tokens.surface)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(tokens.accent, tokens.bg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(tokens.accentForeground, tokens.accent)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(tokens.accent, tokens.accentSoft)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(tokens.success, tokens.bg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(tokens.success, tokens.successSoft)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(tokens.warning, tokens.bg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(tokens.warning, tokens.warningSoft)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(tokens.destructive, tokens.bg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(tokens.destructive, tokens.destructiveSoft)).toBeGreaterThanOrEqual(4.5);
+      for (const chartColor of [
+        tokens.chart1,
+        tokens.chart2,
+        tokens.chart3,
+        tokens.chart4,
+        tokens.chart5,
+        tokens.chart6,
+      ]) {
+        expect(contrastRatio(chartColor, tokens.bg)).toBeGreaterThanOrEqual(4.5);
+        expect(contrastRatio(chartColor, tokens.surface)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("keeps strict CSP blocking scripts and external fetches", () => {
+    expect(HTML_PREVIEW_CSP).toContain("default-src 'none'");
+    expect(HTML_PREVIEW_CSP).toContain("script-src 'none'");
+    expect(HTML_PREVIEW_CSP).toContain("connect-src 'none'");
+    expect(HTML_PREVIEW_CSP).toContain("img-src data:");
+    expect(HTML_PREVIEW_CSP).toContain("font-src data:");
+    expect(HTML_PREVIEW_CSP).toContain("frame-src 'none'");
+    expect(HTML_PREVIEW_CSP).toContain("object-src 'none'");
+    expect(HTML_PREVIEW_CSP).toContain("base-uri 'none'");
+    expect(HTML_PREVIEW_CSP).toContain("form-action 'none'");
   });
 });
