@@ -6,10 +6,36 @@ import { z } from "zod";
 import type { ArtifactRecord } from "../../../storage/artifact-repository.js";
 import type { SqliteStore } from "../../../storage/sqlite.js";
 import { actorIdFromRequest } from "../device-auth.js";
+import { matchesIfNoneMatch } from "../etag.js";
 import { detectMimeType } from "../../../projects/workspace-reader.js";
 import { isActiveContentMimeType, parseSingleByteRange } from "./workspace-files-routes.js";
 
 const MAX_ARTIFACT_BYTES = 25 * 1024 * 1024;
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+async function computeFdSha256(fd: number, total: number): Promise<string> {
+  const hash = createHash("sha256");
+  const chunkSize = 64 * 1024;
+  if (total > 0) {
+    const buf = Buffer.allocUnsafe(Math.min(chunkSize, total));
+    let offset = 0;
+    while (offset < total) {
+      const toRead = Math.min(chunkSize, total - offset);
+      const bytesRead = await new Promise<number>((resolve, reject) => {
+        fs.read(fd, buf, 0, toRead, offset, (err, read) => {
+          if (err) reject(err);
+          else resolve(read);
+        });
+      });
+      if (bytesRead <= 0) {
+        throw new Error("artifact_short_read");
+      }
+      hash.update(bytesRead === buf.length ? buf : buf.subarray(0, bytesRead));
+      offset += bytesRead;
+    }
+  }
+  return hash.digest("hex");
+}
 
 /**
  * Client-declared MIME types accepted only when byte/extension detection is inconclusive.
@@ -297,33 +323,96 @@ export function registerArtifactRoutes(
     if (!stat.isFile() || stat.isSymbolicLink()) {
       return reply.code(404).send({ error: "artifact_file_missing" });
     }
-    const active = isActiveContentMimeType(record.mimeType);
-    if (active) {
-      reply.header("Content-Security-Policy", "default-src 'none'; sandbox");
-    }
-    const safeName = record.originalName.replace(/[^\x20-\x7e]|["\\]/g, "_");
-    const disposition = active ? "attachment" : "inline";
-    reply.header("Content-Type", record.mimeType);
-    reply.header("X-Content-Type-Options", "nosniff");
-    reply.header("Accept-Ranges", "bytes");
-    reply.header("Cache-Control", "private, no-store");
-    reply.header("Content-Disposition", `${disposition}; filename="${safeName}"`);
 
-    const total = stat.size;
-    const range = parseSingleByteRange(request.headers.range, total);
-    if (range.kind === "invalid") {
-      reply.code(416);
-      reply.header("Content-Range", `bytes */${total}`);
-      return reply.send();
+    let fd: number;
+    try {
+      const flags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0);
+      fd = fs.openSync(realFile, flags);
+    } catch {
+      return reply.code(404).send({ error: "artifact_file_missing" });
     }
-    if (range.kind === "range") {
-      reply.code(206);
-      reply.header("Content-Range", `bytes ${range.start}-${range.end}/${total}`);
-      reply.header("Content-Length", String(range.end - range.start + 1));
-      return reply.send(fs.createReadStream(realFile, { start: range.start, end: range.end }));
+
+    let handoff = false;
+    try {
+      const fdStat = fs.fstatSync(fd);
+      if (!fdStat.isFile() || fdStat.dev !== stat.dev || fdStat.ino !== stat.ino) {
+        return reply.code(404).send({ error: "artifact_file_missing" });
+      }
+
+      const active = isActiveContentMimeType(record.mimeType);
+      const baseMime = (record.mimeType.split(";", 1)[0] ?? "").trim().toLowerCase();
+      if (active) {
+        reply.header("Content-Security-Policy", "default-src 'none'; sandbox");
+      }
+      const safeName = record.originalName.replace(/[^\x20-\x7e]|["\\]/g, "_");
+      const disposition = active ? "attachment" : "inline";
+      reply.header("Content-Type", record.mimeType);
+      reply.header("X-Content-Type-Options", "nosniff");
+      reply.header("Accept-Ranges", "bytes");
+      reply.header("Cache-Control", "private, no-store");
+      reply.header("Content-Disposition", `${disposition}; filename="${safeName}"`);
+
+      const total = fdStat.size;
+      const range = parseSingleByteRange(request.headers.range, total);
+      if (range.kind === "invalid") {
+        reply.code(416);
+        reply.header("Content-Range", `bytes */${total}`);
+        return reply.send();
+      }
+      if (range.kind === "range") {
+        reply.code(206);
+        reply.header("Content-Range", `bytes ${range.start}-${range.end}/${total}`);
+        reply.header("Content-Length", String(range.end - range.start + 1));
+        const stream = fs.createReadStream(realFile, { fd, start: range.start, end: range.end, autoClose: true });
+        handoff = true;
+        return reply.send(stream);
+      }
+
+      const expectedSha256 = record.sha256.trim().toLowerCase();
+      const canRevalidate =
+        !active &&
+        baseMime !== "application/octet-stream" &&
+        SHA256_HEX_RE.test(expectedSha256) &&
+        record.sizeBytes === total &&
+        total <= MAX_ARTIFACT_BYTES;
+
+      if (canRevalidate) {
+        let verifiedEtag: string | null = null;
+        try {
+          const actualSha256 = await computeFdSha256(fd, total);
+          const afterStat = fs.fstatSync(fd);
+          const stable =
+            afterStat.size === fdStat.size &&
+            afterStat.mtimeMs === fdStat.mtimeMs &&
+            afterStat.ctimeMs === fdStat.ctimeMs;
+          if (stable && actualSha256 === expectedSha256) {
+            verifiedEtag = `"${actualSha256}"`;
+          }
+        } catch {
+          verifiedEtag = null;
+        }
+        if (verifiedEtag) {
+          reply.header("Cache-Control", "private, no-cache");
+          reply.header("ETag", verifiedEtag);
+          if (matchesIfNoneMatch(request.headers["if-none-match"], verifiedEtag)) {
+            return reply.code(304).send();
+          }
+        }
+      }
+
+      reply.header("Content-Length", String(total));
+      if (total === 0) return reply.send(Buffer.alloc(0));
+      const stream = fs.createReadStream(realFile, { fd, start: 0, autoClose: true });
+      handoff = true;
+      return reply.send(stream);
+    } finally {
+      if (!handoff) {
+        try {
+          fs.closeSync(fd);
+        } catch {
+          // Best-effort close on error/304/416/empty response.
+        }
+      }
     }
-    reply.header("Content-Length", String(total));
-    if (total === 0) return reply.send(Buffer.alloc(0));
-    return reply.send(fs.createReadStream(realFile));
   });
 }

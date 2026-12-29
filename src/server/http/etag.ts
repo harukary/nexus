@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 
-function matchesIfNoneMatch(header: string | undefined, etag: string): boolean {
-  if (!header) return false;
+export function matchesIfNoneMatch(header: string | string[] | undefined, etag: string): boolean {
+  const raw = Array.isArray(header) ? header.join(",") : header;
+  if (!raw) return false;
   const opaque = etag.replace(/^W\//, "");
-  return header.split(",").some((part) => {
+  return raw.split(",").some((part) => {
     const candidate = part.trim();
     return candidate === "*" || candidate.replace(/^W\//, "") === opaque;
   });
