@@ -45,7 +45,8 @@ describe("conditional GET", () => {
       () => client.listNavigation({ limit: 30, projectId: "p" }),
       () => client.listBranches("c1"),
       () => client.getBot("b1"),
-      () => client.listBotWorkThreads("b1")
+      () => client.listBotWorkThreads("b1"),
+      () => client.listAutomations()
     ];
     for (const read of reads) await read();
     for (const read of reads) await read();
@@ -63,6 +64,7 @@ describe("conditional GET", () => {
       await client.listConversations();
       await client.listBotNeedsYou();
       await client.listBots();
+      await client.getAutomation("a1");
       await client.markBotSeen("b1");
       await client.updateBot("b1", { name: "n" });
     }

@@ -305,7 +305,7 @@ export interface NexusApiClientOptions {
 const MAX_CACHED_RESPONSES = 128;
 /** Reads for which the Host emits a validator. `/sync` is deliberately absent. */
 const CONDITIONAL_GET_PATH =
-  /^\/api\/(?:client\/info|system\/activity|conversations\/navigation|conversations\/[^/]+\/branches|bots\/(?!needs-you$)[^/]+(?:\/work-threads)?)$/;
+  /^\/api\/(?:client\/info|system\/activity|automation\/definitions|conversations\/navigation|conversations\/[^/]+\/branches|bots\/(?!needs-you$)[^/]+(?:\/work-threads)?)$/;
 
 interface CachedResponse {
   etag: string;

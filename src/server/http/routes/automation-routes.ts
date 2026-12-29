@@ -9,6 +9,7 @@ import {cronScheduleSchema,cronJobTargetSchema,cronJobProbeSchema,cronJobConditi
 import {getRequestActor,actorIdFromRequest,type AuthActor} from "../device-auth.js";
 import {createHash} from "node:crypto";
 import {projectCronRun} from "../../../runtime/cron-run-view.js";
+import { sendJsonWithWeakETag } from "../etag.js";
 
 const actionSchema=z.discriminatedUnion("kind",[
   z.object({kind:z.literal("agent"),target:z.union([cronJobTargetSchema,z.object({kind:z.literal("fork")}).strict()]),backend:automationBackendSchema.optional(),
@@ -154,11 +155,12 @@ export function registerAutomationRoutes(app:FastifyInstance,deps:{
       conversationId:z.string().min(1).optional(),botId:z.string().min(1).optional()}).strict().safeParse(request.query??{});
     if(!parsed.success)return reply.code(400).send({error:"invalid_automation_query"});
     const q=parsed.data;
-    return runtime!.listJobs({includeDisabled:true,limit:1000,...(q.botId?{botId:q.botId}:{})}).filter(job=>job.workspaceId===ws&&
+    const definitions=runtime!.listJobs({includeDisabled:true,limit:1000,...(q.botId?{botId:q.botId}:{})}).filter(job=>job.workspaceId===ws&&
       (!q.kind||q.kind===(job.eventTrigger?"event":"schedule"))&&(!q.action||q.action===(job.actionOptions?.kind??"agent"))&&
       (!q.conversationId||job.conversationId===q.conversationId)&&
       (!q.botId||(job.target.kind==="bot"&&job.target.botId===q.botId)))
       .map(job=>publicDefinition(job,false,getRequestActor(request)));
+    return sendJsonWithWeakETag(request,reply,definitions);
   });
   app.get("/api/automation/runs/:id",async(request,reply)=>{
     if(!authorize(request,reply))return;
