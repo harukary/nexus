@@ -70,9 +70,9 @@ export function DefinitionList<T extends {name:string;description?:string|null}>
       keyExtractor={itemKey??(item => item.name)}
       keyboardShouldPersistTaps="handled"
       stickySectionHeadersEnabled
+      removeClippedSubviews={false}
       refreshing={refreshing}
       onRefresh={refreshDisabled?undefined:()=>void refresh()}
-      maintainVisibleContentPosition={{minIndexForVisible:0}}
       contentContainerStyle={{ paddingBottom: 24 }}
       renderSectionHeader={({ section }) => section.title
         ? <View style={[styles.headingWrap, { backgroundColor: colors.bg.canvas }]}>

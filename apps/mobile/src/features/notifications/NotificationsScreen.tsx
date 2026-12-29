@@ -554,7 +554,9 @@ function Inbox({
         sections={sections}
         keyExtractor={(entry) => String(entry.item.id)}
         stickySectionHeadersEnabled={false}
-        maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+        // Android's default removeClippedSubviews=true can detach/overlap rows
+        // when filtering, marking read, or expanding/collapsing grouped alerts.
+        removeClippedSubviews={false}
         refreshControl={<RefreshControl refreshing={pullRefreshing} onRefresh={refresh} tintColor={colors.fg.secondary} />}
         renderSectionHeader={({ section }) => (
           <Text style={{ color: colors.fg.muted, fontSize: 12, fontWeight: "600", paddingHorizontal: 16, paddingVertical: 9 }}>{section.title}</Text>

@@ -161,7 +161,7 @@ export function ActivityOverview({hosts,threads,threadStatus,subview,onSubview,o
       <SectionList<ListItem,ActivitySection> style={{flex:1,backgroundColor:colors.bg.canvas}} sections={listSections(id)}
         keyExtractor={item=>item.kind==="thread"?item.thread.conversationId:item.item.key}
         stickySectionHeadersEnabled={false} refreshing={id===subview&&refreshing} onRefresh={onRefresh}
-        maintainVisibleContentPosition={{minIndexForVisible:0}}
+        removeClippedSubviews={false}
         renderSectionHeader={({section})=>section.title?<Text style={[styles.date,{color:colors.fg.muted,backgroundColor:colors.bg.canvas}]}>{section.title}{section.data.length&&observationLabel(section.observation)?<Text style={{color:colors.status.attention}}>{" · "+observationLabel(section.observation)}</Text>:null}</Text>:null}
         renderItem={({item})=>item.kind==="thread"?threadRow(item.thread,item.activity):row(item.item,item.active)}
         renderSectionFooter={({section})=>id==="running"&&!section.data.length?<Text style={[styles.empty,{color:colors.fg.muted}]}>{observationLabel(section.observation)??L("実行中の処理なし","None running")}</Text>:null}

@@ -204,6 +204,7 @@ function CommitsView({ projectId, rootId,active }: { projectId: string; rootId: 
       <FlatList
         data={diff?.files ?? []}
         contentContainerStyle={styles.listContent}
+        removeClippedSubviews={false}
         keyExtractor={(file) => file.path}
         renderItem={({ item }) => <CommitDiffFileCard diffFile={item} />}
         ListHeaderComponent={
@@ -516,8 +517,8 @@ export function GitChangesPane({
         <FlatList
           data={visibleFiles}
           contentContainerStyle={styles.listContent}
+          removeClippedSubviews={false}
           keyExtractor={(file) => file.path}
-          maintainVisibleContentPosition={{minIndexForVisible:0}}
           initialNumToRender={20}
           maxToRenderPerBatch={20}
           windowSize={7}

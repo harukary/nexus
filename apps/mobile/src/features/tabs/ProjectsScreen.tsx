@@ -19,6 +19,7 @@ import { conversationDisplayName } from "../../utils/conversationName";
 import { formatListTime } from "@nexus/client/time";
 import { compareNewest, mergeProjectOrder, moveProject, resourceKey, projectPageControl, sortBySavedOrder } from "@nexus/client/projectOrder";
 import { projectSearch } from "../../utils/projectSearch";
+import { buildProjectListItems, visibleGroupKeysFromViewableItems, type ProjectListItem, type ProjectListPageControl } from "../../utils/projectListItems";
 import { NewConversationSheet } from "./NewConversationSheet";
 import { ADDED_PROJECT_QUERY_KEY, type AddedProject } from "../project-add/ProjectAddState";
 import { ProjectSheet } from "./ProjectSheet";
@@ -95,7 +96,7 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
   const [visibleKeys,setVisibleKeys]=useState<string[]|null>(null);
   const [pageCursors,setPageCursors]=useState<Record<string,string[]>>({});
   const [refreshing,setRefreshing]=useState(false);
-  const onViewableItemsChanged=useRef(({viewableItems}:{viewableItems:Array<{key:string}>})=>{const next=viewableItems.map(item=>item.key);setVisibleKeys(prev=>JSON.stringify(prev)===JSON.stringify(next)?prev:next);}).current;
+  const onViewableItemsChanged=useRef(({viewableItems}:{viewableItems:Array<{item?:ProjectListItem|null}>})=>{const next=visibleGroupKeysFromViewableItems(viewableItems);setVisibleKeys(prev=>JSON.stringify(prev)===JSON.stringify(next)?prev:next);}).current;
   const viewabilityConfig=useRef({itemVisiblePercentThreshold:1}).current;
   const [reordering, setReordering] = useState(false);
   const [reorderHost,setReorderHost]=useState<string|null>(null);
@@ -395,13 +396,60 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
     if(!source||!destination||source.parentKey!==destination.parentKey||entries.find(e=>e.key===key)?.serverId!==entries.find(e=>e.key===target)?.serverId)return;
     savePrefs(prev => ({ ...prev, order: moveProject(mergeProjectOrder(prev.order, ids), key, target) }));
   };
-  const listItems=hosts.flatMap(h=>{
+  const pageControlFor=(key:string,offline:boolean,hasRows:boolean)=>{
+    const info=scopeInfo(key);
+    return projectPageControl({offline,hasRows,loading:Boolean(info?.loading),error:Boolean(info?.error),hasNext:Boolean(info?.last?.nextCursor)});
+  };
+  const listItems=buildProjectListItems(hosts.map(h=>{
     const serverId=h.profile.serverId;
-    const projectRows=shownRows.filter(row=>byId.get(row.key)?.serverId===serverId).map(row=>({kind:"project" as const,...row}));
-    const loose=unassignedGroups.filter(g=>g.host.profile.serverId===serverId&&(searchMode?g.rows.length>0:!withThreadsOnly)).map(g=>({kind:"unassigned" as const,key:g.key}));
-    const pages=searchMode?scopes.filter(scope=>scope.host.profile.serverId===serverId&&(scopeInfo(scope.key)?.last?.nextCursor||scopeInfo(scope.key)?.loading||scopeInfo(scope.key)?.error)).map(scope=>({kind:"search-more" as const,key:scope.key,serverId})):[];
-    return [{kind:"host" as const,key:JSON.stringify(["host",serverId,h.profile.deviceId]),serverId},...projectRows,...loose,...pages];
-  });
+    const error=errors.find(e=>e.serverId===serverId);
+    const unknown=unconfirmed.has(serverId);
+    const hostLoading=Boolean(projectsQueries[hosts.indexOf(h)]?.isLoading);
+    const showHeader=hosts.length!==1||Boolean(error)||unknown||hostLoading;
+    const projectInputs=shownRows.flatMap(row=>{
+      const e=byId.get(row.key);
+      if(!e||e.serverId!==serverId)return [];
+      return [{
+        key:row.key,
+        parentKey:row.parentKey,
+        depth:row.depth,
+        serverId:e.serverId,
+        projectId:e.projectId,
+        scopeKey:e.scopeKey,
+        offline:e.offline,
+        expanded:searchMode||prefs.expanded[row.key]!==false,
+        conversations:e.conversations,
+        pageControl:pageControlFor(e.scopeKey,e.offline,e.conversations.length>0)
+      }];
+    });
+    const unassignedInputs=unassignedGroups
+      .filter(g=>g.host.profile.serverId===serverId&&(searchMode?g.rows.length>0:!withThreadsOnly))
+      .map(g=>({
+        key:g.key,
+        serverId:g.host.profile.serverId,
+        scopeKey:g.scopeKey,
+        offline:g.offline,
+        expanded:searchMode||prefs.expanded[g.key]===true,
+        conversations:g.rows,
+        pageControl:pageControlFor(g.scopeKey,g.offline,g.rows.length>0)
+      }));
+    const searchScopeInputs=searchMode?scopes
+      .filter(scope=>scope.host.profile.serverId===serverId)
+      .map(scope=>({
+        scopeKey:scope.key,
+        serverId,
+        offline:errors.some(e=>e.serverId===serverId),
+        pageControl:pageControlFor(scope.key,errors.some(e=>e.serverId===serverId),Boolean(scopeInfo(scope.key)?.items.size))
+      })):[];
+    return {
+      serverId,
+      deviceId:h.profile.deviceId,
+      showHeader,
+      projects:projectInputs,
+      unassigned:unassignedInputs,
+      searchScopes:searchScopeInputs
+    };
+  }),{searchMode});
   const icon = (label: string, action: () => void, child: React.ReactNode, disabled = false, size?: ViewStyle, selected?: boolean) => <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled, selected }} onPress={action} disabled={disabled} style={[styles.action, size, { opacity: disabled ? 0.35 : 1 }]}>{child}</Pressable>;
   const changeArchive = async () => {
     if (!conversationMenu || changingArchive) return;
@@ -470,7 +518,7 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
     const draft=hasDraft(serverId,c.conversationId);
     const updated=c.lastMessageAt?formatListTime(c.lastMessageAt):"";
     const label = [title(c), c.botId?"Bot":"", updated, c.backend?BACKEND_LABELS[c.backend]?.full:"", draft?L("書きかけ","Draft"):"", (c.scheduledTaskCount??0)>0?"Scheduled tasks":"", s.attention ? L("要対応","Needs attention") : "", s.running ? L("実行中","Running") : "", s.unread ? L("未読","Unread") : ""].filter(Boolean).join(", ");
-    return <Pressable key={resourceKey(serverId,c.conversationId)} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => onSelectConversation({serverId, conversationId:c.conversationId})} onLongPress={()=>{if(!offline)setConversationMenu({serverId,conversation:c});}} style={({pressed}) => [styles.conversation, { paddingLeft:34+Math.min(depth,3)*12, backgroundColor: selected ? colors.accent.soft : pressed ? colors.bg.pressed : "transparent" }]}>
+    return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }} onPress={() => onSelectConversation({serverId, conversationId:c.conversationId})} onLongPress={()=>{if(!offline)setConversationMenu({serverId,conversation:c});}} style={({pressed}) => [styles.conversation, { paddingLeft:34+Math.min(depth,3)*12, backgroundColor: selected ? colors.accent.soft : pressed ? colors.bg.pressed : colors.bg.canvas }]}>
       {c.backend?<BackendIcon backend={c.backend} size={14} decorative/>:null}
       {c.botId?<Bot size={14} color={colors.fg.secondary}/>:null}
       {(c.scheduledTaskCount??0)>0?<Clock size={14} color={colors.fg.secondary}/>:null}
@@ -500,24 +548,23 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
     </> : <FlatList
       keyboardShouldPersistTaps="handled"
       data={listItems}
-      maintainVisibleContentPosition={{minIndexForVisible:0}}
+      // Android's default removeClippedSubviews=true detaches/overlaps visible cells
+      // when archiving threads or toggling nested project groups.
+      removeClippedSubviews={false}
       keyExtractor={item=>item.key}
       onViewableItemsChanged={onViewableItemsChanged}
       viewabilityConfig={viewabilityConfig}
-      initialNumToRender={6}
+      initialNumToRender={16}
       windowSize={7}
       contentContainerStyle={{paddingBottom:80}}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={()=>void refresh()}/>}
       ListEmptyComponent={<Text style={{padding:16,color:colors.fg.secondary}}>{loading?L("取得中","Loading…"):L("ホストを追加してください。","Add a host in Settings.")}</Text>}
       renderItem={({item})=>{
-        const more=(key:string,offline:boolean,hasRows:boolean)=>{
-          const info=scopeInfo(key);
-          const control=projectPageControl({offline,hasRows,loading:Boolean(info?.loading),error:Boolean(info?.error),hasNext:Boolean(info?.last?.nextCursor)});
-          if(control==="loading")return <View style={styles.loadMore}><ActivityIndicator style={{alignSelf:"flex-start"}} color={colors.fg.secondary}/></View>;
-          if(control==="retry")return <Pressable accessibilityRole="button" style={styles.loadMore} onPress={()=>{for(let i=0;i<requests.length;i++)if(requests[i].scope.key===key)void pages[i].refetch();}}><Text style={{color:colors.status.attention,fontSize:12}}>Could not load · Retry</Text></Pressable>;
-          if(!control)return null;
+        const renderPageControl=(key:string,control:Exclude<ProjectListPageControl,null>)=>{
+          if(control==="loading")return <View style={[styles.loadMore,{backgroundColor:colors.bg.canvas}]}><ActivityIndicator style={{alignSelf:"flex-start"}} color={colors.fg.secondary}/></View>;
+          if(control==="retry")return <Pressable accessibilityRole="button" style={[styles.loadMore,{backgroundColor:colors.bg.canvas}]} onPress={()=>{for(let i=0;i<requests.length;i++)if(requests[i].scope.key===key)void pages[i].refetch();}}><Text style={{color:colors.status.attention,fontSize:12}}>Could not load · Retry</Text></Pressable>;
           const disabled=control==="disabled-more";
-          return <Pressable accessibilityRole="button" disabled={disabled} accessibilityState={{disabled}} style={styles.loadMore} onPress={()=>loadMore(key)}><Text style={{color:disabled?colors.fg.muted:colors.accent.text,fontSize:12}}>Load more</Text></Pressable>;
+          return <Pressable accessibilityRole="button" disabled={disabled} accessibilityState={{disabled}} style={[styles.loadMore,{backgroundColor:colors.bg.canvas}]} onPress={()=>loadMore(key)}><Text style={{color:disabled?colors.fg.muted:colors.accent.text,fontSize:12}}>Load more</Text></Pressable>;
         };
         if(item.kind==="host"){
           const host=hosts.find(h=>h.profile.serverId===item.serverId);
@@ -525,67 +572,63 @@ export function ProjectsScreen({ onSelectConversation, onOpenProjectFiles, onOpe
           const error=errors.find(e=>e.serverId===item.serverId);
           const unknown=unconfirmed.has(host.profile.serverId);
           const hostLoading=Boolean(projectsQueries[hosts.indexOf(host)]?.isLoading);
-          if(hosts.length===1&&!error&&!unknown&&!hostLoading)return null;
-          return <View style={[styles.hostHeading,{borderBottomColor:colors.border.subtle}]}>
+          return <View style={[styles.hostHeading,{backgroundColor:colors.bg.canvas,borderBottomColor:colors.border.subtle}]}>
             <Text numberOfLines={1} style={{flex:1,color:colors.fg.secondary,fontWeight:"600",fontSize:13}}>{host.profile.displayName}</Text>
             <Text numberOfLines={1} style={{color:error||unknown?colors.status.attention:colors.fg.muted,fontSize:12}}>{error?.message??(unknown?L("状態未確認","Unconfirmed"):hostLoading?L("確認中","Checking"):"")}</Text>
           </View>;
         }
-        if(item.kind==="search-more")return more(item.key,errors.some(e=>e.serverId===item.serverId),Boolean(scopeInfo(item.key)?.items.size));
+        if(item.kind==="search-more"||item.kind==="load-more"){
+          return renderPageControl(item.scopeKey,item.control);
+        }
+        if(item.kind==="conversation"){
+          return row(item.serverId,item.conversation,item.offline,item.depth);
+        }
         if(item.kind==="unassigned"){
-          const group=unassignedGroups.find(g=>g.key===item.key)!;
+          const group=unassignedGroups.find(g=>g.key===item.groupKey);
+          if(!group)return null;
           const expanded=searchMode||prefs.expanded[group.key]===true;
-          const children=group.rows;
           const count=(activityRows.get(group.host.profile.serverId)??[]).filter(c=>!c.project&&kind(group.host.profile.serverId,c)==="attention").length;
-          return <View>
-            <View style={[styles.project,{borderBottomColor:colors.border.subtle}]}>
+          return <View style={[styles.project,{backgroundColor:colors.bg.canvas,borderBottomColor:colors.border.subtle}]}>
             <Pressable onPress={()=>savePrefs(prev=>({...prev,expanded:{...prev.expanded,[group.key]:prev.expanded[group.key]!==true}}))} disabled={searchMode} accessibilityRole="button" accessibilityLabel={`${expanded?"Collapse":"Expand"} ${t("otherConversations")}`} accessibilityState={{expanded,disabled:searchMode}} style={{flex:1,flexDirection:"row",alignItems:"center"}}>
               <View style={styles.projectToggle}>{expanded?<ChevronDown size={14} color={colors.fg.secondary}/>:<ChevronRight size={14} color={colors.fg.secondary}/>}</View>
               <View style={styles.projectTitle}>
                 <Text style={{flex:1,minWidth:0,color:colors.fg.primary,fontWeight:"600",fontSize:15}}>{t("otherConversations")}</Text>
                 {count&&!expanded?<Text style={{fontSize:12,color:colors.status.attention}}>{L("要対応","Action")} {count}</Text>:null}
-
               </View>
             </Pressable>
             {expanded&&!searchMode?icon(`${t("newConversation")}: ${t("otherConversations")}`,()=>setNewChat({serverId:group.host.profile.serverId,projectId:null,project:null}),<Plus size={19} color={colors.fg.primary}/>,group.offline||!group.host.client):null}
-            </View>
-            {expanded?<>{children.map(c=>row(group.host.profile.serverId,c,group.offline))}{!searchMode?more(group.scopeKey,group.offline,children.length>0):null}</>:null}
           </View>;
         }
-        const key=item.key,e=byId.get(key)!;
+        const key=item.groupKey,e=byId.get(key);
+        if(!e)return null;
         const depth=item.depth;
         const expanded=searchMode||prefs.expanded[key]!==false;
-        const children=e.conversations;
         const count=activityCounts.get(key)??0;
-        return <View>
-          <View style={[styles.project,{paddingLeft:12+Math.min(depth,3)*12,borderBottomColor:colors.border.subtle}]}>
-            <Pressable onPress={()=>savePrefs(prev=>({...prev,expanded:{...prev.expanded,[key]:!(prev.expanded[key]!==false)}}))} disabled={searchMode} accessibilityRole="button" accessibilityLabel={`${expanded?"Collapse":"Expand"} ${e.name}`} accessibilityState={{expanded,disabled:searchMode}} style={styles.projectToggle}>
-              {expanded?<ChevronDown size={14} color={colors.fg.secondary}/>:<ChevronRight size={14} color={colors.fg.secondary}/>}
-            </Pressable>
-            <Pressable onPress={()=>onOpenProject({serverId:e.serverId,projectId:e.projectId,name:e.name})} onLongPress={()=>!e.offline&&setMenu(e)} accessibilityRole="button" accessibilityLabel={`Open project ${e.name}${e.pinned?L("、ピン留め",", pinned"):""}`} style={styles.projectTitle}>
-              {(()=>{
-                const host=hosts.find(h=>h.profile.serverId===e.serverId);
-                const rootId=e.project?.roots.find(r=>r.isPrimary)?.rootId??e.project?.roots[0]?.rootId;
-                return (
-                  <ProjectIcon
-                    client={host?.client??null}
-                    scope={host?{serverId:host.profile.serverId,deviceId:host.profile.deviceId}:null}
-                    projectId={e.projectId}
-                    rootId={rootId}
-                    iconPath={e.project?.iconPath}
-                    size={20}
-                  />
-                );
-              })()}
-              <Text numberOfLines={1} style={{flex:1,minWidth:0,color:e.offline?colors.fg.muted:colors.fg.primary,fontWeight:"600",fontSize:15}}>{e.name}</Text>
-              {e.pinned?<Pin size={12} color={colors.fg.secondary}/>:null}
-              {count&&!expanded?<Text style={{fontSize:12,color:colors.status.attention}}>{L("要対応","Action")} {count}</Text>:null}
-
-            </Pressable>
-            {expanded?icon(t("newConversation")+": "+e.name,()=>setNewChat(e),<Plus size={19} color={colors.fg.primary}/>,e.offline||!e.project):null}
-            {expanded?icon(L("プロジェクト操作","Project actions")+": "+e.name,()=>setMenu(e),<MoreHorizontal size={18} color={colors.fg.secondary}/>,e.offline||!e.project):null}
-          </View>
-          {expanded?<>{children.map(c=>row(e.serverId,c,e.offline,depth))}{!searchMode?more(e.scopeKey,e.offline,children.length>0):null}</>:null}
+        return <View style={[styles.project,{paddingLeft:12+Math.min(depth,3)*12,backgroundColor:colors.bg.canvas,borderBottomColor:colors.border.subtle}]}>
+          <Pressable onPress={()=>savePrefs(prev=>({...prev,expanded:{...prev.expanded,[key]:!(prev.expanded[key]!==false)}}))} disabled={searchMode} accessibilityRole="button" accessibilityLabel={`${expanded?"Collapse":"Expand"} ${e.name}`} accessibilityState={{expanded,disabled:searchMode}} style={styles.projectToggle}>
+            {expanded?<ChevronDown size={14} color={colors.fg.secondary}/>:<ChevronRight size={14} color={colors.fg.secondary}/>}
+          </Pressable>
+          <Pressable onPress={()=>onOpenProject({serverId:e.serverId,projectId:e.projectId,name:e.name})} onLongPress={()=>!e.offline&&setMenu(e)} accessibilityRole="button" accessibilityLabel={`Open project ${e.name}${e.pinned?L("、ピン留め",", pinned"):""}`} style={styles.projectTitle}>
+            {(()=>{
+              const host=hosts.find(h=>h.profile.serverId===e.serverId);
+              const rootId=e.project?.roots.find(r=>r.isPrimary)?.rootId??e.project?.roots[0]?.rootId;
+              return (
+                <ProjectIcon
+                  client={host?.client??null}
+                  scope={host?{serverId:host.profile.serverId,deviceId:host.profile.deviceId}:null}
+                  projectId={e.projectId}
+                  rootId={rootId}
+                  iconPath={e.project?.iconPath}
+                  size={20}
+                />
+              );
+            })()}
+            <Text numberOfLines={1} style={{flex:1,minWidth:0,color:e.offline?colors.fg.muted:colors.fg.primary,fontWeight:"600",fontSize:15}}>{e.name}</Text>
+            {e.pinned?<Pin size={12} color={colors.fg.secondary}/>:null}
+            {count&&!expanded?<Text style={{fontSize:12,color:colors.status.attention}}>{L("要対応","Action")} {count}</Text>:null}
+          </Pressable>
+          {expanded?icon(t("newConversation")+": "+e.name,()=>setNewChat(e),<Plus size={19} color={colors.fg.primary}/>,e.offline||!e.project):null}
+          {expanded?icon(L("プロジェクト操作","Project actions")+": "+e.name,()=>setMenu(e),<MoreHorizontal size={18} color={colors.fg.secondary}/>,e.offline||!e.project):null}
         </View>;
       }}
     /> }
