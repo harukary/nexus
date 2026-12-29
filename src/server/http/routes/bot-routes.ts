@@ -1,3 +1,5 @@
+import { getRequestActor } from "../device-auth.js";
+import { confirmation } from "../../../bots/message-routes.js";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { BotAgentService, BotAutomationInput } from "../../../bots/agent-service.js";
@@ -20,6 +22,9 @@ const patchSchema = z.object({
 }).strict();
 
 const STATUS: Record<string, number> = {
+  invalid_bot_message: 400, bot_message_not_allowed: 403, bot_message_request_conflict: 409,
+  bot_message_hop_limit: 409, bot_message_reply_closed: 409, bot_recipient_unavailable: 409,
+  bot_message_rate_limited: 429, bot_message_too_large: 413, bot_route_protected: 409,
   bot_not_found: 404, project_not_found: 404, bot_file_too_large: 413,
   bot_revision_conflict: 409, bot_home_busy: 409, bot_home_unavailable: 409,
   memory_undo_conflict: 409, memory_undo_unavailable: 404,
@@ -144,6 +149,52 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
       return respond(reply, () => operation(deps.agent.resolveCaller(parsed.data.conversationId), parsed.data), changed);
     });
   };
+
+  // Device enrollment alone can be initiated using the local gateway credential.
+  // Require an independent Host-side pin even for a valid mobile operator.
+  const operator = (request: object) => {
+    const actor = getRequestActor(request);
+    const pins = process.env.NEXUS_BOT_MESSAGING_OPERATOR_DEVICE_IDS?.split(",").map(s => s.trim());
+    if (actor?.kind !== "device" || !pins?.includes(actor.deviceId)) throw new Error("bot_caller_forbidden");
+    return "device:" + actor.deviceId;
+  };
+  const base = "/api/bots/messaging";
+  secured.get(base + "/routes", (request, reply) => respond(reply, () => {
+    operator(request);
+    return deps.agent.messaging.routes.list();
+  }, false));
+  secured.get(base + "/changes", (request, reply) => respond(reply, () => {
+    operator(request);
+    return deps.agent.messaging.routes.changes();
+  }, false));
+  secured.put(base + "/routes", (request, reply) => respond(reply, () =>
+    deps.agent.messaging.routes.update(request.body, undefined, operator(request))));
+  for (const action of ["approve", "revert"] as const) {
+    const path = action === "approve" ? "/proposals/:id/approve" : "/changes/:id/revert";
+    secured.post(base + path, (request, reply) => respond(reply, () => {
+      const actor = operator(request);
+      const parsed = confirmation.safeParse(request.body);
+      if (!parsed.success) throw new Error("invalid_bot_request");
+      return deps.agent.messaging.routes.confirm(action, params.parse(request.params).id, parsed.data, actor);
+    }));
+  }
+
+  agentRoute("/api/bots/agent/routes/list", z.object(caller).strict(), bot => {
+    deps.agent.messaging.caller(bot);
+    return deps.agent.messaging.routes.list();
+  }, false);
+  const envelope = z.object(caller).passthrough();
+  agentRoute("/api/bots/agent/routes/update", envelope, (bot, { conversationId: _id, ...body }) =>
+    deps.agent.messaging.routes.update(body, deps.agent.messaging.caller(bot)));
+  for (const command of ["send", "reply"]) {
+    agentRoute("/api/bots/agent/" + command, envelope, (bot, { conversationId: _id, ...body }) => {
+      const result = deps.agent.messaging.send(bot, body, command === "reply");
+      if (!result.replayed) deps.kickWakes();
+      return result;
+    });
+  }
+  agentRoute("/api/bots/agent/message-status", z.object({ ...caller, messageId: id }).strict(),
+    (bot, body) => deps.agent.messaging.status(bot, body.messageId), false);
 
   agentRoute("/api/bots/agent/create", createSchema, (bot, { conversationId: _caller, ...body }) =>
     ({ bot: deps.agent.create(bot, defined(body)) }));

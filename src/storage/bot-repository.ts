@@ -1,10 +1,11 @@
+import { BotMessageRepository } from "./bot-message-repository.js";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { BackendKind } from "../backends/port.js";
 import type {
   BotAttention, BotNoticeKind, BotNoticeRecord, BotNoticeScope, BotRecord, BotStatus, BotWakeRecord, BotWakeState
 } from "../bots/types.js";
-import { isAutonomousWake } from "../bots/types.js";
+import { botWakeActor, isAutonomousWake } from "../bots/types.js";
 import { hasPendingThreadWork, recoveryRequiredSql } from "./conversation-work.js";
 
 const BOT_COLUMNS = `id,workspace_id AS workspaceId,slug,name,icon,is_leader AS isLeader,status,
@@ -36,7 +37,7 @@ function mapBot(row: Record<string, unknown>): BotRecord {
 
 /** Actor ids of canonical sends made for a Bot. */
 export const botDispatchActor = (botId: string) => `bot:${botId}`;
-export const botWakeActor = (botId: string) => `bot-wake:${botId}`;
+export { botWakeActor };
 
 /** Internal follow-ups that continue whoever started the work before them. */
 const CONTINUATION_ACTORS = "('legacy:task','legacy:goal')";
@@ -122,6 +123,10 @@ const LAST_HUMAN_INPUT = `SELECT max(julianday(i.created_at)) FROM conversation_
 
 export class BotRepository {
   constructor(private readonly db: DatabaseSync) {}
+
+  messaging(workspaceId: string) {
+    return new BotMessageRepository(this.db, this, workspaceId);
+  }
 
   transaction<T>(operation: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");

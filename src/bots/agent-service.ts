@@ -52,6 +52,10 @@ export class BotAgentService {
     automations?: Pick<CronRuntime, "createJob" | "updateJob" | "removeJob" | "schedulingEnabled">;
   }) {}
 
+  get messaging() {
+    return this.deps.store.bots.messaging(this.deps.workspaceId);
+  }
+
   /** Work Threads, replaced Homes and ordinary Threads are all refused. */
   resolveCaller(conversationId: string): BotRecord {
     const { store, workspaceId } = this.deps;
@@ -78,6 +82,7 @@ export class BotAgentService {
     const projectIds = bot.projectIds ?? [...new Set(threads.flatMap(thread => thread.projectId ? [thread.projectId] : []))];
     return {
       bot: { id: bot.id, slug: bot.slug, name: bot.name, isLeader: bot.isLeader, paused: Boolean(bot.pausedAt), projectIds: bot.projectIds },
+      messaging: this.messaging.routes.overview(bot),
       workDefaults: this.deps.workDefaults?.(),
       workThreads: threads.slice(0, 20).map(thread => ({
         conversationId: thread.conversationId, title: thread.title, projectId: thread.projectId,
@@ -137,6 +142,7 @@ export class BotAgentService {
   async dispatch(bot: BotRecord, input: BotDispatchInput) {
     const { store, workspaceId, conversations } = this.deps;
     if (bot.pausedAt) throw new Error("bot_paused");
+    const source = this.messaging.origin(bot);
     const actorId = botDispatchActor(bot.id);
     // Keep receipts created before effort selection replayable.
     const identity = [input.projectId, input.title, input.backend, input.model];
@@ -177,6 +183,11 @@ export class BotAgentService {
       ...(input.backend || input.model
         ? { aiSettings: { backendKind: input.backend ?? null, model: input.model ?? null, reasoningEffort: input.reasoningEffort ?? null } } : {})
     }).conversationId;
+    // Capture before catalog I/O. A changed start cannot confer a fresh origin.
+    const currentSource = this.messaging.origin(bot);
+    if (!conversations.getSendRequest(threadId, actorId, input.requestId)) {
+      this.messaging.inherit(bot, "work:" + threadId, currentSource?.inputId === source?.inputId ? source : null);
+    }
     const backend = this.deps.resolveBackend?.(threadId);
     const overrides = this.deps.resolveOverrides?.(threadId);
     const result = await conversations.send({
@@ -254,6 +265,7 @@ export class BotAgentService {
         message: input.prompt,
         actionOptions: { kind: "agent" }
       });
+      this.messaging.inherit(bot, "job:" + job.id, this.messaging.origin(bot));
       return { automation: projectBotAutomation(job), scheduled };
     }
 
@@ -278,6 +290,7 @@ export class BotAgentService {
       if (operatorPaused) throw new Error("bot_automation_operator_paused");
       if (existing.enabled) return { automation: projectBotAutomation(existing), scheduled };
       if (existing.schedule?.kind === "at" && existing.schedule.atMs <= Date.now()) throw new Error("scheduled_time_must_be_future");
+      this.messaging.inherit(bot, "job:" + existing.id, this.messaging.origin(bot));
       const res = this.automations().updateJob(existing.id, { ...existing, enabled: true }, undefined, { disabledBy: null });
       if (res.status !== "updated") throw new Error("bot_automation_running");
       return { automation: projectBotAutomation(res.job), scheduled };
@@ -289,6 +302,7 @@ export class BotAgentService {
       const timing = existing.eventTrigger
         ? { eventTrigger: existing.eventTrigger }
         : { schedule: input.schedule ?? existing.schedule! };
+      this.messaging.inherit(bot, "job:" + existing.id, this.messaging.origin(bot));
       const res = this.automations().updateJob(existing.id, {
         name: input.name ?? existing.name,
         enabled: existing.enabled,
@@ -343,6 +357,7 @@ export class BotAgentService {
       id: "ask_" + randomUUID(), botId: bot.id, kind: "ask", topicKey, text: input.text, scope: input.scope,
       threadId: input.threadId ?? null, optionsJson: JSON.stringify(input.options), turnId: this.homeTurnId(bot)
     });
+    this.messaging.inherit(bot, "ask:" + notice.id, this.messaging.origin(bot));
     return { askId: notice.id, state: notice.state, topicKey };
   }
 

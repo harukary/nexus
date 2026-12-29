@@ -44,7 +44,7 @@ export interface BotRecord {
 export const RESPONSE_WAKE_REASONS = ["ask_answered", "turn_completed", "turn_failed", "turn_interrupted"] as const;
 
 /** Everything else counts against the daily wake limit: `automation`, `scheduled_check`,
- * `event`, the clock-driven `work_stalled` check, and any reason not listed above. */
+ * `event`, `bot_message`, the clock-driven `work_stalled` check, and any reason not listed above. */
 export const isAutonomousWake = (reason: string): boolean =>
   !(RESPONSE_WAKE_REASONS as readonly string[]).includes(reason);
 
@@ -80,3 +80,5 @@ export interface BotNoticeRecord {
   createdAt: string;
   updatedAt: string;
 }
+
+export const botWakeActor = (botId: string) => `bot-wake:${botId}`;

@@ -11,7 +11,7 @@ import { isAutonomousWake, type BotRecord, type BotWakeRecord } from "./types.js
  *
  * pending -> claimed (fixed batch and prompt) -> dispatching (native send admitted)
  * -> accepted | uncertain. A batch that was never sent returns to pending, or is
- * cancelled only when the Bot is deleted. An uncertain send is never retried. */
+ * cancelled on deletion or definitive message invalidation. An uncertain send is never retried. */
 
 const EXCERPT_CHARS = 1500;
 /** A failed Home preparation is not retried on every idle sweep. */
@@ -51,6 +51,10 @@ export class BotWakeRuntime {
     intervalMs?: number;
   }) {}
 
+  private get messages() {
+    return this.deps.store.bots.messaging(this.deps.workspaceId);
+  }
+
   start(): void {
     if (this.timer) return;
     this.stopped = false;
@@ -76,6 +80,7 @@ export class BotWakeRuntime {
   async sweep(): Promise<void> {
     if (this.deps.canDispatch && !this.deps.canDispatch()) return;
     this.recoverStaleClaims();
+    this.messages.maintain();
     this.deps.store.bots.recordStalledWorkWakes(this.deps.workspaceId, 3);
     await Promise.all(this.deps.store.bots.listBots(this.deps.workspaceId).map(async bot => {
       try {
@@ -107,6 +112,7 @@ export class BotWakeRuntime {
   claimPendingBatch(botId: string): { batchId: string; prompt: string } | null {
     const { store } = this.deps;
     const claimed = store.bots.transaction(() => {
+      this.messages.invalidate(false);
       const ready = this.claimable(botId);
       if (!ready) return null;
       const { bot, home, pending } = ready;
@@ -132,6 +138,7 @@ export class BotWakeRuntime {
     let pending = store.bots.listWakes(botId, "pending");
     // Autonomous wakes stay pending past the limit, even when a response could carry them.
     if (this.isDailyLimitReached(bot)) pending = pending.filter(wake => !isAutonomousWake(wake.reason));
+    pending = this.messages.eligible(pending);
     if (!pending.length || this.isCoalescing(botId, pending)) return null;
     return { bot, home: bot.homeConversationId, pending };
   }
@@ -163,7 +170,7 @@ export class BotWakeRuntime {
       else if (status || wakes.some(wake => wake.state === "dispatching")) this.settle(botId, batchId, "uncertain");
       else {
         const bot = store.bots.getBot(workspaceId, botId);
-        store.bots.releaseBatch(botId, batchId, !bot || bot.status === "deleted" ? "cancelled" : "pending");
+        this.release(botId, batchId, !bot || bot.status === "deleted" ? "cancelled" : "pending");
       }
     }
   }
@@ -202,14 +209,16 @@ export class BotWakeRuntime {
         origin: "system", inputKey: requestId, requireStart: true,
         ...(backend ? { backend } : {}), ...(overrides ? { overrides } : {}),
         // Runs under the Home lock immediately before the native send.
-        beforeDispatch: () => {
+        beforeDispatch: () => store.bots.transaction(() => {
           if (this.admission(botId, batchId, claim, wakes) !== "send" || store.bots.runningTurnIds(workspaceId, home).length) {
             throw new BackendMessageNotSentError("bot_wake_stale");
           }
           for (const wake of wakes) {
-            store.bots.transitionWake({ id: wake.id, from: "claimed", to: "dispatching", sendRequestId: requestId });
+            if (!store.bots.transitionWake({ id: wake.id, from: "claimed", to: "dispatching", sendRequestId: requestId })) {
+              throw new BackendMessageNotSentError("bot_wake_stale");
+            }
           }
-        }
+        })
       });
       return this.settle(botId, batchId, result.status === "accepted" ? "accepted" : "uncertain");
     } catch (error) {
@@ -231,6 +240,9 @@ export class BotWakeRuntime {
     if (!bot || bot.status === "deleted") return "cancel";
     if (!claim || bot.pausedAt || bot.revision !== claim.revision || bot.homeConversationId !== claim.homeConversationId) return "defer";
     if (this.deps.canDispatch && !this.deps.canDispatch()) return "defer";
+    if (!this.messages.admitted(wakes)) return "defer";
+    const home = this.deps.store.conversations.get(this.deps.workspaceId, claim.homeConversationId);
+    if (!home || home.archivedAt || home.executionClosedAt) return "defer";
     if (wakes.some(wake => isAutonomousWake(wake.reason)) && this.isDailyLimitReached(bot, batchId)) return "defer";
     return "send";
   }
@@ -249,20 +261,27 @@ export class BotWakeRuntime {
   }
 
   private release(botId: string, batchId: string, to: "pending" | "cancelled"): BotWakeOutcome {
-    this.deps.store.bots.releaseBatch(botId, batchId, to);
+    const { bots } = this.deps.store;
+    bots.transaction(() => {
+      bots.releaseBatch(botId, batchId, "pending");
+      this.messages.invalidate();
+      if (to === "cancelled") bots.cancelPendingWakes(botId);
+    });
     return to;
   }
 
   private settle(botId: string, batchId: string, to: "accepted" | "uncertain"): "accepted" | "uncertain" {
     const { store } = this.deps;
     store.bots.transaction(() => {
-      for (const wake of store.bots.listBatch(botId, batchId)) {
+      const batch = store.bots.listBatch(botId, batchId);
+      for (const wake of batch) {
         if (wake.state !== "claimed" && wake.state !== "dispatching") continue;
         store.bots.transitionWake({ id: wake.id, from: wake.state, to, sendRequestId: sendRequestId(batchId) });
         if (to === "accepted" && wake.reason === "ask_answered" && wake.payloadJson) {
           store.bots.markNoticeDelivered(botId, (JSON.parse(wake.payloadJson) as { askId: string }).askId);
         }
       }
+      if (batch.some(w => w.reason === "bot_message")) this.messages.settle(batchId);
     });
     return to;
   }
@@ -270,6 +289,7 @@ export class BotWakeRuntime {
   private buildPrompt(wakes: BotWakeRecord[]): string {
     const { store, workspaceId } = this.deps;
     const lines = wakes.map(wake => {
+      if (wake.reason === "bot_message") return this.messages.prompt(wake);
       const payload = wake.payloadJson ? JSON.parse(wake.payloadJson) as Record<string, unknown> : {};
       if (wake.reason === "ask_answered") {
         return `- The operator answered ask ${String(payload.askId)}` +

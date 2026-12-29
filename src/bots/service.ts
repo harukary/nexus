@@ -225,7 +225,10 @@ export class BotService {
     // Outside the transaction: removal owns one. A run in progress disables itself on its next firing.
     store.removeCronJobsForBot(workspaceId, botId);
     store.bots.transaction(() => {
-      if (bot.status !== "deleted") store.bots.updateBot({ workspaceId, id: botId, status: "deleted", paused: true });
+      if (bot.status !== "deleted") {
+        store.bots.updateBot({ workspaceId, id: botId, status: "deleted", paused: true });
+        store.bots.messaging(workspaceId).routes.removeBot(botId);
+      }
       store.bots.cancelPendingWakes(botId);
       store.bots.cancelOpenNotices(botId);
     });
