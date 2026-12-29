@@ -891,7 +891,7 @@
         },
         {
           "path": "apps/packages/client/src/conversationSync.ts",
-          "contract": "mergeQueue, mergeConversationSnapshot, applyConversationSync"
+          "contract": "mergeQueue, mergeConversationSnapshot, applyConversationSync; readConversationSync restores omitted extras from the basis of the same revision, so the applied delta equals a full one."
         },
         {
           "path": "apps/mobile/src/features/conversation/useThreadSync.ts",
@@ -940,8 +940,8 @@
           "property": "NoStaleCursorReset"
         }
       ],
-      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
-      "fingerprint": "5280f54c127e49a5c0923bfdbd00aebea3161a6c0fdf8fbeb3821fa1ac61ee6b"
+      "reviewedCommit": "fef3ab6cad5228826d9847a05a8c0d8e8f67deee",
+      "fingerprint": "6accb2ea498dfc809be9424400015a5904736e7be37c9799cb9dbde51271bd30"
     },
     {
       "id": "worktree",
@@ -1661,8 +1661,8 @@
           "property": "PinMovesOnlyWithArchive"
         }
       ],
-      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
-      "fingerprint": "d5b1d871340667a85f4465d84e06409cf4384ba664ee7dbaca697b774dfbd546"
+      "reviewedCommit": "fef3ab6cad5228826d9847a05a8c0d8e8f67deee",
+      "fingerprint": "ac4fbdf6fb754d0c106ae2121da43efda8767396456281914c28b1bbd92e9936"
     },
     {
       "id": "listener-ownership",
@@ -1815,8 +1815,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
-      "fingerprint": "b4d61777f19ed7f012c51dac04ae2b5040a33e4f5ab563507ba0e30133b51860"
+      "reviewedCommit": "fef3ab6cad5228826d9847a05a8c0d8e8f67deee",
+      "fingerprint": "885058a7bc2f7ed17e77e7925e33af4ae86e87262b211c9ccefee0cf05c25981"
     },
     {
       "id": "release-handoff",
