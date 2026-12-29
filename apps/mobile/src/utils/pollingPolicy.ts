@@ -96,3 +96,6 @@ export function newlyShownStale(
   return shown.filter(page => !previous.has(page.key) && page.dataUpdatedAt > 0
     && now - page.dataUpdatedAt >= PROJECT_PAGE_POLL_MS).map(page => page.key);
 }
+
+/** Delay before retrying a failed timeline refresh: 1s, doubling up to 30s. */
+export const timelineRetryDelayMs=(failures:number)=>Math.min(30_000,1_000*2**Math.max(0,failures-1));

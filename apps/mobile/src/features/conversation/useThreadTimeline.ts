@@ -1,12 +1,13 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import {Alert,FlatList,Platform,type FlatListProps} from "react-native";
 import type {ConversationSnapshot,TimelinePage,TimelineCursor} from "@nexus/client/types";
-import {buildTimeline,containsMessage,containsBlockMessage,entryKey,timelineRefreshCursor,boundTimelineWindow,shareTimelinePage,TIMELINE_WINDOW_LIMIT,type TimelineEntry} from "@nexus/client/timeline";
+import {buildTimeline,containsMessage,containsBlockMessage,entryKey,createTimelineRefresher,timelineRefreshCursor,boundTimelineWindow,shareTimelinePage,TIMELINE_WINDOW_LIMIT,type TimelineEntry} from "@nexus/client/timeline";
 import {retainFollowAfterHistory,isContentGrowthUnderFollow,bottomTimelineOffset,isLatestViewport,isLatestNavigationReached,historyPrefetchDirection,historyRequestLimit,extendVisibleHistory,historyCursor,historyFailed,historyDirections,historyAttemptKey,HISTORY_INITIAL_SIZE,resolveTimelineScrollMode,resolveMaintainVisibleContentPosition,resolveFollowScrollOffset,type HistoryCursors,type HistoryDirection,type TimelineMetrics} from "../../utils/timelineScroll";
 import {useAuth} from "../../state/authStore";
 import {useScreenActive} from "../../state/screenActivity";
 import {useI18n} from "../../i18n/I18nProvider";
 import type {ConversationTabMode} from "../../state/localStore";
+import {timelineRetryDelayMs} from "../../utils/pollingPolicy";
 
 async function openHistory(client:NonNullable<ReturnType<typeof useAuth>["apiClient"]>,conversationId:string,anchor:number|undefined,signal:AbortSignal){
   return client.getTimeline(conversationId,anchor===undefined?{limit:HISTORY_INITIAL_SIZE}:{around:anchor},signal);
@@ -31,6 +32,9 @@ export function useThreadTimeline({conversationId,anchorMessageId,focus,activeTa
   const timelineRefreshRequest=useRef<AbortController|null>(null);
   const [timelineRefreshError,setTimelineRefreshError]=useState(false);
   const [timelineRefreshTick,setTimelineRefreshTick]=useState(0);
+  const [refreshTimeline]=useState(createTimelineRefresher);
+  // Consecutive failed refreshes; only paces the automatic retry.
+  const refreshFailures=useRef(0);
   const anchorWindow=timelineWindow?.hasMoreNewer??false;
   const [loadingHistory,setLoadingHistory]=useState<"older"|"newer"|null>(null);
   const loadingOlder=loadingHistory!==null;
@@ -212,25 +216,40 @@ export function useThreadTimeline({conversationId,anchorMessageId,focus,activeTa
     const range=timelineRefreshCursor(basis);
     const cursor:TimelineCursor=basis.blocks.length<TIMELINE_WINDOW_LIMIT?range:
       following?{limit:TIMELINE_WINDOW_LIMIT}:{...range,through:basis.blocks.at(-1)!.id};
-    void apiClient.getTimeline(conversationId,cursor,controller.signal)
-      .then(page=>{
+    void refreshTimeline(apiClient,conversationId,cursor,basis,controller.signal)
+      .then(({page,remember})=>{
         if(controller.signal.aborted)return;
         refreshed=true;
+        refreshFailures.current=0;
         // If a latest-range fetch was requested while following and the user
         // scrolled away meanwhile, preserve their mounted range and refetch it.
         if(cursor.limit===TIMELINE_WINDOW_LIMIT&&(!followEnabledRef.current||!atBottomRef.current))return;
         if(windowRef.current===basis&&page.latestSeq>=basis.latestSeq){
           publishWindow(boundTimelineWindow(page,following&&followEnabledRef.current&&atBottomRef.current?"newer":"older"));
+          remember(windowRef.current!);
         }
         setTimelineRefreshError(false);
       }).catch(()=>{
-        if(!controller.signal.aborted)setTimelineRefreshError(true);
+        if(controller.signal.aborted)return;
+        refreshFailures.current++;
+        setTimelineRefreshError(true);
       }).finally(()=>{
         if(timelineRefreshRequest.current===controller)timelineRefreshRequest.current=null;
         if(refreshed&&!controller.signal.aborted)setTimelineRefreshTick(value=>value+1);
       });
   },[apiClient,conversationId,screenActive,snapshot?.latestSeq,timelineWindow,loadingHistory,inputNavigating,timelineRefreshTick,scrollTarget,historyTick,timelineRefreshError,latestJumpEpoch]);
   useEffect(()=>()=>{timelineRefreshRequest.current?.abort();timelineRefreshRequest.current=null;},[apiClient,conversationId,screenActive]);
+  // A failure blocks refresh only until the next backoff, so a passing outage
+  // cannot freeze a streaming reply. Returning to the screen retries at once.
+  useEffect(()=>{
+    refreshFailures.current=0;
+    setTimelineRefreshError(false);
+  },[apiClient,conversationId,screenActive]);
+  useEffect(()=>{
+    if(!timelineRefreshError||!screenActive)return;
+    const timer=setTimeout(()=>setTimelineRefreshError(false),timelineRetryDelayMs(refreshFailures.current));
+    return()=>clearTimeout(timer);
+  },[timelineRefreshError,screenActive]);
 
   function resetHistoryNavigation(preload=false){
     cancelFollowFrame();
@@ -243,6 +262,7 @@ export function useThreadTimeline({conversationId,anchorMessageId,focus,activeTa
     setFailedCursors({});
     timelineRefreshRequest.current?.abort();
     timelineRefreshRequest.current=null;
+    refreshFailures.current=0;
     setTimelineRefreshError(false);
     observedBottomWindow.current=null;
     pendingScrollCorrection.current=false;
