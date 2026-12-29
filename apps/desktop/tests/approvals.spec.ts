@@ -28,7 +28,7 @@ test("approval cards offer only the request's answers and fit a narrow window",a
     await page.getByLabel("Connection name").fill(hosts[0]!.name);
     await page.getByLabel("Pairing JSON").fill(hosts[0]!.qrPayload);
     await page.getByRole("button",{name:"Connect host",exact:true}).click();
-    await page.getByRole("button",{name:"Close dialog"}).click();
+    await page.getByRole("button",{name:"Projects",exact:true}).click();
     // A collapsed project still says how much is waiting, and a waiting thread cannot be archived.
     await expect(page.locator(".sidebar .project-attention").first()).toHaveText(/^Action [1-9]/);
     await shot("6-project-attention");

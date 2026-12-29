@@ -1,6 +1,6 @@
 import { useRef, type KeyboardEvent, type PointerEvent } from "react";
 
-export const initialPaneWidths={sidebar:260,inspector:360};
+export const initialPaneWidths={sidebar:240,inspector:276};
 /** Only the space left by the center panes really limits the inspector. */
 export const MAX_INSPECTOR_WIDTH=1600;
 export function paneWidths(viewport:number,sidebar:boolean,inspector:boolean,preferred:typeof initialPaneWidths){

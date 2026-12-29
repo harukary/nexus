@@ -9,6 +9,7 @@ import {
   moveTab,
   moveTabToOtherPane,
   openTabInLayout,
+  restoreSection,
   sanitizeSavedLayout,
   selectTabInLayout,
   serializeLayout,
@@ -93,6 +94,14 @@ describe("workspaceLayout", () => {
     expect(tiny.splitActive).toBe(false);
   });
 
+  it("keeps the single pane readable in the narrowest window by folding the navigator", () => {
+    // 960px window minus the App Rail.
+    const narrow = computeShellWidths(884, true, true, false, { sidebar: 240, inspector: 276 });
+    expect([narrow.sidebarOpen, narrow.inspectorOpen]).toEqual([false, true]);
+    expect(884 - narrow.inspectorWidth - 6).toBeGreaterThanOrEqual(440);
+    expect(computeShellWidths(884, true, false, false, { sidebar: 240, inspector: 276 }).sidebarOpen).toBe(true);
+  });
+
   it("detects only new child threads with open parent, ignoring baseline, rollback, and dismissed", () => {
     const makeRow = (conversationId: string, parentConversationId: string | null): NavigationConversation => ({
       conversationId,
@@ -134,7 +143,7 @@ describe("workspaceLayout", () => {
   });
 });
 
-describe("file and activity tabs", () => {
+describe("file tabs", () => {
   const file = (path: string) => ({ kind: "file" as const, ...host, scope: { kind: "thread" as const, threadId: "a", rootId: "primary" }, path });
 
   it("keeps one tab per file and focuses it from the other pane", () => {
@@ -147,12 +156,10 @@ describe("file and activity tabs", () => {
   });
 
   it("moves them to the other pane without losing the tab", () => {
-    for (const target of [file("a.ts"), { kind: "activity" as const, serverId: "" as const, deviceId: "" as const }]) {
-      let layout = openTabInLayout(emptyLayout(), thread("a"));
-      layout = openTabInLayout(layout, target, "new-tab");
-      const moved = moveTabToOtherPane(layout, "primary", layout.panes[0].activeTabId!);
-      expect(moved.panes.map(p => p.tabs.map(t => t.target.kind))).toEqual([["thread"], [target.kind]]);
-    }
+    let layout = openTabInLayout(emptyLayout(), thread("a"));
+    layout = openTabInLayout(layout, file("a.ts"), "new-tab");
+    const moved = moveTabToOtherPane(layout, "primary", layout.panes[0].activeTabId!);
+    expect(moved.panes.map(p => p.tabs.map(t => t.target.kind))).toEqual([["thread"], ["file"]]);
   });
 
   it("survives a saved layout round trip and closes with its thread", () => {
@@ -181,5 +188,37 @@ describe("moveTab", () => {
     expect(moved.activePaneId).toBe("secondary");
     expect(moved.panes[1]!.activeTabId).toBe("a");
     expect(ids(moveTab(moved, "primary", "b", "secondary", null))).toEqual([["a", "c", "b"]]);
+  });
+});
+
+describe("sections and retired tabs", () => {
+  const retired = (kind: string) => ({ id: kind, target: { kind, serverId: "", deviceId: "" } });
+  const saved = (tab: { id: string; target: { kind: string } }, ...rest: object[]) =>
+    ({ activePaneId: "primary", splitRatio: 0.6, panes: [{ id: "primary", activeTabId: tab.id, tabs: [tab, ...rest] }] });
+  const kept = { id: "t", target: thread("a") };
+
+  it("drops saved Activity, Bots and Analytics tabs and keeps the work tabs", () => {
+    const layout = sanitizeSavedLayout(saved(retired("activity"), retired("bots"), retired("analytics"), kept));
+    expect(layout.panes[0].tabs.map(t => t.id)).toEqual(["t"]);
+    expect(layout.panes[0].activeTabId).toBe("t");
+  });
+
+  it("gives the whole width to the other pane when one held only retired tabs", () => {
+    const layout = sanitizeSavedLayout({ activePaneId: "primary", panes: [
+      { id: "primary", activeTabId: "activity", tabs: [retired("activity")] },
+      { id: "secondary", activeTabId: "t", tabs: [kept] },
+    ] });
+    expect(layout.panes.map(p => [p.id, p.activeTabId])).toEqual([["primary", "t"]]);
+    expect(layout.activePaneId).toBe("primary");
+    expect(sanitizeSavedLayout(saved(retired("activity")))).toMatchObject({ panes: [{ tabs: [], activeTabId: null }] });
+  });
+
+  it("starts in the area of the tab that was in front, and prefers the saved area", () => {
+    expect(restoreSection(null, saved(retired("analytics"), kept))).toBe("dashboard");
+    expect(restoreSection(null, saved(retired("bots")))).toBe("bots");
+    expect(restoreSection(null, saved(retired("activity")))).toBe("projects");
+    expect(restoreSection(null, saved(kept, retired("bots")))).toBe("projects");
+    expect(restoreSection("providers", saved(retired("bots")))).toBe("providers");
+    expect(restoreSection("nowhere", "broken")).toBe("projects");
   });
 });

@@ -209,6 +209,8 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
     if(page.latestSeq<data.latestSeq){void timeline.refetch({cancelRefetch:false});return;}
     if(viewingLatest&&nearBottom.current){setNewActivity(false);markRead(page.latestSeq);}
   },[page,data?.latestSeq,viewingLatest,verifyingVisit]);
+  // A reply that arrived while this pane was out of sight is read once it is in front again.
+  useEffect(()=>{if(focused&&!verifyingVisit&&viewingLatest&&nearBottom.current&&page&&page.latestSeq>=(data?.latestSeq??0))markRead(page.latestSeq);},[focused]);
   useEffect(()=>{
     if(data?.latestSeq===undefined)return;
     if(seenSeq.current!==null&&data.latestSeq>seenSeq.current&&(!viewingLatest||!nearBottom.current))setNewActivity(true);

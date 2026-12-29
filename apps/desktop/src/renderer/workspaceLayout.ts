@@ -11,14 +11,35 @@ export const MAX_AUTO_OPEN_TABS = 12;
 export const MIN_PANE_WIDTH = 440;
 export const MIN_SPLIT_WIDTH = MIN_PANE_WIDTH * 2;
 
+/** Width of the App Rail; panes and side bars share the rest of the window. */
+export const RAIL_WIDTH = 76;
+
+/** The App Rail's five areas. The tab panes belong to Projects and are kept while another area shows. */
+export const SECTIONS = ["dashboard", "projects", "bots", "providers", "settings"] as const;
+export type AppSection = typeof SECTIONS[number];
+export type SettingsPage = "hosts" | "context" | "appearance" | "automations";
+export type ProvidersTab = "usage" | "management";
+
+export function sectionAvailable(value: unknown): value is AppSection {
+  return SECTIONS.includes(value as AppSection) && (value !== "bots" || botsEnabled);
+}
+
+/** Earlier builds kept Bots and Analytics as tabs; one that was in front selects the matching area. */
+export function restoreSection(savedSection: unknown, savedLayout: unknown): AppSection {
+  if (sectionAvailable(savedSection)) return savedSection;
+  const layout = savedLayout as { activePaneId?: unknown; panes?: unknown } | null | undefined;
+  const panes = Array.isArray(layout?.panes) ? layout.panes as ({ id?: unknown; activeTabId?: unknown; tabs?: unknown } | null)[] : [];
+  const pane = panes.find(p => p?.id === layout?.activePaneId) ?? panes[0];
+  const tabs = Array.isArray(pane?.tabs) ? pane.tabs as ({ id?: unknown; target?: { kind?: unknown } } | null)[] : [];
+  const kind = (tabs.find(t => t?.id === pane?.activeTabId) ?? tabs[0])?.target?.kind;
+  if (kind === "analytics") return "dashboard";
+  return kind === "bots" && botsEnabled ? "bots" : "projects";
+}
+
 export type TabTarget =
   | ({ kind: "thread" } & ThreadLocation)
   | ({ kind: "project" } & ProjectLocation)
-  | { kind: "file"; serverId: string; deviceId: string; scope: FileTabScope; path: string }
-  /** Cross-host list; it belongs to no single host. */
-  | { kind: "activity"; serverId: ""; deviceId: "" }
-  | { kind: "bots"; serverId: ""; deviceId: "" }
-  | { kind: "analytics"; serverId: ""; deviceId: "" };
+  | { kind: "file"; serverId: string; deviceId: string; scope: FileTabScope; path: string };
 
 export type FileTabScope = Extract<WorkspaceScope, { kind: "thread" | "project" }>;
 
@@ -52,11 +73,6 @@ export type WorkspaceLayout = {
   splitRatio: number;
 };
 
-export type OverlayModal =
-  | { kind: "automation"; host?: HostKey }
-  | { kind: "settings"; section: "connections" | "hosts" | "providers" | "context" | "general"; host?: string }
-  | null;
-
 export function emptyLayout(): WorkspaceLayout {
   return {
     panes: [{ id: "primary", tabs: [], activeTabId: null }],
@@ -66,7 +82,6 @@ export function emptyLayout(): WorkspaceLayout {
 }
 
 export function tabTargetKey(target: TabTarget): string {
-  if (target.kind === "activity" || target.kind === "bots" || target.kind === "analytics") return JSON.stringify([target.kind]);
   if (target.kind === "file") return JSON.stringify(["file", target.serverId, target.deviceId, target.scope.kind, target.scope.kind === "thread" ? target.scope.threadId : target.scope.projectId, target.scope.rootId, target.path]);
   return target.kind === "thread"
     ? JSON.stringify(["thread", target.serverId, target.deviceId, target.threadId])
@@ -94,8 +109,6 @@ export function isValidTarget(raw: unknown): raw is TabTarget {
   if (!raw || typeof raw !== "object") return false;
   const r = raw as Record<string, unknown>;
   if (typeof r.serverId !== "string" || typeof r.deviceId !== "string") return false;
-  if (r.kind === "activity" || r.kind === "analytics") return true;
-  if (r.kind === "bots") return botsEnabled;
   if (r.kind === "file") {
     const scope = r.scope as Record<string, unknown> | undefined;
     return typeof r.path === "string" && !!r.path && !!scope && typeof scope.rootId === "string" &&
@@ -132,7 +145,11 @@ export function sanitizeSavedLayout(raw: unknown): WorkspaceLayout {
     parsed.push({ id: idx === 0 ? "primary" : "secondary", tabs, activeTabId });
   }
   if (!parsed.length) return emptyLayout();
-  if (parsed.length === 2 && !parsed[1]!.tabs.length) parsed.pop();
+  // A pane emptied by dropping retired tabs gives its space to the other one.
+  if (parsed.length === 2 && parsed.some(pane => !pane.tabs.length)) {
+    const kept = parsed.find(pane => pane.tabs.length) ?? parsed[0]!;
+    parsed.splice(0, 2, { ...kept, id: "primary" });
+  }
   const ratio = typeof obj.splitRatio === "number" && Number.isFinite(obj.splitRatio)
     ? Math.max(0.25, Math.min(0.75, obj.splitRatio))
     : 0.5;
@@ -173,8 +190,8 @@ export function openTabInLayout(
   let panes: WorkspacePane[] = layout.panes.map(p => ({ ...p, tabs: [...p.tabs] }));
   let nextActivePaneId: PaneId = layout.activePaneId;
 
-  // Activity, Bots and each file exist once per window: go to them wherever they are.
-  if (!options?.move && (target.kind === "activity" || target.kind === "bots" || target.kind === "analytics" || target.kind === "file")) {
+  // Each file exists once per window: go to it wherever it is.
+  if (!options?.move && target.kind === "file") {
     const owner = panes.find(p => p.tabs.some(t => tabTargetKey(t.target) === targetKey));
     if (owner) {
       const found = owner.tabs.find(t => tabTargetKey(t.target) === targetKey)!;
@@ -268,7 +285,7 @@ export function closeTabInLayout(layout: WorkspaceLayout, paneId: PaneId, tabId:
 }
 
 export function closeTabsByHost(layout: WorkspaceLayout, hosts: HostKey[]): WorkspaceLayout {
-  const isValidHost = (target: TabTarget) => target.kind === "activity" || target.kind === "bots" || target.kind === "analytics" || hosts.some(h => h.serverId === target.serverId && h.deviceId === target.deviceId);
+  const isValidHost = (target: TabTarget) => hosts.some(h => h.serverId === target.serverId && h.deviceId === target.deviceId);
   const kept: WorkspacePane[] = [];
   for (const pane of layout.panes) {
     const tabs = pane.tabs.filter(t => isValidHost(t.target));
@@ -360,6 +377,9 @@ export function computeShellWidths(
       if (viewport < neededFor(sidebarOpen, inspectorOpen)) splitActive = false;
     }
   }
+
+  // The inspector was asked for, so a window too narrow for both side bars gives up the navigator.
+  if (!splitActive && sidebarOpen && inspectorOpen && viewport < MIN_PANE_WIDTH + 200 + 240 + 12) sidebarOpen = false;
 
   const centerMin = splitActive ? MIN_SPLIT_WIDTH + 6 : MIN_PANE_WIDTH;
   const available = Math.max(0, viewport - centerMin - (sidebarOpen ? 6 : 0) - (inspectorOpen ? 6 : 0));

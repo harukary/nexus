@@ -1,11 +1,13 @@
-import {useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {useInfiniteQuery,useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
 import type {BotSummary} from "@nexus/client/bots";
 import {notificationContextLabel,notificationTargetKind,type CloudEventType,type CloudNotification} from "@nexus/client/cloudNotifications";
 import {formatListTime} from "@nexus/client/time";
 import {unwrap,type BridgeResult,type CloudResult,type HostStatus} from "../shared/bridge";
-import {botsKey} from "./BotsView";
-import {Modal} from "./Modal";
+import {NeedsYou,botsKey,useBotNeedsYou} from "./BotsView";
+import {botsEnabled} from "./botsEnabled";
+import {ActivityView} from "./ActivityView";
+import {X} from "lucide-react";
 import {TaskDialog} from "./ExecutionPane";
 import {RunsDialog} from "./AutomationPane";
 
@@ -35,7 +37,40 @@ export function inboxNotificationTitle(
   return titles[item.eventType];
 }
 
-export function InboxPanel({hosts,close,openThread}:{hosts:HostStatus[];close:()=>void;openThread:(host:HostStatus,threadId:string)=>void}){
+/** Bot requests of every connected host, beside the waiting threads. */
+function BotRequests({hosts,serverId,openThread}:{hosts:HostStatus[];serverId:string;openThread:(host:HostStatus,threadId:string)=>void}){
+  const needsYou=useBotNeedsYou(hosts);
+  const lists=useQueries({queries:hosts.map(host=>({queryKey:[...botsKey(host),"list"],enabled:host.state==="connected",retry:false,staleTime:30000,
+    queryFn:()=>window.nexus.call(host.serverId,"listBots").then(unwrap)}))});
+  return <>{hosts.map((host,i)=>host.state!=="connected"||serverId&&host.serverId!==serverId?null:
+    <NeedsYou key={host.serverId} expanded title={hosts.length>1?"Bots on "+host.name:"Bots"} host={host} items={needsYou.queries[i]?.data?.items??[]} bots={lists[i]?.data?.bots??[]} openThread={openThread}/>)}</>;
+}
+
+type ActivityProps=Omit<Parameters<typeof ActivityView>[0],"botRequests"|"cloud">;
+
+/** Everything waiting on the user, in one panel over the workspace. */
+export function NotificationsPanel({close,botCount,unread,...activity}:ActivityProps&{close:()=>void;botCount:number;unread:number}){
+  const panel=useRef<HTMLElement>(null);
+  const {hosts,openThread}=activity;
+  useEffect(()=>{
+    const before=document.activeElement as HTMLElement|null;
+    if(!panel.current?.contains(document.activeElement))panel.current?.focus({preventScroll:true});
+    const escape=(e:KeyboardEvent)=>{if(e.key==="Escape"&&!e.defaultPrevented&&!document.querySelector("dialog[open]")){e.preventDefault();close();}};
+    window.addEventListener("keydown",escape);
+    return()=>{window.removeEventListener("keydown",escape);if(panel.current?.contains(document.activeElement))before?.focus({preventScroll:true});};
+  },[]);
+  return <>
+    <div className="notifications-scrim" aria-hidden="true" onClick={close}/>
+    <aside ref={panel} tabIndex={-1} className="notifications-panel" role="dialog" aria-label="Notifications">
+      <header className="notifications-header"><h2>Notifications</h2><button className="icon-button" aria-label="Close notifications" onClick={close}><X size={17}/></button></header>
+      <ActivityView {...activity}
+        botRequests={botsEnabled?{count:botCount,content:serverId=><BotRequests hosts={hosts} serverId={serverId} openThread={openThread}/>}:undefined}
+        cloud={{unread,content:<CloudInbox hosts={hosts} openThread={openThread}/>}}/>
+    </aside>
+  </>;
+}
+
+function CloudInbox({hosts,openThread}:{hosts:HostStatus[];openThread:(host:HostStatus,threadId:string)=>void}){
   const qc=useQueryClient();
   const [filter,setFilter]=useState<"all"|"unread">("all"),[busy,setBusy]=useState(false),[error,setError]=useState("");
   const status=useQuery({queryKey:["connect","status"],queryFn:()=>cloud(window.nexus.connectStatus()),staleTime:0});
@@ -72,10 +107,10 @@ export function InboxPanel({hosts,close,openThread}:{hosts:HostStatus[];close:()
     return detail.kind==="task"?<TaskDialog host={detailHost} id={detail.id} close={back}/>:
       <RunsDialog host={detailHost} runId={detail.id} close={back} openThread={thread} openTask={id=>setDetail({kind:"task",serverId:detail.serverId,id})} select={back}/>;
   }
-  return <Modal title="Notification inbox" size="wide" close={close}>
+  return <div className="cloud-inbox">
     {status.isError&&<p role="alert" className="error">{status.error.message}</p>}
     {status.data&&!status.data.configured&&<div className="inbox-setup">
-      <p>The inbox reads your Nexus Connect notifications. It needs your own Connect settings on this Mac.</p>
+      <p>Cloud notifications come from Nexus Connect. It needs your own Connect settings on this Mac.</p>
       <p>Save <code>origin</code>, <code>firebaseApiKey</code>, <code>googleClientId</code> and <code>googleClientSecret</code> (a “Desktop app” OAuth client) as JSON in:</p>
       <code className="inbox-path">{status.data.configPath}</code>
       <p className="meta">Setup steps are in the Desktop README.</p>
@@ -104,5 +139,5 @@ export function InboxPanel({hosts,close,openThread}:{hosts:HostStatus[];close:()
       {inbox.hasNextPage&&<button className="secondary" disabled={inbox.isFetchingNextPage} onClick={()=>void inbox.fetchNextPage()}>Load older</button>}
     </>}
     {error&&<p role="alert" className="error">{error}</p>}
-  </Modal>;
+  </div>;
 }

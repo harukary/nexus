@@ -1,4 +1,3 @@
-import {unreadBadge} from "@nexus/client/cloudNotifications";
 import { watchAppearance } from "./appearance";
 import { FileTab } from "./FileTab";
 import type { FileRef } from "@nexus/client/types";
@@ -7,28 +6,28 @@ import { MAX_INSPECTOR_WIDTH } from "./PaneResize";
 import {useEffect,useRef,useState,type PointerEvent as ReactPointerEvent} from "react";
 import {useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
 import type {ConversationInput,ConversationSnapshot,ForkResponse,ProjectSummary} from "@nexus/client/types";
-import {BotsView,useBotNeedsYou} from "./BotsView";
+import {BotsNavigator,BotsView,noBotChoice,useBotNeedsYou,type BotChoice} from "./BotsView";
 import {botsEnabled} from "./botsEnabled";
 import {AnalyticsView} from "./AnalyticsView";
-import {Activity,Archive,Bell,Bot,CalendarClock,CircleAlert,ListFilter,MessageSquare,PanelRight,Plus,Search,Settings,X,ChartColumn} from "lucide-react";
+import {Archive,CircleAlert,ListFilter,MessageSquare,Plus,Search,X} from "lucide-react";
 import {unwrap,type HostStatus,type ThreadLocation} from "../shared/bridge";
 import {ThreadView} from "./ThreadView";
 import {Inspector} from "./Inspector";
 import {threadKey} from "./useThreadSync";
 import {PaneResize,readPanePreferences} from "./PaneResize";
-import {SettingsView,AutomationView,type SettingsSection,type Theme} from "./Home";
-import {ActivityView,type ActivityVisit} from "./ActivityView";
-import {SidebarUsage} from "./SidebarUsage";
+import {ProvidersView,SettingsView,useHostChoice,type Theme} from "./Home";
+import type {ActivityTab,ActivityVisit} from "./ActivityView";
+import {AppRail,SECTION_LABELS,StatusBar,TitleBar} from "./AppShell";
+import {DashboardNavigator,ProvidersNavigator,SettingsNavigator} from "./SectionNavigators";
 import {DraftThreads,HostSection,activityKey,hostKey,sameHost,threadLocation,type HostKey,type ProjectLocation,type TabPlacement} from "./Navigation";
 import {advanceReadMarkers,readKey,type ReadMarkers} from "./readMarkers";
 import {PaneTabBar} from "./PaneTabs";
 import {CommandPalette} from "./CommandPalette";
-import {InboxPanel} from "./Inbox";
+import {NotificationsPanel} from "./Inbox";
 import {commandForKey,shortcutLabel,type CommandId} from "../shared/commands";
 import {ProjectView} from "./ProjectView";
 import {NewThreadPicker} from "./NewThreadPicker";
 import {emptyInput,hasInput} from "./ComposerInput";
-import {Modal} from "./Modal";
 import type {ThreadRowAction} from "./ThreadSettings";
 import {
   MAX_AUTO_OPEN_TABS,
@@ -54,12 +53,18 @@ import {
   type ThreadJump,
   type AutoOpenBaseline,
   type AutoOpenMode,
-  type OverlayModal,
   type PaneId,
   type TabTarget,
   type WorkspaceLayout,
   type WorkspacePane,
   type WorkspaceTab,
+  MIN_SPLIT_WIDTH,
+  RAIL_WIDTH,
+  restoreSection,
+  sectionAvailable,
+  type AppSection,
+  type ProvidersTab,
+  type SettingsPage,
 } from "./workspaceLayout";
 
 const getHosts=()=>window.nexus.listHosts().then(unwrap);
@@ -95,7 +100,11 @@ export function App(){
  const qc=useQueryClient();
  const hosts=useQuery({queryKey:["hosts"],queryFn:getHosts,refetchInterval:15000});
  const [layout,setLayout]=useState<WorkspaceLayout>(initialLayout);
- const [modal,setModal]=useState<OverlayModal>(null);
+ const [section,setSection]=useState<AppSection>(()=>restoreSection(pref("section",null),pref("layout",null)));
+ const [settingsPage,setSettingsPage]=useState<SettingsPage>("hosts");
+ const [providersTab,setProvidersTab]=useState<ProvidersTab>("usage");
+ const [botChoice,setBotChoice]=useState<BotChoice>(noBotChoice);
+ const [hostScope,setHostScope]=useState(()=>pref<string>("host-scope",""));
  const [notifications,setNotifications]=useState(()=>pref<boolean>("notifications",false)===true);
  const [theme,setTheme]=useState<Theme>(()=>{const t=pref<Theme>("theme","system");return t==="dark"||t==="light"?t:"system";});
  const [autoOpenMode,setAutoOpenMode]=useState<AutoOpenMode>(initialAutoOpenMode);
@@ -106,7 +115,7 @@ export function App(){
  const [preferredWidths,setPreferredWidths]=useState(readPanePreferences);
  const [viewport,setViewport]=useState(window.innerWidth);
  const [notificationTitles,setNotificationTitles]=useState(()=>pref<boolean>("notification-titles",false)===true);
- const [palette,setPalette]=useState(false),[inbox,setInbox]=useState(false);
+ const [palette,setPalette]=useState(false),[inbox,setInbox]=useState(false),[inboxTab,setInboxTab]=useState<ActivityTab>();
  // Focused targets in visit order, for Back and Forward.
  const history=useRef<{items:TabTarget[];at:number}>({items:[],at:-1});
  const [picker,setPicker]=useState<{host?:HostStatus;projectId?:string}|null>(null);
@@ -136,6 +145,8 @@ export function App(){
  useEffect(()=>watchAppearance(),[]);
  useEffect(()=>{writePref("auto-open-children",autoOpenMode);},[autoOpenMode]);
  useEffect(()=>{writePref("layout",serializeLayout(layout));},[layout]);
+ useEffect(()=>{writePref("section",section);},[section]);
+ useEffect(()=>{writePref("host-scope",hostScope);},[hostScope]);
  useEffect(()=>{const resize=()=>setViewport(window.innerWidth);window.addEventListener("resize",resize);return()=>window.removeEventListener("resize",resize);},[]);
  useEffect(()=>{writePref("panes",preferredWidths);},[preferredWidths]);
  useEffect(()=>{const timer=setTimeout(()=>setSearch(query.trim().slice(0,200)),250);return()=>clearTimeout(timer);},[query]);
@@ -153,7 +164,11 @@ export function App(){
    })),
  });
 
- const botNeedsYou=useBotNeedsYou(botsEnabled?hostList:[]).totalCount;
+ const bots=useBotNeedsYou(botsEnabled?hostList:[]);
+ const botNeedsYou=bots.totalCount;
+ // One host choice follows the user through Dashboard, Bots, Providers and Settings.
+ const [hostId,setHostId]=useHostChoice(hostList);
+ const scopedHosts=hostList.some(h=>h.serverId===hostScope)?hostList.filter(h=>h.serverId===hostScope):hostList;
 
  const focusedPane=getActivePane(layout);
  const focusedTab=activeTabOf(focusedPane);
@@ -163,9 +178,15 @@ export function App(){
  const projectSelection=focusedTab?.target.kind==="project"?focusedTab.target:null;
  const active=hostList.find(h=>sameHost(focusedTab?.target,h));
  const readable=active?.state==="connected"||active?.state==="offline"&&!!active.info;
+ // The panes stay mounted behind the other areas; they only act while in front.
+ const inProjects=section==="projects";
+ const room=viewport-RAIL_WIDTH;
  const wantsInspector=inspector&&!!selection&&readable;
  const wantsSplit=layout.panes.length===2;
- const shell=computeShellWidths(viewport,sidebar,wantsInspector,wantsSplit,preferredWidths);
+ const shell=computeShellWidths(room,sidebar,wantsInspector,wantsSplit,preferredWidths);
+ // Only Projects gives up its navigator to fit two panes and the inspector.
+ const navigatorOpen=inProjects?shell.sidebarOpen:sidebar;
+ const navigatorWidth=inProjects?shell.sidebarWidth:Math.min(440,Math.max(200,preferredWidths.sidebar));
  const visiblePanes:WorkspacePane[]=shell.splitActive?layout.panes:[focusedPane];
  const visibleInspector=shell.inspectorOpen&&!!selection&&readable;
  const activeDraftKey=selection?readKey(selection,selection.threadId):"";
@@ -173,6 +194,12 @@ export function App(){
  // The Dock badge mirrors the Threads waiting on the user across connected hosts.
  const attentionCount=hostList.reduce((sum,host,i)=>sum+(host.state==="connected"?activityQueries[i]?.data?.conversations.filter(row=>row.activityBucket==="needs_attention"&&!row.archivedAt).length??0:0),0);
  useEffect(()=>{void window.nexus.setBadge(attentionCount);},[attentionCount]);
+ const rowsIn=(bucket:"needs_attention"|"running")=>hostList.flatMap((host,i)=>host.state!=="connected"?[]:
+   (activityQueries[i]?.data?.conversations??[]).filter(row=>row.activityBucket===bucket&&!row.archivedAt&&!row.conversationId.startsWith("system:")).map(row=>host.serverId+":"+row.conversationId));
+ const waitingThreads=new Set(rowsIn("needs_attention"));
+ // A Bot request about a thread that is already waiting is one thing to answer, not two.
+ const repeated=hostList.reduce((sum,host,i)=>sum+(host.state!=="connected"?0:(bots.queries[i]?.data?.items??[]).filter(item=>item.threadId&&waitingThreads.has(host.serverId+":"+item.threadId)).length),0);
+ const botPending=Math.max(0,botNeedsYou-repeated),pending=waitingThreads.size+botPending;
  // Stays empty when Connect is not configured or signed in.
  const unread=useQuery({queryKey:["connect","unread"],retry:false,refetchInterval:60000,queryFn:async()=>{
    const status=unwrap(await window.nexus.connectStatus());
@@ -180,7 +207,6 @@ export function App(){
    const page=unwrap(await window.nexus.connectInbox("unread",null));
    return page.error===undefined?page.value.unreadCount:0;
  }});
- const badge=unreadBadge(unread.data??0);
  const focusedKey=focused?tabTargetKey(focused):"";
  useEffect(()=>{
    const past=history.current;
@@ -232,7 +258,7 @@ export function App(){
        let updated=current;
        for(const child of openIds){
          const target:TabTarget={kind:"thread",...threadLocation(host,child.conversationId)};
-         if(autoOpenMode==="split"&&viewport>=880){
+         if(autoOpenMode==="split"&&room>=MIN_SPLIT_WIDTH){
            const parentPane=updated.panes.find(p=>p.tabs.some(t=>t.target.kind==="thread"&&sameHost(t.target,host)&&t.target.threadId===child.parentConversationId));
            updated=openTabInLayout(updated,target,"split",{targetPaneId:parentPane?.id,allowSplit:true});
          }else{
@@ -244,9 +270,13 @@ export function App(){
    });
  },[activityQueries.map(q=>q.dataUpdatedAt).join(","),autoOpenMode,hostList.length]);
 
+ const showSection=(next:AppSection)=>{setSection(next);setInbox(false);};
+ const showSettings=(page:SettingsPage)=>{setSettingsPage(page);showSection("settings");};
+ const showNotifications=(tab?:ActivityTab)=>{setInboxTab(tab);setInbox(true);};
  const openTarget=(target:TabTarget,placement:TabPlacement="active",meta?:WorkspaceTab["meta"])=>{
+   showSection("projects");
    if(target.kind==="thread")dismissedAutoOpen.current.delete(target.threadId);
-   setLayout(current=>openTabInLayout(current,target,placement,{meta,allowSplit:viewport>=880}));
+   setLayout(current=>openTabInLayout(current,target,placement,{meta,allowSplit:room>=MIN_SPLIT_WIDTH}));
    setArchived(false);
  };
  const openThread=(target:ThreadLocation,placement:TabPlacement="active")=>openTarget({kind:"thread",...target},placement);
@@ -256,7 +286,6 @@ export function App(){
  const openFrom=(host:HostStatus,id:string,draft?:string,placement:TabPlacement="active")=>{
    if(draft!==undefined){const key=readKey(host,id);setDrafts(old=>({...old,[key]:old[key]??{...emptyInput(),text:draft}}));}
    openThread(threadLocation(host,id),placement);
-   setModal(null);
  };
  const openBranch=(sourceHost:HostStatus,sourceThreadId:string,id:string,result?:ForkResponse,notice?:string,replaceSource=result?.sourceArchived)=>{
    const childKey=readKey(sourceHost,id);
@@ -297,23 +326,18 @@ export function App(){
      setPicker({host:active,projectId:snapshot?.project?.id});
    }else setPicker({});
  };
- const openSettings=(section:SettingsSection="connections")=>setModal({kind:"settings",section});
- const openActivity=()=>openTarget({kind:"activity",serverId:"",deviceId:""});
- // The list stays open: its threads open beside it only while the inspector still fits too.
- const openFromActivity=(host:HostStatus,id:string,visit?:ActivityVisit)=>{
-   const beside=computeShellWidths(viewport,sidebar,true,true,preferredWidths).inspectorOpen;
-   // Beside the list nothing needs restoring; a remount must not pull focus back to the row.
-   activityVisit.current=beside?undefined:visit;
+ const openSettings=()=>showSettings("hosts");
+ const openFromNotifications=(host:HostStatus,id:string,visit?:ActivityVisit)=>{
+   activityVisit.current=visit;
    // The thread moves focus to the reply or request, so the list row releases it first.
    (document.activeElement as HTMLElement|null)?.blur();
+   setInbox(false);
    void qc.invalidateQueries({queryKey:threadKey(host,id),refetchType:"none"});
-   openTarget({kind:"thread",...threadLocation(host,id)},beside?"split":"new-tab",{visit});
+   openTarget({kind:"thread",...threadLocation(host,id)},"new-tab",{visit});
  };
 
- const openBots=()=>openTarget({kind:"bots",serverId:"",deviceId:""});
- const openAnalytics=()=>openTarget({kind:"analytics",serverId:"",deviceId:""});
  const openFromBots=(host:HostStatus,id:string)=>{
-   const beside=computeShellWidths(viewport,sidebar,wantsInspector,true,preferredWidths).splitActive;
+   const beside=computeShellWidths(room,sidebar,wantsInspector,true,preferredWidths).splitActive;
    openTarget({kind:"thread",...threadLocation(host,id)},beside?"split":"new-tab");
  };
  // The request joins any unsent input; the operator reviews and sends it.
@@ -325,7 +349,7 @@ export function App(){
 
  /** Files open beside what is being read when both panes and the open side bars still fit. */
  const openFileTab=(host:HostStatus,scope:FileTabScope,path:string,line:number)=>{
-   const split=computeShellWidths(viewport,sidebar,wantsInspector,true,preferredWidths);
+   const split=computeShellWidths(room,sidebar,wantsInspector,true,preferredWidths);
    const fits=split.splitActive&&split.sidebarOpen===sidebar&&split.inspectorOpen===wantsInspector;
    setLayout(current=>openTabInLayout(current,{kind:"file",serverId:host.serverId,deviceId:host.deviceId,scope,path},
      fits&&activeTabOf(getActivePane(current))?.target.kind!=="file"?"split":"new-tab",
@@ -341,34 +365,37 @@ export function App(){
    const shown=visiblePanes.some(pane=>{const target=activeTabOf(pane)?.target;return target?.kind==="thread"&&sameHost(target,host)&&target.threadId===threadId;});
    if(!shown)openThread(threadLocation(host,threadId));
  };
- const openAutomation=()=>setModal({kind:"automation",host:active});
-
  const focusedTabs=focusedPane.tabs;
  const selectTabAt=(index:number)=>{const tab=focusedTabs[index];if(tab)setLayout(cur=>selectTabInLayout(cur,focusedPane.id,tab.id));};
  const stepTab=(delta:number)=>{if(focusedTab)selectTabAt((focusedTabs.indexOf(focusedTab)+delta+focusedTabs.length)%focusedTabs.length);};
  const travel=(delta:number)=>{
    const past=history.current,target=past.items[past.at+delta];
-   if(!target||target.kind!=="activity"&&target.kind!=="bots"&&target.kind!=="analytics"&&!hostList.some(h=>sameHost(target,h)))return;
+   if(!target||!hostList.some(h=>sameHost(target,h)))return;
    past.at+=delta;openTarget(target);
  };
+ // A navigator folded away for the inspector comes back by closing the inspector.
+ const toggleNavigator=()=>{if(inProjects&&sidebar&&!navigatorOpen&&visibleInspector)setInspector(false);else setSidebar(v=>!v);};
+ const switchHost=(serverId:string)=>{setHostScope(serverId);if(serverId)setHostId(serverId);};
  const available=(id:CommandId):boolean=>{
    if(id==="new-thread")return !!connected.length;
-   if(id==="close-tab")return !!focusedTab;
-   if(id==="toggle-inspector")return !!selection;
-   if(id==="find"||id==="stop"||id==="review-request")return focusedTab?.target.kind==="thread";
+   if(id==="bots")return sectionAvailable(id);
+   if(id==="close-tab")return inProjects&&!!focusedTab;
+   if(id==="toggle-inspector")return inProjects&&!!selection;
+   if(id==="find"||id==="stop"||id==="review-request")return inProjects&&focusedTab?.target.kind==="thread";
+   if(id==="next-tab"||id==="previous-tab"||id.startsWith("tab-"))return inProjects;
    return true;
  };
  const runCommand=(id:CommandId)=>{
    if(document.querySelector("dialog[open]")||!available(id))return;
    if(id==="palette")setPalette(true);
-   else if(id==="search-threads"){setSidebar(true);requestAnimationFrame(()=>document.getElementById("search-threads")?.focus());}
+   else if(id==="search-threads"){showSection("projects");setSidebar(true);requestAnimationFrame(()=>document.getElementById("search-threads")?.focus());}
    else if(id==="new-thread")shortcutNewThread();
    else if(id==="close-tab")closeTab(focusedPane.id,focusedTab!);
-   else if(id==="settings")openSettings("general");
-   else if(id==="activity")openActivity();
-   else if(id==="automation")openAutomation();
-   else if(id==="inbox")setInbox(true);
-   else if(id==="toggle-sidebar")setSidebar(v=>!v);
+   else if(id==="dashboard"||id==="projects"||id==="bots"||id==="providers"||id==="settings")showSection(id);
+   else if(id==="hosts"||id==="context"||id==="appearance")showSettings(id);
+   else if(id==="automation")showSettings("automations");
+   else if(id==="notifications")showNotifications();
+   else if(id==="toggle-sidebar")toggleNavigator();
    else if(id==="toggle-inspector")setInspector(v=>!v);
    else if(id==="back")travel(-1);
    else if(id==="forward")travel(1);
@@ -386,11 +413,11 @@ export function App(){
      if(!id)return;
      const editable=e.target instanceof HTMLElement&&(e.target.matches("input,textarea,select")||e.target.isContentEditable);
      // Editors keep ⌘B; an empty workspace leaves ⌘W to close the window.
-     if(editable&&(id==="toggle-sidebar"||id==="toggle-inspector")||id==="close-tab"&&!focusedTab)return;
+     if(editable&&(id==="toggle-sidebar"||id==="toggle-inspector")||id==="close-tab"&&!available(id))return;
      e.preventDefault();commands.current(id);
    };
    window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);
- },[focusedTab]);
+ },[focusedTab,inProjects]);
 
  const currentReads=useRef(reads);
  const markReads=(updates:ReadMarkers,allowTransient=false)=>{
@@ -435,7 +462,7 @@ export function App(){
      onMouseDown={()=>{if(!isFocused)setLayout(cur=>focusPaneInLayout(cur,pane.id));}}
      onFocusCapture={()=>{if(!isFocused)setLayout(cur=>focusPaneInLayout(cur,pane.id));}}
    >
-     {pane.tabs.length>0&&<PaneTabBar pane={pane} isSplit={isSplit} current={currentTab} canSplit={viewport>=880}
+     {pane.tabs.length>0&&<PaneTabBar pane={pane} isSplit={isSplit} current={currentTab} canSplit={room>=MIN_SPLIT_WIDTH}
        context={{hosts:hostList,reads,all:layout.panes.flatMap(p=>p.tabs),activityRows:host=>{const at=host?hostList.indexOf(host):-1;return at>=0?activityQueries[at]?.data?.conversations??[]:[];}}}
        select={id=>setLayout(cur=>selectTabInLayout(cur,pane.id,id))}
        close={tab=>closeTab(pane.id,tab)}
@@ -444,15 +471,12 @@ export function App(){
      <div className="pane-body">
        {hosts.isLoading?<div className="welcome"><p>Loading workspace…</p></div>:
        welcome?<div className="welcome"><div className="welcome-icon"><MessageSquare size={30}/></div><h1>Your AI workspace</h1><p>Connect a Nexus host to work with your projects and threads.</p><button className="primary" onClick={()=>openSettings()}>Connect a host</button></div>:
-      currentTab?.target.kind==="bots"?<BotsView hosts={hostList} openThread={openFromBots} requestBot={requestBot}/>:
-      currentTab?.target.kind==="analytics"?<AnalyticsView hosts={hostList} openThread={openFromBots}/>:
-      currentTab?.target.kind==="activity"?<ActivityView hosts={hostList} reads={reads} restore={activityVisit.current} hostsConfirmed={hosts.isSuccess&&hosts.fetchStatus!=="paused"} markRepliesRead={markReads} openThread={openFromActivity}/>:
        !currentTab?<div className="pane-empty">
          <MessageSquare size={26}/>
-         <p>Select a project or thread from the sidebar, or open Activity.</p>
+         <p>Select a project or thread from the navigator.</p>
          <div className="inline-actions">
            <button className="secondary" disabled={!connected.length} onClick={shortcutNewThread}>New thread</button>
-           <button className="secondary" onClick={openActivity}>Activity</button>
+           <button className="secondary" onClick={()=>showNotifications()}>Notifications{pending>0?" · "+pending:""}</button>
          </div>
        </div>:
        !tabReadable?<div className="welcome"><h1>Host unavailable</h1><p>{tabHost?.name??"The selected host"} · {tabHost?.state??"Not registered"}</p><button className="primary" onClick={()=>openSettings()}>Manage connections</button></div>:
@@ -464,7 +488,7 @@ export function App(){
          host={tabHost}
          threadId={currentTab.target.threadId}
          requestedAction={currentTab.meta?.rowAction}
-       focused={isFocused}
+       focused={isFocused&&inProjects}
        jump={currentTab.meta?.jump}
        openThreadLink={(id,messageId)=>openTarget({kind:"thread",...threadLocation(tabHost,id)},"active",messageId===undefined?undefined:{jump:{messageId,query:"",token:crypto.randomUUID()}})}
        consumeJump={token=>setLayout(cur=>consumeTabJump(cur,pane.id,currentTab.id,token))}
@@ -482,7 +506,7 @@ export function App(){
            setLayout(cur=>{const next=closeTabsMatchingTarget(cur,target);return target.kind==="thread"?closeThreadFileTabs(next,target,target.threadId):next;});
            setDrafts(old=>{const next={...old};delete next[tabDraftKey];return next;});
          }}
-         markRead={seq=>markReadFor(tabHost,currentTab.target.kind==="thread"?currentTab.target.threadId:"",seq,isFocused)}
+         markRead={seq=>markReadFor(tabHost,currentTab.target.kind==="thread"?currentTab.target.threadId:"",seq,isFocused&&inProjects)}
        />:
        currentTab.target.kind==="file"&&tabHost?<FileTab
          key={pane.id+":"+tabTargetKey(currentTab.target)}
@@ -510,29 +534,25 @@ export function App(){
  };
 
  return <div className="app">
-   <header className="titlebar">
-     <div className="brand">Nexus</div>
-     <div className="titlebar-actions">
-       <button className="icon-button bell" aria-label={badge?"Notification inbox, "+badge+" unread":"Notification inbox"} title="Notification inbox" aria-haspopup="dialog" onClick={()=>setInbox(true)}><Bell size={17}/>{badge&&<span className="bell-badge" aria-hidden="true">{badge}</span>}</button>
-       <button className="icon-button" aria-label="Toggle sidebar" aria-pressed={sidebar} title="Toggle sidebar (⌘B)" onClick={()=>setSidebar(v=>!v)}><PanelRight size={18} style={{transform:"scaleX(-1)"}}/></button>
-       <button className="icon-button" aria-label="Toggle inspector" aria-pressed={visibleInspector} disabled={!selection} title="Toggle inspector (⌘⌥B)" onClick={()=>setInspector(v=>!v)}><PanelRight size={18}/></button>
-     </div>
-   </header>
+   <TitleBar openPalette={()=>setPalette(true)} pending={pending} unread={unread.data??0} notifications={inbox} toggleNotifications={()=>inbox?setInbox(false):showNotifications()}
+     navigator={navigatorOpen} toggleNavigator={toggleNavigator} inspector={inProjects&&visibleInspector} canInspect={inProjects&&!!selection} toggleInspector={()=>setInspector(v=>!v)}/>
    <div className="workspace">
-     {shell.sidebarOpen&&<><aside className="sidebar" aria-label="Projects" style={{width:shell.sidebarWidth}}>
+     <AppRail section={section} select={showSection} botNeedsYou={botNeedsYou}/>
+     {navigatorOpen&&<><aside className="sidebar" aria-label={SECTION_LABELS[section]} style={{width:navigatorWidth}}>
+       <div className="navigator-title"><strong>{inProjects&&archived?"Archived":SECTION_LABELS[section]}</strong>{inProjects&&<div className="inline-actions">{archived?<button className="icon-button" aria-label="Show active threads" title="Show active threads" onClick={()=>setArchived(false)}><X size={15}/></button>:<button className="icon-button project-filter" aria-label="Show only projects with threads or pinned" title="Show only projects with threads or pinned" aria-pressed={withThreads} onClick={()=>setWithThreads(v=>{writePref("with-threads",!v);return !v;})}><ListFilter size={15}/></button>}</div>}</div>
+       {section==="dashboard"?<DashboardNavigator hosts={hostList} selected={hostId} select={setHostId}/>:
+       section==="bots"?<BotsNavigator hosts={hostList} hostId={hostId} choice={botChoice} setChoice={setBotChoice}/>:
+       section==="providers"?<ProvidersNavigator hosts={hostList} selected={hostId} select={setHostId} openUsage={host=>{setHostId(host.serverId);setProvidersTab("usage");}}/>:
+       section==="settings"?<SettingsNavigator page={settingsPage} select={setSettingsPage} openNotifications={()=>showNotifications("cloud")}/>:<>
        <div className="sidebar-global">
          <button className="new-thread-button" disabled={!connected.length} onClick={shortcutNewThread}><Plus size={17}/> New thread <kbd>⌘N</kbd></button>
          <div className="sidebar-search"><Search size={14}/><input id="search-threads" className="search" aria-label="Search threads" placeholder="Search" title={"Search threads ("+shortcutLabel("search-threads")+")"} value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==="Escape"&&query){e.preventDefault();setQuery("");}}}/>{query&&<button className="icon-button" aria-label="Clear search" onClick={()=>{setQuery("");document.getElementById("search-threads")?.focus();}}><X size={13}/></button>}</div>
-         <button className={"nav-button "+(focusedTab?.target.kind==="activity"?"selected":"")} aria-current={focusedTab?.target.kind==="activity"?"page":undefined} onClick={openActivity}><Activity size={16}/> Activity</button>
-         {botsEnabled&&<button className={"nav-button "+(focusedTab?.target.kind==="bots"?"selected":"")} aria-current={focusedTab?.target.kind==="bots"?"page":undefined} aria-description={botNeedsYou?botNeedsYou+" waiting for your action":undefined} onClick={openBots}><Bot size={16}/> Bots{botNeedsYou>0&&<span className="ui-badge is-attention bots-nav-badge" aria-hidden="true">{botNeedsYou}</span>}</button>}
-         <button className={"nav-button "+(focusedTab?.target.kind==="analytics"?"selected":"")} aria-current={focusedTab?.target.kind==="analytics"?"page":undefined} onClick={openAnalytics}><ChartColumn size={16}/> Analytics</button>
-         <button className={"nav-button "+(modal?.kind==="automation"?"selected":"")} aria-haspopup="dialog" onClick={openAutomation}><CalendarClock size={16}/> Automation</button>
+         {hostList.length>1&&<select className="host-scope" aria-label="Host scope" value={scopedHosts.length===1?scopedHosts[0]!.serverId:""} onChange={e=>switchHost(e.target.value)}><option value="">All hosts</option>{hostList.map(host=><option key={host.serverId} value={host.serverId}>{host.name}</option>)}</select>}
        </div>
-       <div className="sidebar-title"><strong>{archived?"Archived":"Projects"}</strong><div className="inline-actions">{archived?<button className="icon-button" aria-label="Show active threads" title="Show active threads" onClick={()=>setArchived(false)}><X size={15}/></button>:<button className="icon-button project-filter" aria-label="Show only projects with threads or pinned" title="Show only projects with threads or pinned" aria-pressed={withThreads} onClick={()=>setWithThreads(v=>{writePref("with-threads",!v);return !v;})}><ListFilter size={15}/></button>}</div></div>
        <div className="sidebar-scroll">
          {hosts.isLoading&&<div className="empty-small">Loading hosts…</div>}
          {!hosts.data&&hosts.isError&&<div className="empty-small error"><CircleAlert size={14}/> Unable to read connections.</div>}
-         <DraftThreads.Provider value={new Set(Object.keys(drafts).filter(key=>keptDraft(drafts[key]!)))}>{hostList.map(host=>{
+         <DraftThreads.Provider value={new Set(Object.keys(drafts).filter(key=>keptDraft(drafts[key]!)))}>{scopedHosts.map(host=>{
            const openThreadIds=new Set(tabsAll.filter(t=>t.target.kind==="thread"&&sameHost(t.target,host)).map(t=>(t.target as ThreadLocation).threadId));
            const openProjectIds=new Set(tabsAll.filter(t=>t.target.kind==="project"&&sameHost(t.target,host)).map(t=>(t.target as ProjectLocation).projectId));
            return <HostSection key={host.serverId+":"+host.deviceId} host={host} selection={selection} projectSelection={projectSelection} openThreadIds={openThreadIds} openProjectIds={openProjectIds} query={search} archived={archived} withThreads={withThreads} reads={reads} attention={activityQueries[hostList.indexOf(host)]?.data?.conversations.filter(row=>row.activityBucket==="needs_attention"&&!row.archivedAt)} select={chooseThread} openProject={openProject} create={create}/>;
@@ -540,10 +560,11 @@ export function App(){
          {welcome&&<div className="empty-small">No registered hosts</div>}
          {!welcome&&!archived&&<button className="nav-button archived-entry" aria-label="Show archived threads" onClick={()=>setArchived(true)}><Archive size={14}/> Archived threads</button>}
        </div>
-       <SidebarUsage hosts={hostList} open={host=>setModal({kind:"settings",section:"providers",host:host.serverId})}/>
-       <div className="sidebar-bottom"><button className={"nav-button "+(modal?.kind==="settings"?"selected":"")} aria-haspopup="dialog" onClick={()=>openSettings()}><Settings size={16}/> Settings</button></div>
-     </aside><PaneResize side="sidebar" width={shell.sidebarWidth} max={Math.min(440,viewport-(shell.splitActive?886:440)-6-(visibleInspector?shell.inspectorWidth+6:0))} resize={value=>setPreferredWidths(old=>({...old,sidebar:value}))}/></>}
+       </>}
+     </aside><PaneResize side="sidebar" width={navigatorWidth} max={inProjects?Math.min(440,room-(shell.splitActive?886:440)-6-(visibleInspector?shell.inspectorWidth+6:0)):440} resize={value=>setPreferredWidths(old=>({...old,sidebar:value}))}/></>}
 
+     <div className="stage">
+     <div className={"stage-projects"+(inProjects?"":" is-behind")} inert={!inProjects}>
      <main className="main">
        <div className="pane-stack" ref={paneStackRef}>
          {shell.splitActive?<>
@@ -557,39 +578,27 @@ export function App(){
        </div>
      </main>
 
-     {visibleInspector&&active&&selection&&<><PaneResize side="inspector" width={shell.inspectorWidth} max={Math.min(MAX_INSPECTOR_WIDTH,viewport-(shell.splitActive?886:440)-6-(shell.sidebarOpen?shell.sidebarWidth+6:0))} resize={value=>setPreferredWidths(old=>({...old,inspector:value}))}/><div className="inspector-frame" style={{width:shell.inspectorWidth}}><aside className="inspector" aria-label="Inspector" style={{width:shell.inspectorWidth}}><div className="sidebar-title"><strong>Inspector</strong><div className="inline-actions"><button className="icon-button" aria-label="Close inspector" onClick={()=>{setInspector(false);}}><X size={17}/></button></div></div><Inspector key={activeDraftKey} changesRequest={changesRequest?.key===activeDraftKey?changesRequest:null} openFile={(rootId,path,line)=>openFileTab(active,{kind:"thread",threadId:selection.threadId,rootId},path,line)} ask={ref=>addReference(activeDraftKey,ref)} quote={text=>setDrafts(old=>{const current=old[activeDraftKey]??emptyInput();return {...old,[activeDraftKey]:{...current,text:current.text+(current.text&&!current.text.endsWith("\n")?"\n":"")+text}};})} host={active} threadId={selection.threadId}/></aside></div></>}
+       {visibleInspector&&active&&selection&&<><PaneResize side="inspector" width={shell.inspectorWidth} max={Math.min(MAX_INSPECTOR_WIDTH,room-(shell.splitActive?886:440)-6-(shell.sidebarOpen?shell.sidebarWidth+6:0))} resize={value=>setPreferredWidths(old=>({...old,inspector:value}))}/><div className="inspector-frame" style={{width:shell.inspectorWidth}}><aside className="inspector" aria-label="Inspector" style={{width:shell.inspectorWidth}}><div className="sidebar-title"><strong>Inspector</strong><div className="inline-actions"><button className="icon-button" aria-label="Close inspector" onClick={()=>{setInspector(false);}}><X size={17}/></button></div></div><Inspector key={activeDraftKey} changesRequest={changesRequest?.key===activeDraftKey?changesRequest:null} openFile={(rootId,path,line)=>openFileTab(active,{kind:"thread",threadId:selection.threadId,rootId},path,line)} ask={ref=>addReference(activeDraftKey,ref)} quote={text=>setDrafts(old=>{const current=old[activeDraftKey]??emptyInput();return {...old,[activeDraftKey]:{...current,text:current.text+(current.text&&!current.text.endsWith("\n")?"\n":"")+text}};})} host={active} threadId={selection.threadId}/></aside></div></>}
+     </div>
+     {!inProjects&&<main className="stage-page" aria-label={SECTION_LABELS[section]}>
+       {section==="dashboard"?<AnalyticsView hosts={hostList} hostId={hostId} setHostId={setHostId} picker={!navigatorOpen} openThread={openFromBots}/>:
+       section==="bots"?<BotsView hosts={hostList} hostId={hostId} setHostId={setHostId} choice={botChoice} setChoice={setBotChoice} picker={!navigatorOpen} openThread={openFromBots} requestBot={requestBot}/>:
+       section==="providers"?<ProvidersView hosts={hostList} hostId={hostId} setHostId={setHostId} picker={!navigatorOpen} tab={providersTab} setTab={setProvidersTab} openThread={(host,id)=>openFrom(host,id)} openHosts={openSettings}/>:
+       <SettingsView page={settingsPage} hosts={hostList} hostId={hostId} setHostId={setHostId} openProviders={()=>showSection("providers")}
+         notifications={notifications} notificationTitles={notificationTitles} setNotificationTitles={configureNotificationTitles} setNotifications={configureNotifications}
+         theme={theme} setTheme={setTheme} autoOpenMode={autoOpenMode} setAutoOpenMode={setAutoOpenMode} openThread={(host,id)=>openFrom(host,id)}/>}
+     </main>}
+     </div>
+     {inbox&&<NotificationsPanel close={()=>setInbox(false)} hosts={hostList} reads={reads} restore={activityVisit.current} initialTab={inboxTab} hostsConfirmed={hosts.isSuccess&&hosts.fetchStatus!=="paused"} markRepliesRead={markReads} openThread={openFromNotifications} botCount={botPending} unread={unread.data??0}/>}
    </div>
-
-   {modal?.kind==="automation"&&<Modal title="Automation" size="xl" close={()=>setModal(null)}>
-     <AutomationView embedded hosts={hostList} initialHost={hostList.find(h=>sameHost(modal.host,h))} openThread={(host,id,placement)=>openFrom(host,id,undefined,placement)}/>
-   </Modal>}
-
-   {modal?.kind==="settings"&&<Modal title="Settings" size="xl" close={()=>setModal(null)}>
-     <SettingsView
-       embedded
-       hosts={hostList}
-       section={modal.section}
-       initialHost={modal.host}
-       setSection={section=>setModal({kind:"settings",section})}
-       close={()=>setModal(null)}
-       notifications={notifications}
-       notificationTitles={notificationTitles}
-       setNotificationTitles={configureNotificationTitles}
-       setNotifications={configureNotifications}
-       theme={theme}
-       setTheme={setTheme}
-       autoOpenMode={autoOpenMode}
-       setAutoOpenMode={setAutoOpenMode}
-       openThread={(host,id)=>openFrom(host,id)}
-     />
-   </Modal>}
+   <StatusBar hosts={hostList} running={new Set(rowsIn("running")).size} waiting={pending} openHosts={openSettings}
+     openRunning={()=>showNotifications("running")} openWaiting={()=>showNotifications("attention")} openQuota={host=>{setHostId(host.serverId);setProvidersTab("usage");showSection("providers");}}/>
 
    {picker&&<NewThreadPicker hosts={hostList} initial={picker.host?{host:picker.host,projectId:picker.projectId}:undefined} close={()=>setPicker(null)} created={(host,thread,undelivered)=>{
      if(undelivered){const key=readKey(host,thread.conversationId);setDrafts(old=>({...old,[key]:undelivered.input}));setNotices(old=>({...old,[key]:undelivered.notice}));}
      openThread(threadLocation(host,thread.conversationId),"new-tab");setSidebar(true);}}/>}
-   {palette&&<CommandPalette hosts={hostList} available={available} close={()=>setPalette(false)}
+   {palette&&<CommandPalette hosts={hostList} available={available} switchHost={switchHost} close={()=>setPalette(false)}
      run={id=>requestAnimationFrame(()=>commands.current(id))}
      openThread={(target,jump)=>openTarget({kind:"thread",...target},"active",jump?{jump:{...jump,token:crypto.randomUUID()}}:undefined)} openProject={openProject}/>}
-   {inbox&&<InboxPanel hosts={hostList} close={()=>setInbox(false)} openThread={(host,id)=>{setInbox(false);openThread(threadLocation(host,id));}}/>}
  </div>;
 }

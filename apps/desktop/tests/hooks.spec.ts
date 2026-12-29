@@ -10,7 +10,7 @@ async function connect(page:Page,host:Fixture) {
   await page.getByLabel("Connection name").fill(host.name);
   await page.getByLabel("Pairing JSON").fill(host.qrPayload);
   await page.getByRole("button",{name:"Connect host",exact:true}).click();
-  await expect(page.getByRole("button",{name:"Add project on "+host.name,exact:true})).toBeVisible({timeout:15000});
+  await expect(page.locator('.status-host[title="'+host.name+' · connected"]')).toBeVisible({timeout:15000});
 }
 test("Hooks in Context distinguish selected Host and publication state without granting operator authority",async()=>{
   test.setTimeout(90000);
@@ -32,8 +32,8 @@ test("Hooks in Context distinguish selected Host and publication state without g
     const page=await app.firstWindow();
     await page.getByRole("button",{name:"Connect a host",exact:true}).click();
     await connect(page,alpha!);await connect(page,beta!);
-    // Settings stays open from the pairing flow.
-    await page.getByRole("tab",{name:"Context",exact:true}).click();
+    // Pairing leaves the window on Settings.
+    await page.locator(".sidebar").getByRole("button",{name:"Context",exact:true}).click();
     await page.getByLabel("Settings host").selectOption(alpha!.serverId);
     await page.getByRole("tab",{name:"Hooks",exact:true}).click();
     await expect(page.getByRole("button",{name:/alpha-shared/})).toBeVisible();

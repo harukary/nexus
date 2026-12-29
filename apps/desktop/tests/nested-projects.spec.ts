@@ -44,8 +44,8 @@ test("nested Projects keep parent and child Thread, Git and navigation scopes in
     await page.getByLabel("Connection name").fill(host.name);
     await page.getByLabel("Pairing JSON").fill(host.qrPayload);
     await page.getByRole("button",{name:"Connect host",exact:true}).click();
-    await expect(page.getByRole("button",{name:"Add project on "+host.name,exact:true})).toBeVisible({timeout:15000});
-    await page.getByRole("button",{name:"Close dialog"}).click();
+    await expect(page.locator('.status-host[title="'+host.name+' · connected"]')).toBeVisible({timeout:15000});
+    await page.getByRole("button",{name:"Projects",exact:true}).click();
     const parentRow=page.locator(".project-row").filter({has:page.getByRole("button",{name:"Product",exact:true})});
     const parentToggle=parentRow.locator(".project-chevron");
     const corePlus=page.getByRole("button",{name:"New thread in Alpha project",exact:true});

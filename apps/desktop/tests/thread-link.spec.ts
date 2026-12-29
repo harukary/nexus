@@ -26,9 +26,9 @@ test("a Thread link in a reply opens that Thread",async()=>{
     await page.getByLabel("Connection name").fill(hosts[0]!.name);
     await page.getByLabel("Pairing JSON").fill(hosts[0]!.qrPayload);
     await page.getByRole("button",{name:"Connect host",exact:true}).click();
-    await page.getByRole("button",{name:"Close dialog"}).click();
-    await page.locator(".sidebar").getByRole("button",{name:"Activity",exact:true}).click();
-    await page.locator(".activity-view").getByRole("tab",{name:/^Replies/}).click();
+    await page.getByRole("button",{name:"Projects",exact:true}).click();
+    await page.locator(".titlebar").getByRole("button",{name:/^Notifications/}).click();
+    await page.locator(".activity-view").getByRole("tab",{name:/^Unread/}).click();
     await page.locator(".activity-view").getByRole("button",{name:/link source/}).click();
 
     await expect(page.getByRole("link",{name:"Not a thread"})).toHaveCount(0);

@@ -56,12 +56,12 @@ function useBotAction(host:HostStatus){
   return {busy:busy||host.state!=="connected",error,run};
 }
 
-function NeedsYou({host,items,bots,openThread}:{host:HostStatus;items:BotNeedsYouItem[];bots:BotSummary[];openThread:OpenThread}){
-  const [open,setOpen]=useState(false);
+export function NeedsYou({host,items,bots,openThread,expanded=false,title="Needs you"}:{host:HostStatus;items:BotNeedsYouItem[];bots:BotSummary[];openThread:OpenThread;expanded?:boolean;title?:string}){
+  const [open,setOpen]=useState(expanded);
   const action=useBotAction(host);
   if(!items.length)return null;
-  return <section className="bots-needs" aria-label="Needs you">
-    <button className="bots-needs-toggle" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><CircleAlert size={15}/> Needs you · {items.length}</button>
+  return <section className="bots-needs" aria-label={title}>
+    <button className="bots-needs-toggle" aria-expanded={open} onClick={()=>setOpen(v=>!v)}><CircleAlert size={15}/> {title} · {items.length}</button>
     {open&&<div className="bots-needs-list">{items.map(item=>{
       const threadId=item.threadId??bots.find(bot=>bot.id===item.botId)?.homeConversationId;
       return <article className="ui-card bots-card" key={item.kind+":"+item.id}>
@@ -237,35 +237,61 @@ function BotPane({host,botId,openThread,deleted}:{host:HostStatus;botId:string;o
   </>;
 }
 
-export function BotsView({hosts,openThread,requestBot}:{hosts:HostStatus[];openThread:OpenThread;requestBot:(host:HostStatus,leaderThreadId:string,prompt:string)=>void}){
+/** What the Bots area remembers while another area is in front. */
+export type BotChoice={bots:Record<string,string>;creating:string|null};
+export const noBotChoice:BotChoice={bots:{},creating:null};
+
+type Choice={hosts:HostStatus[];hostId:string;choice:BotChoice;setChoice:(update:(old:BotChoice)=>BotChoice)=>void};
+
+function useBotDirectory({hosts,hostId,choice}:Choice){
   const connected=hosts.filter(host=>host.state==="connected");
-  const [hostId,setHostId]=useState("");
-  const [selection,setSelection]=useState<Record<string,string>>({});
-  const [creating,setCreating]=useState<string|null>(null);
   const host=connected.find(item=>item.serverId===hostId)??connected[0];
-  const needsYou=useBotNeedsYou(hosts);
   const list=useQuery({queryKey:host?[...botsKey(host),"list"]:["bots","none"],enabled:!!host,retry:false,refetchInterval:30000,
     queryFn:()=>window.nexus.call(host!.serverId,"listBots").then(unwrap)});
-  if(!host)return <div className="settings-content"><h1>Bots</h1><p className="meta">Connect a host to use Bots.</p></div>;
   const bots=orderBots(list.data?.bots??[]);
-  const bot=selectedBot(bots,selection[host.serverId]??null);
-  const leader=bots.find(item=>item.isLeader);
+  const bot=host?selectedBot(bots,choice.bots[host.serverId]??null):undefined;
+  return {connected,host,list,bots,bot,leader:bots.find(item=>item.isLeader)};
+}
+
+function BotButtons({directory,setChoice,className}:{directory:ReturnType<typeof useBotDirectory>;setChoice:Choice["setChoice"];className:string}){
+  const {host,bots,bot,leader}=directory;
+  if(!host)return null;
+  return <>
+    {bots.map(item=><button key={item.id} className={className} aria-pressed={item.id===bot?.id} onClick={()=>setChoice(old=>({...old,bots:{...old.bots,[host.serverId]:item.id}}))}><span className="nav-label">{item.name}</span></button>)}
+    {leader?.homeConversationId&&<button className={className} aria-label="New Bot" title="New Bot" onClick={()=>setChoice(old=>({...old,creating:""}))}><Plus size={14}/>{className==="nav-button"&&<span className="nav-label">New Bot</span>}</button>}
+  </>;
+}
+
+export function BotsNavigator(props:Choice){
+  const directory=useBotDirectory(props);
+  return <div className="sidebar-scroll">
+    <h3 className="nav-heading">{directory.host?"Bots on "+directory.host.name:"Bots"}</h3>
+    <div className="nav-list" role="group" aria-label="Bots"><BotButtons directory={directory} setChoice={props.setChoice} className="nav-button"/></div>
+    {!directory.host&&<p className="empty-small">No connected host</p>}
+  </div>;
+}
+
+export function BotsView({setHostId,picker,openThread,requestBot,...props}:Choice&{setHostId:(id:string)=>void;picker:boolean;openThread:OpenThread;requestBot:(host:HostStatus,leaderThreadId:string,prompt:string)=>void}){
+  const {hosts,choice,setChoice}=props;
+  const directory=useBotDirectory(props);
+  const {connected,host,list,bots,bot,leader}=directory;
+  const needsYou=useBotNeedsYou(hosts);
+  const creating=choice.creating;
+  const setCreating=(value:string|null)=>setChoice(old=>({...old,creating:value}));
+  if(!host)return <div className="page-view"><header className="page-header"><div><h1>Bots</h1></div></header><div className="page-body"><p className="meta">Connect a host to use Bots.</p></div></div>;
   const items=needsYou.queries[hosts.indexOf(host)]?.data?.items??[];
   const unsupported=list.error instanceof Error&&"kind" in list.error&&list.error.kind==="not_found";
   return <div className="bots-view">
-    <header className="workspace-header"><h1>Bots</h1>
+    <header className="workspace-header"><div><h1>{bot?.name??"Bots"}</h1><p className="meta">{host.name}</p></div>
       {connected.length>1&&<select aria-label="Bot host" value={host.serverId} onChange={e=>setHostId(e.target.value)}>{connected.map(item=>{
         const count=needsYou.queries[hosts.indexOf(item)]?.data?.totalCount;
         return <option key={item.serverId} value={item.serverId}>{item.name}{count?" ("+count+")":""}</option>;
       })}</select>}
     </header>
     {bot?<>
-      <div className="bots-pills" role="group" aria-label="Bots">
-        {bots.map(item=><button key={item.id} className="bots-pill" aria-pressed={item.id===bot.id} onClick={()=>setSelection(old=>({...old,[host.serverId]:item.id}))}>{item.name}</button>)}
-        {leader?.homeConversationId&&<button className="bots-pill" aria-label="New Bot" title="New Bot" onClick={()=>setCreating("")}><Plus size={14}/></button>}
-      </div>
+      {picker&&<div className="bots-pills" role="group" aria-label="Bots"><BotButtons directory={directory} setChoice={setChoice} className="bots-pill"/></div>}
       <NeedsYou key={host.serverId} host={host} items={items} bots={bots} openThread={openThread}/>
-      <BotPane key={host.serverId+":"+bot.id} host={host} botId={bot.id} openThread={openThread} deleted={()=>setSelection(old=>({...old,[host.serverId]:""}))}/>
+      <BotPane key={host.serverId+":"+bot.id} host={host} botId={bot.id} openThread={openThread} deleted={()=>setChoice(old=>({...old,bots:{...old.bots,[host.serverId]:""}}))}/>
     </>:<div className="bots-body">{list.isLoading?<p className="meta">Loading Bots…</p>:unsupported?<p className="meta">This host does not support Bots yet. Update the host.</p>:
       list.isError?<p className="error">Bots unavailable. <button onClick={()=>void list.refetch()}>Retry</button></p>:<p className="meta">No Bots</p>}</div>}
     {creating!==null&&leader?.homeConversationId&&<Modal title="New Bot" close={()=>setCreating(null)}>

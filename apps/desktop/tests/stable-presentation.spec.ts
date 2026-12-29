@@ -47,12 +47,12 @@ test("same-data refresh and isolated Host outage preserve the visible workspace"
       await page.getByLabel("Connection name").fill(host.name);
       await page.getByLabel("Pairing JSON").fill(host.qrPayload);
       await page.getByRole("button",{name:"Connect host",exact:true}).click();
-      await expect(page.getByRole("button",{name:"Add project on "+host.name,exact:true})).toBeEnabled();
+      await expect(page.locator('.status-host[title="'+host.name+' · connected"]')).toBeVisible({timeout:15000});
     }
-    await page.getByRole("button",{name:"Close dialog"}).click();
-    await page.locator(".sidebar").getByRole("button",{name:"Activity",exact:true}).click();
+    await page.getByRole("button",{name:"Projects",exact:true}).click();
+    await page.locator(".titlebar").getByRole("button",{name:/^Notifications/}).click();
     const activity=page.locator(".activity-view");
-    await activity.getByRole("tab",{name:/^Replies/}).click();
+    await activity.getByRole("tab",{name:/^Unread/}).click();
     const alpha=activity.getByRole("button",{name:/Alpha completed answer/});
     const beta=activity.getByRole("button",{name:/Beta completed answer/});
     await expect(alpha).toBeVisible();
@@ -71,19 +71,22 @@ test("same-data refresh and isolated Host outage preserve the visible workspace"
     const hostAlpha=page.locator(".host-section").filter({hasText:"Alpha"});
     const check=hostAlpha.getByTitle("Check host",{exact:true});
     const mutations=(await control("Alpha","counts")).mutations;
+    // The panel covers the navigator, so it closes for the host check.
+    await page.keyboard.press("Escape");
     await control("Alpha","offline");
     await check.click();
-    await page.locator(".sidebar").getByRole("button",{name:"Activity",exact:true}).click();
-    await activity.getByRole("tab",{name:/^Replies/}).click();
+    await page.locator(".titlebar").getByRole("button",{name:/^Notifications/}).click();
+    await activity.getByRole("tab",{name:/^Unread/}).click();
     await expect(activity.locator(".activity-status")).toContainText("Alpha");
     await expect(alpha).toBeVisible();
     await unchanged(alpha,aBounds);
     await unchanged(beta,bBounds);
+    await page.keyboard.press("Escape");
     await control("Alpha","online");
     await check.click();
     await expect(hostAlpha.getByRole("button",{name:"Add project on Alpha"})).toBeEnabled();
-    await page.locator(".sidebar").getByRole("button",{name:"Activity",exact:true}).click();
-    await activity.getByRole("tab",{name:/^Replies/}).click();
+    await page.locator(".titlebar").getByRole("button",{name:/^Notifications/}).click();
+    await activity.getByRole("tab",{name:/^Unread/}).click();
     await expect(activity.locator(".activity-status")).not.toContainText("Alpha");
     await unchanged(beta,bBounds);
 
@@ -109,6 +112,15 @@ test("same-data refresh and isolated Host outage preserve the visible workspace"
     await expect(page.getByRole("button",{name:"Send",exact:true})).toBeDisabled();
     await unchanged(timeline,threadBounds);
     await unchanged(inspector,inspectorBounds);
+    await unchanged(composer,composerBounds);
+    expect(Math.abs(await timeline.evaluate(node=>node.scrollTop)-scroll)).toBeLessThanOrEqual(1);
+
+    // Another section must leave the Projects panes, draft and scroll as they were.
+    const sections=page.getByRole("navigation",{name:"Sections"});
+    await sections.getByRole("button",{name:"Dashboard",exact:true}).click();
+    await expect(composer).toBeHidden();
+    await sections.getByRole("button",{name:"Projects",exact:true}).click();
+    await expect(composer).toHaveValue("Unsent stability draft");
     await unchanged(composer,composerBounds);
     expect(Math.abs(await timeline.evaluate(node=>node.scrollTop)-scroll)).toBeLessThanOrEqual(1);
 

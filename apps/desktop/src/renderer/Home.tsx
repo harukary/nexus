@@ -15,7 +15,7 @@ import {AutomationPane} from "./AutomationPane";
 import {Connections} from "./Connections";
 import {unwrap,type HostStatus} from "../shared/bridge";
 import {hostKey} from "./Navigation";
-import type {AutoOpenMode} from "./workspaceLayout";
+import type {AutoOpenMode,ProvidersTab,SettingsPage} from "./workspaceLayout";
 
 type Props={host:HostStatus;openThread:(id:string)=>void};
 const HISTORY_FILTERS:[ActivityCategory|"all",string][]=[["all","All"],["system","System"],["task","Tasks"],["subagent","Subagents"],["scheduled","Automation"]];
@@ -45,9 +45,8 @@ export function HostHistory({host,openThread,includeTasks=false,title="Activity 
   </>;
 }
 
-export function ProvidersPane({host}:Props){
+export function ProvidersPane({host,tab,setTab}:Props&{tab:ProvidersTab;setTab:(tab:ProvidersTab)=>void}){
   const prefix=hostKey(host),now=useNow();
-  const [tab,setTab]=useState<"usage"|"management">("usage");
   const [target,setTarget]=useState<ProviderTarget|null>(null);
   const [permissions,setPermissions]=useState<BackendKind|null>(null);
   const operations=useQuery({queryKey:[...prefix,"provider-operations"],queryFn:()=>window.nexus.call(host.serverId,"listProviderOperations").then(unwrap),refetchInterval:q=>q.state.data?.some(o=>o.state==="running")?2000:15000,retry:false});
@@ -60,6 +59,7 @@ export function ProvidersPane({host}:Props){
     </div>
     {tab==="usage"&&!usage.isError&&<UsageCalendar backends={usage.data?.backends??[]} now={now}/>}
     {tab==="management"?<>{!providers.data&&providers.isLoading&&<p className="meta">Loading providers…</p>}{!providers.data&&providers.isError&&<p className="error">Provider status unavailable.</p>}
+    <h2>Agents</h2>
     {providers.data?.map(p=><section className="ui-card" key={p.backend}>
       <div className="ui-card-header">
         <div className="ui-card-header-main"><h3>{BACKEND_LABELS[p.backend].full}</h3><span className={"ui-badge "+(!p.configured?"":p.auth==="required"?"is-error":p.auth==="unknown"?"":"is-success")}>{!p.configured?"Not configured":p.auth==="required"?"Sign-in required":p.auth==="unknown"?"Configured · not verified":"Configured"}</span></div>
@@ -75,6 +75,7 @@ export function ProvidersPane({host}:Props){
         <ProviderControls host={host} provider={p} operations={operations.data??[]} ready={providers.isSuccess&&!providers.isError&&operations.isSuccess&&!operations.isError&&!target&&!permissions} open={setTarget} permissions={()=>setPermissions(p.backend)}/>
       </div>
     </section>)}
+    <h2>Decision</h2>
     <DecisionModelCard key={host.serverId+":"+host.deviceId} host={host}/></>:(()=>{
       const backends=usage.data?.backends??[];
       const active=backends.filter(b=>b.windows.length>0||b.available);
@@ -117,12 +118,10 @@ export function ProvidersPane({host}:Props){
   </>;
 }
 
-export type SettingsSection="connections"|"hosts"|"providers"|"context"|"general";
 export type Theme="system"|"light"|"dark";
-const settingsTabs=[["connections","Connections"],["hosts","Hosts"],["providers","Providers"],["context","Context"],["general","General"]] as const;
 /** A connected host is preselected; the choice then stays put across state changes. */
-function useHostChoice(hosts:HostStatus[],initial?:string){
- const [chosen,setId]=useState(initial??"");
+export function useHostChoice(hosts:HostStatus[]){
+ const [chosen,setId]=useState("");
  const id=hosts.some(h=>h.serverId===chosen)?chosen:hosts.find(h=>h.state==="connected")?.serverId??"";
  useEffect(()=>{if(id&&id!==chosen)setId(id);},[id,chosen]);
  return [id,setId] as const;
@@ -130,23 +129,43 @@ function useHostChoice(hosts:HostStatus[],initial?:string){
 function HostSelector({hosts,id,setId,label}:{hosts:HostStatus[];id:string;setId:(id:string)=>void;label:string}){
  return <select aria-label={label} value={id} onChange={e=>setId(e.target.value)}><option value="">Choose host</option>{hosts.map(host=><option key={host.serverId} value={host.serverId}>{host.name} · {host.state}</option>)}</select>;
 }
-export function AutomationView({hosts,initialHost,openThread,embedded=false}:{hosts:HostStatus[];initialHost?:HostStatus;openThread:(host:HostStatus,id:string,placement?:"active"|"new-tab")=>void;embedded?:boolean}){
- const [id,setId]=useHostChoice(hosts,initialHost?.serverId);
- const host=hosts.find(h=>h.serverId===id);
+type HostChoice={hosts:HostStatus[];hostId:string;setHostId:(id:string)=>void};
+type OpenHostThread=(host:HostStatus,id:string)=>void;
+
+export function ProvidersView({hosts,hostId,setHostId,picker,tab,setTab,openThread,openHosts}:HostChoice&{picker:boolean;tab:ProvidersTab;setTab:(tab:ProvidersTab)=>void;openThread:OpenHostThread;openHosts:()=>void}){
+ const host=hosts.find(h=>h.serverId===hostId);
+ return <div className="page-view">
+  <header className="page-header"><div><h1>Providers</h1>{host&&<p className="meta">{host.name}</p>}</div>{picker&&<HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Providers host"/>}</header>
+  <div className="page-body">{host?.state==="connected"?<div key={host.serverId+":"+host.deviceId} className="page-stack"><ProvidersPane host={host} tab={tab} setTab={setTab} openThread={id=>openThread(host,id)}/></div>:
+   <div className="page-stack"><p className="meta">{hosts.length?"Choose a connected host.":"Connect a host to manage providers."}</p>{!hosts.length&&<button className="primary" onClick={openHosts}>Connect a host</button>}</div>}</div>
+ </div>;
+}
+
+export function AutomationView({hosts,hostId,setHostId,openThread}:HostChoice&{openThread:OpenHostThread}){
+ const host=hosts.find(h=>h.serverId===hostId);
  // A dropped connection must not unmount an editor with unsaved input.
  const seen=useRef("");
  const key=host?host.serverId+":"+host.deviceId:"";
  if(host?.state==="connected")seen.current=key;
  const retained=!!host&&seen.current===key&&(host.state==="offline"||host.state==="unverified");
- return <div className={"settings-content home-content"+(embedded?" is-embedded":"")}><div className="section-title" style={{marginBottom:12}}>{!embedded&&<h1>Automation</h1>}<HostSelector hosts={hosts} id={id} setId={setId} label="Automation host"/></div>{host&&(host.state==="connected"||retained)?<div className="home-body" style={{paddingTop:0}} key={key}>{retained&&<p className="meta" role="status">{host.name} is not connected. Showing last known data.</p>}<AutomationPane host={host} hideTitle={embedded} openThread={threadId=>openThread(host,threadId)}/></div>:<p className="meta">Choose a connected host.</p>}</div>;
+ return <div className="page-view">
+  <header className="page-header"><div><h1>Automations</h1></div><HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Automation host"/></header>
+  <div className="page-body">{host&&(host.state==="connected"||retained)?<div className="page-stack" key={key}>{retained&&<p className="meta" role="status">{host.name} is not connected. Showing last known data.</p>}<AutomationPane host={host} hideTitle openThread={threadId=>openThread(host,threadId)}/></div>:<p className="meta">Choose a connected host.</p>}</div>
+ </div>;
 }
-export function SettingsView({hosts,section,setSection,close,notifications,setNotifications,notificationTitles,setNotificationTitles,theme,setTheme,autoOpenMode,setAutoOpenMode,openThread,initialHost,embedded=false}:{initialHost?:string;hosts:HostStatus[];section:SettingsSection;setSection:(s:SettingsSection)=>void;close:()=>void;notifications:boolean;setNotifications:(enabled:boolean)=>Promise<void>;notificationTitles:boolean;setNotificationTitles:(include:boolean)=>Promise<void>;theme:Theme;setTheme:(theme:Theme)=>void;autoOpenMode:AutoOpenMode;setAutoOpenMode:(mode:AutoOpenMode)=>void;openThread:(host:HostStatus,id:string)=>void;embedded?:boolean}){
- const [id,setId]=useHostChoice(hosts,initialHost);
+
+export function SettingsView({page,hosts,hostId,setHostId,openProviders,notifications,setNotifications,notificationTitles,setNotificationTitles,theme,setTheme,autoOpenMode,setAutoOpenMode,openThread}:HostChoice&{page:SettingsPage;openProviders:()=>void;notifications:boolean;setNotifications:(enabled:boolean)=>Promise<void>;notificationTitles:boolean;setNotificationTitles:(include:boolean)=>Promise<void>;theme:Theme;setTheme:(theme:Theme)=>void;autoOpenMode:AutoOpenMode;setAutoOpenMode:(mode:AutoOpenMode)=>void;openThread:OpenHostThread}){
  const [error,setError]=useState("");
- const host=hosts.find(h=>h.serverId===id);
- const scoped=["hosts","providers","context"].includes(section);
- return <div className={"settings-content home-content settings-view"+(embedded?" is-embedded":"")}>{!embedded&&<div className="section-title"><h1>Settings</h1><button className="secondary" onClick={close}>Done</button></div>}
- <div className="section-title modal-subbar"><div className="workspace-tabs" role="tablist" aria-label="Settings sections">{settingsTabs.map(([key,label])=><button key={key} role="tab" aria-selected={section===key} onClick={()=>setSection(key)}>{label}</button>)}</div>{scoped&&<HostSelector hosts={hosts} id={id} setId={setId} label="Settings host"/>}</div>
- {section==="connections"?<Connections hosts={hosts} onOpenProviders={()=>setSection("providers")}/>:section==="general"?<div className="home-body settings-general-grid"><div className="settings-card"><h2>Appearance & tabs</h2><label className="field">Appearance<select value={theme} onChange={e=>setTheme(e.target.value as Theme)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><label className="field">Agent-spawned child threads<select aria-label="Agent-spawned child threads" value={autoOpenMode} onChange={e=>setAutoOpenMode(e.target.value as AutoOpenMode)}><option value="off">Do not auto-open</option><option value="background-tab">Open in background tab</option><option value="split">Open in split pane beside parent</option></select><small className="meta">Automatically opens new threads whose parent thread is currently open in a tab. Closed threads will not re-open automatically.</small></label></div><AppearanceSettings/><div className="settings-card"><h2>Desktop notifications</h2><p className="meta">Only while Nexus Desktop is open and not focused. Notifications never contain conversation content. macOS notification permission is also required.</p><label className="ui-switch-row"><span>Notify when a thread finishes or needs attention</span><input type="checkbox" className="ui-switch-input" checked={notifications} onChange={e=>{setError("");void setNotifications(e.target.checked).catch(e=>setError(e.message));}}/></label><label className="ui-switch-row"><span>Include thread names<small className="meta">Names appear in Notification Center and on the lock screen.</small></span><input type="checkbox" className="ui-switch-input" checked={notificationTitles} disabled={!notifications} onChange={e=>{setError("");void setNotificationTitles(e.target.checked).catch(e=>setError(e.message));}}/></label>{error&&<p role="alert" className="error">{error}</p>}</div></div>:host?.state==="connected"?<div key={host.serverId+":"+host.deviceId+":"+section} className="home-body">{section==="hosts"?<><HostManagementPane host={host}/><HostHistory host={host} openThread={id=>openThread(host,id)}/></>:section==="providers"?<ProvidersPane host={host} openThread={id=>openThread(host,id)}/>:<ContextPane host={host} scope={{kind:"shared"}}/>}</div>:<p className="meta">Choose a connected host.</p>}
+ if(page==="automations")return <AutomationView hosts={hosts} hostId={hostId} setHostId={setHostId} openThread={openThread}/>;
+ const host=hosts.find(h=>h.serverId===hostId);
+ const scoped=page==="context"||page==="hosts"&&hosts.length>0;
+ return <div className="page-view">
+  <header className="page-header"><div><h1>{page==="hosts"?"Hosts":page==="context"?"Context":"Appearance"}</h1></div>{scoped&&<HostSelector hosts={hosts} id={hostId} setId={setHostId} label="Settings host"/>}</header>
+  <div className="page-body">{page==="hosts"?<>
+    {hosts.length>0&&<div className="page-stack" key={"manage:"+host?.serverId+":"+host?.deviceId}>{host?.state==="connected"?<><HostManagementPane host={host}/><HostHistory host={host} openThread={id=>openThread(host,id)}/></>:<p className="meta">Choose a connected host.</p>}</div>}
+    <Connections hosts={hosts} onOpenProviders={openProviders}/>
+   </>:page==="context"?host?.state==="connected"?<div key={host.serverId+":"+host.deviceId} className="page-stack"><ContextPane host={host} scope={{kind:"shared"}}/></div>:<p className="meta">Choose a connected host.</p>:
+   <div className="page-stack settings-general-grid"><div className="settings-card"><h2>Appearance & tabs</h2><label className="field">Appearance<select value={theme} onChange={e=>setTheme(e.target.value as Theme)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><label className="field">Agent-spawned child threads<select aria-label="Agent-spawned child threads" value={autoOpenMode} onChange={e=>setAutoOpenMode(e.target.value as AutoOpenMode)}><option value="off">Do not auto-open</option><option value="background-tab">Open in background tab</option><option value="split">Open in split pane beside parent</option></select><small className="meta">Automatically opens new threads whose parent thread is currently open in a tab. Closed threads will not re-open automatically.</small></label></div><AppearanceSettings/><div className="settings-card"><h2>Desktop notifications</h2><p className="meta">Only while Nexus Desktop is open and not focused. Notifications never contain conversation content. macOS notification permission is also required.</p><label className="ui-switch-row"><span>Notify when a thread finishes or needs attention</span><input type="checkbox" className="ui-switch-input" checked={notifications} onChange={e=>{setError("");void setNotifications(e.target.checked).catch(e=>setError(e.message));}}/></label><label className="ui-switch-row"><span>Include thread names<small className="meta">Names appear in Notification Center and on the lock screen.</small></span><input type="checkbox" className="ui-switch-input" checked={notificationTitles} disabled={!notifications} onChange={e=>{setError("");void setNotificationTitles(e.target.checked).catch(e=>setError(e.message));}}/></label>{error&&<p role="alert" className="error">{error}</p>}</div></div>}
+  </div>
  </div>;
 }

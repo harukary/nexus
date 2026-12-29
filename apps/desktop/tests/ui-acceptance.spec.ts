@@ -60,16 +60,16 @@ test("measure installed workspace redesign and isolated Host outage",async()=>{
         await page.getByLabel("Connection name").fill(host.name);
         await page.getByLabel("Pairing JSON").fill(host.qrPayload);
         await page.getByRole("button",{name:"Connect host",exact:true}).click();
-        await expect(page.getByRole("button",{name:"Add project on "+host.name,exact:true})).toBeVisible({timeout:15000});
+        await expect(page.locator('.status-host[title="'+host.name+' · connected"]')).toBeVisible({timeout:15000});
       }
-      await page.getByRole("button",{name:"Close dialog"}).click();
+      await page.getByRole("button",{name:"Projects",exact:true}).click();
       await ready(page);
       await app!.close();app=undefined;
 
       // Same fixture and viewport; cold launch after pairing, no selected thread.
       const initial=await counts(),started=performance.now();
       page=await launch();await ready(page);
-      if(variant==="after"){await page.locator(".activity-view").getByRole("tab",{name:/^Replies/}).click();await expect(page.locator(".activity-row").first()).toBeVisible();}
+      if(variant==="after"){await page.locator(".titlebar").getByRole("button",{name:/^Notifications/}).click();await page.locator(".activity-view").getByRole("tab",{name:/^Unread/}).click();await expect(page.locator(".activity-row").first()).toBeVisible();}
       else await expect(page.locator(".thread-row").first()).toBeVisible();
       const startupMs=Math.round(performance.now()-started);
       // Fixed settling interval after ready; includes actual transport requests.
@@ -82,10 +82,11 @@ test("measure installed workspace redesign and isolated Host outage",async()=>{
             const r=node.getBoundingClientRect();return r.width>0&&r.height>0&&r.top>=bounds.top&&r.bottom<=bounds.bottom;
           }).length;
         };
-        return {projects:inside(".project-row",".sidebar-scroll"),threads:inside(".thread-row",".sidebar-scroll"),activity:inside(".activity-row",".main")};
+        return {projects:inside(".project-row",".sidebar-scroll"),threads:inside(".thread-row",".sidebar-scroll"),activity:inside(".activity-row",".activity-view")};
       });
       await page.screenshot({path:"test-results/acceptance-"+variant+"-initial.png"});
 
+      if(variant==="after")await page.keyboard.press("Escape");
       // Global creation chooses the same Host, Project, feature worktree.
       const beforeCreation=await counts(),creationStart=performance.now();
       let actions=0,dialogs=1;
@@ -131,12 +132,12 @@ test("measure installed workspace redesign and isolated Host outage",async()=>{
         await expect(page.locator(".thread-scope-status")).toContainText("Offline",{timeout:30000});
         await expect(composer).toHaveValue("Unsent acceptance draft");
         await expect(composer).toBeDisabled();
-        await page.locator(".sidebar").getByRole("button",{name:"Activity",exact:true}).click();
+        await page.locator(".titlebar").getByRole("button",{name:/^Notifications/}).click();
         await expect(page.locator(".activity-status")).toContainText("Alpha");
-        await page.locator(".activity-view").getByRole("tab",{name:/^Replies/}).click();
+        await page.locator(".activity-view").getByRole("tab",{name:/^Unread/}).click();
         await expect(page.locator(".activity-row").filter({hasText:"Beta steered answer"})).toBeVisible();
         await control("Alpha","online");
-        await page.getByRole("button",{name:"Close dialog"}).click();
+        await page.keyboard.press("Escape");
         await page.locator(".host-section").filter({hasText:"Alpha"}).getByTitle("Check host",{exact:true}).click();
         await expect(page.getByRole("button",{name:"Add project on Alpha",exact:true})).toBeEnabled({timeout:30000});
         await newThread.click();

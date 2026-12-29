@@ -8,17 +8,34 @@ import { unwrap, type HostStatus } from "../shared/bridge";
 
 export const quotaTone = (left: number) => left < 20 ? "is-low" : left < 50 ? "is-warn" : "";
 
-/** Remaining quota of each connected host, always visible at the foot of the sidebar. */
-export function SidebarUsage({ hosts, open }: { hosts: HostStatus[]; open: (host: HostStatus) => void }) {
-  // One line per provider by default: the window closest to running out.
-  const [expanded, setExpanded] = useState(() => localStorage.getItem("nexus.desktop.usage-expanded") === "1");
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(timer); }, []);
+/** Usage of every connected host that reports it; one query per host, shared by its readers. */
+function useHostUsage(hosts: HostStatus[]) {
   const available = hosts.filter(host => host.state === "connected" && host.info?.capabilities.usage === true);
   const results = useQueries({ queries: available.map(host => ({
     queryKey: ["host", host.serverId, host.deviceId, "usage"], retry: false, refetchInterval: 60000,
     queryFn: () => window.nexus.call(host.serverId, "getUnifiedUsage").then(unwrap)
   })) });
+  return { available, results };
+}
+
+/** The window closest to running out across hosts, for the status bar. */
+export function useLowestQuota(hosts: HostStatus[]) {
+  const { available, results } = useHostUsage(hosts);
+  const known = available.flatMap((host, index) => results[index]!.isError ? [] : (results[index]!.data?.backends ?? [])
+    .filter(item => !item.error).flatMap(item => item.windows.flatMap(window => {
+      const left = remainingPercent(window);
+      return left === null ? [] : [{ host, backend: item.backend, label: window.label, left }];
+    })));
+  return known.length ? known.reduce((low, row) => row.left < low.left ? row : low) : null;
+}
+
+/** Remaining quota of each connected host, at the foot of the Providers navigator. */
+export function SidebarUsage({ hosts, open }: { hosts: HostStatus[]; open: (host: HostStatus) => void }) {
+  // One line per provider by default: the window closest to running out.
+  const [expanded, setExpanded] = useState(() => localStorage.getItem("nexus.desktop.usage-expanded") === "1");
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(timer); }, []);
+  const { available, results } = useHostUsage(hosts);
   if (!available.length) return null;
   const toggle = () => { localStorage.setItem("nexus.desktop.usage-expanded", expanded ? "0" : "1"); setExpanded(!expanded); };
   return <section className="sidebar-usage" aria-label="Provider usage">

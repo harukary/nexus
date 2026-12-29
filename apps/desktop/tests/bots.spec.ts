@@ -25,7 +25,7 @@ test("closes a Bot question without answering and keeps memory undo only in Setu
     await page.getByLabel("Connection name").fill(hosts[0]!.name);
     await page.getByLabel("Pairing JSON").fill(hosts[0]!.qrPayload);
     await page.getByRole("button",{name:"Connect host",exact:true}).click();
-    await page.getByRole("button",{name:"Close dialog"}).click();
+    await page.getByRole("button",{name:"Projects",exact:true}).click();
     await page.getByRole("button",{name:"Bots",exact:true}).click();
     const needs=page.getByRole("region",{name:"Needs you"}),view=page.locator(".bots-view");
     await needs.getByRole("button",{name:/Needs you · 1/}).click();

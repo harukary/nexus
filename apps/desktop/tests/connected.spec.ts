@@ -11,7 +11,7 @@ async function connect(page:Page,host:Fixture) {
   await page.getByLabel("Connection name").fill(host.name);
   await page.getByLabel("Pairing JSON").fill(host.qrPayload);
   await page.getByRole("button",{name:"Connect host",exact:true}).click();
-  await expect(page.getByRole("button",{name:"Add project on "+host.name,exact:true})).toBeVisible({timeout:15000});
+  await expect(page.locator('.status-host[title="'+host.name+' · connected"]')).toBeVisible({timeout:15000});
 }
 test("connected Electron: worktree-scoped references, queue, forks and reconnect across two daemons",async()=>{
   // This end-to-end scenario exercises two daemons, project/file mutations,
@@ -43,18 +43,18 @@ test("connected Electron: worktree-scoped references, queue, forks and reconnect
     await page.getByRole("button",{name:"Connect a host",exact:true}).click();
     await connect(page,alpha);
     await connect(page,beta);
-    await page.getByRole("tab",{name:"General",exact:true}).click();
+    await page.locator(".sidebar").getByRole("button",{name:"Appearance",exact:true}).click();
     const notification=page.getByRole("checkbox",{name:"Notify when a thread finishes or needs attention"});
     await expect(notification).not.toBeChecked();
     await notification.click();
     await expect(notification).toBeChecked();
     await notification.click();
     await expect(notification).not.toBeChecked();
-    await page.getByRole("button",{name:"Close dialog"}).click();
-    await page.locator(".sidebar").getByRole("button",{name:"Activity",exact:true}).click();
-    await expect(page.getByRole("heading",{name:"Activity",exact:true})).toBeVisible();
+    await page.getByRole("button",{name:"Projects",exact:true}).click();
+    await page.locator(".titlebar").getByRole("button",{name:/^Notifications/}).click();
+    await expect(page.getByRole("heading",{name:"Notifications",exact:true})).toBeVisible();
     const activity=page.locator(".activity-view");
-    await activity.getByRole("tab",{name:/^Replies/}).click();
+    await activity.getByRole("tab",{name:/^Unread/}).click();
     const alphaReply=activity.getByRole("button",{name:/Alpha completed answer/});
     const betaReply=activity.getByRole("button",{name:/Beta completed answer/});
     await expect(alphaReply).toBeVisible();
@@ -70,24 +70,22 @@ test("connected Electron: worktree-scoped references, queue, forks and reconnect
     await page.getByRole("button",{name:"View checkout changes",exact:true}).click();
     await expect(page.locator(".inspector")).toContainText("Git for the entire checkout");
     await page.getByRole("button",{name:"Close inspector",exact:true}).click();
-    // The list stays open beside the reply; the sidebar entry returns to it.
-    await page.locator(".sidebar").getByRole("button",{name:"Activity",exact:true}).click();
-    await activity.getByRole("tab",{name:/^Replies/}).click();
+    // The panel closes onto the reply and the bell brings the list back.
+    await page.locator(".titlebar").getByRole("button",{name:/^Notifications/}).click();
+    await activity.getByRole("tab",{name:/^Unread/}).click();
     await activity.getByLabel("Activity host").selectOption(alpha.serverId);
     await expect(alphaReply).toHaveCount(0);
     await expect(betaReply).toHaveCount(0);
     await activity.getByLabel("Activity host").selectOption("");
     await expect(betaReply).toBeVisible();
-    await expect(page.getByRole("tab",{name:"Activity",exact:true})).toHaveCount(1);
-    // Back to one pane for the single-pane checks below.
-    await page.locator(".pane").filter({has:page.locator(".activity-view")}).getByRole("button",{name:"Close tab",exact:true}).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog",{name:"Notifications"})).toHaveCount(0);
     await expect(page.locator(".pane")).toHaveCount(1);
-    await page.getByRole("button",{name:"Automation",exact:true}).click();
+    await page.getByRole("button",{name:"Settings",exact:true}).click();
+    await page.locator(".sidebar").getByRole("button",{name:"Automations",exact:true}).click();
     await page.getByLabel("Automation host").selectOption(alpha.serverId);
     await expect(page.getByRole("heading",{name:"Definitions",exact:true})).toBeVisible();
-    await page.getByRole("button",{name:"Close dialog"}).click();
-    await page.getByRole("button",{name:"Settings",exact:true}).click();
-    await page.getByRole("tab",{name:"Context",exact:true}).click();
+    await page.locator(".sidebar").getByRole("button",{name:"Context",exact:true}).click();
     await page.getByLabel("Settings host").selectOption(alpha.serverId);
     // The real host owns and publishes the selected external package. Use a
     // disposable local source on Alpha and check canonical state from another client.
@@ -137,7 +135,7 @@ test("connected Electron: worktree-scoped references, queue, forks and reconnect
     expect(await readFile(skillPath,"utf8")).toContain("Updated fixture");
     await page.getByRole("tab",{name:"Prompts",exact:true}).click();
     await expect(page.getByRole("button",{name:"Create prompt",exact:true})).toBeVisible();
-    await page.getByRole("tab",{name:"Providers",exact:true}).click();
+    await page.getByRole("button",{name:"Providers",exact:true}).click();
     await page.getByRole("button",{name:"Management",exact:true}).click();
     const codex=page.locator(".ui-card").filter({has:page.getByRole("heading",{name:"Codex",exact:true})});
     await expect(codex.getByRole("button",{name:"Login",exact:true})).toBeEnabled();
@@ -153,20 +151,21 @@ test("connected Electron: worktree-scoped references, queue, forks and reconnect
     await expect(page.getByRole("dialog").last()).toContainText("Configured: read-only");
     expect((await second.getProviderPermissions("codex")).fields.find(f=>f.id==="sandboxMode")?.configured).toBe("read-only");
     await page.getByRole("button",{name:"Close dialog"}).last().click();
-    await page.getByRole("tab",{name:"Hosts",exact:true}).click();
+    await page.getByRole("button",{name:"Settings",exact:true}).click();
+    await page.locator(".sidebar").getByRole("button",{name:"Hosts",exact:true}).click();
     await expect(page.getByRole("heading",{name:alpha.name,exact:true})).toBeVisible();
     await expect(page.getByRole("button",{name:"Restart",exact:true})).toBeVisible();
     // Do not actually request restart or change power on the test machine.
     await page.getByLabel("Settings host").selectOption(beta.serverId);
     await expect(page.locator(".ui-card").first()).toContainText(beta.origin);
     await expect(page.getByRole("heading",{name:"Connected devices",exact:true})).toBeVisible();
-    await page.getByRole("tab",{name:"Providers",exact:true}).click();
+    await page.getByRole("button",{name:"Providers",exact:true}).click();
     await page.getByRole("button",{name:"Management",exact:true}).click();
     await codex.getByRole("button",{name:"Details",exact:true}).click();
     await expect(page.getByRole("dialog").last()).toContainText("Configured: workspace-write");
     await page.getByRole("button",{name:"Close dialog"}).last().click();
-    // Then leave Settings for the sidebar.
-    await page.getByRole("button",{name:"Close dialog"}).click();
+    // Then go back to the project tree.
+    await page.getByRole("button",{name:"Projects",exact:true}).click();
 
     await page.getByRole("button",{name:"Add project on Alpha",exact:true}).click();
     await expect(page.locator(".folder-location")).toContainText(alpha.allowed);
@@ -222,7 +221,7 @@ test("connected Electron: worktree-scoped references, queue, forks and reconnect
     await expect(page.getByRole("textbox",{name:"Search threads",exact:true})).toBeFocused();
     await page.keyboard.press("Meta+k");
     const palette=page.getByRole("dialog",{name:"Command palette"});
-    await expect(palette.getByRole("option",{name:/Toggle Sidebar/})).toBeVisible();
+    await expect(palette.getByRole("option",{name:/Toggle Navigator/})).toBeVisible();
     await page.keyboard.type("Retained project");
     await expect(palette.getByRole("option",{name:/Retained project thread/})).toBeVisible();
     await page.keyboard.press("Escape");
@@ -478,7 +477,8 @@ test("connected Electron: worktree-scoped references, queue, forks and reconnect
     await threadAction("Show queue controls");
     await expect(page.getByRole("button",{name:"Pause queue",exact:true})).toBeVisible();
 
-    await page.getByRole("button",{name:"Automation",exact:true}).click();
+    await page.getByRole("button",{name:"Settings",exact:true}).click();
+    await page.locator(".sidebar").getByRole("button",{name:"Automations",exact:true}).click();
     await page.getByLabel("Automation host").selectOption(alpha.serverId);
     await page.getByRole("button",{name:"New schedule",exact:true}).click();
     await page.getByLabel("Task name",{exact:true}).fill("Desktop schedule fixture");
@@ -573,11 +573,11 @@ test("connected Electron: worktree-scoped references, queue, forks and reconnect
     await second.deleteAutomation(hook.id,hook.revision);
     await second.deleteAutomation(command.id,command.revision);
     await page.getByLabel("Automation host").selectOption(alpha.serverId);
-    await page.getByRole("button",{name:"Close dialog"}).click();
+    await page.getByRole("button",{name:"Projects",exact:true}).click();
     await page.getByRole("button",{name:"Desktop QA thread",exact:true}).click();
     await expect(page.locator(".pane.active .thread-header")).toContainText("Desktop QA thread");
 
-    // Automation was a dialog, so the thread view and its queue controls stayed.
+    // The panes stayed mounted behind Settings, so the queue controls are still open.
     await page.getByRole("button",{name:"Pause queue",exact:true}).click();
     await expect(page.getByRole("button",{name:"Resume queue",exact:true})).toBeVisible();
     // An idle thread with an empty queue offers only Send: seed the first
@@ -749,10 +749,10 @@ test("connected Electron: fresh context shortcut",async()=>{
     const page=await app.firstWindow();
     await page.getByRole("button",{name:"Connect a host",exact:true}).click();
     await connect(page,alpha);
-    await page.getByRole("button",{name:"Close dialog"}).last().click();
-    await page.locator(".sidebar").getByRole("button",{name:"Activity",exact:true}).click();
+    await page.getByRole("button",{name:"Projects",exact:true}).click();
+    await page.locator(".titlebar").getByRole("button",{name:/^Notifications/}).click();
     const activity=page.locator(".activity-view");
-    await activity.getByRole("tab",{name:/^Replies/}).click();
+    await activity.getByRole("tab",{name:/^Unread/}).click();
     await activity.getByRole("button",{name:/Alpha completed answer/}).click();
     await expect(page.locator(".message.assistant")).toContainText("Alpha completed answer output");
     await page.getByLabel("Message",{exact:true}).fill("/new");

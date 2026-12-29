@@ -28,8 +28,8 @@ test("Project GitHub workspace retains list/detail at wide widths and creates a 
     await page.getByLabel("Connection name").fill(host.name);
     await page.getByLabel("Pairing JSON").fill(host.qrPayload);
     await page.getByRole("button",{name:"Connect host",exact:true}).click();
-    await expect(page.getByRole("button",{name:"Add project on "+host.name,exact:true})).toBeVisible({timeout:15000});
-    await page.getByRole("button",{name:"Close dialog"}).click();
+    await expect(page.locator('.status-host[title="'+host.name+' · connected"]')).toBeVisible({timeout:15000});
+    await page.getByRole("button",{name:"Projects",exact:true}).click();
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0]!.setContentSize(1440,900));
     await page.getByRole("button",{name:"Alpha project",exact:true}).click();
     const project=page.locator(".project-workspace");

@@ -25,7 +25,7 @@ test("shows an input the Host wrote as one line, apart from the user's own",asyn
     await page.getByLabel("Connection name").fill(hosts[0]!.name);
     await page.getByLabel("Pairing JSON").fill(hosts[0]!.qrPayload);
     await page.getByRole("button",{name:"Connect host",exact:true}).click();
-    await page.getByRole("button",{name:"Close dialog"}).click();
+    await page.getByRole("button",{name:"Projects",exact:true}).click();
     await page.getByText(hosts[0]!.name+" project",{exact:true}).click();
     await page.getByText(hosts[0]!.name+" watched service",{exact:true}).first().click();
     const feed=page.locator(".pane.active .timeline");

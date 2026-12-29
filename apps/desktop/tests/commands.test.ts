@@ -15,7 +15,9 @@ describe("commandForKey", () => {
     expect(commandForKey(press("Tab", "Tab", { ctrlKey: true, shiftKey: true }))).toBe("previous-tab");
     expect(commandForKey(press("{", "BracketLeft", { metaKey: true, shiftKey: true }))).toBe("previous-tab");
     expect(commandForKey(press("[", "BracketLeft", { metaKey: true }))).toBe("back");
-    expect(commandForKey(press("3", "Digit3", { metaKey: true }))).toBe("tab-3");
+    expect(["1", "2", "3", "4"].map(n => commandForKey(press(n, "Digit" + n, { metaKey: true })))).toEqual(["dashboard", "projects", "bots", "providers"]);
+    expect(commandForKey(press(",", "Comma", { metaKey: true }))).toBe("settings");
+    expect(commandForKey(press("£", "Digit3", { metaKey: true, altKey: true }))).toBe("tab-3");
   });
   it("ignores plain typing and extra modifiers", () => {
     expect(commandForKey(press("k", "KeyK"))).toBeNull();

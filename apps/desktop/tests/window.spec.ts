@@ -29,7 +29,7 @@ test("packaged renderer starts with a restricted bridge and a connection form", 
       expect(updater.feed??"").toBe(stable?"https://github.com/harukary/nexus/releases/latest/download/Nexus-Desktop-darwin-arm64-releases.json":"");
     }
     await page.getByRole("button", {name:"Connect a host",exact:true}).click();
-    await expect(page.getByRole("heading", {name:"Connections",exact:true})).toBeVisible();
+    await expect(page.getByRole("heading", {name:"Hosts",exact:true,level:1})).toBeVisible();
     await expect(page.getByRole("button", {name:"Connect local Nexus",exact:true})).toBeVisible();
     const setup=await page.evaluate(()=>window.nexus.localSetupInfo());
     expect(setup.ok).toBe(true);

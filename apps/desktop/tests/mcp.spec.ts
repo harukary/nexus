@@ -29,9 +29,9 @@ test("MCP preserves service and connection hierarchy and distinguishes configure
     await page.getByLabel("Connection name").fill(host!.name);
     await page.getByLabel("Pairing JSON").fill(host!.qrPayload);
     await page.getByRole("button",{name:"Connect host",exact:true}).click();
-    await expect(page.getByRole("button",{name:"Add project on "+host!.name,exact:true})).toBeVisible({timeout:15000});
-    // Settings stays open from the pairing flow.
-    await page.getByRole("tab",{name:"Context",exact:true}).click();
+    await expect(page.locator('.status-host[title="'+host!.name+' · connected"]')).toBeVisible({timeout:15000});
+    // Pairing leaves the window on Settings.
+    await page.locator(".sidebar").getByRole("button",{name:"Context",exact:true}).click();
     await page.getByLabel("Settings host").selectOption(host!.serverId);
     await page.getByRole("tab",{name:"MCP",exact:true}).click();
     for(const [label,state] of [["fixture-token","Configured"],["fixture-off","Off"],["fixture-native","Unknown"]]){

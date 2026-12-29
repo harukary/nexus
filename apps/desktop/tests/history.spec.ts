@@ -28,7 +28,7 @@ test("history scrolls continuously and keeps the reading position",async()=>{
     await page.getByLabel("Connection name").fill(hosts[0]!.name);
     await page.getByLabel("Pairing JSON").fill(hosts[0]!.qrPayload);
     await page.getByRole("button",{name:"Connect host",exact:true}).click();
-    await page.getByRole("button",{name:"Close dialog"}).click();
+    await page.getByRole("button",{name:"Projects",exact:true}).click();
     const composer=page.getByLabel("Message",{exact:true});
     const inputs=page.locator(".pane.active .message.user");
     // Matches "turn 1" without also matching "turn 10".

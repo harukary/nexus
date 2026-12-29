@@ -28,8 +28,8 @@ test("sidebar projects and threads keep the order set by drag and drop or Alt+ar
     await page.getByLabel("Connection name").fill(hosts[0]!.name);
     await page.getByLabel("Pairing JSON").fill(hosts[0]!.qrPayload);
     await page.getByRole("button",{name:"Connect host",exact:true}).click();
-    await expect(page.getByRole("button",{name:"Add project on Alpha",exact:true})).toBeEnabled();
-    await page.getByRole("button",{name:"Close dialog"}).click();
+    await expect(page.locator('.status-host[title="Alpha · connected"]')).toBeVisible({timeout:15000});
+    await page.getByRole("button",{name:"Projects",exact:true}).click();
 
     const projects=page.locator(".host-section .project-row .project-toggle");
     await expect(projects.filter({hasText:"Alpha project 3"})).toBeVisible();

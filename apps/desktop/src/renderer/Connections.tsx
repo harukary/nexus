@@ -13,7 +13,7 @@ export function Connections({hosts,onOpenProviders}:{hosts:HostStatus[];onOpenPr
   const [installedNow,setInstalledNow]=useState(false);
   const showSetup=local.data?.installerAvailable===true&&!local.data.detected;
   const run=async(fn:()=>Promise<unknown>)=>{setBusy(true);setError("");try{await fn();await qc.invalidateQueries({queryKey:["hosts"]});setPayload("");}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
-  return <div className="settings-content home-body"><h2 className="sr-only">Connections</h2>
+  return <div className="page-stack">
     <section className="ui-card">
       <div className="ui-card-header">
         <div className="ui-card-header-main">

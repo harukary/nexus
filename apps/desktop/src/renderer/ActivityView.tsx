@@ -1,4 +1,4 @@
-import {useLayoutEffect, useRef, useState} from "react";
+import {useLayoutEffect, useRef, useState, type ReactNode} from "react";
 import {useQueries} from "@tanstack/react-query";
 import {buildActivityTimeline} from "@nexus/client/homeActivity";
 import {classifyThreadActivity, threadAttentionReason} from "@nexus/client/threadActivity";
@@ -11,23 +11,28 @@ import {activityKey,threadLabel} from "./Navigation";
 import {isUnread,readKey,visibleReplyReads,type ReadMarkers} from "./readMarkers";
 
 const sections=[
-  {id:"attention",label:"Needs attention",Icon:CircleAlert},
+  {id:"attention",label:"Waiting in threads",Icon:CircleAlert},
   {id:"unread",label:"New replies",Icon:MessageSquare},
   {id:"running",label:"Running",Icon:Activity}
 ] as const;
 const labels={approval:"Review approval",question:"View question",failed:"Review failure",attention:"Review request",unread:"Read reply",running:"View progress"};
+export type ActivityTab=typeof sections[number]["id"]|"history"|"cloud";
 export type ActivityVisit={
   target:keyof typeof labels;seq:number;
   filter:string;scrollTop:number;rowIndex:number;rowKey:string;section:typeof sections[number]["id"];
 };
 
-export function ActivityView({hosts,hostsConfirmed,reads,markRepliesRead,restore,openThread}:{
+export function ActivityView({hosts,hostsConfirmed,reads,markRepliesRead,restore,openThread,botRequests,cloud,initialTab}:{
   hosts:HostStatus[];hostsConfirmed:boolean;reads:ReadMarkers;restore?:ActivityVisit;
   markRepliesRead:(updates:ReadMarkers)=>boolean;
   openThread:(host:HostStatus,id:string,visit?:ActivityVisit)=>void;
+  /** Bot requests that are not already a waiting thread, shown with the waiting ones. */
+  botRequests?:{count:number;content:(serverId:string)=>ReactNode};
+  cloud?:{unread:number;content:ReactNode};
+  initialTab?:ActivityTab;
 }){
   const [serverId,setServerId]=useState(()=>hosts.some(h=>h.serverId===restore?.filter)?restore!.filter:"");
-  const [section,setSection]=useState<ActivityVisit["section"]|"history">(restore?.section??"attention");
+  const [section,setSection]=useState<ActivityTab>(initialTab??restore?.section??"attention");
   const [historyFilter,setHistoryFilter]=useState<ActivityCategory|"all">("all");
   const [confirmingRead,setConfirmingRead]=useState(false);
   const [readError,setReadError]=useState("");
@@ -77,15 +82,16 @@ export function ActivityView({hosts,hostsConfirmed,reads,markRepliesRead,restore
     if(!serverId&&selected.length>1){setConfirmingRead(true);return;}
     commitMarkRead();
   }
-  return <div ref={view} className="settings-content home-content activity-view">
-    <h1>Activity</h1>
+  const botCount=serverId?0:botRequests?.count??0;
+  return <div ref={view} className="activity-view">
     <div className="section-title"><div className="workspace-tabs" role="tablist" aria-label="Activity views">{groups.map(({id,rows})=>{
       const confirmed=rows.filter(item=>!item.stale).length;
-      const total=confirmed+(id==="running"?operations.filter(item=>!item.stale).length:0);
-      return <button key={id} role="tab" aria-selected={section===id} onClick={()=>{setReadError("");setSection(id);}}>{id==="attention"?"Attention":id==="unread"?"Replies":"Running"} <span className="tab-count">{!incomplete.length?total:total?total+"+":"—"}</span></button>;
-    })}<button role="tab" aria-selected={section==="history"} onClick={()=>{setReadError("");setSection("history");}}>History</button></div><div className="inline-actions"><select aria-label="Activity host" value={serverId} onChange={e=>setServerId(e.target.value)}><option value="">All hosts</option>{hosts.map(host=><option key={host.serverId} value={host.serverId}>{host.name}</option>)}</select><button className="icon-button" aria-label="Refresh activity" onClick={()=>selected.forEach(({host,result})=>{if(host.state==="connected")void result.refetch();})}><RefreshCw size={16}/></button></div></div>
+      const total=confirmed+(id==="running"?operations.filter(item=>!item.stale).length:id==="attention"?botCount:0);
+      return <button key={id} role="tab" aria-selected={section===id} onClick={()=>{setReadError("");setSection(id);}}>{id==="attention"?"Needs you":id==="unread"?"Unread":"Running"} <span className="tab-count">{!incomplete.length?total:total?total+"+":"—"}</span></button>;
+    })}<button role="tab" aria-selected={section==="history"} onClick={()=>{setReadError("");setSection("history");}}>History</button>{cloud&&<button role="tab" aria-selected={section==="cloud"} onClick={()=>{setReadError("");setSection("cloud");}}>Cloud{cloud.unread>0&&<span className="tab-count">{cloud.unread}</span>}</button>}</div>{section!=="cloud"&&<div className="inline-actions"><select aria-label="Activity host" value={serverId} onChange={e=>setServerId(e.target.value)}><option value="">All hosts</option>{hosts.map(host=><option key={host.serverId} value={host.serverId}>{host.name}</option>)}</select><button className="icon-button" aria-label="Refresh activity" onClick={()=>selected.forEach(({host,result})=>{if(host.state==="connected")void result.refetch();})}><RefreshCw size={16}/></button></div>}</div>
     {readError&&<div role="alert" className="ui-banner is-error" style={{marginBottom:10}}><AlertCircle size={15}/><span>{readError}</span></div>}
-    {section==="history"?<><HistoryFilter value={historyFilter} change={setHistoryFilter}/>{selected.filter(({host})=>host.state==="connected").map(({host})=><section className="activity-section" key={host.serverId+":"+host.deviceId}><HostHistory host={host} title={host.name} filter={historyFilter} openThread={id=>openThread(host,id)} includeTasks/></section>)}</>:groups.filter(group=>group.id===section).map(({id,label,rows,Icon})=><section className="activity-section" key={id}>
+    {section==="attention"&&botRequests?.content(serverId)}
+    {section==="cloud"?cloud?.content:section==="history"?<><HistoryFilter value={historyFilter} change={setHistoryFilter}/>{selected.filter(({host})=>host.state==="connected").map(({host})=><section className="activity-section" key={host.serverId+":"+host.deviceId}><HostHistory host={host} title={host.name} filter={historyFilter} openThread={id=>openThread(host,id)} includeTasks/></section>)}</>:groups.filter(group=>group.id===section).map(({id,label,rows,Icon})=><section className="activity-section" key={id}>
       <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap",minHeight:32,marginBottom:7}}>
         <h2 tabIndex={-1} ref={fallback} style={{margin:0}}><Icon size={16}/> {label}</h2>
         <p className="meta activity-status" role="status" title={incomplete.map(({host})=>host.name).join(", ")}>{incomplete.length?"Unconfirmed: "+incomplete.map(({host})=>host.name).join(", "):" "}</p>

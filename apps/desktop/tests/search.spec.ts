@@ -28,9 +28,9 @@ test("find, palette, menu commands, restored tab titles and a first message",asy
     await page.getByLabel("Connection name").fill(hosts[0]!.name);
     await page.getByLabel("Pairing JSON").fill(hosts[0]!.qrPayload);
     await page.getByRole("button",{name:"Connect host",exact:true}).click();
-    await page.getByRole("button",{name:"Close dialog"}).click();
-    await page.locator(".sidebar").getByRole("button",{name:"Activity",exact:true}).click();
-    await page.locator(".activity-view").getByRole("tab",{name:/^Replies/}).click();
+    await page.getByRole("button",{name:"Projects",exact:true}).click();
+    await page.locator(".titlebar").getByRole("button",{name:/^Notifications/}).click();
+    await page.locator(".activity-view").getByRole("tab",{name:/^Unread/}).click();
     await page.locator(".activity-view").getByRole("button",{name:/Alpha completed answer/}).click();
 
     const composer=page.getByLabel("Message",{exact:true});
@@ -60,7 +60,9 @@ test("find, palette, menu commands, restored tab titles and a first message",asy
     await page.keyboard.press("Escape");
     // Back and Forward walk the focused targets; numbered keys pick tabs.
     await page.keyboard.press("Meta+1");
-    await expect(page.locator(".pane-tab.active")).toContainText("Activity");
+    await expect(page.getByRole("heading",{name:"Dashboard",level:1})).toBeVisible();
+    await page.keyboard.press("Meta+2");
+    await page.keyboard.press("Meta+Alt+Digit1");
     await page.keyboard.press("Meta+[");
     await expect(page.locator(".pane.active .thread-header h1")).toHaveText(title);
     // A new thread starts from its first message.
@@ -87,7 +89,7 @@ test("find, palette, menu commands, restored tab titles and a first message",asy
     // Tabs reorder by dragging, and a crowded strip offers a list of all tabs.
     const tabs=page.locator(".pane-tab");
     await tabs.last().dragTo(tabs.first(),{targetPosition:{x:4,y:8}});
-    await expect(tabs.first()).not.toContainText("Activity");
+    await expect(tabs.first()).not.toContainText(title);
     await page.locator(".sidebar .project-toggle",{hasText:"Alpha project"}).click({modifiers:["Meta"]});
     await page.locator(".sidebar .thread-row",{hasText:"Alpha steered"}).click({modifiers:["Meta"]});
     await size(960,700);
@@ -95,11 +97,15 @@ test("find, palette, menu commands, restored tab titles and a first message",asy
     await expect(page.getByRole("dialog",{name:"All tabs"}).getByRole("button")).toHaveCount(await tabs.count());
     await shot("tab-list");
     await page.keyboard.press("Escape");
+    await page.keyboard.press("Meta+4");
     await page.locator(".sidebar-usage .disclosure").click();
     await shot("usage-expanded");
+    await page.keyboard.press("Meta+2");
     await size(1280,760);
-    await page.getByRole("button",{name:"Notification inbox"}).click();
-    await expect(page.getByRole("dialog",{name:"Notification inbox"})).toContainText("nexus-connect.json");
+    await page.locator(".titlebar").getByRole("button",{name:/^Notifications/}).click();
+    const notifications=page.getByRole("dialog",{name:"Notifications"});
+    await notifications.getByRole("tab",{name:/^Cloud/}).click();
+    await expect(notifications).toContainText("nexus-connect.json");
     await shot("inbox");
   }finally{
     await app?.close();
