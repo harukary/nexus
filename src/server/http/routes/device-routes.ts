@@ -213,7 +213,8 @@ export function registerSecuredDeviceRoutes(
         reviewComments: false,
         worktreeCreate: true,
         messageSearch: true,
-        projectIcon: true
+        projectIcon: true,
+        activityCompact: true
       },
       features: deps.enabledFeatures()
     });

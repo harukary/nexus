@@ -42,3 +42,11 @@ export function projectCronRun(store:SqliteStore,run:CronRunEntry){
     definitionAvailable:store.getCronJob(run.jobId)?.workspaceId===run.workspaceId
   };
 }
+
+/** The fields lists use for status, ordering and navigation. */
+export function compactCronRun(run:ReturnType<typeof projectCronRun>){
+  const {id,seq,kind,jobId,jobName,mode,triggerKind,targetKind,actionKind,state,reasonCode,taskStatus,turnStatus,
+    turnUpdatedAt,startedAtMs,finishedAtMs,conversationId,anchorMessageId,noticeCount}=run;
+  return {id,seq,kind,jobId,jobName,mode,triggerKind,targetKind,actionKind,state,reasonCode,taskStatus,turnStatus,
+    turnUpdatedAt,startedAtMs,finishedAtMs,conversationId,anchorMessageId,...(noticeCount===undefined?{}:{noticeCount})};
+}

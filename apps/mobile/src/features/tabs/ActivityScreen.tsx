@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import PagerView from "react-native-pager-view";
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Clock, Plus } from "lucide-react-native";
 import { HostScope, useAuth } from "../../state/authStore";
 import { ScreenActivityContext, useScreenActive } from "../../state/screenActivity";
@@ -24,7 +24,8 @@ import { HostSharedContextPane } from "../skills/HostSharedContextPane";
 import { automationDefinitionLabel,automationStatus,matchesAutomationFilter } from "@nexus/client/automations";
 import { AutomationDetailSheet } from "./AutomationDetailSheet";
 import { activityHistoryObservation, activityObservation, mergeActivityHistory, type ActivityHost, type ActivityItem } from "@nexus/client/homeActivity";
-import {executionStatus,isScheduledRun} from "@nexus/client/scheduledRuns";
+import {executionStatus,isScheduledRun,isScheduledRunDetail} from "@nexus/client/scheduledRuns";
+import {readLiveActivity} from "../../utils/liveActivity";
 import {DEFINITIONS_POLL_MS,HISTORY_POLL_MS,liveActivityInterval} from "../../utils/pollingPolicy";
 
 const tabs = ["Activity", "Automation", "Context"] as const;
@@ -42,6 +43,7 @@ export function ActivityScreen({
   mode?: "full" | "automation";
 }) {
   const {hosts,activeProfile} = useAuth();
+  const queryClient=useQueryClient();
   const selectedIndex=resolveHostIndex(hosts,activeProfile?.serverId??null);
   const selectedHost=hosts[selectedIndex];
   const {theme} = useTheme();
@@ -68,11 +70,11 @@ export function ActivityScreen({
   const [automationRefreshingHost,setAutomationRefreshingHost]=useState<string|null>(null);
   const loadingActivityRef=useRef(false);
   const [executionSheet,setExecutionSheet] = useState<{serverId:string;deviceId:string;task:TaskExecution}|null>(null);
-  const [runSheet,setRunSheet]=useState<{serverId:string;deviceId:string;jobId?:string;initialRun?:ScheduledRun}|null>(null);
+  const [runSheet,setRunSheet]=useState<{serverId:string;deviceId:string;jobId?:string;initialRun?:ScheduledRun;initialRunId?:string}|null>(null);
   const queries = useQueries({queries:hosts.map((h,i)=>({
     queryKey:["system-activity",h.profile.serverId,h.profile.deviceId],
     enabled:Boolean(h.client&&screenActive&&i===selectedIndex),
-    queryFn:({signal})=>h.client!.getSystemActivity(signal),
+    queryFn:({signal})=>readLiveActivity(queryClient,h.client!,h.profile.serverId,h.profile.deviceId,signal),
     staleTime:10_000,retry:false,refetchInterval:(query:{state:{data:SystemActivityResponse|undefined}})=>screenActive&&i===selectedIndex
       ?liveActivityInterval(tab==="Activity"?activitySubview:tab==="Automation"?"automation":"context",query.state.data):false
   }))});
@@ -207,7 +209,9 @@ export function ActivityScreen({
       const scope={serverId:item.serverId,deviceId:item.deviceId};
       if(item.kind==="execution"){
         const execution=item.execution;
-        if(isScheduledRun(execution))setRunSheet({...scope,jobId:execution.jobId,initialRun:execution});
+        // A compact entry lacks detail fields, so the sheet reads the run by id.
+        if(isScheduledRun(execution))setRunSheet({...scope,jobId:execution.jobId,
+          ...(isScheduledRunDetail(execution)?{initialRun:execution}:{initialRunId:execution.id})});
         else setExecutionSheet({...scope,task:execution});
       }else openHost(scope);
     };
@@ -285,9 +289,9 @@ export function ActivityScreen({
       onThread={conversationId=>{setAutomation(null);onSelectConversation({serverId:automation.serverId,conversationId});}}/>:null}
     {scheduledSheet&&sheetClient&&sheetHost?<ScheduledTasksSheet key={scheduledSheet.serverId+":"+sheetHost.profile.deviceId+":"+sheetHost.epoch+":"+(scheduledSheet.jobId??"new")} client={sheetClient} serverId={scheduledSheet.serverId} deviceId={scheduledSheet.deviceId} initialJobId={scheduledSheet.jobId} startCreate={scheduledSheet.create} onClose={()=>setScheduledSheet(null)}
       onOpenRunHistory={jobId=>{setScheduledSheet(null);setRunSheet({serverId:sheetHost.profile.serverId,deviceId:sheetHost.profile.deviceId,jobId});}}/>:null}
-    {runSheet&&runHost?.client?<ScheduledRunsSheet key={runSheet.serverId+":"+runSheet.deviceId+":"+runHost.epoch+":"+(runSheet.initialRun?.id??runSheet.jobId??"all")}
+    {runSheet&&runHost?.client?<ScheduledRunsSheet key={runSheet.serverId+":"+runSheet.deviceId+":"+runHost.epoch+":"+(runSheet.initialRun?.id??runSheet.initialRunId??runSheet.jobId??"all")}
       client={runHost.client} serverId={runSheet.serverId} deviceId={runSheet.deviceId} hostName={runHost.profile.displayName}
-      jobId={runSheet.jobId} initialRun={runSheet.initialRun} onClose={()=>setRunSheet(null)}
+      jobId={runSheet.jobId} initialRun={runSheet.initialRun} initialRunId={runSheet.initialRunId} onClose={()=>setRunSheet(null)}
       onOpenTask={task=>{setRunSheet(null);setExecutionSheet({serverId:runSheet.serverId,deviceId:runSheet.deviceId,task});}}
       onOpenConversation={(conversationId,anchorMessageId)=>onSelectConversation({serverId:runSheet.serverId,conversationId,...(anchorMessageId!==undefined?{anchorMessageId}:{})})}/>:null}
   </View>;

@@ -157,6 +157,27 @@ describe("retained scheduled execution history",()=>{
       expect(live.body).not.toContain("private probe command");
       expect(live.body).not.toContain("private probe output");
       expect(live.body).not.toContain("requestKey");
+      const compact=await request("/api/system/activity?mode=live&view=compact");
+      const full=live.json(),slim=compact.json();
+      expect(compact.body.length).toBeLessThan(live.body.length*0.75);
+      expect(slim.scheduledRuns.map((run:{id:string})=>run.id)).toEqual(full.scheduledRuns.map((run:{id:string})=>run.id));
+      expect(Object.keys(slim.scheduledRuns[0]).sort()).toEqual(["actionKind","anchorMessageId","conversationId","finishedAtMs",
+        "id","jobId","jobName","kind","mode","reasonCode","seq","startedAtMs","state","targetKind","taskStatus","triggerKind",
+        "turnStatus","turnUpdatedAt"]);
+      expect(full.scheduledRuns[0]).toMatchObject({definitionAvailable:false,definitionRevision:expect.any(String),turnId:expect.any(String)});
+      expect(full.jobs.length).toBeGreaterThan(0);
+      expect(slim.jobs).toEqual(full.jobs.filter((job:{running:boolean})=>job.running));
+      for(const key of ["tasks","cronEnabled","restartState","updateOperation","providerMaintenanceActive","history"]){
+        expect(slim[key],key).toEqual(full[key]);
+      }
+      const revalidated=await request("/api/system/activity?mode=live&view=compact",
+        {authorization:"Bearer test-token","if-none-match":String(compact.headers.etag)});
+      expect(revalidated.statusCode).toBe(304);
+      expect(compact.headers.etag).not.toBe(live.headers.etag);
+      expect(compact.headers["cache-control"]).toBe("private, no-store");
+      for(const query of ["mode=live&view=full","mode=history&view=compact","view=compact","mode=live&view=compact&extra=1"]){
+        expect((await request("/api/system/activity?"+query)).statusCode,query).toBe(400);
+      }
       expect(ctx.store.getCronRunDefinition(ws,last.id)).toMatchObject({message:"private scheduled instruction",target:{kind:"new_each_run"},deleteAfterRun:true});
       expect(last.definitionRevision).toMatch(/^[a-f0-9]{64}$/);
       const page=(await request(endpoint+"?limit=2")).json();

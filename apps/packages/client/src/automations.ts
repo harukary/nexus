@@ -1,4 +1,4 @@
-import type {AutomationDefinition,AutomationRunReceipt,AutomationTrigger,ScheduledRun} from "./types";
+import type {AutomationDefinition,AutomationRunReceipt,AutomationTrigger,ScheduledRun,ScheduledRunSummary} from "./types";
 import {scheduleLabel} from "./scheduledTasks";
 
 /** Keep an unconfirmed Run Now request across a visit to Run history.
@@ -78,7 +78,7 @@ export function automationRunPresentation(run:{triggerKind?:unknown;mode:unknown
   return {trigger,mode,warning:trigger==="unknown"?unknownTrigger:mode==="unknown"?"Unknown execution mode":null};
 }
 
-export function automationRunStatusLabel(run:ScheduledRun):string{
+export function automationRunStatusLabel(run:ScheduledRunSummary):string{
   const warning=automationRunPresentation(run).warning;
   return warning?scheduledRunStatus(run)+" · "+warning:scheduledRunStatus(run);
 }
@@ -89,7 +89,7 @@ export function automationStatus(def:AutomationDefinition,schedulingEnabled:bool
   return def.trigger.kind==="event"?"Listening":"Enabled";
 }
 /** Dispatch acceptance is not execution completion. */
-export function scheduledRunStatus(run:ScheduledRun):string{
+export function scheduledRunStatus(run:ScheduledRunSummary):string{
   if(run.state==="accepted"){
     if(run.actionKind==="command")return run.taskStatus?({queued:"Queued",running:"Running",succeeded:"Completed",failed:"Command failed",interrupted:"Interrupted"})[run.taskStatus]:"Accepted · task unconfirmed";
     switch(run.turnStatus){

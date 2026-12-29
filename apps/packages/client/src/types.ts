@@ -151,6 +151,8 @@ export interface ClientInfo {
     messageSearch?: boolean;
     /** Absent from hosts that predate resized project icon thumbnails. */
     projectIcon?: boolean;
+    /** `GET /api/system/activity?mode=live&view=compact`. */
+    activityCompact?: boolean;
   };
   features: Record<string, boolean>;
 }
@@ -381,6 +383,11 @@ export interface TaskExecution {
   logsAvailable:boolean;
 }
 
+/** A live Activity entry. `view=compact` sends only these fields of a `ScheduledRun`. */
+export type ScheduledRunSummary = Pick<ScheduledRun,
+  "id"|"seq"|"kind"|"jobId"|"jobName"|"mode"|"triggerKind"|"targetKind"|"actionKind"|"state"|"reasonCode"|"taskStatus"|
+  "turnStatus"|"turnUpdatedAt"|"startedAtMs"|"finishedAtMs"|"conversationId"|"anchorMessageId"|"noticeCount">;
+
 export interface ScheduledRun {
   id:string;
   seq:number;
@@ -429,7 +436,7 @@ export interface SystemActivityResponse {
   cronEnabled: boolean;
   jobs: Array<{id:string;name:string;conditional?:boolean;schedule?:ScheduledTaskSchedule;enabled:boolean;running:boolean;nextRunAtMs:number|null;lastRunAtMs:number|null;lastStatus:string|null;conversationId:string|null}>;
   tasks: TaskExecution[];
-  scheduledRuns?:ScheduledRun[];
+  scheduledRuns?:ScheduledRunSummary[];
   history: Array<{id:number;title:string;status:string;category?:"task"|"system";createdAt:string;conversationId:string|null;sourceConversationId:string|null;detail:string|null;operationId?:string}>;
 }
 

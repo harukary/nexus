@@ -1,10 +1,12 @@
-import type {ScheduledRun,TaskExecution} from "@nexus/client/types";
+import type {ScheduledRun,ScheduledRunSummary,TaskExecution} from "@nexus/client/types";
 import {automationRunPresentation,automationRunStatusLabel,scheduledRunStatus} from "@nexus/client/automations";
 export {scheduledRunStatus};
 import {taskActive,taskExecutionStatus,taskExecutionTitle} from "./taskExecution";
-export type Execution=TaskExecution|ScheduledRun;
-export const isScheduledRun=(run:Execution):run is ScheduledRun=>run.kind==="scheduled";
-export function scheduledRunActive(run:ScheduledRun){
+export type Execution=TaskExecution|ScheduledRunSummary;
+/** False for a `view=compact` entry, whose detail must be read by id. */
+export const isScheduledRunDetail=(run:ScheduledRunSummary):run is ScheduledRun=>"definitionAvailable" in run;
+export const isScheduledRun=(run:Execution):run is ScheduledRunSummary=>run.kind==="scheduled";
+export function scheduledRunActive(run:ScheduledRunSummary){
   return run.state==="queued"||run.state==="preparing"||run.state==="dispatching"||(run.state==="accepted"&&(run.turnStatus==="running"||run.taskStatus==="queued"||run.taskStatus==="running"));
 }
 export const executionActive=(run:Execution)=>isScheduledRun(run)?scheduledRunActive(run):taskActive(run);
@@ -23,6 +25,6 @@ export function executionDate(value:string|number|null|undefined):Date|null{
   const time=new Date(normalized);
   return Number.isFinite(time.getTime())?time:null;
 }
-export function mergeExecutions(tasks:TaskExecution[],runs:ScheduledRun[]):Execution[]{
+export function mergeExecutions(tasks:TaskExecution[],runs:ScheduledRunSummary[]):Execution[]{
   return [...tasks,...runs].sort((a,b)=>(executionDate(executionTime(b))?.getTime()??0)-(executionDate(executionTime(a))?.getTime()??0));
 }

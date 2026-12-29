@@ -29,6 +29,7 @@ describe("conditional GET on polling JSON routes", () => {
       "/api/conversations/navigation",
       `/api/conversations/${id}/branches`,
       "/api/system/activity?mode=live",
+      "/api/system/activity?mode=live&view=compact",
       "/api/system/activity?mode=history"
     ]) {
       const first = await app.inject({ url, headers: auth });

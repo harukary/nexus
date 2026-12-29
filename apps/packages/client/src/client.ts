@@ -596,8 +596,9 @@ export class NexusApiClient {
     return this.request("GET", "/api/bots/needs-you" + (botId === undefined ? "" : "?botId=" + encodeURIComponent(botId)), { signal });
   }
 
-  getSystemActivity(signal?:AbortSignal): Promise<SystemActivityResponse> {
-    return this.request("GET", "/api/system/activity?mode=live",{signal});
+  /** Pass `compact` only to a Host that advertises `capabilities.activityCompact`. */
+  getSystemActivity(signal?:AbortSignal,options:{compact?:boolean}={}): Promise<SystemActivityResponse> {
+    return this.request("GET", "/api/system/activity?mode=live"+(options.compact?"&view=compact":""),{signal});
   }
   getTaskExecution(id:string,signal?:AbortSignal):Promise<TaskExecution> {
     return this.request("GET",`/api/system/activity/tasks/${encodeURIComponent(id)}`,{signal});

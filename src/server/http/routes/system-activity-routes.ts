@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { SqliteStore } from "../../../storage/sqlite.js";
 import {TaskExecutionError,type TaskExecutionService} from "../../../runtime/task-execution.js";
 import type { CronRuntime } from "../../../runtime/cron-runtime.js";
-import {projectCronRun} from "../../../runtime/cron-run-view.js";
+import {compactCronRun,projectCronRun} from "../../../runtime/cron-run-view.js";
 import { APP_WORKSPACE_ID } from "../../../config/workspace.js";
 import { actorIdFromRequest } from "../device-auth.js";
 import { sendJsonWithWeakETag } from "../etag.js";
@@ -145,9 +145,11 @@ export function registerSystemActivityRoutes(secured: FastifyInstance, deps: {
     });
   }
   secured.get("/api/system/activity", async (request,reply) => {
-    const query=z.object({mode:z.enum(["full","live","history"]).default("full"),beforeId:z.coerce.number().int().positive().optional()}).strict().safeParse(request.query??{});
+    const query=z.object({mode:z.enum(["full","live","history"]).default("full"),beforeId:z.coerce.number().int().positive().optional(),
+      view:z.literal("compact").optional()}).strict().refine(v=>v.view===undefined||v.mode==="live").safeParse(request.query??{});
     if(!query.success)return reply.code(400).send({error:"invalid_activity_query"});
     const {mode,beforeId}=query.data;
+    const compact=query.data.view==="compact";
     const jobs = (deps.cronRuntime?.listJobs({includeDisabled:true, limit:1000}) ?? []).filter(job=>job.workspaceId===ws&&!job.eventTrigger&&job.actionOptions?.kind!=="command");
     const jobNames = new Map(jobs.map(job=>[job.id,job.name]));
     const historyLimit=mode==="full"?150:30;
@@ -193,6 +195,8 @@ export function registerSystemActivityRoutes(secured: FastifyInstance, deps: {
       ...deps.store.listCronRuns({workspaceId:ws,limit:100,activeOnly:true}),
       ...deps.store.listCronRuns({workspaceId:ws,limit:30})
     ].map(run=>[run.id,run])).values()].sort((a,b)=>b.seq-a.seq).map(run=>projectCronRun(deps.store,run));
+    // A list only needs whether a job is running; definitions and run details have their own reads.
+    const listedJobs=compact?jobs.filter(job=>job.running):jobs;
     return sendJsonWithWeakETag(request,reply,{
       startedAt:deps.startedAt,
       serverVersion:deps.serverVersion??null,
@@ -201,12 +205,12 @@ export function registerSystemActivityRoutes(secured: FastifyInstance, deps: {
       restartRequestId:restart.requestId??null,
       updateOperation:deps.store.host.update(),
       cronEnabled:deps.cronRuntime?.schedulingEnabled??false,
-      jobs:jobs.map(job=>({id:job.id,name:job.name,conditional:Boolean(job.probe),schedule:job.schedule,enabled:job.enabled,running:job.running,nextRunAtMs:job.nextRunAtMs ?? null,lastRunAtMs:job.lastRunAtMs ?? null,lastStatus:job.lastStatus ?? null,conversationId:existingConversation(job.conversationId)})),
+      jobs:listedJobs.map(job=>({id:job.id,name:job.name,conditional:Boolean(job.probe),schedule:job.schedule,enabled:job.enabled,running:job.running,nextRunAtMs:job.nextRunAtMs ?? null,lastRunAtMs:job.lastRunAtMs ?? null,lastStatus:job.lastStatus ?? null,conversationId:existingConversation(job.conversationId)})),
       tasks:[
         ...deps.store.listTasksByStatus({workspaceId:ws,statuses:["queued","running"],limit:100}),
         ...deps.store.listTasksByStatus({workspaceId:ws,statuses:["succeeded","failed"],limit:30})
       ].map(task=>execution.project(task)),
-      scheduledRuns,
+      scheduledRuns:compact?scheduledRuns.map(compactCronRun):scheduledRuns,
       history
     });
   });

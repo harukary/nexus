@@ -13,8 +13,8 @@ import {automationRunPresentation,automationRunStatusLabel} from "@nexus/client/
 import {executionDate,scheduledRunActive,scheduledRunStatus} from "@nexus/client/scheduledRuns";
 import {taskDuration} from "@nexus/client/taskExecution";
 
-export function ScheduledRunsSheet({client,serverId,deviceId,hostName,jobId,initialRun,onClose,onOpenConversation,onOpenTask,embedded=false,active=true}:{
-  client:NexusApiClient;serverId:string;deviceId:string;hostName:string;jobId?:string;initialRun?:ScheduledRun;
+export function ScheduledRunsSheet({client,serverId,deviceId,hostName,jobId,initialRun,initialRunId,onClose,onOpenConversation,onOpenTask,embedded=false,active=true}:{
+  client:NexusApiClient;serverId:string;deviceId:string;hostName:string;jobId?:string;initialRun?:ScheduledRun;initialRunId?:string;
   onClose:()=>void;onOpenConversation:(id:string,anchorMessageId?:number)=>void;onOpenTask?:(task:TaskExecution)=>void;embedded?:boolean;active?:boolean;
 }){
   const {theme:{colors}}=useTheme();
@@ -22,7 +22,7 @@ export function ScheduledRunsSheet({client,serverId,deviceId,hostName,jobId,init
   const L=(ja:string,en:string)=>locale==="ja"?ja:en;
   const date=(value:string|number|null|undefined)=>executionDate(value)?.toLocaleString()??"—";
   const screenActive=useScreenActive()&&active;
-  const [selected,setSelected]=useState<string|null>(initialRun?.id??null);
+  const [selected,setSelected]=useState<string|null>(initialRun?.id??initialRunId??null);
   const [detailsOpen,setDetailsOpen]=useState(false);
   const [pullRefreshing,setPullRefreshing]=useState(false);
   const closeDetail=()=>{if(embedded)setSelected(null);else onClose();};
