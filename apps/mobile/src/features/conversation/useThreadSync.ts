@@ -3,11 +3,12 @@ import {AppState} from "react-native";
 import {useQuery,useQueryClient,replaceEqualDeep} from "@tanstack/react-query";
 import {ConversationSseClient,type SseConnectionState} from "@nexus/client/sse";
 import {applyConversationSync,mergeConversationSnapshot,mergeQueue} from "@nexus/client/conversationSync";
+import {NexusApiError} from "@nexus/client/client";
 import type {ConversationSnapshot,ConversationQueue} from "@nexus/client/types";
 import {useAuth} from "../../state/authStore";
 import {useScreenActive} from "../../state/screenActivity";
-
-const SSE_INVALIDATE_COALESCE_MS=250;
+import {THREAD_SYNC_POLL_MS,THREAD_SYNC_THROTTLE_MS} from "../../utils/pollingPolicy";
+import {createSyncScheduler,createSyncUrgency} from "./syncScheduler";
 
 /** Own the recent snapshot cache and its connection-scoped delta subscription.
  * Historical pages and scroll state are deliberately not part of this cache.
@@ -41,16 +42,9 @@ export function useThreadSync(conversationId:string){
   useEffect(() => {
     if (!activeProfile || !activeToken || !snapshotLoaded || !screenActive || !apiClient) return;
     const boundServerId = activeProfile.serverId;
-    // Do not share locks or pending ticks with a previous connection effect.
-    let inFlight=false;
-    let pending=false;
-    let syncTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
     const abort=new AbortController();
     const synchronize = async () => {
-      if (inFlight || disposed) return;
-      inFlight = true;
-      pending = false;
       try {
         for (;;) {
           const current = queryClient.getQueryData<ConversationSnapshot>(snapshotKey);
@@ -74,36 +68,38 @@ export function useThreadSync(conversationId:string){
             break;
           }
         }
-      } catch {
+      } catch (error) {
+        // A rejected credential cannot be recovered by reading the snapshot.
+        if (error instanceof NexusApiError && error.kind === "unauthenticated") return;
         // A snapshot is the authority when cursor synchronization cannot be completed.
         if (!disposed) await queryClient.refetchQueries({ queryKey: snapshotKey, exact: true });
-      } finally {
-        inFlight = false;
-        if (pending && !disposed) scheduleSync();
       }
     };
-    const scheduleSync = () => {
-      pending = true;
-      if (disposed||syncTimer) return;
-      syncTimer = setTimeout(() => {
-        syncTimer = null;
-        void synchronize();
-      }, SSE_INVALIDATE_COALESCE_MS);
-    };
+    // Lock and pending ticks belong to this connection effect only.
+    const scheduler=createSyncScheduler(synchronize,THREAD_SYNC_THROTTLE_MS);
+    const urgencyOf=createSyncUrgency();
+    const syncNow=()=>scheduler.request("immediate");
+    // The first connection is covered by the sync issued on start.
+    let initialConnection=true;
 
     const client = new ConversationSseClient({
       origin: activeProfile.origin,
       token: activeToken,
       conversationId,
       initialSeq: queryClient.getQueryData<ConversationSnapshot>(snapshotKey)?.latestSeq??0,
-      onEvent: scheduleSync,
-      onStateChange: state=>{if(!disposed)setSseState(state);},
+      onEvent: event=>scheduler.request(urgencyOf(event)),
+      onStateChange: state=>{
+        if(disposed)return;
+        setSseState(state);
+        if(state==="connected"&&!initialConnection)syncNow();
+        if(state!=="connecting")initialConnection=false;
+      },
       onUnauthorized: () => {if(!disposed)void markRevoked(boundServerId);}
     });
     client.start();
-    scheduleSync();
+    syncNow();
     // Covers interaction state that can change outside the conversation event log (for example approvals).
-    let livePoll: ReturnType<typeof setInterval> | null = setInterval(scheduleSync, 10_000);
+    let livePoll: ReturnType<typeof setInterval> | null = setInterval(syncNow, THREAD_SYNC_POLL_MS);
     const stopPoll = () => {
       if (livePoll) {
         clearInterval(livePoll);
@@ -111,14 +107,14 @@ export function useThreadSync(conversationId:string){
       }
     };
     const startPoll = () => {
-      if (!livePoll && !disposed) livePoll = setInterval(scheduleSync, 10_000);
+      if (!livePoll && !disposed) livePoll = setInterval(syncNow, THREAD_SYNC_POLL_MS);
     };
 
     const sub = AppState.addEventListener("change", (state) => {
       if (state === "active") {
         client.resume();
         startPoll();
-        scheduleSync();
+        syncNow();
       } else {
         client.pause();
         stopPoll();
@@ -131,7 +127,7 @@ export function useThreadSync(conversationId:string){
       sub.remove();
       client.close();
       stopPoll();
-      if (syncTimer) clearTimeout(syncTimer);
+      scheduler.dispose();
     };
   }, [activeProfile, activeToken, apiClient, conversationId, markRevoked, queryClient, snapshotKey, snapshotLoaded,screenActive]);
 

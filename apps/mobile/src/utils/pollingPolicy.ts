@@ -17,6 +17,10 @@ export const HISTORY_POLL_MS = 30_000;
 export const DEFINITIONS_POLL_MS = 30_000;
 export const MANAGEMENT_POLL_MS = 60_000;
 export const HOST_DEVICES_POLL_MS = 30_000;
+/** Upper rate for reply checkpoints and Turn metadata; other events sync at once. */
+export const THREAD_SYNC_THROTTLE_MS = 1_000;
+/** Covers state that changes outside the conversation event log. */
+export const THREAD_SYNC_POLL_MS = 10_000;
 
 const IDLE_MS = 30_000, ACTIVE_MS = 5_000;
 
