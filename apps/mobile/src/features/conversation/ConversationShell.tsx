@@ -260,6 +260,9 @@ export function ConversationShell({
     staleTime:CLIENT_INFO_STALE_MS,
     queryFn: ({signal}) => apiClient!.getClientInfo(signal)
   });
+  const hostThumbnails = clientInfoQuery.data
+    ? clientInfoQuery.data.capabilities.artifactThumbnails === true
+    : clientInfoQuery.isError ? false : undefined;
 
   const {snapshotQuery,snapshot,sseState,lastSyncTime,updateQueue,invalidateConversation,readSnapshot}=useThreadSync(conversationId);
   const readBoundaryMs = parseCloudReadBoundaryMs([
@@ -644,6 +647,7 @@ export function ConversationShell({
         displayName={name}
         onAccent={onAccent}
         compact={compact}
+        hostThumbnails={hostThumbnails}
         onOpen={(title, cachedUri) => apiClient && void openContent(apiClient.getArtifactContentUrl(id), title, cachedUri)}
       />
     );
@@ -664,7 +668,7 @@ export function ConversationShell({
       }
       return render;
     };
-  }, [apiClient, activeProfile, artifactNameMap, locale]);
+  }, [apiClient, activeProfile, artifactNameMap, locale, hostThumbnails]);
 
   const renderAttachments = (msg: ConversationMessage, onAccent: boolean, excludeIds?: ReadonlySet<string>) => {
     const visibleIds = excludeIds ? msg.artifactIds.filter((id) => !excludeIds.has(id)) : msg.artifactIds;

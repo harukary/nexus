@@ -16,7 +16,7 @@ const MAX_ICON_BYTES = 16 * 1024 * 1024;
 const MAX_ICON_FILES = 64;
 const ICON_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-export type PreviewVariant = "thumbnail" | "audio" | "full" | "draft" | "file";
+export type PreviewVariant = "thumbnail" | "thumb:512" | "audio" | "full" | "draft" | "file";
 
 export interface PreviewScope {
   serverId: string;
@@ -55,7 +55,7 @@ interface HostPreviewIndex {
   entries: Record<string, PreviewIndexEntry>;
 }
 
-const VALID_VARIANTS = new Set<PreviewVariant>(["thumbnail", "audio", "full", "draft", "file"]);
+const VALID_VARIANTS = new Set<PreviewVariant>(["thumbnail", "thumb:512", "audio", "full", "draft", "file"]);
 
 const MIME_EXTENSIONS: Record<string, string> = {
   "image/png": ".png",

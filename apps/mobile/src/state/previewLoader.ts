@@ -90,7 +90,10 @@ export function loadVerifiedPreviewUri(options: {
   }
 
   const persisted = readIndexedPreview(keyInput);
-  const url = apiClient.getArtifactContentUrl(keyInput.artifactId);
+  const url =
+    keyInput.variant === "thumb:512"
+      ? apiClient.getArtifactThumbnailUrl(keyInput.artifactId, 512)
+      : apiClient.getArtifactContentUrl(keyInput.artifactId);
 
   const run = async (): Promise<string | null> => {
     try {
@@ -163,4 +166,37 @@ export function loadVerifiedPreviewUri(options: {
   const promise = run();
   inFlightLoads.set(key, { serverId: keyInput.scope.serverId, generation, promise });
   return promise;
+}
+
+export interface ImagePreview {
+  uri: string;
+  /** `thumb:512` is a resized copy and must not be used where the original is expected. */
+  variant: "thumbnail" | "thumb:512";
+}
+
+/** The full-screen viewer only reuses an original; a resized copy makes it fetch the source. */
+export function originalPreviewUri(preview: ImagePreview | null): string | undefined {
+  return preview?.variant === "thumbnail" ? preview.uri : undefined;
+}
+
+/**
+ * Loads an inline image preview, asking for the Host thumbnail first when it is supported. Any
+ * thumbnail failure falls back to the original exactly once; both paths revalidate with the Host.
+ */
+export async function loadImagePreview(
+  options: Omit<Parameters<typeof loadVerifiedPreviewUri>[0], "keyInput"> & {
+    keyInput: Omit<PreviewCacheKeyInput, "variant">;
+    useThumbnail: boolean;
+  }
+): Promise<ImagePreview | null> {
+  const { useThumbnail, keyInput, ...rest } = options;
+  const { serverId } = keyInput.scope;
+  const generation = previewGeneration(serverId);
+  if (useThumbnail) {
+    const uri = await loadVerifiedPreviewUri({ ...rest, keyInput: { ...keyInput, variant: "thumb:512" } });
+    if (uri) return { uri, variant: "thumb:512" };
+    if (generation !== previewGeneration(serverId)) return null;
+  }
+  const uri = await loadVerifiedPreviewUri({ ...rest, keyInput: { ...keyInput, variant: "thumbnail" } });
+  return uri ? { uri, variant: "thumbnail" } : null;
 }

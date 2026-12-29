@@ -30,8 +30,8 @@ import {
 import { useI18n } from "../../i18n/I18nProvider";
 import { type ClientInfo } from "@nexus/client/types";
 
-/** `activityCompact` only selects a payload shape, so it is not listed as a feature. */
-type CapabilityKey = Exclude<keyof ClientInfo["capabilities"], "activityCompact">;
+/** These only select how data is transferred, so they are not listed as features. */
+type CapabilityKey = Exclude<keyof ClientInfo["capabilities"], "activityCompact" | "artifactThumbnails">;
 
 const CAPABILITY_ORDER: readonly CapabilityKey[] = [
   "forks",

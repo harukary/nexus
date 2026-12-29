@@ -704,3 +704,109 @@ describe("NexusApiClient.revalidateAuthenticatedBinary", () => {
       .rejects.toMatchObject({ kind: "forbidden" });
   });
 });
+
+describe("loadImagePreview Host thumbnails (D3)", () => {
+  beforeEach(() => {
+    fsStore.clear();
+    ensureDir("file:///cache");
+    failNextWrite = null;
+    writePartialNext = null;
+    vi.resetModules();
+  });
+
+  const THUMB_URL = "https://host.test/api/artifacts/art-d3/thumbnail?size=512";
+  const ORIGINAL_URL = "https://host.test/api/artifacts/art-d3/content";
+
+  async function session(respond: (url: string, ifNoneMatch: string | undefined) => Response) {
+    vi.resetModules();
+    const cache = await import("../src/state/previewCache");
+    const loader = await import("../src/state/previewLoader");
+    const { NexusApiClient: ReloadedClient } = await import("@nexus/client/client");
+    const calls: Array<[string, string | undefined]> = [];
+    const client = new ReloadedClient({
+      origin: "https://host.test",
+      token: "nx_dev_test",
+      fetchImpl: (async (url: string, init?: RequestInit) => {
+        const ifNoneMatch = (init?.headers as Record<string, string> | undefined)?.["If-None-Match"];
+        calls.push([url, ifNoneMatch]);
+        return respond(url, ifNoneMatch);
+      }) as unknown as typeof fetch
+    });
+    const load = (useThumbnail: boolean) =>
+      loader.loadImagePreview({
+        apiClient: client,
+        keyInput: { scope: SCOPE_A, artifactId: "art-d3" },
+        useThumbnail,
+        fileName: "photo.png",
+        maxBytes: 1024,
+        isAllowedMime: (mime) => mime === "image/png"
+      });
+    return { cache, loader, calls, load };
+  }
+
+  const ok = (seed: number, etag: string) =>
+    new Response(pngBytes(seed), { status: 200, headers: { "content-type": "image/png", etag } });
+  const entryFor = (variant: "thumbnail" | "thumb:512") => ({ scope: SCOPE_A, artifactId: "art-d3", variant });
+
+  it("requests the original only when the Host has no thumbnail capability", async () => {
+    const { calls, load, loader } = await session(() => ok(1, '"o"'));
+    const preview = await load(false);
+    expect(calls).toEqual([[ORIGINAL_URL, undefined]]);
+    expect(preview?.variant).toBe("thumbnail");
+    expect(loader.originalPreviewUri(preview)).toBe(preview?.uri);
+  });
+
+  it("caches the thumbnail apart from the original and keeps it out of the full-screen viewer", async () => {
+    const { calls, load, loader, cache } = await session((url) => (url === THUMB_URL ? ok(2, '"t"') : ok(1, '"o"')));
+    const original = await load(false);
+    const thumb = await load(true);
+    expect(calls.map(([url]) => url)).toEqual([ORIGINAL_URL, THUMB_URL]);
+    expect(thumb?.variant).toBe("thumb:512");
+    expect(thumb?.uri).not.toBe(original?.uri);
+    expect(cache.readIndexedPreview(entryFor("thumbnail"))?.uri).toBe(original?.uri);
+    expect(cache.readIndexedPreview(entryFor("thumb:512"))?.uri).toBe(thumb?.uri);
+    expect(loader.originalPreviewUri(thumb)).toBeUndefined();
+  });
+
+  it("revalidates a persisted thumbnail on cold start and deletes it on 401/403/404", async () => {
+    const first = await session(() => ok(2, '"t"'));
+    const uri = (await first.load(true))!.uri;
+
+    const second = await session(() => new Response(null, { status: 304, headers: { etag: '"t"' } }));
+    expect(await second.load(true)).toEqual({ uri, variant: "thumb:512" });
+    expect(second.calls).toEqual([[THUMB_URL, '"t"']]);
+
+    for (const status of [401, 403, 404]) {
+      const seeded = await session(() => ok(2, '"t"'));
+      await seeded.load(true);
+      const denied = await session(() => new Response(null, { status }));
+      expect(await denied.load(true)).toBeNull();
+      expect(denied.cache.readIndexedPreview(entryFor("thumb:512"))).toBeNull();
+    }
+  });
+
+  it.each([404, 415, 501])("falls back to the original exactly once on a %i thumbnail response", async (status) => {
+    const { calls, load } = await session((url) =>
+      url === THUMB_URL ? new Response(null, { status }) : ok(1, '"o"')
+    );
+    expect((await load(true))?.variant).toBe("thumbnail");
+    expect(calls.map(([url]) => url)).toEqual([THUMB_URL, ORIGINAL_URL]);
+  });
+
+  it("stops after both requests fail", async () => {
+    const { calls, load } = await session(() => new Response(null, { status: 500 }));
+    expect(await load(true)).toBeNull();
+    expect(calls).toHaveLength(2);
+  });
+
+  it("does not fall back once the Host connection was cleared", async () => {
+    let clear = () => {};
+    const { calls, load, cache } = await session(() => {
+      clear();
+      return ok(2, '"t"');
+    });
+    clear = () => cache.clearHostPreviews(SCOPE_A.serverId);
+    expect(await load(true)).toBeNull();
+    expect(calls).toHaveLength(1);
+  });
+});

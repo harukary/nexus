@@ -13,9 +13,11 @@ import {
 } from "../state/previewCache";
 import {
   invalidatePreviewEntry,
-  loadVerifiedPreviewUri,
+  loadImagePreview,
   markPreviewSessionVerified,
-  readSessionVerifiedPreviewUri
+  originalPreviewUri,
+  readSessionVerifiedPreviewUri,
+  type ImagePreview
 } from "../state/previewLoader";
 import { useTheme } from "../theme";
 
@@ -25,6 +27,9 @@ const PREVIEWABLE_IMAGE_MIMES = new Set([
   "image/webp",
   "image/gif"
 ]);
+
+/** Animated GIF keeps its original; the Host only resizes static raster images. */
+const HOST_THUMBNAIL_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 export const MAX_INLINE_IMAGE_BYTES = 15 * 1024 * 1024;
 
@@ -89,6 +94,7 @@ export function AttachmentThumbnail({
   displayName,
   onAccent,
   compact,
+  hostThumbnails,
   onOpen
 }: {
   apiClient: NexusApiClient | null;
@@ -99,6 +105,8 @@ export function AttachmentThumbnail({
   displayName: string;
   onAccent: boolean;
   compact: boolean;
+  /** `capabilities.artifactThumbnails`; `undefined` while the Host has not answered yet. */
+  hostThumbnails: boolean | undefined;
   onOpen: (title: string, cachedUri?: string) => void;
 }) {
   const { theme } = useTheme();
@@ -106,7 +114,7 @@ export function AttachmentThumbnail({
   const serverId = scope?.serverId ?? null;
   const deviceId = scope?.deviceId ?? null;
   const pairingGeneration = scope?.pairingGeneration;
-  const keyInput: PreviewCacheKeyInput | null =
+  const keyInput: Omit<PreviewCacheKeyInput, "variant"> | null =
     serverId && deviceId
       ? {
           scope: {
@@ -115,17 +123,29 @@ export function AttachmentThumbnail({
             ...(pairingGeneration !== undefined ? { pairingGeneration } : {})
           },
           artifactId,
-          contentDigest: contentDigest ?? null,
-          variant: "thumbnail"
+          contentDigest: contentDigest ?? null
         }
       : null;
-  const targetKey = keyInput ? buildPreviewCacheKey(keyInput) : "";
+  const targetKey = keyInput ? buildPreviewCacheKey({ ...keyInput, variant: "thumbnail" }) : "";
   const canPreview = Boolean(apiClient && keyInput && isPreviewableImageMeta(meta));
-  const cachedUri = canPreview && keyInput ? readSessionVerifiedPreviewUri(keyInput) : null;
-  const [loaded, setLoaded] = useState<{ key: string; uri: string | null; failed: boolean } | null>(null);
+  const thumbnailEligible =
+    meta !== undefined && HOST_THUMBNAIL_MIMES.has((meta.mimeType.split(";", 1)[0] ?? "").trim().toLowerCase());
+  const useThumbnail = thumbnailEligible ? hostThumbnails : false;
+  const [brokenThumbnail, setBrokenThumbnail] = useState<string | null>(null);
+  const wantsThumbnail = useThumbnail === true && brokenThumbnail !== targetKey;
+  const readCached = (variant: ImagePreview["variant"]): ImagePreview | null => {
+    const uri = canPreview && keyInput ? readSessionVerifiedPreviewUri({ ...keyInput, variant }) : null;
+    return uri ? { uri, variant } : null;
+  };
+  // An original already verified this session (for example just uploaded) needs no request.
+  const cached = (wantsThumbnail ? readCached("thumb:512") : null) ?? readCached("thumbnail");
+  const cachedUri = cached?.uri ?? null;
+  const [loaded, setLoaded] = useState<{ key: string; preview: ImagePreview | null } | null>(null);
   const current = loaded?.key === targetKey ? loaded : null;
-  const uri = cachedUri ?? current?.uri ?? null;
-  const failed = Boolean(current?.failed);
+  const preview = cached ?? current?.preview ?? null;
+  const uri = preview?.uri ?? null;
+  const failed = Boolean(current && !current.preview);
+  const waitingForHost = useThumbnail === undefined;
 
   useEffect(() => {
     if (!uri) return;
@@ -133,34 +153,34 @@ export function AttachmentThumbnail({
   }, [uri]);
 
   useEffect(() => {
-    if (!canPreview || !apiClient || !serverId || !deviceId || !meta || cachedUri) return;
+    if (!canPreview || !apiClient || !serverId || !deviceId || !meta || cachedUri || waitingForHost) return;
     let mounted = true;
     const generation = previewGeneration(serverId);
-    const requestKeyInput: PreviewCacheKeyInput = {
-      scope: {
-        serverId,
-        deviceId,
-        ...(pairingGeneration !== undefined ? { pairingGeneration } : {})
-      },
-      artifactId,
-      contentDigest: contentDigest ?? null,
-      variant: "thumbnail"
-    };
-    void loadVerifiedPreviewUri({
+    void loadImagePreview({
       apiClient,
-      keyInput: requestKeyInput,
+      keyInput: {
+        scope: {
+          serverId,
+          deviceId,
+          ...(pairingGeneration !== undefined ? { pairingGeneration } : {})
+        },
+        artifactId,
+        contentDigest: contentDigest ?? null
+      },
+      useThumbnail: wantsThumbnail,
       fileName: meta.fileName,
       maxBytes: MAX_INLINE_IMAGE_BYTES,
-      fallbackMimeType: meta.mimeType,
+      // A thumbnail's type can differ from the source, so only the original may inherit it.
+      ...(wantsThumbnail ? {} : { fallbackMimeType: meta.mimeType }),
       isAllowedMime: isPreviewableImageMime
     }).then((resolved) => {
       if (!mounted || generation !== previewGeneration(serverId)) return;
-      setLoaded({ key: targetKey, uri: resolved, failed: !resolved });
+      setLoaded({ key: targetKey, preview: resolved });
     });
     return () => {
       mounted = false;
     };
-  }, [apiClient, artifactId, cachedUri, canPreview, contentDigest, deviceId, meta, pairingGeneration, serverId, targetKey]);
+  }, [apiClient, artifactId, cachedUri, canPreview, contentDigest, deviceId, meta, pairingGeneration, serverId, targetKey, waitingForHost, wantsThumbnail]);
 
   if (canPreview && !failed) {
     const frameSize = compact ? styles.thumbCompact : styles.thumbSingle;
@@ -171,7 +191,8 @@ export function AttachmentThumbnail({
     const spinnerColor = onAccent ? colors.fg.onAccent : colors.fg.secondary;
     return (
       <Pressable
-        onPress={() => onOpen(displayName, uri ?? undefined)}
+        // The full-screen viewer, zoom and share always use the original, never the resized copy.
+        onPress={() => onOpen(displayName, originalPreviewUri(preview))}
         accessibilityRole="imagebutton"
         accessibilityLabel={displayName}
         style={({ pressed }) => [
@@ -187,8 +208,13 @@ export function AttachmentThumbnail({
             style={styles.thumbImage}
             accessibilityLabel={displayName}
             onError={() => {
-              if (keyInput) invalidatePreviewEntry(keyInput);
-              setLoaded({ key: targetKey, uri: null, failed: true });
+              if (keyInput && preview) invalidatePreviewEntry({ ...keyInput, variant: preview.variant });
+              if (preview?.variant === "thumb:512") {
+                setBrokenThumbnail(targetKey);
+                setLoaded(null);
+              } else {
+                setLoaded({ key: targetKey, preview: null });
+              }
             }}
           />
         ) : (

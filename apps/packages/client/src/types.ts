@@ -153,6 +153,8 @@ export interface ClientInfo {
     projectIcon?: boolean;
     /** `GET /api/system/activity?mode=live&view=compact`. */
     activityCompact?: boolean;
+    /** `GET /api/artifacts/:id/thumbnail` (macOS Hosts with `sips`). */
+    artifactThumbnails?: boolean;
   };
   features: Record<string, boolean>;
 }

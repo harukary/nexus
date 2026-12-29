@@ -1613,6 +1613,11 @@ export class NexusApiClient {
     return `${this.origin}/api/artifacts/${encodeURIComponent(artifactId)}/content`;
   }
 
+  /** Request only from a Host that advertises `capabilities.artifactThumbnails`. */
+  getArtifactThumbnailUrl(artifactId: string, size: 256 | 512 = 512): string {
+    return `${this.origin}/api/artifacts/${encodeURIComponent(artifactId)}/thumbnail?size=${size}`;
+  }
+
   private buildUsageAnalyticsParams(query?: UsageAnalyticsQuery & { sort?: string; limit?: number }): string {
     const params = new URLSearchParams();
     if (query?.range) params.set("range", query.range);
