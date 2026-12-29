@@ -344,6 +344,12 @@ if [[ -z "$home" ]]; then
   home="${HOME}/.nexus"
 fi
 home="$(expand_tilde "$home")"
+# Activation comes last; a release handoff that would refuse it must stop the
+# install before anything in the installation changes.
+if [[ -d "$home" ]]; then
+  node "$repo_dir/scripts/runtime-release.mjs" check-activation "$home" ||
+    fail "the previous release selection is unresolved; start it with nexusctl ensure, or inspect it with nexusctl host recovery-status, then rerun"
+fi
 mkdir -p -m 700 "$home"
 home_abs="$(cd "$home" && pwd -P)"
 mkdir -p "${home_abs}/artifacts/generated" "${home_abs}/data" "${home_abs}/.codex" "${home_abs}/bin"

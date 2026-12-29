@@ -36,12 +36,16 @@ describe("isolated runtime releases",()=>{
         call('preflight(process.argv[1],process.argv[2],process.pid); const op=beginStartup(process.argv[1],process.argv[2],process.pid,process.pid); confirmStartup(process.argv[1],process.argv[2],process.pid,op.operationId)',home,dir);
         expect(read().phase).toBe("ready");
       };
+      const check=()=>execFileSync(process.execPath,[path.join(repoRoot,"scripts/runtime-release.mjs"),"check-activation",home],{env,stdio:["ignore","pipe","pipe"]});
+      expect(check).not.toThrow(); // A fresh installation has nothing to resolve.
       const firstRoot=prep(first);
       expect(fs.existsSync(active)).toBe(false);
       execFileSync("bash",[path.join(source,"scripts/install-cli.sh"),home,"true","false"],{env});
       select(firstRoot,first,"-");
       expect(read().phase).toBe("selected");
+      expect(check).toThrow("release_handoff_unresolved");
       ready(firstRoot);
+      expect(check).not.toThrow();
       execFileSync("bash",[path.join(firstRoot,"scripts/install-cli.sh"),home,"preserve","preserve",source],{env});
       const cli=path.join(root,".local/bin/nexusctl");
       expect(fs.readFileSync(path.join(home,"bin/nexusctl"),"utf8")).toContain(active);
@@ -56,6 +60,7 @@ describe("isolated runtime releases",()=>{
       expect(fs.realpathSync(active)).toBe(firstRoot);
       const lock=path.join(home,"runtime/activation.lock");
       fs.mkdirSync(lock);
+      expect(check).toThrow("release_activation_locked");
       expect(()=>select(secondRoot,second,firstRoot)).toThrow();
       expect(fs.realpathSync(active)).toBe(firstRoot);
       fs.rmdirSync(lock);

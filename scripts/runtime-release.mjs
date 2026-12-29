@@ -167,6 +167,21 @@ export function discardPrepared(home,candidate,revision,operationId){
   });
 }
 
+// A selection without a startup outcome, or one that no longer matches the
+// pointer, cannot be superseded.
+function assertSupersedable(prior,previous){
+  if(prior&&["selected","launching","starting","recovery_required"].includes(prior.phase))throw Error("release_handoff_unresolved");
+  if(prior&&previous!==(prior.phase==="ready"?prior.candidate:prior.previous))throw Error("release_handoff_pointer_mismatch");
+}
+
+// Read-only, so an installer can refuse before changing anything. activate
+// repeats the guard under the lock.
+export function checkActivation(home){
+  const r=roots(home);
+  if(fs.lstatSync(path.join(r.base,"activation.lock"),{throwIfNoEntry:false}))throw Error("release_activation_locked");
+  assertSupersedable(journal(r),active(r));
+}
+
 // Write the operation before changing the pointer. A crash can leave either
 // pointer, but never silently authorize a different candidate.
 export function activate(home,candidate,revision,expected,operationId=null){
@@ -176,8 +191,7 @@ export function activate(home,candidate,revision,expected,operationId=null){
     if(active(r)!==previous)throw Error("active_release_changed");
     if(previous===dir)throw Error("release_already_active");
     const prior=journal(r);
-    if(prior&&["selected","launching","starting","recovery_required"].includes(prior.phase))throw Error("release_handoff_unresolved");
-    if(prior&&previous!==(prior.phase==="ready"?prior.candidate:prior.previous))throw Error("release_handoff_pointer_mismatch");
+    assertSupersedable(prior,previous);
     const previousRevision=previous?revisionAt(previous):null;
     if(previous)verify(r,previous,previousRevision);
     const marker=preparedMarker(dir,operationId,revision);
@@ -456,6 +470,7 @@ async function main(){
   const [command,home,...args]=process.argv.slice(2);
   if(command==="prepare"&&home&&args.length>=1&&args.length<=2)console.log(prepare(home,args[0],args[1]));
   else if(command==="check"&&home&&args.length===2)verify(roots(home),...args);
+  else if(command==="check-activation"&&home&&args.length===0)checkActivation(home);
   else if(command==="activate"&&home&&[3,4].includes(args.length))activate(home,...args);
   else if(command==="discard-prepared"&&home&&args.length===3)discardPrepared(home,...args);
   else if(command==="preflight"&&home&&args.length===2)preflight(home,args[0],Number(args[1]));
@@ -464,7 +479,7 @@ async function main(){
   else if(command==="prune"&&home&&args.length===1)console.log(JSON.stringify(pruneRetired(home,args[0])));
   else if(command==="recovery-status"&&home&&args.length===0)console.log(JSON.stringify(recoveryStatus(home)));
   else if(command==="recover"&&home&&args.length===1)console.log(JSON.stringify(await recoverFromCli(home,args[0])));
-  else throw Error("Usage: runtime-release.mjs prepare HOME REV [local] | check HOME RELEASE REV | activate HOME RELEASE REV EXPECTED_ROOT [OPERATION] | discard-prepared HOME RELEASE REV OPERATION | preflight HOME ROOT SUPERVISOR_PID | begin-startup HOME ROOT PID PARENT_PID | confirm-startup HOME ROOT PID OPERATION | prune HOME ROOT | recovery-status HOME | recover HOME retry|rollback");
+  else throw Error("Usage: runtime-release.mjs prepare HOME REV [local] | check HOME RELEASE REV | check-activation HOME | activate HOME RELEASE REV EXPECTED_ROOT [OPERATION] | discard-prepared HOME RELEASE REV OPERATION | preflight HOME ROOT SUPERVISOR_PID | begin-startup HOME ROOT PID PARENT_PID | confirm-startup HOME ROOT PID OPERATION | prune HOME ROOT | recovery-status HOME | recover HOME retry|rollback");
 }
 if(process.argv[1]&&fs.existsSync(process.argv[1])&&fs.realpathSync(process.argv[1])===fileURLToPath(import.meta.url))
   main().catch(error=>{console.error(error instanceof Error?error.message:String(error));process.exitCode=1;});

@@ -113,6 +113,40 @@ describe("install script contract", () => {
     }
   }, 30000);
 
+  it("refuses an unresolved release handoff before changing the installation", () => {
+    const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nexus-install-handoff-")));
+    try {
+      const origin = path.join(fixture, "origin"), checkout = path.join(fixture, "checkout");
+      const home = path.join(fixture, "home"), release = path.join(home, "runtime/releases/first");
+      const git = (args: string[]) => execFileSync("git", ["-C", origin, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args], { stdio: "pipe" });
+      // Only the guard's own sources: reaching any later installer step fails differently.
+      fs.mkdirSync(path.join(origin, "scripts"), { recursive: true });
+      for (const name of ["runtime-release.mjs", "runtime-package.mjs"])
+        fs.copyFileSync(path.join(repoRoot, "scripts", name), path.join(origin, "scripts", name));
+      git(["init", "-b", "main"]);
+      git(["add", "scripts"]);
+      git(["commit", "-m", "initial"]);
+      // The state left by `--start false`: selected, never started.
+      fs.mkdirSync(release, { recursive: true });
+      fs.symlinkSync("releases/first", path.join(home, "runtime/current"));
+      const journal = path.join(home, "runtime/handoff.json");
+      fs.writeFileSync(journal, JSON.stringify({ format: 1, operationId: "00000000-0000-4000-8000-000000000000", remote: false,
+        phase: "selected", previous: null, previousRevision: null, candidate: release, revision: "a".repeat(40), pid: null }));
+      const snapshot = () => (fs.readdirSync(home, { recursive: true }) as string[]).sort();
+      const before = snapshot();
+      const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(NEXUS_|CODEX_HOME$|CLAUDE_HOME$|OPENCODE_HOME$)/.test(key)));
+      const result = spawnSync("bash", [path.join(repoRoot, "scripts/install.sh"), "--repo-url", origin, "--repo-dir", checkout,
+        "--home", home, "--start", "false", "--link-local-bin", "false", "--link-common-bin", "false", "--write-shellrc", "false"],
+      { env: { ...env, LAUNCHD_LABEL: "com.nexus.test.install-handoff" }, encoding: "utf8", timeout: 20000 });
+      expect(result.status, result.stderr).toBe(1);
+      expect(result.stderr).toContain("release_handoff_unresolved");
+      expect(result.stderr).toContain("previous release selection is unresolved");
+      expect(snapshot()).toEqual(before);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  }, 30000);
+
   it("installs both CLI wrappers together and preserves unrelated files", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "nexus-tools-"));
     try {
