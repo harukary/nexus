@@ -873,8 +873,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "1f9eb801150a67bee6364b96ffe937a11efea6ab",
-      "fingerprint": "c161678da05dc48b4c527da25fbf130e6d8833280d95fc3ff8bfc7eb1a1c555d"
+      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
+      "fingerprint": "c71b5a38cc7e68fa7366881c40f3a6c7bf9a1bb1a81f04da6a2f4584454f4388"
     },
     {
       "id": "client-sync",
@@ -896,6 +896,10 @@
         {
           "path": "apps/mobile/src/features/conversation/useThreadSync.ts",
           "contract": "Cache commit merge, mutation response, resetRequired identity guard"
+        },
+        {
+          "path": "apps/mobile/src/features/conversation/syncScheduler.ts",
+          "contract": "Connection-scoped single-flight and coalescing of sync requests; timing only, the model assumes arbitrary delay and ordering."
         },
         {
           "path": "apps/desktop/src/renderer/useThreadSync.ts",
@@ -936,8 +940,8 @@
           "property": "NoStaleCursorReset"
         }
       ],
-      "reviewedCommit": "898deac40243606c7596474d96b764cead33d92e",
-      "fingerprint": "6b007c14d2d2fe7591cb5c2cbb48478b6ddf4d529a297b996eff5ad5ac37ae99"
+      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
+      "fingerprint": "5280f54c127e49a5c0923bfdbd00aebea3161a6c0fdf8fbeb3821fa1ac61ee6b"
     },
     {
       "id": "worktree",
@@ -1357,8 +1361,8 @@
           }
         }
       ],
-      "reviewedCommit": "724f5b4d3d034af4d58eab18ae67f17d3d340f15",
-      "fingerprint": "b13706abba6b26aa36c42a56b4321aa95874b1307f86f2656ad3f2ab98ddc660"
+      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
+      "fingerprint": "4845ca3e9238c704823240add6fded3aa8272247fef08498d0f0b2a67b3bb939"
     },
     {
       "id": "legacy-context-migration",
@@ -1657,8 +1661,8 @@
           "property": "PinMovesOnlyWithArchive"
         }
       ],
-      "reviewedCommit": "898deac40243606c7596474d96b764cead33d92e",
-      "fingerprint": "f76f0932977fa1d2fec98bc068c85fdf0275f205ba201f65e7eee9749f7d999e"
+      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
+      "fingerprint": "d5b1d871340667a85f4465d84e06409cf4384ba664ee7dbaca697b774dfbd546"
     },
     {
       "id": "listener-ownership",
@@ -1721,8 +1725,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "1f9eb801150a67bee6364b96ffe937a11efea6ab",
-      "fingerprint": "909a603888dfe989838a42d18e4c8f5b9c4dc3b81571f8d691cedd3358c91cbe"
+      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
+      "fingerprint": "bed4c5d891909fe91459fd559e2e32b21869b5f9cc3cf7d5a7f1f0d9be31a631"
     },
     {
       "id": "automation-settlement",
@@ -1811,8 +1815,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "1f9eb801150a67bee6364b96ffe937a11efea6ab",
-      "fingerprint": "fe143a77ce138a2781cc387cdf2dc9bfd19c9a2a32043c21bd7f24d38b1711a3"
+      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
+      "fingerprint": "b4d61777f19ed7f012c51dac04ae2b5040a33e4f5ab563507ba0e30133b51860"
     },
     {
       "id": "release-handoff",
@@ -1883,8 +1887,8 @@
           "property": "NoRollbackAfterLaunch"
         }
       ],
-      "reviewedCommit": "724f5b4d3d034af4d58eab18ae67f17d3d340f15",
-      "fingerprint": "d68979a6f5b05f15456361e4633a7d45a1c8389a3fc0db8d2f8f5f816b3e1868"
+      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
+      "fingerprint": "da911999037921d052d099e0af341ea4246d37a1ef95eb6efd73594b86c2393e"
     },
     {
       "id": "release-recovery-retention",
@@ -2035,8 +2039,8 @@
           "property": "CurrentScrollOwner"
         }
       ],
-      "reviewedCommit": "ccd5f14b9c6a6a58562408e090118216351a9ae5",
-      "fingerprint": "619b745c0dd7f97f8e6ff91eba37f63b52afd857d4a1bbf5faf26c2c820a5971"
+      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
+      "fingerprint": "98cc856d9d2d3857e9e8ff53f0586cd8acfb2290f75afd08e828dff46d0c731e"
     },
     {
       "id": "task-runner",
@@ -2215,8 +2219,8 @@
           "property": "NoCancelWithoutDelete"
         }
       ],
-      "reviewedCommit": "5d9f5ba35487b11218b26c9c97c098ae405af9c3",
-      "fingerprint": "3fe44cf9cbf44ba4eeb0f7ac452afb013e7a3c9c5ce99ea41743d5ddd8575aed"
+      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
+      "fingerprint": "9142af3e5296a3053aca4d63c452833a9a2aebd6c0daf72cfa190843aeb62f37"
     }
   ]
 }
