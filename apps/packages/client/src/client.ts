@@ -295,6 +295,21 @@ export interface NexusApiClientOptions {
   onUnauthorized?: () => void;
   fetchImpl?: typeof fetch;
   allowLoopbackHttp?: boolean;
+  /**
+   * Opts into `If-None-Match` revalidation of polling JSON reads, with an in-memory
+   * cache scoped to this paired identity. Omitted: every request is unconditional.
+   */
+  conditionalGet?: { serverId: string; deviceId: string; authGeneration: number };
+}
+
+const MAX_CACHED_RESPONSES = 128;
+/** Reads for which the Host emits a validator. `/sync` is deliberately absent. */
+const CONDITIONAL_GET_PATH =
+  /^\/api\/(?:client\/info|system\/activity|conversations\/navigation|conversations\/[^/]+\/branches|bots\/(?!needs-you$)[^/]+(?:\/work-threads)?)$/;
+
+interface CachedResponse {
+  etag: string;
+  body: unknown;
 }
 
 function fileEndpoint(source: FileSource) {
@@ -310,6 +325,10 @@ export class NexusApiClient {
   private readonly token: string | undefined;
   private readonly onUnauthorized: (() => void) | undefined;
   private readonly fetchFn: typeof fetch;
+  private readonly cacheScope: string | null;
+  private readonly responseCache = new Map<string, CachedResponse>();
+  /** Bumped on every clear so that an in-flight read cannot repopulate the cache. */
+  private cacheGeneration = 0;
 
   constructor(options: NexusApiClientOptions) {
     this.origin = validateServerOrigin(options.origin, {
@@ -318,6 +337,36 @@ export class NexusApiClient {
     this.token = options.token;
     this.onUnauthorized = options.onUnauthorized;
     this.fetchFn = options.fetchImpl ?? fetch;
+    const scope = options.conditionalGet;
+    this.cacheScope = scope
+      ? JSON.stringify([this.origin, scope.serverId, scope.deviceId, scope.authGeneration])
+      : null;
+  }
+
+  /** Drops cached bodies. Call when the credential behind this client stops being valid. */
+  clearResponseCache(): void {
+    this.cacheGeneration += 1;
+    this.responseCache.clear();
+  }
+
+  private unauthorized(): void {
+    this.clearResponseCache();
+    this.onUnauthorized?.();
+  }
+
+  private cacheKey(method: string, pathWithQuery: string): string | null {
+    if (this.cacheScope === null || method !== "GET") return null;
+    const [path = "", query = ""] = pathWithQuery.split("?", 2);
+    if (!CONDITIONAL_GET_PATH.test(path)) return null;
+    return `${this.cacheScope} ${path}?${query.split("&").filter(Boolean).sort().join("&")}`;
+  }
+
+  private rememberResponse(key: string, entry: CachedResponse): void {
+    this.responseCache.delete(key);
+    this.responseCache.set(key, entry);
+    if (this.responseCache.size > MAX_CACHED_RESPONSES) {
+      this.responseCache.delete(this.responseCache.keys().next().value!);
+    }
   }
 
   private async request<T>(
@@ -329,6 +378,8 @@ export class NexusApiClient {
       timeoutMs?: number;
       signal?: AbortSignal;
       headers?: Record<string, string>;
+      /** Set for the single retry after a `304` that had no stored body. */
+      unconditional?: boolean;
     } = {}
   ): Promise<T> {
     const authenticated = options.authenticated ?? true;
@@ -342,6 +393,10 @@ export class NexusApiClient {
     if (options.body !== undefined) {
       headers["Content-Type"] = "application/json";
     }
+    const cacheKey = authenticated ? this.cacheKey(method, pathWithQuery) : null;
+    const generation = this.cacheGeneration;
+    const cached = cacheKey !== null && !options.unconditional ? this.responseCache.get(cacheKey) : undefined;
+    if (cached) headers["If-None-Match"] = cached.etag;
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 20_000);
@@ -372,6 +427,16 @@ export class NexusApiClient {
       options.signal?.removeEventListener("abort",abort);
     }
 
+    // A 304 sits in the 3xx range but revalidates our own stored body; handle it first.
+    if (cacheKey !== null && response.status === 304) {
+      if (cached && generation === this.cacheGeneration) {
+        this.rememberResponse(cacheKey, cached);
+        return cached.body as T;
+      }
+      if (!options.unconditional) return this.request<T>(method, pathWithQuery, { ...options, unconditional: true });
+      throw new NexusApiError("unavailable", "The host revalidated a response that is not cached", 304);
+    }
+
     // Never follow cross-origin redirects with credentials.
     if (isRedirectResponse(response)) {
       throw new NexusApiError("tls", "Unexpected redirect rejected for security", response.status, "redirect_blocked");
@@ -392,9 +457,15 @@ export class NexusApiClient {
       const msg = typeof parsed?.message === "string" ? parsed.message : code ?? `HTTP ${response.status}`;
       const kind = classifyHttpStatus(response.status, code);
       if (response.status === 401 && authenticated) {
-        this.onUnauthorized?.();
+        this.unauthorized();
       }
       throw new NexusApiError(kind, msg, response.status, code, parsed ?? text);
+    }
+
+    if (cacheKey !== null && generation === this.cacheGeneration) {
+      const etag = response.headers.get("etag");
+      if (etag && parsed) this.rememberResponse(cacheKey, { etag, body: parsed });
+      else this.responseCache.delete(cacheKey);
     }
 
     return (parsed ?? {}) as T;
@@ -1458,7 +1529,7 @@ export class NexusApiClient {
         throw new NexusApiError("tls", "Unexpected redirect rejected for security", response.status, "redirect_blocked");
       }
       if (!response.ok) {
-        if (response.status === 401) this.onUnauthorized?.();
+        if (response.status === 401) this.unauthorized();
         throw new NexusApiError(classifyHttpStatus(response.status), `HTTP ${response.status}`, response.status);
       }
       const declared = Number(response.headers.get("content-length") ?? "");

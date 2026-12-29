@@ -100,6 +100,7 @@ export function AuthProvider({ children, onClearCaches }: {
     await serial(async () => {
       const current = hostsRef.current.find(h => h.profile.serverId === serverId);
       if (!current?.token || (epoch !== undefined && current.epoch !== epoch)) return;
+      current.client?.clearResponseCache();
       await deleteSecureToken(serverId);
       publish(hostsRef.current.map(h => h === current ? { ...h, client: null, token: null, epoch: ++epochRef.current } : h));
       await cacheCallback.current?.(serverId);
@@ -110,6 +111,7 @@ export function AuthProvider({ children, onClearCaches }: {
     const epoch = ++epochRef.current;
     return { profile, token, epoch, client: token ? new NexusApiClient({
       origin: profile.origin, token, allowLoopbackHttp: true,
+      conditionalGet: { serverId: profile.serverId, deviceId: profile.deviceId, authGeneration: epoch },
       onUnauthorized: () => void markRevoked(profile.serverId, epoch).catch(()=>undefined)
     }) : null };
   }, [markRevoked]);
@@ -143,6 +145,7 @@ export function AuthProvider({ children, onClearCaches }: {
         displayName: previous?.profile.displayName ?? new URL(origin).host,
         deviceId: result.deviceId, deviceName: result.deviceName, pairedAt: result.createdAt
       };
+      previous?.client?.clearResponseCache();
       if(previous)publish(hostsRef.current.map(h=>h===previous?{...h,client:null,token:null,epoch:++epochRef.current}:h));
       await cacheCallback.current?.(profile.serverId);
       await saveSecureToken(profile.serverId, result.token);
@@ -173,6 +176,7 @@ export function AuthProvider({ children, onClearCaches }: {
       // Do not silently claim a remote revocation succeeded when the host is unreachable.
       await host.client.revokeSelf();
     }
+    host.client?.clearResponseCache();
     await deleteSecureToken(serverId);
     const remaining = hostsRef.current.filter(h => h.profile.serverId !== serverId);
     await persist(remaining);
