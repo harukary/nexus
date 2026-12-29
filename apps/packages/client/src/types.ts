@@ -690,6 +690,18 @@ export interface TimelinePage {
   hasMoreOlder:boolean;
   hasMoreNewer:boolean;
 }
+/** A block the reader already holds, offered back so an unchanged one is not resent. */
+export interface TimelineBlockRef {id:number;digest:string}
+/** `digest` covers the whole block as returned, not only its text. */
+export type TimelineDeltaBlock=TimelineBlockRef&({unchanged:true}|{block:TimelineBlock});
+/** The same range and order as TimelinePage. Only answered to X-Nexus-Timeline-Blocks. */
+export interface TimelineDeltaPage {
+  view:"delta";
+  blocks:TimelineDeltaBlock[];
+  latestSeq:number;
+  hasMoreOlder:boolean;
+  hasMoreNewer:boolean;
+}
 export interface TimelineCursor {
   limit?:number;
   before?:number;

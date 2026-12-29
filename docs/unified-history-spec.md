@@ -44,6 +44,8 @@ Responses to Codex approvals and questions return after the local stdio write co
 
 List Threads with `GET /api/conversations`. Get individual messages with `GET /api/conversations/:id/messages`. The mobile conversation screen reads history per input with `GET /api/conversations/:id/timeline`. Thread list search uses stored bodies and titles. Stored history is available even when a backend is stopped.
 
+A reader that already holds blocks may send `X-Nexus-Timeline-Blocks: <id>.<digest>,...` (at most 20; a digest is 32 lowercase hex characters). The cursor, range and order do not change. The answer then carries `view: "delta"`, and each block is `{id, digest, unchanged: true}` when the digest of the whole returned block matches, or `{id, digest, block}` otherwise. Send 32 zeros for a block whose digest is not known. Without the header, or with a malformed one, the full page is returned as before.
+
 The timeline projects, in message ID order, one block from an input up to just before the next input. The default is the latest single block; `before` and `after` take a block's first ID, and `limit` sets the number of blocks (5 on mobile). `around` returns the one block containing the given message. `hasMoreOlder` and `hasMoreNewer` mark the ends of history. Input boundaries are kept even when Steer puts several inputs in one native turn.
 
 Consecutive work items are returned only as an aggregate: range IDs, count, running count, and revision. Details are loaded 50 at a time with `GET /api/conversations/:id/timeline/work?first=<id>&last=<id>`, passing `nextAfter` as `after`. Ranges containing another Thread's IDs or normal messages are rejected. Intermediate assistant bodies keep their order.

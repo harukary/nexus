@@ -73,6 +73,23 @@ const timelineQuery=z.object({limit:z.coerce.number().int().min(1).max(20).defau
     [v.before,v.after,v.around,v.from].filter(x=>x!==undefined).length<=1&&(v.through===undefined||v.from!==undefined));
 const timelineWorkQuery=z.object({first:timelineId,last:timelineId,after:timelineId.optional(),
   limit:z.coerce.number().int().min(1).max(100).default(50)}).strict();
+// Optional X-Nexus-Timeline-Blocks: "<block id>.<digest>" for blocks the reader holds.
+const TIMELINE_DIGEST_LENGTH=32;
+const TIMELINE_KNOWN_LIMIT=20;
+const timelineBlockRef=`[1-9]\\d{0,15}\\.[0-9a-f]{${TIMELINE_DIGEST_LENGTH}}`;
+const timelineBlocksHeader=new RegExp(`^${timelineBlockRef}(,${timelineBlockRef}){0,${TIMELINE_KNOWN_LIMIT-1}}$`);
+const timelineBlocksHeaderMax=TIMELINE_KNOWN_LIMIT*(16+1+TIMELINE_DIGEST_LENGTH+1);
+/** Null for an absent or malformed header, which is answered with the full page. */
+function knownTimelineBlocks(header:string|string[]|undefined):Map<number,string>|null{
+  if(typeof header!=="string"||header.length>timelineBlocksHeaderMax||!timelineBlocksHeader.test(header))return null;
+  const known=new Map<number,string>();
+  for(const entry of header.split(",")){
+    const [id,digest]=entry.split(".") as [string,string];
+    if(!Number.isSafeInteger(Number(id))||known.has(Number(id)))return null;
+    known.set(Number(id),digest);
+  }
+  return known;
+}
 const fileRefSchema = z.object({
   kind:z.enum(["file","directory"]).optional(),
   rootId: z.string().min(1).max(128),
@@ -898,8 +915,15 @@ export function registerConversationRoutes(secured: FastifyInstance, deps: {
     const page=repo.listTimeline(ws,id,{limit,...(before!==undefined?{before}:{}),...(after!==undefined?{after}:{}),
       ...(around!==undefined?{around}:{}),...(from!==undefined?{from}:{}),...(through!==undefined?{through}:{})});
     if(!page)return reply.code(404).send({error:"timeline_boundary_not_found"});
-    return {...page,blocks:page.blocks.map(block=>({...block,parts:block.parts.map(part=>
-      part.kind==="message"?{kind:"message",message:toTimelineMessageDto(id,part.message)}:part)}))};
+    const blocks=page.blocks.map(block=>({...block,parts:block.parts.map(part=>
+      part.kind==="message"?{kind:"message" as const,message:toTimelineMessageDto(id,part.message)}:part)}));
+    const known=knownTimelineBlocks(request.headers["x-nexus-timeline-blocks"]);
+    if(!known)return {...page,blocks};
+    return {...page,view:"delta",blocks:blocks.map(block=>{
+      // The digest covers the returned block, so any visible change resends it.
+      const digest=createHash("sha256").update(JSON.stringify(block)).digest("hex").slice(0,TIMELINE_DIGEST_LENGTH);
+      return known.get(block.id)===digest?{id:block.id,digest,unchanged:true}:{id:block.id,digest,block};
+    })};
   });
   secured.get("/api/conversations/:id/timeline/work",async(request,reply)=>{
     const {id}=conversationIdParams.parse(request.params);

@@ -897,6 +897,14 @@ export class NexusApiClient {
     return this.request("GET",`/api/conversations/${encodeURIComponent(id)}/timeline?${query}`,{signal});
   }
 
+  /** Offers the blocks already held. An older Host answers with a full TimelinePage. */
+  getTimelineDelta(id:string,cursor:TimelineCursor,known:readonly import("./types").TimelineBlockRef[],signal?:AbortSignal):Promise<TimelinePage|import("./types").TimelineDeltaPage>{
+    const query=new URLSearchParams();
+    for(const [key,value] of Object.entries(cursor))if(value!==undefined)query.set(key,String(value));
+    const headers:Record<string,string>=known.length?{"X-Nexus-Timeline-Blocks":known.map(block=>`${block.id}.${block.digest}`).join(",")}:{};
+    return this.request("GET",`/api/conversations/${encodeURIComponent(id)}/timeline?${query}`,{signal,headers});
+  }
+
   getTimelineWork(id:string,cursor:{first:number;last:number;after?:number;limit?:number},signal?:AbortSignal):Promise<TimelineWorkPage>{
     const query=new URLSearchParams();
     for(const [key,value] of Object.entries(cursor))if(value!==undefined)query.set(key,String(value));

@@ -1,4 +1,4 @@
-import type { BackendKind, ConversationMessage, TimelineBlock, TimelinePage, TimelinePart } from "./types";
+import type { BackendKind, ConversationMessage, TimelineBlock, TimelineBlockRef, TimelineCursor, TimelineDeltaPage, TimelinePage, TimelinePart } from "./types";
 
 export type TimelineEntry=
   | {kind:"user"|"assistant"|"automated";msg:ConversationMessage;firstId:number;lastId:number;running:boolean}
@@ -77,6 +77,65 @@ export function shareTimelinePage(previous:TimelinePage|null|undefined,next:Time
   const unchanged=blocks.length===previous.blocks.length&&blocks.every((block,index)=>block===previous.blocks[index]);
   if(unchanged&&previous.latestSeq===next.latestSeq&&previous.hasMoreOlder===next.hasMoreOlder&&previous.hasMoreNewer===next.hasMoreNewer)return previous;
   return {...next,blocks:unchanged?previous.blocks:blocks};
+}
+
+/** Offered for a block whose digest is not known yet; no content matches it. */
+export const UNKNOWN_BLOCK_DIGEST="0".repeat(32);
+
+/** Rebuilds the complete page from the blocks that were offered. Returns null
+ * when the answer cannot be trusted against that basis, so the caller reads the
+ * full page instead. The Host's block order is authoritative.
+ */
+export function restoreTimelinePage(delta:TimelineDeltaPage,basis:ReadonlyMap<number,{digest:string;block:TimelineBlock}>):TimelinePage|null{
+  const seen=new Set<number>(),blocks:TimelineBlock[]=[];
+  for(const entry of delta.blocks){
+    if(seen.has(entry.id))return null;
+    seen.add(entry.id);
+    if("block" in entry){
+      if(entry.block.id!==entry.id)return null;
+      blocks.push(entry.block);
+    }else{
+      const known=basis.get(entry.id);
+      if(!known||known.digest!==entry.digest)return null;
+      blocks.push(known.block);
+    }
+  }
+  return {blocks,latestSeq:delta.latestSeq,hasMoreOlder:delta.hasMoreOlder,hasMoreNewer:delta.hasMoreNewer};
+}
+
+interface TimelineReader {
+  getTimeline(id:string,cursor:TimelineCursor,signal?:AbortSignal):Promise<TimelinePage>;
+  getTimelineDelta(id:string,cursor:TimelineCursor,known:readonly TimelineBlockRef[],signal?:AbortSignal):Promise<TimelinePage|TimelineDeltaPage>;
+}
+
+/** Re-reads a mounted range, receiving only the blocks that changed. Digests
+ * belong to the block objects they arrived with, and to the client and Thread
+ * that read them, so a replaced block or another owner is simply unknown.
+ */
+export function createTimelineRefresher(){
+  const digests=new WeakMap<TimelineBlock,{client:TimelineReader;id:string;digest:string}>();
+  return async function refresh(client:TimelineReader,id:string,cursor:TimelineCursor,
+    mounted:TimelinePage,signal?:AbortSignal):Promise<{page:TimelinePage;remember:(published:TimelinePage)=>void}>{
+    const basis=new Map<number,{digest:string;block:TimelineBlock}>();
+    for(const block of mounted.blocks.slice(-TIMELINE_WINDOW_LIMIT)){
+      const known=digests.get(block);
+      basis.set(block.id,{block,digest:known&&known.client===client&&known.id===id?known.digest:UNKNOWN_BLOCK_DIGEST});
+    }
+    const response=await client.getTimelineDelta(id,cursor,[...basis].map(([blockId,value])=>({id:blockId,digest:value.digest})),signal);
+    // An older Host ignores the header and answers with the full page.
+    if(!("view" in response))return {page:response,remember:()=>undefined};
+    const page=restoreTimelinePage(response,basis);
+    // One full read without the header, which cannot answer with a delta again.
+    if(!page)return {page:await client.getTimeline(id,cursor,signal),remember:()=>undefined};
+    return {page,remember:published=>{
+      const received=new Map(response.blocks.map(entry=>[entry.id,entry.digest]));
+      // Publishing may rebuild a changed block to share its unchanged parts.
+      for(const block of published.blocks){
+        const digest=received.get(block.id);
+        if(digest)digests.set(block,{client,id,digest});
+      }
+    }};
+  };
 }
 
 /** Whether a scroll position keeps following the latest content. Only moving

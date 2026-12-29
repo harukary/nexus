@@ -1330,6 +1330,82 @@ describe("common conversation routes",()=>{
     expect((await get(id,"/sync?after=0&view=timeline")).json().messages).toEqual([]);
   });
 
+  it("resends only the timeline blocks whose returned content changed",async()=>{
+    const ctx=fresh();
+    const ws="default",repo=ctx.store.conversations,id=await create(ctx);
+    const addTurn=(key:string)=>{
+      repo.reserveSend({workspaceId:ws,conversationId:id,actorId:"operator",requestId:key,requestHash:key});
+      return repo.acceptedSend({workspaceId:ws,conversationId:id,actorId:"operator",requestId:key,origin:"human",inputKey:key,text:key,
+        backendKind:"codex",backendSessionId:"s",turnId:"t-"+key,mode:"start"});
+    };
+    const output=(turnId:string,itemKey:string,kind:"assistant"|"tool",text:string,phase="final")=>
+      repo.upsertOutput({workspaceId:ws,conversationId:id,generation:0,backendKind:"codex",backendSessionId:"s",turnId,itemKey,
+        kind,phase,text,mediaUrls:[],sourceKey:itemKey+":"+text+":"+phase});
+    addTurn("first");output("t-first","a1","assistant","one");
+    addTurn("second");output("t-second","a2","assistant","two","streaming");
+    const url=`/api/conversations/${id}/timeline?limit=20`;
+    const read=async(header?:string)=>{
+      const response=await ctx.app.inject({method:"GET",url,headers:{...auth,...(header!==undefined?{"x-nexus-timeline-blocks":header}:{})}});
+      expect(response.statusCode,response.body).toBe(200);
+      return response.json();
+    };
+    const zero="0".repeat(32);
+    const full=await read();
+    expect(full).not.toHaveProperty("view");
+    const ids=full.blocks.map((block:{id:number})=>block.id) as number[];
+    type Entry={id:number;digest:string;unchanged?:true;block?:unknown};
+    const seeded=await read(ids.map(blockId=>blockId+"."+zero).join(","));
+    expect(seeded).toMatchObject({view:"delta",latestSeq:full.latestSeq,hasMoreOlder:false,hasMoreNewer:false});
+    expect(seeded.blocks.map((entry:Entry)=>entry.block)).toEqual(full.blocks);
+    let held=new Map<number,string>(seeded.blocks.map((entry:Entry)=>[entry.id,entry.digest]));
+    const header=()=>[...held].map(([blockId,digest])=>blockId+"."+digest).join(",");
+    /** Reads against what is held and returns the IDs whose content was resent. */
+    const resent=async()=>{
+      const delta=await read(header());
+      expect(delta.view).toBe("delta");
+      const plain=await read();
+      const sent=(delta.blocks as Entry[]).filter(entry=>!entry.unchanged);
+      for(const entry of sent)expect(entry.block).toEqual(plain.blocks.find((block:{id:number})=>block.id===entry.id));
+      expect(delta.blocks.map((entry:Entry)=>entry.id)).toEqual(plain.blocks.map((block:{id:number})=>block.id));
+      held=new Map((delta.blocks as Entry[]).map(entry=>[entry.id,entry.digest]));
+      return sent.map(entry=>entry.id);
+    };
+    expect(await resent()).toEqual([]);
+    // Body text of one block.
+    output("t-second","a2","assistant","two, longer","streaming");
+    expect(await resent()).toEqual([ids[1]]);
+    // A late change to an earlier block.
+    output("t-first","a1","assistant","one, revised");
+    expect(await resent()).toEqual([ids[0]]);
+    // A new work group, then only a change inside it.
+    output("t-second","w","tool","run","streaming");
+    expect(await resent()).toEqual([ids[1]]);
+    output("t-second","w","tool","run again","streaming");
+    expect(await resent()).toEqual([ids[1]]);
+    // Turn state alone.
+    repo.markTurn({workspaceId:ws,backendKind:"codex",backendSessionId:"s",turnId:"t-second",status:"completed"});
+    expect(await resent()).toEqual([ids[1]]);
+    // Attachments.
+    const artifact=ctx.store.artifacts.createArtifact({id:"art_fixture",workspaceId:ws,conversationId:id,originalName:"a.txt",
+      mimeType:"text/plain",sizeBytes:1,sha256:"0".repeat(64),storageKey:"fixture",uploadedBy:"operator"});
+    repo.appendAssistantArtifactMessage({workspaceId:ws,conversationId:id,requestId:"attach",text:"file",artifactIds:[artifact.id],
+      backendKind:"codex",backendSessionId:"s",turnId:"t-second"});
+    expect(await resent()).toEqual([ids[1]]);
+    // A new input closes the old tail and adds a block.
+    addTurn("third");
+    const before=new Set(held.keys());
+    const added=await resent();
+    expect(added).toHaveLength(1);
+    expect(before.has(added[0]!)).toBe(false);
+
+    const valid=header();
+    for(const invalid of ["","x","1.abc",ids[0]+"."+"A".repeat(32),valid+",",valid+", "+ids[0]+"."+zero,
+      ids[0]+"."+zero+","+ids[0]+"."+zero,"9".repeat(16)+"."+zero,
+      Array.from({length:21},(_,index)=>index+1+"."+zero).join(","),"1".repeat(5000)]){
+      expect(await read(invalid),invalid.slice(0,80)).toEqual(await read());
+    }
+  });
+
   it("shows replaced Homes in a Bot's timeline as history outside its context",async()=>{
     const ctx=fresh({backend:{sendUserMessage:async()=>({threadId:"home-thread",turnId:"home-turn"})}});
     const ws="default";
