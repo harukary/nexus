@@ -150,12 +150,11 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
     });
   };
 
-  // Device enrollment alone can be initiated using the local gateway credential.
-  // Require an independent Host-side pin even for a valid mobile operator.
+  // Route restrictions prevent accidental cross-Bot chatter rather than adversarial isolation.
+  // Any paired mobile_operator device may manage routes; non-device gateway callers stay forbidden.
   const operator = (request: object) => {
     const actor = getRequestActor(request);
-    const pins = process.env.NEXUS_BOT_MESSAGING_OPERATOR_DEVICE_IDS?.split(",").map(s => s.trim());
-    if (actor?.kind !== "device" || !pins?.includes(actor.deviceId)) throw new Error("bot_caller_forbidden");
+    if (actor?.kind !== "device" || actor.scope !== "mobile_operator") throw new Error("bot_caller_forbidden");
     return "device:" + actor.deviceId;
   };
   const base = "/api/bots/messaging";

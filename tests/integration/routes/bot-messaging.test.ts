@@ -37,10 +37,10 @@ it("runs the local CLI against an isolated Host with device-only approval, deliv
     } })).json();
     const device = { authorization: "Bearer " + paired.token };
     const list = (headers = host) => app.inject({ url: base + "/routes", headers });
-    expect((await list()).statusCode).toBe(403);
-    vi.stubEnv("NEXUS_BOT_MESSAGING_OPERATOR_DEVICE_IDS", "");
-    expect((await list(device)).statusCode).toBe(403);
-    vi.stubEnv("NEXUS_BOT_MESSAGING_OPERATOR_DEVICE_IDS", paired.deviceId);
+    const denied = await list();
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json().error).toBe("bot_caller_forbidden");
+    expect((await list({ authorization: "Bearer unpaired-token" })).statusCode).toBe(401);
     expect((await list(device)).json()).toMatchObject({ revision: 0, routes: [] });
     const leader = (await app.inject({ url: "/api/bots", headers: host })).json().bots[0];
     const create = async (slug: string) => (await post("/api/bots/agent/create", {

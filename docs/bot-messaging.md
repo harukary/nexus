@@ -4,9 +4,9 @@ A workspace starts at revision zero with no routes. The default action is always
 
 ## Operator access
 
-Set `NEXUS_BOT_MESSAGING_OPERATOR_DEVICE_IDS` in the Host process environment to a comma-separated list of trusted paired device IDs. Leave it unset to deny all messaging management requests. Obtain IDs from an independently verified pairing. Keep the device credentials separate from agent processes. The ordinary gateway credential can start device enrollment, so pairing alone is insufficient. The Host and its local OS account remain trusted. The shared local gateway credential does not isolate hostile local processes from one another.
+Route restrictions are intended to prevent accidental cross-Bot messages and confusion, not to provide adversarial isolation against local processes. Any paired `mobile_operator` device (Desktop or Mobile) can manage messaging routes under `/api/bots/messaging` without extra environment variables. Callers authenticated only with the shared local gateway credential (no paired device identity) are still rejected with `403 bot_caller_forbidden`. The Host and its local OS account remain trusted.
 
-Under `/api/bots/messaging` only pinned devices can use these operations.
+Under `/api/bots/messaging` paired `mobile_operator` devices can use these operations.
 
 | Method and path | Behavior |
 | --- | --- |

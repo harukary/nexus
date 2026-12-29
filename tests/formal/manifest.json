@@ -2245,7 +2245,7 @@
         },
         {
           "path": "src/server/http/routes/bot-routes.ts",
-          "contract": "Agent route proposals require a current Home. Only pinned device actors may approve, replace or revert."
+          "contract": "Agent route proposals require a current Home. Only paired mobile_operator device actors may approve, replace or revert."
         },
         {
           "path": "src/server/http/device-auth.ts",
@@ -2312,8 +2312,8 @@
           "property": "OperatorAuthorizationBound"
         }
       ],
-      "reviewedCommit": "5d2dbdae5a6a0c3a02ed797fef2de49d63737f59",
-      "fingerprint": "224837aa33122eca3caadc07e23c65796d20fe847193e2cc267701a95cdf24ec"
+      "reviewedCommit": "c8454842480b1918229278448c3f0a959b6b2f86",
+      "fingerprint": "96efb06bef23e04e55527089a7d1ee006c30992a0a9ccac143ded74f739cca47"
     },
     {
       "id": "bot-message-protocol",

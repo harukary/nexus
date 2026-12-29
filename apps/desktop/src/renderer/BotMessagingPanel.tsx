@@ -187,7 +187,7 @@ export function BotMessagingPanel({ host, bots }: { host: HostStatus; bots: BotS
             : kind === "request_conflict"
               ? "Request ID conflicted with a different operation. Reload and try again."
               : kind === "operator_required"
-                ? "Operator access is not enabled for this device."
+                ? "Manage messaging routes from a paired Desktop or Mobile device."
                 : kind === "unsupported"
                   ? "This host does not support Bot messaging routes."
                   : err instanceof Error
@@ -225,16 +225,12 @@ export function BotMessagingPanel({ host, bots }: { host: HostStatus; bots: BotS
     }
     if (access === "operator_required") {
       return (
-        <section className="ui-card bots-card" aria-label="Operator access required">
+        <section className="ui-card bots-card" aria-label="Paired device required">
           <header>
-            <strong>Operator access required</strong>
+            <strong>Paired device required</strong>
           </header>
           <p className="meta">
-            This device is not pinned as a messaging operator on this host. Add its device ID to{" "}
-            <code>NEXUS_BOT_MESSAGING_OPERATOR_DEVICE_IDS</code> on the host and restart the host to manage routes or approve proposals.
-          </p>
-          <p className="meta">
-            Device ID: <code>{host.deviceId}</code>
+            Manage Bot-to-Bot messaging routes and approve proposals from a paired Desktop or Mobile device.
           </p>
           <div className="inline-actions">
             <button className="secondary" onClick={() => void reload()}>Retry</button>

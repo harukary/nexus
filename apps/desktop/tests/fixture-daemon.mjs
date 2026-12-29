@@ -113,19 +113,12 @@ async function create(name) {
     ],hasMore:false,nextCursor:null})
   }});
   fixtures.push(ctx);
-  if(process.env.NEXUS_BOT_MESSAGING_FIXTURE==="1"&&name==="Alpha"){
-    // Pin Alpha's paired devices as messaging operators while leaving Beta unpinned (403 check).
-    ctx.app.addHook("onSend",async(request,_reply,payload)=>{
-      if(request.method==="POST"&&request.url==="/api/devices/pair"&&typeof payload==="string"){
-        try{
-          const paired=JSON.parse(payload);
-          if(typeof paired.deviceId==="string"){
-            const existing=(process.env.NEXUS_BOT_MESSAGING_OPERATOR_DEVICE_IDS||"").split(",").map(s=>s.trim()).filter(Boolean);
-            if(!existing.includes(paired.deviceId))process.env.NEXUS_BOT_MESSAGING_OPERATOR_DEVICE_IDS=[...existing,paired.deviceId].join(",");
-          }
-        }catch{/* ignore non-JSON */}
+  if(process.env.NEXUS_BOT_MESSAGING_FIXTURE==="1"&&name==="Beta"){
+    // Simulate a legacy/unsupported Host denying messaging routes with 403 device_scope_forbidden.
+    ctx.app.addHook("onRequest",async(request,reply)=>{
+      if(request.url.split("?")[0].startsWith("/api/bots/messaging/")){
+        return reply.code(403).send({error:"device_scope_forbidden"});
       }
-      return payload;
     });
   }
   const common=path.join(ctx.env.NEXUS_HOME,"global");

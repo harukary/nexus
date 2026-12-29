@@ -290,7 +290,7 @@ describe("Bot messaging client, diffing and compatibility", () => {
     ]);
   });
 
-  it("classifies legacy/review Host 403/404, unpinned operator 403, and 409 conflicts", () => {
+  it("classifies legacy/review Host 403/404, non-device operator 403, and 409 conflicts", () => {
     expect(classifyBotMessagingError(new NexusApiError("not_found", "Not found", 404))).toBe("unsupported");
     expect(classifyBotMessagingError(new NexusApiError("forbidden", "Scope denied", 403, "device_scope_forbidden"))).toBe("unsupported");
     expect(classifyBotMessagingError(new NexusApiError("forbidden", "Forbidden", 403, "bot_caller_forbidden"))).toBe("operator_required");

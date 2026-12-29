@@ -221,7 +221,7 @@ export function BotMessagingView({
             : kind === "request_conflict"
               ? L("requestId が別の操作と競合しました。再読込してやり直してください。", "Request ID conflicted with a different operation. Reload and try again.")
               : kind === "operator_required"
-                ? L("この端末には operator 権限がありません。", "Operator access is not enabled for this device.")
+                ? L("ペア済み端末（Desktop / Mobile）から操作してください。", "Manage messaging routes from a paired Desktop or Mobile device.")
                 : kind === "unsupported"
                   ? L("このホストは Bot 間通信設定に未対応です。", "This host does not support Bot messaging routes.")
                   : err instanceof Error
@@ -282,16 +282,13 @@ export function BotMessagingView({
           ) : access === "operator_required" ? (
             <View style={[styles.card, { backgroundColor: colors.bg.canvas, borderColor: colors.border.default }]}>
               <Text style={{ color: colors.fg.primary, fontWeight: "700", fontSize: 15 }}>
-                {L("Operator 権限が必要です", "Operator access required")}
+                {L("ペア済み端末からの操作が必要です", "Paired device required")}
               </Text>
               <Text style={{ color: colors.fg.secondary, fontSize: 13, lineHeight: 19 }}>
                 {L(
-                  "この端末は通信設定の operator として登録されていません。ホストの環境変数 NEXUS_BOT_MESSAGING_OPERATOR_DEVICE_IDS にこの端末 ID を設定して再起動してください。",
-                  "This device is not pinned as a messaging operator on this host. Add its device ID to NEXUS_BOT_MESSAGING_OPERATOR_DEVICE_IDS on the host and restart the host."
+                  "Bot 間通信ルートの管理や提案の承認は、ペア済み端末（Desktop / Mobile）から操作してください。",
+                  "Manage Bot-to-Bot messaging routes and approve proposals from a paired Desktop or Mobile device."
                 )}
-              </Text>
-              <Text selectable style={{ color: colors.fg.primary, fontSize: 12, fontFamily: "monospace" }}>
-                Device ID: {host.profile.deviceId}
               </Text>
               <ActionButton label={L("再試行", "Retry")} onPress={() => void reload()} />
             </View>

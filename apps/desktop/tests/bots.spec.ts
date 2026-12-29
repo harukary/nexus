@@ -75,7 +75,7 @@ test("closes a Bot question without answering and keeps memory undo only in Setu
   }
 });
 
-test("manages Bot messaging routes, proposals, operator protection, revert, unpinned 403 and peer_bot Home display",async()=>{
+test("manages Bot messaging routes, proposals, operator protection, revert, unsupported 403 and peer_bot Home display",async()=>{
   const profile=await mkdtemp(join(tmpdir(),"nexus-desktop-bot-msg-"));
   const fixture=spawn(process.execPath,["--import","tsx",resolve("tests/fixture-daemon.mjs")],
     {cwd:resolve("../.."),stdio:["pipe","pipe","pipe"],env:{...process.env,NEXUS_BOT_MESSAGING_FIXTURE:"1"}});
@@ -88,7 +88,7 @@ test("manages Bot messaging routes, proposals, operator protection, revert, unpi
     });
     app=await electron.launch({args:[resolve("."),"--user-data-dir="+profile]});
     const page=await app.firstWindow();
-    // Connect both Alpha (operator pinned) and Beta (unpinned 403).
+    // Connect both Alpha (paired device allowed without env pin) and Beta (legacy 403).
     await page.getByRole("button",{name:"Connect a host",exact:true}).click();
     await page.getByLabel("Connection name").fill(hosts[0]!.name);
     await page.getByLabel("Pairing JSON").fill(hosts[0]!.qrPayload);
@@ -137,10 +137,10 @@ test("manages Bot messaging routes, proposals, operator protection, revert, unpi
     await expect(view.getByText("Messaging enabled",{exact:true})).toBeVisible();
     await expect(view.getByText(/Revision 5 · Default action:/)).toBeVisible();
 
-    // Switch to Beta (unpinned device) -> gentle 403 operator guidance without breaking Bots.
+    // Switch to Beta (unsupported 403 host) -> gentle unavailable guidance without breaking Bots.
     await page.locator(".sidebar").getByRole("button",{name:"Beta"}).click();
-    await expect(view.getByText("Operator access required")).toBeVisible();
-    await expect(view.getByText("NEXUS_BOT_MESSAGING_OPERATOR_DEVICE_IDS")).toBeVisible();
+    await expect(view.getByText("Messaging routes unavailable on this host")).toBeVisible();
+    await expect(view.getByText(/Update the host to manage routes/)).toBeVisible();
     await view.getByRole("button",{name:/Back to/}).click();
     await expect(view.getByRole("tab",{name:"Chat",exact:true})).toBeVisible();
   }finally{
