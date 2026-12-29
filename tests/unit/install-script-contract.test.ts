@@ -139,6 +139,97 @@ describe("install script contract", () => {
     }
   });
 
+  it("preflights both CLI wrappers without writing and never half-updates them", () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nexus-wrapper-preflight-")));
+    try {
+      const home = path.join(root, "home"), bin = path.join(home, "bin");
+      fs.mkdirSync(bin, { recursive: true });
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: root };
+      const run = (args: string[], runEnv = env) =>
+        spawnSync("/bin/bash", [path.join(repoRoot, "scripts/install-cli.sh"), ...args], { env: runEnv, encoding: "utf8" });
+      const check = () => run(["--check", home, "false", "false"]);
+      const install = () => run([home, "false", "false"]);
+      const nexus = path.join(bin, "nexus"), control = path.join(bin, "nexusctl");
+
+      expect(check().status).toBe(0);
+      expect(fs.readdirSync(bin)).toEqual([]);
+
+      const noHome = { ...env };
+      delete noHome.HOME;
+      for (const args of [["--check", home, "true", "false"], [home, "true", "false"]]) {
+        const result = run(args, noHome);
+        expect(result.status).toBe(1);
+        expect(result.stderr).toContain("HOME is not set");
+      }
+      expect(fs.readdirSync(bin)).toEqual([]);
+
+      // A stale but owned nexus must stay untouched when nexusctl is rejected.
+      const stale = ["#!/usr/bin/env bash", "set -euo pipefail", "NEXUS_HOME='" + home + "'",
+        "REPO_DIR='" + repoRoot + "'", "export NEXUS_HOME", 'exec "${REPO_DIR}/bin/nexus" "$@"', ""].join("\n");
+      fs.writeFileSync(nexus, stale, { mode: 0o700 });
+      const conflicts: [string, () => void][] = [
+        ["wrapper already exists and differs", () => fs.writeFileSync(control, "hand edited\n", { mode: 0o700 })],
+        ["invalid wrapper", () => fs.symlinkSync(path.join(root, "elsewhere"), control)],
+        ["invalid wrapper", () => fs.mkdirSync(control)],
+      ];
+      for (const [message, createConflict] of conflicts) {
+        createConflict();
+        for (const result of [check(), install()]) {
+          expect(result.status).toBe(1);
+          expect(result.stderr).toContain(message);
+        }
+        expect(fs.readFileSync(nexus, "utf8")).toBe(stale);
+        expect(fs.readdirSync(bin).sort()).toEqual(["nexus", "nexusctl"]);
+        fs.rmSync(control, { recursive: true, force: true });
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("preflights a staged release against the stable pointer for migration and upgrade", () => {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nexus-wrapper-upgrade-")));
+    try {
+      const home = path.join(root, "home"), legacy = path.join(root, "legacy checkout");
+      const current = path.join(home, "runtime/current");
+      fs.mkdirSync(path.join(home, "bin"), { recursive: true });
+      const release = (name: string) => {
+        const dir = path.join(home, "runtime/releases", name);
+        fs.mkdirSync(path.join(dir, "scripts"), { recursive: true });
+        fs.mkdirSync(path.join(dir, "bin"));
+        fs.copyFileSync(path.join(repoRoot, "scripts/install-cli.sh"), path.join(dir, "scripts/install-cli.sh"));
+        for (const tool of ["nexus", "nexusctl"]) fs.writeFileSync(path.join(dir, "bin", tool), "#!/bin/bash\n", { mode: 0o700 });
+        return dir;
+      };
+      const env = { ...process.env, HOME: root };
+      const run = (dir: string, args: string[]) =>
+        spawnSync("/bin/bash", [path.join(dir, "scripts/install-cli.sh"), ...args], { env, encoding: "utf8" });
+      const check = (dir: string, migrateFrom = "") => run(dir, ["--check", home, "false", "false", migrateFrom]);
+      const first = release("first"), second = release("second");
+      for (const tool of ["nexus", "nexusctl"]) {
+        fs.writeFileSync(path.join(home, "bin", tool), ["#!/usr/bin/env bash", "set -euo pipefail", "NEXUS_HOME='" + home + "'",
+          "REPO_DIR='" + legacy + "'", "export NEXUS_HOME", 'exec "${REPO_DIR}/bin/' + tool + '" "$@"', ""].join("\n"), { mode: 0o700 });
+      }
+
+      // First activation: no pointer yet, only the named legacy checkout is owned.
+      expect(check(first).status).toBe(1);
+      const migration = check(first, legacy);
+      expect(migration.status, migration.stderr).toBe(0);
+
+      fs.symlinkSync(first, current);
+      const installed = run(first, [home, "false", "false", legacy]);
+      expect(installed.status, installed.stderr).toBe(0);
+      // Upgrade: the pointer still selects the previous release during preflight.
+      const upgrade = check(second);
+      expect(upgrade.status, upgrade.stderr).toBe(0);
+
+      const installer = fs.readFileSync(path.join(repoRoot, "scripts/install.sh"), "utf8");
+      expect(installer).toContain('--check "$home_abs" "$link_local_bin" "$link_common_bin" "$legacy_root"');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("retains the exact managed Host and release when a login shell resolves another wrapper", () => {
     const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),"nexus-cli-selection-")));
     try {

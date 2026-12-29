@@ -481,8 +481,21 @@ if [[ "$start" == "true" ]]; then
   fi
 fi
 
-# A CLI link conflict must stop the install before anything is changed.
-bash "$repo_dir/scripts/install-cli.sh" --check "$home_abs" "$link_local_bin" "$link_common_bin"
+# Wrappers of a legacy checkout are owned on first managed activation, or while
+# its verified service is still registered.
+legacy_root=""
+if [[ "$previous_release" == "-" ]]; then
+  legacy_root="$legacy_checkout"
+elif [[ "$(uname -s)" == Darwin && -n "$legacy_checkout" && -f "$plist" ]]; then
+  owned_home="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:2' "$plist" 2>/dev/null || true)"
+  owned_repo="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:3' "$plist" 2>/dev/null || true)"
+  if [[ "$owned_home" == "$home_abs" && "$owned_repo" == "$legacy_checkout" ]]; then
+    legacy_root="$legacy_checkout"
+  fi
+fi
+
+# A CLI wrapper or link conflict must stop the install before anything is changed.
+bash "$repo_dir/scripts/install-cli.sh" --check "$home_abs" "$link_local_bin" "$link_common_bin" "$legacy_root"
 
 echo "Migrating user Context sources..." >&2
 run_install_context migrate-context-layout
@@ -490,20 +503,17 @@ run_install_context migrate-context-layout
 echo "Building effective Context..." >&2
 run_install_context sync-shared-context
 
-# Migrate only a verified stopped legacy service and its owned wrappers.
-legacy_root=""
+# Migrate only a verified stopped legacy service.
 if [[ "$(uname -s)" == Darwin && -f "$plist" ]]; then
   owned_home="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:2' "$plist" 2>/dev/null || true)"
   owned_repo="$(/usr/libexec/PlistBuddy -c 'Print :ProgramArguments:3' "$plist" 2>/dev/null || true)"
   if [[ "$owned_home" == "$home_abs" && -n "$legacy_checkout" && "$owned_repo" == "$legacy_checkout" ]]; then
     launchctl print "gui/$(id -u)/$label" >/dev/null 2>&1 && fail "stop the legacy daemon before migration"
-    legacy_root="$legacy_checkout"
-    bash "$repo_dir/scripts/setup-launchd-service.sh" uninstall --home "$home_abs" --repo-dir "$legacy_root" --label "$label"
+    bash "$repo_dir/scripts/setup-launchd-service.sh" uninstall --home "$home_abs" --repo-dir "$legacy_checkout" --label "$label"
   elif [[ "$owned_home" == "$home_abs" && "$owned_repo" != "$active_repo" ]]; then
     fail "existing service uses a different repository; resolve ownership before activation"
   fi
 fi
-if [[ "$previous_release" == "-" ]]; then legacy_root="$legacy_checkout"; fi
 node "$source_repo_dir/scripts/runtime-release.mjs" activate "$home_abs" "$repo_dir" "$source_revision" "$previous_release"
 bash "$repo_dir/scripts/install-cli.sh" "$home_abs" "$link_local_bin" "$link_common_bin" "$legacy_root"
 wrapper="${home_abs}/bin/nexusctl"

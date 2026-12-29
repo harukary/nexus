@@ -8,7 +8,7 @@ fail() {
 
 # Install only CLI entry points, without provisioning or restarting the host.
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-# --check reports link conflicts and writes nothing.
+# --check reports wrapper and link conflicts and writes nothing.
 check_only=false
 if [[ "${1:-}" == --check ]]; then check_only=true; shift; fi
 home_abs="${1:?absolute installation home required}"
@@ -91,26 +91,14 @@ if [[ "$link_common_bin" == preserve ]]; then
   done
 fi
 
-if [[ "$check_only" == true ]]; then
-  for name in nexus nexusctl; do
-    if [[ "$link_local_bin" == "true" && -n "${HOME:-}" ]]; then
-      ensure_symlink "${HOME}/.local/bin/$name" "$home_abs/bin/$name"
-    fi
-    if [[ "$link_common_bin" == "true" ]] && common_bin_dir="$(find_common_path_bin)"; then
-      ensure_symlink "$common_bin_dir/$name" "$home_abs/bin/$name"
-    fi
-    for dir in "${preserved_common_bins[@]+"${preserved_common_bins[@]}"}"; do
-      ensure_symlink "$dir/$name" "$home_abs/bin/$name"
-    done
-  done
-  exit 0
-fi
-
 home_q="$(sq "$home_abs")"
 # A managed installation has one stable pointer. Each CLI invocation resolves
 # its physical release root before loading any scripts from that release.
 active_repo="$home_abs/runtime/current"
-if [[ -L "$active_repo" && "$(cd "$active_repo" && pwd -P)" == "$repo_dir" ]]; then
+# A preflight from a release inside this installation precedes its activation,
+# so validate against the pointer it will use, not the one still selected.
+if [[ -L "$active_repo" && "$(cd "$active_repo" && pwd -P)" == "$repo_dir" ]] ||
+  [[ "$check_only" == true && "$(dirname "$repo_dir")" -ef "$home_abs/runtime/releases" ]]; then
   repo_q="$(sq "$active_repo")"
 else
   repo_q="$(sq "$repo_dir")"
@@ -154,23 +142,21 @@ exec "\${REPO_DIR}/bin/$name" "\$@"
 EOF
 }
 
-for name in nexus nexusctl; do
-  wrapper="${home_abs}/bin/$name"
+# Reads only. Accept an absent wrapper, the exact current bytes, or exact legacy
+# bytes, including the supported migration from a development checkout to the
+# stable release pointer.
+validate_wrapper() {
+  local name="$1" wrapper="$home_abs/bin/$1" old_repo_q
   [[ -x "$repo_dir/bin/$name" ]] || fail "missing executable: $name"
   if [[ -L "$wrapper" || ( -e "$wrapper" && ! -f "$wrapper" ) ]]; then fail "invalid wrapper: $wrapper"; fi
-  tmp_wrapper="$(mktemp "$home_abs/bin/.cli.XXXXXX")"
-  render_cli_wrapper "$name" "$repo_q" >"$tmp_wrapper"
-  replace_owned=false
-  if [[ -f "$wrapper" ]] && ! cmp -s "$tmp_wrapper" "$wrapper"; then
-    # Upgrade only exact legacy wrapper bytes, including the supported
-    # migration from a development checkout to the stable release pointer.
-    old_wrapper="$(mktemp "$home_abs/bin/.cli-old.XXXXXX")"
-    legacy_repos=("$repo_q")
-    if [[ -n "$migrate_from" && "$repo_q" == "$(sq "$active_repo")" ]]; then
-      legacy_repos+=("$(sq "$migrate_from")")
-    fi
-    for old_repo_q in "${legacy_repos[@]}"; do
-      cat >"$old_wrapper" <<EOF
+  [[ -f "$wrapper" ]] || return 0
+  if cmp -s <(render_cli_wrapper "$name" "$repo_q") "$wrapper"; then return 0; fi
+  local legacy_repos=("$repo_q")
+  if [[ -n "$migrate_from" && "$repo_q" == "$(sq "$active_repo")" ]]; then
+    legacy_repos+=("$(sq "$migrate_from")")
+  fi
+  for old_repo_q in "${legacy_repos[@]}"; do
+    if cmp -s - "$wrapper" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 NEXUS_HOME=$home_q
@@ -178,27 +164,46 @@ REPO_DIR=$old_repo_q
 export NEXUS_HOME
 exec "\${REPO_DIR}/bin/$name" "\$@"
 EOF
-      if cmp -s "$old_wrapper" "$wrapper"; then replace_owned=true; break; fi
-      render_cli_wrapper "$name" "$old_repo_q" >"$old_wrapper"
-      if cmp -s "$old_wrapper" "$wrapper"; then replace_owned=true; break; fi
-    done
-    rm -f "$old_wrapper"
-    if [[ "$replace_owned" != true ]]; then
-      rm -f "$tmp_wrapper"
-      fail "wrapper already exists and differs: $wrapper"
+    then return 0; fi
+    if cmp -s <(render_cli_wrapper "$name" "$old_repo_q") "$wrapper"; then return 0; fi
+  done
+  fail "wrapper already exists and differs: $wrapper"
+}
+
+if [[ "$link_local_bin" == "true" && -z "${HOME:-}" ]]; then
+  fail "HOME is not set; cannot create ~/.local/bin symlink"
+fi
+# Validate both before either is written.
+for name in nexus nexusctl; do
+  validate_wrapper "$name"
+done
+
+if [[ "$check_only" == true ]]; then
+  for name in nexus nexusctl; do
+    if [[ "$link_local_bin" == "true" ]]; then
+      ensure_symlink "${HOME}/.local/bin/$name" "$home_abs/bin/$name"
     fi
-  fi
-  if [[ -x "$wrapper" && "$replace_owned" != true ]]; then
-    unlink "$tmp_wrapper"
-  else
+    if [[ "$link_common_bin" == "true" ]] && common_bin_dir="$(find_common_path_bin)"; then
+      ensure_symlink "$common_bin_dir/$name" "$home_abs/bin/$name"
+    fi
+    for dir in "${preserved_common_bins[@]+"${preserved_common_bins[@]}"}"; do
+      ensure_symlink "$dir/$name" "$home_abs/bin/$name"
+    done
+  done
+  exit 0
+fi
+
+for name in nexus nexusctl; do
+  wrapper="${home_abs}/bin/$name"
+  # A validated wrapper is current or an owned legacy form; rewrite the latter.
+  if [[ ! -x "$wrapper" ]] || ! cmp -s <(render_cli_wrapper "$name" "$repo_q") "$wrapper"; then
+    tmp_wrapper="$(mktemp "$home_abs/bin/.cli.XXXXXX")"
+    render_cli_wrapper "$name" "$repo_q" >"$tmp_wrapper"
     chmod 700 "$tmp_wrapper"
     mv "$tmp_wrapper" "$wrapper"
   fi
 
   if [[ "$link_local_bin" == "true" ]]; then
-    if [[ -z "${HOME:-}" ]]; then
-      fail "HOME is not set; cannot create ~/.local/bin symlink"
-    fi
     ensure_symlink "${HOME}/.local/bin/$name" "$wrapper"
   fi
 
