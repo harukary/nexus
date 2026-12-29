@@ -873,8 +873,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "29d60ded00998c0411916f76398fc28cb119701c",
-      "fingerprint": "40ea7912a14b40bf3be588ba7f6ab90aaddcfaa4f5ed553fcd4313e657262a91"
+      "reviewedCommit": "3bfb0b8f8376e95b9c14d45b1b0bc00cae4d9c98",
+      "fingerprint": "e176bea37e2b1778bc4d7e48184c26ae3e67614815834fabcd25fd88510dcda6"
     },
     {
       "id": "client-sync",
@@ -1825,7 +1825,7 @@
       "sources": [
         {
           "path": "scripts/runtime-release.mjs",
-          "contract": "activate revokes candidate cleanup authority and records selection before pointer replacement; preflight claims launch, fails closed after uncertain launch, and automatically rolls back only before launch; beginStartup and confirmStartup bind the exact owner; discardPrepared checks operation marker and active/journal exclusion. Operator recovery and older-root retention are explored separately."
+          "contract": "activate revokes candidate cleanup authority and records selection before pointer replacement; preflight claims launch, fails closed after uncertain launch, and automatically rolls back only before launch; beginStartup and confirmStartup bind the exact owner; discardPrepared checks operation marker and active/journal exclusion. checkActivation reuses the activation guard read-only so the installer can refuse before mutation; it grants no transition and activate repeats the guard under the lock. Operator recovery and older-root retention are explored separately."
         },
         {
           "path": "scripts/run-supervised-server.sh",
@@ -1887,8 +1887,8 @@
           "property": "NoRollbackAfterLaunch"
         }
       ],
-      "reviewedCommit": "c069ccbed2e26d05dca79fe751e3fc50a2c964b9",
-      "fingerprint": "da911999037921d052d099e0af341ea4246d37a1ef95eb6efd73594b86c2393e"
+      "reviewedCommit": "3bfb0b8f8376e95b9c14d45b1b0bc00cae4d9c98",
+      "fingerprint": "d2dd01996357960e7cea8572b97661b171b5f9f56c099084dd22eef00df27b8a"
     },
     {
       "id": "release-recovery-retention",
@@ -1958,8 +1958,8 @@
           "property": "SafeReclamation"
         }
       ],
-      "reviewedCommit": "724f5b4d3d034af4d58eab18ae67f17d3d340f15",
-      "fingerprint": "d2df95720d97dd14f012f07d8e9edf699a25f97131ed1c96519223c20c4e195f"
+      "reviewedCommit": "3bfb0b8f8376e95b9c14d45b1b0bc00cae4d9c98",
+      "fingerprint": "ef1ee5bbfd5a4a0fcc3f1ab1021097cd347b8489c71d707def101a8d6c9e6565"
     },
     {
       "id": "timeline-navigation",
@@ -2039,8 +2039,8 @@
           "property": "CurrentScrollOwner"
         }
       ],
-      "reviewedCommit": "d6983144eea82578dbfcb4b42b99a995b4e607b5",
-      "fingerprint": "10a5d49d0d101ef8e765f3acf37cf745cae81f979c738b4b45e4e51f92357498"
+      "reviewedCommit": "3bfb0b8f8376e95b9c14d45b1b0bc00cae4d9c98",
+      "fingerprint": "637000cd807d30db61e7e79951676b7dec7671e8b5bd67f6c47e8655bb961477"
     },
     {
       "id": "task-runner",
