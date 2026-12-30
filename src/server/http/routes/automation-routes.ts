@@ -66,7 +66,7 @@ function publicDefinition(job:CronJobEntry,full=false,actor:AuthActor|null=null)
     ...(full?{filter:{...job.eventTrigger?.filter,...(job.probe?{probe:job.probe}:{}),...(job.condition?{condition:job.condition}:{}),...(job.decision?{decision:job.decision}:{})}}:
       {...(job.eventTrigger?.filter?{filter:job.eventTrigger.filter}:{})}),
     permissions:{readBody:manage,manage,run:manage&&!needsAutomationSource(options),test:manage&&Boolean(job.probe)},
-    running:job.running,nextRunAtMs:job.nextRunAtMs??null,lastRunAtMs:job.lastRunAtMs??null,
+    running:job.running,nextRunAtMs:job.nextRunAtMs??null,revisitAtMs:job.revisitAtMs??null,lastRunAtMs:job.lastRunAtMs??null,
     lastDispatchStatus:job.lastStatus??null};
 }
 

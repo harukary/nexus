@@ -299,6 +299,7 @@ export type CronJobEntry = CronJobTiming & {
   deleteAfterRun: boolean;
   running: boolean;
   nextRunAtMs?: number;
+  revisitAtMs?: number;
   lastRunAtMs?: number;
   lastStatus?: "ok" | "error" | "skipped";
   lastError?: string;
@@ -359,6 +360,8 @@ export interface CronFinishInput {
   disabledBy?:CronJobDisabledBy|null;
   lastProbeHash?:string|null;
   lastProbeExcerpt?:string|null;
+  /** Cleared atomically when an accepted run consumes this exact due revisitAtMs. */
+  consumeRevisitAtMs?:number;
   remove?:boolean;
   /** The backend explicitly refused a scheduled send before submission. */
   deferBusy?:boolean;

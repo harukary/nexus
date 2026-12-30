@@ -51,14 +51,14 @@ export class CronRepository {
     private readonly executeWithRetry: <T>(operation: () => T, operationName?: string) => T
   ) {}
 
-  addCronJob(input:CronDefinitionInput&{id:string;workspaceId:string;nextRunAtMs?:number;disabledBy?:CronJobDisabledBy|null}): void {
+  addCronJob(input:CronDefinitionInput&{id:string;workspaceId:string;nextRunAtMs?:number;revisitAtMs?:number|null;disabledBy?:CronJobDisabledBy|null}): void {
     this.executeWithRetry(() => {
       this.db
         .prepare(
           `INSERT INTO cron_jobs
-            (id, name, enabled, trigger_json, workspace_id, conversation_id, bot_id, target_kind, probe_json, condition_json, decision_json, action_options_json, message, delete_after_run, running, next_run_at_ms, disabled_by, created_at, updated_at)
+            (id, name, enabled, trigger_json, workspace_id, conversation_id, bot_id, target_kind, probe_json, condition_json, decision_json, action_options_json, message, delete_after_run, running, next_run_at_ms, revisit_at_ms, disabled_by, created_at, updated_at)
            VALUES
-            (@id, @name, @enabled, @triggerJson, @workspaceId, @conversationId, @botId, @targetKind, @probeJson, @conditionJson, @decisionJson, @actionOptionsJson, @message, @deleteAfterRun, 0, @nextRunAtMs, @disabledBy, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+            (@id, @name, @enabled, @triggerJson, @workspaceId, @conversationId, @botId, @targetKind, @probeJson, @conditionJson, @decisionJson, @actionOptionsJson, @message, @deleteAfterRun, 0, @nextRunAtMs, @revisitAtMs, @disabledBy, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
         )
         .run({
           id: input.id,
@@ -76,6 +76,7 @@ export class CronRepository {
           message: input.message,
           deleteAfterRun: input.deleteAfterRun ? 1 : 0,
           nextRunAtMs: input.nextRunAtMs ?? null,
+          revisitAtMs: input.revisitAtMs ?? null,
           disabledBy: input.enabled ? null : (input.disabledBy ?? null)
         });
     }, "addCronJob");
@@ -127,12 +128,14 @@ export class CronRepository {
     }, "countCronJobsForConversation");
   }
 
-  updateCronJob(input:CronDefinitionInput&{id:string;nextRunAtMs?:number;disabledBy?:CronJobDisabledBy|null}): boolean {
+  updateCronJob(input:CronDefinitionInput&{id:string;nextRunAtMs?:number;revisitAtMs?:number|null;disabledBy?:CronJobDisabledBy|null}): boolean {
     return this.transaction(() => {
       const before=this.getCronJob(input.id);
       const probeChanged = Boolean(before && JSON.stringify(before.probe ?? null) !== JSON.stringify(input.probe ?? null));
       const setDisabledBy = input.enabled || input.disabledBy !== undefined;
       const nextDisabledBy = input.enabled ? null : (input.disabledBy ?? null);
+      const setRevisitAt = input.revisitAtMs !== undefined || Boolean(input.eventTrigger);
+      const nextRevisitAt = input.eventTrigger ? null : (input.revisitAtMs ?? null);
       const result = this.db
         .prepare(
           `UPDATE cron_jobs
@@ -149,6 +152,7 @@ export class CronRepository {
                message = @message,
                delete_after_run = @deleteAfterRun,
                next_run_at_ms = @nextRunAtMs,
+               revisit_at_ms = CASE WHEN @setRevisitAt = 1 THEN @revisitAtMs ELSE revisit_at_ms END,
                last_probe_hash = CASE WHEN @clearProbeHash = 1 THEN NULL ELSE last_probe_hash END,
                last_probe_excerpt = CASE WHEN @clearProbeExcerpt = 1 THEN NULL ELSE last_probe_excerpt END,
                disabled_by = CASE WHEN @setDisabledBy = 1 THEN @disabledBy ELSE disabled_by END,
@@ -171,6 +175,8 @@ export class CronRepository {
           message: input.message,
           deleteAfterRun: input.deleteAfterRun ? 1 : 0,
           nextRunAtMs: input.nextRunAtMs ?? null,
+          setRevisitAt: setRevisitAt ? 1 : 0,
+          revisitAtMs: nextRevisitAt,
           clearProbeHash: probeChanged ? 1 : 0,
           clearProbeExcerpt: probeChanged || !input.decision?.enabled ? 1 : 0,
           setDisabledBy: setDisabledBy ? 1 : 0,
@@ -539,15 +545,19 @@ export class CronRepository {
       !input.reschedule?input.nextRunAtMs??null:
       outcome==="failed"?nextRunAfterError(input.reschedule,input.finishedAtMs)??null:
       nextRunAfterSuccess(input.reschedule,input.finishedAtMs)??null;
+    const consumeRevisit = outcome === "accepted" && input.consumeRevisitAtMs !== undefined;
     const result=remove?this.db.prepare("DELETE FROM cron_jobs WHERE id=? AND running=1").run(run.jobId):
       this.db.prepare(`UPDATE cron_jobs SET running=0,enabled=CASE WHEN ? THEN 0 ELSE enabled END,
         next_run_at_ms=CASE WHEN ? THEN next_run_at_ms ELSE ? END,
+        revisit_at_ms=CASE WHEN ? AND revisit_at_ms=? THEN NULL ELSE revisit_at_ms END,
         last_run_at_ms=?,last_status=?,last_error=?,last_duration_ms=?,
         last_probe_hash=CASE WHEN ? THEN ? ELSE last_probe_hash END,
         last_probe_excerpt=CASE WHEN ? THEN ? ELSE last_probe_excerpt END,
         disabled_by=CASE WHEN ? THEN ? ELSE disabled_by END,
         updated_at=CURRENT_TIMESTAMP WHERE id=? AND running=1`)
-        .run(disable?1:0,preserveDue?1:0,nextRunAtMs,input.finishedAtMs,lastStatus,
+        .run(disable?1:0,preserveDue?1:0,nextRunAtMs,
+          consumeRevisit?1:0,input.consumeRevisitAtMs??null,
+          input.finishedAtMs,lastStatus,
           outcome==="accepted"?null:input.error??reason,Math.max(0,input.finishedAtMs-run.startedAtMs),
           input.lastProbeHash!==undefined?1:0,input.lastProbeHash??null,
           input.lastProbeExcerpt!==undefined?1:0,input.lastProbeExcerpt??null,
@@ -609,6 +619,7 @@ export class CronRepository {
                    delete_after_run AS deleteAfterRun,
                    running,
                    next_run_at_ms AS nextRunAtMs,
+                   revisit_at_ms AS revisitAtMs,
                    last_run_at_ms AS lastRunAtMs,
                    last_status AS lastStatus,
                    last_error AS lastError,
@@ -655,6 +666,9 @@ export class CronRepository {
     }
     if (row.nextRunAtMs !== null && row.nextRunAtMs !== undefined) {
       out.nextRunAtMs = Number(row.nextRunAtMs);
+    }
+    if (row.revisitAtMs !== null && row.revisitAtMs !== undefined) {
+      out.revisitAtMs = Number(row.revisitAtMs);
     }
     if (row.lastRunAtMs !== null && row.lastRunAtMs !== undefined) {
       out.lastRunAtMs = Number(row.lastRunAtMs);

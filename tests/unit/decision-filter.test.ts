@@ -444,4 +444,51 @@ describe("automation decision filter", () => {
       { name, enabled, schedule, target, message, deleteAfterRun, probe, condition, actionOptions })).digest("hex"));
     expect(cronJobConfigVersion(h.current())).not.toBe(cronJobConfigVersion(plain));
   });
+
+  it("handles revisitAt consistently with Decision filter (unchanged bypasses model, filtered still wakes, error fails closed)", async () => {
+    let mode: "pass" | "filter" | "error" = "pass";
+    const h = setup({
+      respond: async () => mode === "error"
+        ? new Response("busy", { status: 500 })
+        : verdict(mode === "pass", mode === "pass" ? "real change" : "noise only")
+    });
+
+    // Establish baseline on item 1.
+    expect(await h.run("item 1")).toMatchObject({ state: "accepted", decisionStatus: "passed" });
+    expect(h.fetchMock).toHaveBeenCalledTimes(1);
+    expect(h.send).toHaveBeenCalledTimes(1);
+
+    // 1. Unchanged stdout + due revisitAt: wakes directly without calling the Decision Model and consumes revisitAt.
+    const revisit1 = Date.now() - 1000;
+    h.store.migrate(`UPDATE cron_jobs SET revisit_at_ms=${revisit1} WHERE id='${h.job.id}'`);
+    const unchangedRevisit = await h.run("item 1");
+    expect(unchangedRevisit).toMatchObject({ state: "accepted", decisionStatus: null });
+    expect(h.fetchMock).toHaveBeenCalledTimes(1);
+    expect(h.send).toHaveBeenCalledTimes(2);
+    expect(h.send.mock.calls[1]![0].message).toContain("[SCHEDULED REVISIT]");
+    expect(h.send.mock.calls[1]![0].message).toContain("observation_changed: false");
+    expect(h.current().revisitAtMs).toBeUndefined();
+
+    // 2. Changed stdout + Decision returns filtered + due revisitAt: updates baseline, wakes for revisit, consumes revisitAt.
+    mode = "filter";
+    const revisit2 = Date.now() - 1000;
+    h.store.migrate(`UPDATE cron_jobs SET revisit_at_ms=${revisit2} WHERE id='${h.job.id}'`);
+    const filteredRevisit = await h.run("item 2");
+    expect(filteredRevisit).toMatchObject({ state: "accepted", decisionStatus: "filtered", decisionReason: "noise only" });
+    expect(h.fetchMock).toHaveBeenCalledTimes(2);
+    expect(h.send).toHaveBeenCalledTimes(3);
+    expect(h.send.mock.calls[2]![0].message).toContain("[SCHEDULED REVISIT]");
+    expect(h.send.mock.calls[2]![0].message).toContain("observation_changed: false");
+    expect(h.current().revisitAtMs).toBeUndefined();
+    expect(h.current().lastProbeExcerpt).toBe("item 2");
+
+    // 3. Changed stdout + Decision errors + due revisitAt: fails closed and preserves revisitAt.
+    mode = "error";
+    const revisit3 = Date.now() - 1000;
+    h.store.migrate(`UPDATE cron_jobs SET revisit_at_ms=${revisit3} WHERE id='${h.job.id}'`);
+    const errorRevisit = await h.run("item 3");
+    expect(errorRevisit).toMatchObject({ state: "skipped", reasonCode: "decision_error", decisionStatus: "error" });
+    expect(h.send).toHaveBeenCalledTimes(3);
+    expect(h.current().revisitAtMs).toBe(revisit3);
+  });
 });

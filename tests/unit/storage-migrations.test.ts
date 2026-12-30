@@ -220,6 +220,25 @@ describe("storage migrations", () => {
     } finally { store.close(); }
   });
 
+  it("migrates 060_automation_revisit_at with NULL compatibility and positive timestamp check", () => {
+    const store = new SqliteStore(":memory:");
+    try {
+      store.applyMigrations(TEST_MIGRATIONS.filter(m => m.name < "060_"));
+      store.migrate(`
+        INSERT INTO bots(id,workspace_id,slug,name,is_leader,status) VALUES('bot_1','default','leader','Nex',1,'active');
+        INSERT INTO cron_jobs(id,name,enabled,trigger_json,workspace_id,target_kind,bot_id,message,delete_after_run,running,created_at,updated_at)
+        VALUES('existing','Watch',1,'{"kind":"schedule","schedule":{"kind":"every","everySec":3600}}','default','bot','bot_1','Look',0,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+      `);
+      const applied = store.applyMigrations(TEST_MIGRATIONS);
+      expect(applied.applied).toEqual(["060_automation_revisit_at.sql"]);
+      expect(store.getCronJob("existing")).toMatchObject({ id: "existing", enabled: true });
+      expect(store.getCronJob("existing")?.revisitAtMs).toBeUndefined();
+      expect(() => store.migrate("UPDATE cron_jobs SET revisit_at_ms = 0 WHERE id = 'existing'")).toThrow(/CHECK constraint/);
+      store.migrate("UPDATE cron_jobs SET revisit_at_ms = 1799999999000 WHERE id = 'existing'");
+      expect(store.getCronJob("existing")?.revisitAtMs).toBe(1799999999000);
+    } finally { store.close(); }
+  });
+
   it("preserves historical approval outcomes and prevents replay of old timeout attempts", () => {
     const store = new SqliteStore(":memory:");
     try {

@@ -735,7 +735,7 @@
         "One host runtime with atomic repository transactions. No fairness or schedule liveness claim.",
         "Thread execution identity is immutable. Historical context identifiers in SQLite are retained only for pre-existing ownership boundaries. Explicit closure is modeled after positive native idle (or a definitively missing known session) and no in-flight work; no external provider or filesystem guarantee is implied.",
         "Normal finalization also prefers durable acceptance/uncertainty over the callback fallback; uncertain outcomes pause and skip queued event runs. The separate automation-settlement model covers one-shot/recurring reschedule and retained manual request identity. Exact target equality is checked before existing-Thread dispatch; target resolution and filesystem behavior are excluded.",
-        "A resting Bot's clock-only repeat is a Skip before admission. A Decision filter call is a bounded wait inside preparing: trigger false and a failed call are the same Skip before admission (no effect), and trigger true proceeds through the same source checks and admission. The model call, its verdict and the probe baseline are outside this model. For a Bot target the run settles accepted once the wake is in the Bot inbox, with no send receipt; delivery is covered by bot-wake-admission. A crash between the inbox insert and run settlement is outside this model: recovery settles uncertain and disables the definition without replaying the run. Reporting a failed Decision call and switching the Host setting off after a rejected key happen after that Skip has settled, contain their own errors and change no run or definition; both are outside this model and covered by implementation tests."
+        "A resting Bot's clock-only repeat is a Skip before admission. A scheduled Automation's optional one-shot revisitAt (revisit_at_ms, mutable scheduling metadata outside the definition revision hash) may admit a scheduled run during preparing when due (revisitAt <= now) even if the probe condition did not match, the Decision filter returned filtered, or the Bot is resting, and is atomically cleared on accepted settlement without altering Event triggers, FIFO, ancestry or recovery. A Decision filter call is a bounded wait inside preparing: trigger false (without a due revisitAt) and a failed call are the same Skip before admission (no effect, preserving revisitAt), and trigger true proceeds through the same source checks and admission. The model call, its verdict and the probe baseline are outside this model. For a Bot target the run settles accepted once the wake is in the Bot inbox, with no send receipt; delivery is covered by bot-wake-admission. A crash between the inbox insert and run settlement is outside this model: recovery settles uncertain and disables the definition without replaying the run. Reporting a failed Decision call and switching the Host setting off after a rejected key happen after that Skip has settled, contain their own errors and change no run or definition; both are outside this model and covered by implementation tests."
       ],
       "cases": [
         {
@@ -752,8 +752,8 @@
           "property": "NoRecursiveDispatch"
         }
       ],
-      "reviewedCommit": "1f9eb801150a67bee6364b96ffe937a11efea6ab",
-      "fingerprint": "68903a1fd66f69c38b7e9953277dca1d617d9b30b94912e79a9df8908378c3dc"
+      "reviewedCommit": "2880e5145970d539fd68f8f0555dd13635b4a65b",
+      "fingerprint": "da8e8b030a151d8933ea8dea920dfde7dc6114d9fcb1bfaa5755ca90ecef4f05"
     },
     {
       "id": "host-lifecycle",
@@ -873,8 +873,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "44c4e9a9c054e26dfd67a71a3622c083a3169927",
-      "fingerprint": "af67e5f9db952d6612f6d4db511f02dc1706cec9e1ede96d7391fd2285819b19"
+      "reviewedCommit": "2880e5145970d539fd68f8f0555dd13635b4a65b",
+      "fingerprint": "bbbc14307383e0b8b8ec840eee1a1819835e5e468aa38fb4e173b37e851d4f4d"
     },
     {
       "id": "client-sync",
@@ -1407,8 +1407,8 @@
           "property": "NoStrandedWait"
         }
       ],
-      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
-      "fingerprint": "5c6abc017d9e57fd24ee9c6da607aab0516df6e1a8084c8f3bd4e5c218e2187f"
+      "reviewedCommit": "2880e5145970d539fd68f8f0555dd13635b4a65b",
+      "fingerprint": "7048fd99b6149a3f32fddf9b25234d5ba32bda73f7d52b6636026fa6dc998524"
     },
     {
       "id": "recovery-fork",
@@ -1725,8 +1725,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "44c4e9a9c054e26dfd67a71a3622c083a3169927",
-      "fingerprint": "8a2e0c3ffd6d143e3e7da18288d54ef32b89ec7cb1dae664f5634a52552c9727"
+      "reviewedCommit": "2880e5145970d539fd68f8f0555dd13635b4a65b",
+      "fingerprint": "11866c5f030ed70c164b0cba228ba05f62e39614e13bdac1c58cc7c1380218f8"
     },
     {
       "id": "automation-settlement",
@@ -1770,7 +1770,7 @@
         "One fixed valid UUID and initially enabled definition. The actor/job/revision/workspace/interval option hash is represented by exact versus conflicting fingerprint; authentication and permission checks, hash cryptography, client UI persistence and history expiry are not modeled. Identical retries observe the retained run even after definition deletion. Different valid UUIDs may create distinct runs.",
         "One atomic repository transaction resolves the exact durable receipt before updating run and definition. An accepted agent receipt or recorded command Task abstracts accepted evidence; reserved/uncertain send takes priority over a failure fallback. A confirmed successful runtime callback has durable acceptance evidence. Terminal callback attempts after settlement are no-ops; concurrent writers and SQL rollback are covered by implementation tests.",
         "Default manual repeats preserve the stored due time. Explicit interval resets use normal/error timing. Disabled and removed definitions have no due time. Exact clock calculations are excluded. Recovery passes disable=true without normal reschedule, preserving accepted history but pausing the definition even for a delete-after-run schedule. Explicit enable/edit, already disabled definitions, event FIFO and execution effects after dispatch are separate concerns.",
-        "A Bot target whose Bot was deleted is disabled when skipped; Bot deletion also removes its definitions, so this disposition is not modeled. Skipping a resting Bot's repeat keeps a recurring definition enabled."
+        "A Bot target whose Bot was deleted is disabled when skipped; Bot deletion also removes its definitions, so this disposition is not modeled. Skipping a resting Bot's repeat keeps a recurring definition enabled. Consuming a due scheduled revisitAt clears revisit_at_ms atomically only on accepted settlement and does not affect nextRunAtMs, manual-run preservation, definition disposition or revision hashes."
       ],
       "cases": [
         {
@@ -1815,8 +1815,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "44c4e9a9c054e26dfd67a71a3622c083a3169927",
-      "fingerprint": "53fab41311cc35aa1a725f04bc2fa282b01bfb614074e954a56267f33e90fc77"
+      "reviewedCommit": "2880e5145970d539fd68f8f0555dd13635b4a65b",
+      "fingerprint": "75a41b79501aa5ea74621878fca22ff7f023204db76ae9dfc6edc9ec66f0ff48"
     },
     {
       "id": "release-handoff",
@@ -2223,8 +2223,8 @@
           "property": "NoCancelWithoutDelete"
         }
       ],
-      "reviewedCommit": "44c4e9a9c054e26dfd67a71a3622c083a3169927",
-      "fingerprint": "4255bc378c174afb936fcafba2e45c1543b16134c56269d726e49f1f2b63800c"
+      "reviewedCommit": "2880e5145970d539fd68f8f0555dd13635b4a65b",
+      "fingerprint": "1712572adaec7710835b436d6b9009991dab167b87b4afdd31c5f20093acf5ff"
     },
     {
       "id": "bot-message-protocol",
@@ -2346,8 +2346,8 @@
           "property": "NoSlugHijack"
         }
       ],
-      "reviewedCommit": "44c4e9a9c054e26dfd67a71a3622c083a3169927",
-      "fingerprint": "e94d505f88e3f55f1171c50b54cd6df519d489494def165f2e7c65f77819550c"
+      "reviewedCommit": "2880e5145970d539fd68f8f0555dd13635b4a65b",
+      "fingerprint": "93189b27b93afda1470beee6d3c2470b119a2cd6639bbcc254292264360c0428"
     }
   ]
 }

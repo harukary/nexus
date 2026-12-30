@@ -33,8 +33,8 @@ export interface BotDispatchInput {
 
 export type BotAutomationInput =
   | { action: "list" }
-  | { action: "create"; name: string; schedule: CronJobSchedule; prompt: string; deleteAfterRun?: boolean; watch?: string; decision?: string }
-  | { action: "update"; automationId: string; name?: string; schedule?: CronJobSchedule; prompt?: string; deleteAfterRun?: boolean }
+  | { action: "create"; name: string; schedule: CronJobSchedule; prompt: string; deleteAfterRun?: boolean; watch?: string; decision?: string; revisitAtMs?: number }
+  | { action: "update"; automationId: string; name?: string; schedule?: CronJobSchedule; prompt?: string; deleteAfterRun?: boolean; revisitAtMs?: number | null }
   | { action: "pause" | "resume" | "delete"; automationId: string };
 
 /** `nexus bot` operations. The caller is always a Bot acting from its current Home. */
@@ -241,8 +241,13 @@ export class BotAgentService {
       if (schedule.kind === "every" && schedule.everySec < MIN_BOT_EVERY_SEC) throw new Error("bot_automation_interval_too_short");
       if (schedule.kind === "at" && schedule.atMs <= Date.now()) throw new Error("scheduled_time_must_be_future");
     };
+    const validateRevisitAt = (revisitAtMs: number | null | undefined) => {
+      if (revisitAtMs === undefined || revisitAtMs === null) return;
+      if (!Number.isSafeInteger(revisitAtMs) || revisitAtMs <= Date.now()) throw new Error("scheduled_time_must_be_future");
+    };
     if (input.action === "create") {
       validateSchedule(input.schedule);
+      validateRevisitAt(input.revisitAtMs);
       if (store.listCronJobsForBot(workspaceId, bot.id).length >= MAX_BOT_AUTOMATIONS) throw new Error("bot_automation_limit");
       // The filter judges a change the probe found, so there is nothing to judge without one.
       if (input.decision !== undefined && input.watch === undefined) throw new Error("bot_automation_decision_requires_watch");
@@ -263,7 +268,7 @@ export class BotAgentService {
         target: { kind: "bot", botId: bot.id },
         message: input.prompt,
         actionOptions: { kind: "agent" }
-      });
+      }, input.revisitAtMs !== undefined ? { revisitAtMs: input.revisitAtMs } : undefined);
       this.messaging.inherit(bot, "job:" + job.id, this.messaging.origin(bot));
       return { automation: projectBotAutomation(job), scheduled };
     }
@@ -296,8 +301,9 @@ export class BotAgentService {
     }
     if (input.action === "update") {
       if (operatorPaused) throw new Error("bot_automation_operator_paused");
-      if (input.schedule && existing.eventTrigger) throw new Error("bot_automation_invalid");
+      if ((input.schedule || input.revisitAtMs !== undefined) && existing.eventTrigger) throw new Error("bot_automation_invalid");
       if (input.schedule) validateSchedule(input.schedule);
+      validateRevisitAt(input.revisitAtMs);
       const timing = existing.eventTrigger
         ? { eventTrigger: existing.eventTrigger }
         : { schedule: input.schedule ?? existing.schedule! };
@@ -313,6 +319,9 @@ export class BotAgentService {
         ...(existing.condition !== undefined ? { condition: existing.condition } : {}),
         ...(existing.decision !== undefined ? { decision: existing.decision } : {}),
         ...(existing.actionOptions !== undefined ? { actionOptions: existing.actionOptions } : {})
+      }, undefined, {
+        ...(input.revisitAtMs !== undefined ? { revisitAtMs: input.revisitAtMs } : {}),
+        preserveNextRun: !input.schedule
       });
       if (res.status !== "updated") throw new Error("bot_automation_running");
       return { automation: projectBotAutomation(res.job), scheduled };

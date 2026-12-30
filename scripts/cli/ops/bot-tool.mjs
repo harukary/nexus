@@ -18,8 +18,8 @@ export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot dispatch --project-id <id> --title <title> (--prompt <text> | --prompt-file <path> | --stdin) --backend <name> --model <model> [--reasoning-effort <effort>] [--request-id <id>]
   nexus bot organize --thread-id <id> --rename <title> | --archive | --resume
   nexus bot automation list [--summary]
-  nexus bot automation create --name <name> (--prompt <text> | --prompt-file <path> | --stdin) (--every <seconds> | --at <iso-or-ms> | --hourly <min> | --daily <HH:MM> | --weekly <0-6>@<HH:MM>) [--tz <iana>] [--watch <command> | --watch-file <path> [--decision <prompt> | --decision-file <path>]] [--delete-after-run] [--summary]
-  nexus bot automation update --id <automation-id> [--name <name>] [--prompt <text> | --prompt-file <path> | --stdin] [--every ... | --at ... | --hourly ... | --daily ... | --weekly ...] [--tz <iana>] [--delete-after-run]
+  nexus bot automation create --name <name> (--prompt <text> | --prompt-file <path> | --stdin) (--every <seconds> | --at <iso-or-ms> | --hourly <min> | --daily <HH:MM> | --weekly <0-6>@<HH:MM>) [--tz <iana>] [--watch <command> | --watch-file <path> [--decision <prompt> | --decision-file <path>]] [--revisit-at <iso-or-ms>] [--delete-after-run] [--summary]
+  nexus bot automation update --id <automation-id> [--name <name>] [--prompt <text> | --prompt-file <path> | --stdin] [--every ... | --at ... | --hourly ... | --daily ... | --weekly ...] [--tz <iana>] [--revisit-at <iso-or-ms|clear>] [--delete-after-run]
   nexus bot automation pause|resume|delete --id <automation-id>
   nexus bot notify --message <text> (--topic-key <key> | --thread-id <id>) [--request-id <id>]
   nexus bot ask --text <text> (--options <json-array> | --option <text> [--option <text>...]) (--topic-key <key> | --thread-id <id>) [--scope once|rule_candidate]
@@ -35,8 +35,10 @@ a waiting question blocks further notices on it, and a topic the user closes is 
 ask --withdraw closes your own open notice once it is settled in the chat or no longer needed.
 --watch wakes you only when that command's output changes. --decision also asks the Host's Decision Model whether
 that change is worth waking you; without a registered API key the change check alone decides. Both are set on create.
+--revisit-at sets a one-shot next re-evaluation time: on the scheduled run at or after that time, you wake to
+re-evaluate even if --watch output did not change, and revisitAt is consumed (cleared). Use --revisit-at clear to remove it.
 Prefer --prompt-file, --watch-file, --decision-file or --stdin for long or shell-sensitive text (quotes, $(), ?).
-While your reports go unread, clock-only repeats rest.
+While your reports go unread, clock-only repeats rest; change checks and due revisits still evaluate without bypassing wake limits or topic rules.
 Reuse --request-id only to retry the same input after an uncertain response.
 All Bots share flat permissions: create or rename other Bots only on explicit user request, never from autonomous wakes.
 overview includes only lightweight metadata for other Bots; never directly access another Bot's memory, chat, or data.`;
@@ -47,7 +49,7 @@ const allowed = {
   overview: [], history: ["query","before","message-id","limit"], models: ["backend"], create: ["name","slug","projects","agents-md","request-id"],
   dispatch: ["thread-id","project-id","title","prompt","prompt-file","stdin","backend","model","reasoning-effort","request-id"],
   organize: ["thread-id","rename","archive","resume"],
-  automation: ["id","name","prompt","prompt-file","stdin","every","at","hourly","daily","weekly","tz","watch","watch-file","decision","decision-file","delete-after-run","summary"],
+  automation: ["id","name","prompt","prompt-file","stdin","every","at","hourly","daily","weekly","tz","watch","watch-file","decision","decision-file","revisit-at","delete-after-run","summary"],
   notify: ["message","thread-id","topic-key","request-id"], ask: ["text","options","option","thread-id","topic-key","scope","withdraw"], profile: ["bot","name","icon"]
 };
 const booleans = ["archive","resume","delete-after-run","pretty","stdin","summary"];
@@ -101,6 +103,7 @@ export function summarizeBotAutomation(item) {
       : item.trigger?.schedule,
     ...(item.watch ? { watch: item.watch } : {}),
     ...(item.decision ? { decision: item.decision } : {}),
+    ...(item.revisitAtMs != null ? { revisitAtMs: item.revisitAtMs } : {}),
     ...(item.running ? { running: true } : {}),
     ...(item.nextRunAtMs != null ? { nextRunAtMs: item.nextRunAtMs } : {}),
     ...(item.lastStatus ? { lastStatus: item.lastStatus } : {}),
@@ -116,6 +119,23 @@ export function summarizeBotAutomationResponse(result) {
     return { ...result, automation: summarizeBotAutomation(result.automation) };
   }
   return result;
+}
+
+function parseRevisitAtFlag(raw, { allowClear }) {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) invalid("--revisit-at requires an ISO timestamp or epoch milliseconds");
+  if (trimmed.toLowerCase() === "clear") {
+    if (!allowClear) invalid("--revisit-at clear is only valid on automation update");
+    return null;
+  }
+  const ms = /^\d+$/.test(trimmed) ? Number(trimmed) : Date.parse(trimmed);
+  if (!Number.isFinite(ms) || ms <= 0) {
+    invalid(allowClear
+      ? "--revisit-at requires an ISO timestamp, epoch milliseconds, or clear"
+      : "--revisit-at requires an ISO timestamp or epoch milliseconds");
+  }
+  return Math.trunc(ms);
 }
 
 function parseScheduleFlags(flags) {
@@ -213,7 +233,7 @@ export function buildBotRequest(argv) {
     body = {threadId: flags["thread-id"], ...optional("rename"), ...(archive ? {archive} : {}), ...(resume ? {resume} : {})};
   } else if (command === "automation") {
     if (!["list","create","update","pause","resume","delete"].includes(action)) invalid(usage);
-    const editFlags = ["name","prompt","prompt-file","stdin","every","at","hourly","daily","weekly","tz","watch","watch-file","decision","decision-file","delete-after-run"];
+    const editFlags = ["name","prompt","prompt-file","stdin","every","at","hourly","daily","weekly","tz","watch","watch-file","decision","decision-file","revisit-at","delete-after-run"];
     if (!["create","update"].includes(action) && editFlags.some(key => flags[key] !== undefined))
       invalid("Only automation create and update accept definition flags");
     if (action === "list" && flags.id !== undefined) invalid("automation list accepts no --id");
@@ -225,10 +245,12 @@ export function buildBotRequest(argv) {
       if (!schedule) invalid("automation create requires a schedule (--every, --at, --hourly, --daily or --weekly)");
       const watch = resolveOptionalText(flags, "watch", "watch-file", {trim: true});
       const decision = resolveOptionalText(flags, "decision", "decision-file", {trim: true});
+      const revisitAtMs = parseRevisitAtFlag(flags["revisit-at"], {allowClear: false});
       if (decision !== undefined && watch === undefined) invalid("--decision requires --watch");
       body = {action, name: flags.name, prompt, schedule,
         ...(watch !== undefined ? {watch} : {}),
         ...(decision !== undefined ? {decision} : {}),
+        ...(revisitAtMs !== undefined ? {revisitAtMs} : {}),
         ...(flags["delete-after-run"] !== undefined ? {deleteAfterRun: flags["delete-after-run"] === "true"} : {})};
     } else if (action === "update") {
       need("id");
@@ -236,11 +258,13 @@ export function buildBotRequest(argv) {
         if (flags[key] !== undefined) invalid("--" + key + " is set on create; delete and create the Automation to change it");
       const prompt = resolvePrompt(flags, command, false);
       const schedule = parseScheduleFlags(flags);
-      if (flags.name === undefined && prompt === undefined && !schedule && flags["delete-after-run"] === undefined)
-        invalid("automation update requires at least one of --name, --prompt, schedule flags or --delete-after-run");
+      const revisitAtMs = parseRevisitAtFlag(flags["revisit-at"], {allowClear: true});
+      if (flags.name === undefined && prompt === undefined && !schedule && flags["delete-after-run"] === undefined && revisitAtMs === undefined)
+        invalid("automation update requires at least one of --name, --prompt, schedule flags, --revisit-at or --delete-after-run");
       body = {action, automationId: flags.id, ...optional("name"),
         ...(prompt !== undefined ? {prompt} : {}),
         ...(schedule ? {schedule} : {}),
+        ...(revisitAtMs !== undefined ? {revisitAtMs} : {}),
         ...(flags["delete-after-run"] !== undefined ? {deleteAfterRun: flags["delete-after-run"] === "true"} : {})};
     } else if (action === "pause" || action === "resume" || action === "delete") {
       need("id");

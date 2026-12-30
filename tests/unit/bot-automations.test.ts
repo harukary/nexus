@@ -419,6 +419,195 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
     await h.bots.deleteBot(h.bot.id);
     expect(h.store.listCronJobsForBot(ws, h.bot.id)).toEqual([]);
   });
+
+  it("supports revisitAt create, update, clear, CLI parsing, and summary projection without shifting nextRunAtMs or revision", async () => {
+    const h = setup();
+    const app = Fastify();
+    registerBotRoutes(app, { service: h.bots, agent: h.agent, notifyChanged: () => undefined, kickWakes: () => undefined });
+    cleanups.push(() => app.close());
+    const post = async (body: object) => {
+      const response = await app.inject({ method: "POST", url: "/api/bots/agent/automation",
+        payload: { conversationId: h.bot.homeConversationId, ...body } });
+      return { status: response.statusCode, body: response.json() };
+    };
+
+    const futureIso = new Date(Date.now() + 7_200_000).toISOString();
+    const futureMs = Date.parse(futureIso);
+    const laterMs = Date.now() + 14_400_000;
+
+    // CLI parsing: create/update/clear/errors.
+    const createdReq = buildBotRequest([
+      "automation", "create", "--name", "PR watch", "--every", "3600", "--watch", "gh pr list",
+      "--revisit-at", futureIso, "--prompt", "Check PRs"
+    ]);
+    expect(createdReq.body).toMatchObject({ revisitAtMs: futureMs });
+    expect(buildBotRequest(["automation", "update", "--id", "a1", "--revisit-at", String(laterMs)]).body)
+      .toEqual({ action: "update", automationId: "a1", revisitAtMs: laterMs });
+    expect(buildBotRequest(["automation", "update", "--id", "a1", "--revisit-at", "clear"]).body)
+      .toEqual({ action: "update", automationId: "a1", revisitAtMs: null });
+    expect(() => buildBotRequest(["automation", "create", "--name", "x", "--every", "3600", "--prompt", "p", "--revisit-at", "clear"]))
+      .toThrow("only valid on automation update");
+    expect(() => buildBotRequest(["automation", "update", "--id", "a1", "--revisit-at", "not-a-date"]))
+      .toThrow("--revisit-at requires");
+    expect(usage).toContain("--revisit-at <iso-or-ms|clear>");
+
+    // Create via route with revisitAtMs, read back via list/overview/summary.
+    const created = await post(createdReq.body);
+    expect(created.status).toBe(200);
+    const id = created.body.automation.id as string;
+    const rev0 = created.body.automation.revision as string;
+    const next0 = created.body.automation.nextRunAtMs as number;
+    expect(created.body.automation.revisitAtMs).toBe(futureMs);
+    expect(h.agent.overview(h.bot).automations[0]).toMatchObject({ id, revisitAtMs: futureMs });
+    expect(summarizeBotAutomationResponse(created.body)).toMatchObject({ automation: { id, revisitAtMs: futureMs } });
+
+    // Updating revisitAtMs preserves nextRunAtMs and definition revision hash.
+    const updated = await post({ action: "update", automationId: id, revisitAtMs: laterMs });
+    expect(updated.status).toBe(200);
+    expect(updated.body.automation).toMatchObject({ id, revisitAtMs: laterMs, nextRunAtMs: next0, revision: rev0 });
+
+    // Clearing revisitAtMs sets null and omits revisitAtMs in summary output.
+    const cleared = await post({ action: "update", automationId: id, revisitAtMs: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.automation).toMatchObject({ id, revisitAtMs: null, nextRunAtMs: next0, revision: rev0 });
+    expect(summarizeBotAutomationResponse(cleared.body).automation).not.toHaveProperty("revisitAtMs");
+
+    // Past revisitAtMs is rejected.
+    expect(await post({ action: "update", automationId: id, revisitAtMs: Date.now() - 1000 }))
+      .toMatchObject({ status: 400, body: { error: "scheduled_time_must_be_future" } });
+    expect(await post({
+      action: "create", name: "Past", schedule: { kind: "every", everySec: 3600 }, prompt: "p", revisitAtMs: Date.now() - 1000
+    })).toMatchObject({ status: 400, body: { error: "scheduled_time_must_be_future" } });
+
+    // Event-triggered automation rejects revisitAtMs.
+    const eventJob = h.cron.createJob({
+      name: "Event watch", enabled: true,
+      eventTrigger: { kind: "event", event: "input.accepted" },
+      deleteAfterRun: false, target: { kind: "bot", botId: h.bot.id },
+      message: "React.", actionOptions: { kind: "agent" }
+    });
+    expect(await post({ action: "update", automationId: eventJob.id, revisitAtMs: laterMs }))
+      .toMatchObject({ status: 400, body: { error: "bot_automation_invalid" } });
+
+    // Operator pause blocks setting revisitAtMs.
+    h.cron.setJobEnabled(id, false, rev0, { disabledBy: "operator" });
+    expect(await post({ action: "update", automationId: id, revisitAtMs: laterMs }))
+      .toMatchObject({ status: 409, body: { error: "bot_automation_operator_paused" } });
+  });
+
+  it("wakes on due revisitAt even when stdout_changed is false, consumes revisitAt to prevent loops, and preserves future revisitAt", async () => {
+    let output = "open: #10";
+    const h = setup(() => ({ exitCode: 0, stdout: output, stderr: "" }));
+    const { automation } = h.agent.automation(h.bot, {
+      action: "create", name: "Unresolved PR", schedule: { kind: "every", everySec: 3600 },
+      watch: "gh pr list", prompt: "Re-evaluate open PRs."
+    }) as { automation: { id: string } };
+
+    // Initial run establishes stdout baseline (revisitAtMs is null -> backward-compatible).
+    h.makeDue(automation.id);
+    await h.tickNow();
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(1);
+    await h.runtime.sweep();
+    h.complete(h.bot.homeConversationId!);
+
+    // Future revisitAt: unchanged stdout skips and keeps revisitAtMs intact.
+    const futureMs = Date.now() + 7_200_000;
+    h.agent.automation(h.bot, { action: "update", automationId: automation.id, revisitAtMs: futureMs });
+    h.makeDue(automation.id);
+    await h.tickNow();
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(1);
+    expect(h.store.getCronJob(automation.id)!.revisitAtMs).toBe(futureMs);
+
+    // Observation changes BEFORE future revisitAt: wakes on change and keeps future revisitAtMs intact.
+    output = "open: #10, #11";
+    h.makeDue(automation.id);
+    await h.tickNow();
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(2);
+    expect(h.store.getCronJob(automation.id)!.revisitAtMs).toBe(futureMs);
+    await h.runtime.sweep();
+    h.complete(h.bot.homeConversationId!);
+
+    // Now revisitAt becomes due while stdout is unchanged -> wakes once with explicit revisit metadata and consumes revisitAt.
+    const dueRevisitMs = Date.now() - 5000;
+    h.store.migrate(`UPDATE cron_jobs SET revisit_at_ms=${dueRevisitMs} WHERE id='${automation.id}'`);
+    h.makeDue(automation.id);
+    await h.tickNow();
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(3);
+    expect(h.store.getCronJob(automation.id)!.revisitAtMs).toBeUndefined();
+    const revisitWake = h.store.bots.listWakes(h.bot.id, "pending")[0]!;
+    expect(JSON.parse(revisitWake.payloadJson!)).toMatchObject({
+      automationId: automation.id,
+      revisit: { scheduledAtMs: dueRevisitMs, observationChanged: false }
+    });
+    await h.runtime.sweep();
+    const sentPrompt = String(h.forward.mock.calls.at(-1)![0].message);
+    expect(sentPrompt).toContain("revisit: explicit scheduled re-evaluation");
+    expect(sentPrompt).toContain("no qualifying observation change (consumed)");
+    h.complete(h.bot.homeConversationId!);
+
+    // Next tick with unchanged stdout does NOT fire again (no infinite loop).
+    h.makeDue(automation.id);
+    await h.tickNow();
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(3);
+    expect(h.store.getCronJob(automation.id)!.lastStatus).toBe("skipped");
+
+    // Due revisitAt when Bot is paused is NOT consumed until resumed.
+    const pausedRevisitMs = Date.now() - 2000;
+    h.store.migrate(`UPDATE cron_jobs SET revisit_at_ms=${pausedRevisitMs} WHERE id='${automation.id}'`);
+    h.bots.setPaused(h.bot.id, true);
+    h.makeDue(automation.id);
+    await h.tickNow();
+    expect(h.store.getCronJob(automation.id)).toMatchObject({ lastStatus: "skipped", lastError: "bot_paused", revisitAtMs: pausedRevisitMs });
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(3);
+
+    // Resuming lets the due revisitAt fire and consume cleanly.
+    h.bots.setPaused(h.bot.id, false);
+    h.makeDue(automation.id);
+    await h.tickNow();
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(4);
+    expect(h.store.getCronJob(automation.id)!.revisitAtMs).toBeUndefined();
+  });
+
+  it("enforces dailyWakesRemaining, topic-key refusals, and bounded quiet-state behavior on revisitAt wakes", async () => {
+    const h = setup(() => ({ exitCode: 0, stdout: "same", stderr: "" }));
+    // 1. Unread rest (attention.quiet): clock-only repeats rest, while a single due revisitAt evaluates once and is consumed.
+    const clock = h.cron.createJob({
+      name: "Patrol", enabled: true, schedule: { kind: "every", everySec: 3600 }, deleteAfterRun: false,
+      target: { kind: "bot", botId: h.bot.id }, message: "Re-evaluate.", actionOptions: { kind: "agent" }
+    });
+    for (const topic of ["u1", "u2", "u3"]) h.agent.notify(h.bot, { message: topic, topicKey: topic, requestId: topic });
+    expect(h.store.bots.attention(h.bot.id).quiet).toBe(true);
+
+    // Without revisitAt: rests.
+    h.makeDue(clock.id);
+    await h.tickNow();
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(0);
+    expect(h.store.getCronJob(clock.id)!.lastError).toBe("bot_quiet");
+
+    // With due revisitAt: evaluates once and consumes revisitAt; next tick rests again (no loop).
+    h.store.migrate(`UPDATE cron_jobs SET revisit_at_ms=${Date.now() - 1000} WHERE id='${clock.id}'`);
+    h.makeDue(clock.id);
+    await h.tickNow();
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(1);
+    expect(h.store.getCronJob(clock.id)!.revisitAtMs).toBeUndefined();
+
+    h.makeDue(clock.id);
+    await h.tickNow();
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(1);
+    expect(h.store.getCronJob(clock.id)!.lastError).toBe("bot_quiet");
+
+    // 2. Dismissed topic 7-day refusal and unread same-topic dedup are never bypassed.
+    const asked = h.agent.ask(h.bot, { text: "Escalate?", options: ["Yes"], topicKey: "pr:10", scope: "once" });
+    h.bots.dismissNotice(h.bot.id, asked.askId);
+    expect(() => h.agent.notify(h.bot, { message: "still open", topicKey: "pr:10", requestId: "r1" })).toThrow("bot_topic_dismissed");
+    expect(h.agent.notify(h.bot, { message: "updated text", topicKey: "u1", requestId: "u1-again" })).toMatchObject({ pushed: false });
+
+    // 3. Daily wake budget holds back revisitAt wakes just like any other autonomous automation wake.
+    await h.bots.update(h.bot.id, { dailyWakeLimit: 0 });
+    await h.runtime.sweep();
+    expect(h.forward).not.toHaveBeenCalled();
+    expect(h.store.bots.listWakes(h.bot.id, "pending")).toHaveLength(1);
+  });
 });
 
 it.each([true, false])("carries the creating Home's peer restriction into a scheduled wake (peer=%s)", async peer => {

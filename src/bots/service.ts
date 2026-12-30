@@ -97,6 +97,7 @@ export function projectBotAutomation(job: CronJobEntry) {
     watch: job.probe?.command ?? null,
     condition: job.condition ?? null,
     decision: job.decision?.enabled ? job.decision.prompt : null,
+    revisitAtMs: job.revisitAtMs ?? null,
     running: job.running,
     nextRunAtMs: job.nextRunAtMs ?? null,
     lastRunAtMs: job.lastRunAtMs ?? null,

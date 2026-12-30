@@ -358,7 +358,7 @@ export type AutomationDefinition = {
     |{kind:"command";shell:string;timeoutSec:number;script?:string;workTarget:AutomationWorkTarget});
   filter?:{projectIds?:string[];conversationIds?:string[];backends?:BackendKind[];origins?:string[];
     probe?:NonNullable<ScheduledTask["probe"]>;condition?:ScheduledTaskCondition;decision?:DecisionFilter};
-  conditional?:boolean;running:boolean;nextRunAtMs:number|null;lastRunAtMs:number|null;lastDispatchStatus:string|null;
+  conditional?:boolean;running:boolean;nextRunAtMs:number|null;revisitAtMs?:number|null;lastRunAtMs:number|null;lastDispatchStatus:string|null;
   permissions:{readBody:boolean;manage:boolean;run:boolean;test:boolean};
 };
 

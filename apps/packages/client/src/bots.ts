@@ -92,6 +92,7 @@ export interface BotAutomation {
   /** The command whose changed output wakes the Bot. Absent on older Hosts. */
   watch?: string | null;
   condition: ScheduledTaskCondition | null;
+  revisitAtMs?: number | null;
   running: boolean;
   nextRunAtMs: number | null;
   lastRunAtMs: number | null;

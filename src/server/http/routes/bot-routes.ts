@@ -87,19 +87,21 @@ const automationSchema = z.discriminatedUnion("action", [
     ...caller, action: z.literal("create"), name: z.string().trim().min(1).max(200),
     schedule: cronScheduleSchema, prompt: z.string().trim().min(1).max(100_000),
     deleteAfterRun: z.boolean().optional(), watch: z.string().trim().min(1).max(4000).optional(),
-    decision: z.string().trim().min(1).max(4000).optional()
+    decision: z.string().trim().min(1).max(4000).optional(),
+    revisitAtMs: z.number().int().positive().optional()
   }).strict(),
   z.object({
     ...caller, action: z.literal("update"), automationId: id,
     name: z.string().trim().min(1).max(200).optional(),
     schedule: cronScheduleSchema.optional(),
     prompt: z.string().trim().min(1).max(100_000).optional(),
-    deleteAfterRun: z.boolean().optional()
+    deleteAfterRun: z.boolean().optional(),
+    revisitAtMs: z.number().int().positive().nullable().optional()
   }).strict(),
   z.object({ ...caller, action: z.literal("pause"), automationId: id }).strict(),
   z.object({ ...caller, action: z.literal("resume"), automationId: id }).strict(),
   z.object({ ...caller, action: z.literal("delete"), automationId: id }).strict()
-]).refine(body => body.action !== "update" || body.name !== undefined || body.schedule !== undefined || body.prompt !== undefined || body.deleteAfterRun !== undefined, "at least one field to update");
+]).refine(body => body.action !== "update" || body.name !== undefined || body.schedule !== undefined || body.prompt !== undefined || body.deleteAfterRun !== undefined || body.revisitAtMs !== undefined, "at least one field to update");
 const topic = { threadId: id.optional(), topicKey: z.string().trim().min(1).max(128).optional() };
 const notifySchema = z.object({ ...caller, ...topic, requestId, message: z.string().trim().min(1).max(2000) }).strict();
 const askSchema = z.object({
