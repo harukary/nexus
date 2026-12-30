@@ -4,9 +4,10 @@ import * as Clipboard from "expo-clipboard";
 import { Check, Copy } from "lucide-react-native";
 import { MONO_FONT_FAMILY, useTheme } from "../theme";
 import { isHtmlPreviewLanguage } from "@nexus/client/htmlPreview";
+import { isMermaidLanguage } from "@nexus/client/mermaidPreview";
 import type { FileRef } from "@nexus/client/types";
 import { parseThreadLink, type OpenThreadLink } from "@nexus/client/threadLink";
-import { HtmlPreviewCard } from "./HtmlPreviewCard";
+import { HtmlPreviewCard, MermaidPreviewCard } from "./HtmlPreviewCard";
 import {
   estimateTableColumnWidths,
   isFileSchemeUrl,
@@ -255,6 +256,22 @@ function MarkdownBody({
                 raw={block.content}
                 streaming={streaming}
                 fallback={codeView}
+              />
+            );
+          }
+          if (allowHtmlPreview && isMermaidLanguage(language)) {
+            return (
+              <MermaidPreviewCard
+                key={index}
+                raw={block.content}
+                streaming={streaming}
+                fallback={codeView}
+                renderFallback={(reason) => (
+                  <CodeBlockView
+                    language={reason ? `${language} · ${reason}` : language}
+                    content={block.content}
+                  />
+                )}
               />
             );
           }

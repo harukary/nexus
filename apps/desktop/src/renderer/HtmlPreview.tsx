@@ -7,13 +7,18 @@ import {
   parseHtmlPreview,
   type HtmlPreviewTheme,
 } from "@nexus/client/htmlPreview";
+import {
+  formatMermaidFallbackReason,
+  renderMermaidPreview,
+} from "@nexus/client/mermaidPreview";
 import { Modal } from "./Modal";
 import { CopyText } from "./Markdown";
 
 function readEffectiveTheme(): HtmlPreviewTheme {
+  if (typeof document === "undefined") return "light";
   const attr = document.documentElement.getAttribute("data-theme");
   if (attr === "dark" || attr === "light") return attr;
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 function useEffectiveTheme(): HtmlPreviewTheme {
@@ -65,42 +70,30 @@ function InlineFrame({ title, height, srcDoc }: { title: string; height: number;
   );
 }
 
-export function HtmlPreview({
+function SandboxedPreview({
   raw,
-  streaming = false,
+  title,
+  badge,
+  height,
+  srcDoc,
+  streaming,
+  streamingLabel,
+  testId,
 }: {
   raw: string;
-  streaming?: boolean;
+  title: string;
+  badge: string;
+  height: number;
+  srcDoc: string;
+  streaming: boolean;
+  streamingLabel: string;
+  testId: string;
 }) {
-  const theme = useEffectiveTheme();
   const [mode, setMode] = useState<"preview" | "source">("preview");
   const [expanded, setExpanded] = useState(false);
-  const parsed = useMemo(() => parseHtmlPreview(raw), [raw]);
-
-  const srcDoc = useMemo(() => {
-    if (!parsed.ok) return "";
-    return buildSandboxedHtmlDocument(parsed.value.html, theme);
-  }, [parsed, theme]);
-
-  if (!parsed.ok) {
-    return (
-      <div className="code-block">
-        <div className="code-toolbar">
-          <span>
-            nexus-html{parsed.error === "too_large" ? " · too large for preview" : ""}
-          </span>
-          <CopyText text={raw} />
-        </div>
-        <pre><code>{raw}</code></pre>
-      </div>
-    );
-  }
-
-  const { title, height, isSvgOnly } = parsed.value;
-  const badge = isSvgOnly ? "SVG" : "Static HTML";
 
   return (
-    <div className="html-preview" data-testid="html-preview">
+    <div className="html-preview" data-testid={testId}>
       <div className="html-preview-toolbar">
         <div className="html-preview-heading">
           <span className="html-preview-title" title={title}>{title}</span>
@@ -137,7 +130,7 @@ export function HtmlPreview({
         <div className="html-preview-inline" onClick={() => setExpanded(true)}><pre className="html-preview-source"><code>{raw}</code></pre></div>
       ) : streaming ? (
         <div className="html-preview-placeholder" style={{ minHeight: Math.min(height, 140) }}>
-          <span>Generating visual preview…</span>
+          <span>{streamingLabel}</span>
         </div>
       ) : (
         // The frame takes no input, so scrolling always reaches the conversation; a click expands it.
@@ -156,5 +149,106 @@ export function HtmlPreview({
         </Modal>
       )}
     </div>
+  );
+}
+
+export function HtmlPreview({
+  raw,
+  streaming = false,
+}: {
+  raw: string;
+  streaming?: boolean;
+}) {
+  const theme = useEffectiveTheme();
+  const parsed = useMemo(() => parseHtmlPreview(raw), [raw]);
+
+  const srcDoc = useMemo(() => {
+    if (!parsed.ok) return "";
+    return buildSandboxedHtmlDocument(parsed.value.html, theme);
+  }, [parsed, theme]);
+
+  if (!parsed.ok) {
+    return (
+      <div className="code-block">
+        <div className="code-toolbar">
+          <span>
+            nexus-html{parsed.error === "too_large" ? " · too large for preview" : ""}
+          </span>
+          <CopyText text={raw} />
+        </div>
+        <pre><code>{raw}</code></pre>
+      </div>
+    );
+  }
+
+  const { title, height, isSvgOnly } = parsed.value;
+  return (
+    <SandboxedPreview
+      raw={raw}
+      title={title}
+      badge={isSvgOnly ? "SVG" : "Static HTML"}
+      height={height}
+      srcDoc={srcDoc}
+      streaming={streaming}
+      streamingLabel="Generating visual preview…"
+      testId="html-preview"
+    />
+  );
+}
+
+export function MermaidPreview({
+  raw,
+  streaming = false,
+}: {
+  raw: string;
+  streaming?: boolean;
+}) {
+  const theme = useEffectiveTheme();
+  const parsed = useMemo(() => (streaming ? null : renderMermaidPreview(raw)), [raw, streaming]);
+
+  const srcDoc = useMemo(() => {
+    if (!parsed || !parsed.ok) return "";
+    return buildSandboxedHtmlDocument(parsed.value.svg, theme);
+  }, [parsed, theme]);
+
+  if (streaming) {
+    return (
+      <SandboxedPreview
+        raw={raw}
+        title="Mermaid diagram"
+        badge="Mermaid"
+        height={140}
+        srcDoc=""
+        streaming
+        streamingLabel="Generating Mermaid diagram…"
+        testId="mermaid-preview"
+      />
+    );
+  }
+
+  if (!parsed || !parsed.ok) {
+    const reason = parsed ? formatMermaidFallbackReason(parsed.error) : "";
+    return (
+      <div className="code-block" data-testid="mermaid-fallback">
+        <div className="code-toolbar">
+          <span>mermaid{reason ? ` · ${reason}` : ""}</span>
+          <CopyText text={raw} />
+        </div>
+        <pre><code>{raw}</code></pre>
+      </div>
+    );
+  }
+
+  return (
+    <SandboxedPreview
+      raw={raw}
+      title={parsed.value.title}
+      badge="Mermaid"
+      height={parsed.value.height}
+      srcDoc={srcDoc}
+      streaming={false}
+      streamingLabel="Generating Mermaid diagram…"
+      testId="mermaid-preview"
+    />
   );
 }

@@ -27,6 +27,7 @@
     "./mcpRoutes": "./src/mcpRoutes.ts",
     "./hookPresentation": "./src/hookPresentation.ts",
     "./htmlPreview": "./src/htmlPreview.ts",
+    "./mermaidPreview": "./src/mermaidPreview.ts",
     "./artifactRef": "./src/artifactRef.ts",
     "./threadLink": "./src/threadLink.ts",
     "./projectOrder": "./src/projectOrder.ts",

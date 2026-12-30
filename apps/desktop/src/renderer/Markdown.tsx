@@ -4,11 +4,12 @@ import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import {Copy,Check} from "lucide-react";
 import {isHtmlPreviewLanguage} from "@nexus/client/htmlPreview";
+import {isMermaidLanguage} from "@nexus/client/mermaidPreview";
 import {parseArtifactRefUri} from "@nexus/client/artifactRef";
 import {parseThreadLink,type OpenThreadLink} from "@nexus/client/threadLink";
 import type {ConversationMessage} from "@nexus/client/types";
 import {unwrap,type HostStatus} from "../shared/bridge";
-import {HtmlPreview} from "./HtmlPreview";
+import {HtmlPreview,MermaidPreview} from "./HtmlPreview";
 import {InlineArtifact} from "./MessageArtifacts";
 
 function textOf(node:ReactNode):string{
@@ -25,6 +26,7 @@ function CodeBlock({children,allowHtmlPreview=false,streaming=false}:{children:R
  const child=children&&typeof children==="object"&&!Array.isArray(children)&&"props" in children?children.props as {className?:string}:null;
  const language=child?.className?.split(" ").find(name=>name.startsWith("language-"))?.slice(9)??"";
  if(allowHtmlPreview&&isHtmlPreviewLanguage(language))return <HtmlPreview raw={textOf(children)} streaming={streaming}/>;
+ if(allowHtmlPreview&&isMermaidLanguage(language))return <MermaidPreview raw={textOf(children)} streaming={streaming}/>;
  return <div className="code-block"><div className="code-toolbar"><span>{language||"Code"}</span><CopyText text={textOf(children)}/></div><pre>{children}</pre></div>;
 }
 /** Provided by a Thread; elsewhere a Thread link stays plain text. */

@@ -11,6 +11,10 @@ import {
   parseHtmlPreview,
   type HtmlPreviewTheme,
 } from "@nexus/client/htmlPreview";
+import {
+  formatMermaidFallbackReason,
+  renderMermaidPreview,
+} from "@nexus/client/mermaidPreview";
 import { MONO_FONT_FAMILY, useTheme } from "../theme";
 
 const SOURCE_MAX_HEIGHT = 560;
@@ -19,18 +23,25 @@ const MEASURE_SCRIPT = `(function(){var width;function send(){if(innerWidth===wi
 // Keeps a remounted list row at its measured height instead of jumping.
 const measuredHeights = new Map<string, number>();
 
-export function HtmlPreviewCard({
+function SandboxedPreviewCard({
   raw,
-  streaming = false,
-  fallback,
+  title,
+  badge,
+  height,
+  srcDoc,
+  streaming,
+  streamingLabel,
 }: {
   raw: string;
-  streaming?: boolean;
-  fallback: React.ReactNode;
+  title: string;
+  badge: string;
+  height: number;
+  srcDoc: string;
+  streaming: boolean;
+  streamingLabel: string;
 }) {
   const { theme } = useTheme();
   const { colors, codeSurface, radius } = theme;
-  const previewTheme: HtmlPreviewTheme = theme.colorScheme === "dark" ? "dark" : "light";
 
   const [showSource, setShowSource] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
@@ -39,20 +50,7 @@ export function HtmlPreviewCard({
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current); }, []);
 
-  const parsed = useMemo(() => parseHtmlPreview(raw), [raw]);
-  const srcDoc = useMemo(() => {
-    if (!parsed.ok) return "";
-    return buildSandboxedHtmlDocument(parsed.value.html, previewTheme);
-  }, [parsed, previewTheme]);
-
   const [measured, setMeasured] = useState<{ doc: string; height: number } | null>(null);
-
-  if (!parsed.ok) {
-    return <>{fallback}</>;
-  }
-
-  const { title, height, isSvgOnly } = parsed.value;
-  const badge = isSvgOnly ? "SVG" : "HTML";
   const inlineHeight = (measured?.doc === srcDoc ? measured.height : measuredHeights.get(srcDoc)) ?? height;
 
   const handleCopy = async () => {
@@ -232,7 +230,7 @@ export function HtmlPreviewCard({
       {streaming ? (
         <View style={[styles.placeholder, { height: Math.min(inlineHeight, 120) }]}>
           <Text style={{ color: colors.fg.muted, fontSize: 12 }}>
-            Generating visual preview…
+            {streamingLabel}
           </Text>
         </View>
       ) : (
@@ -326,6 +324,93 @@ export function HtmlPreviewCard({
         </SafeAreaView>
       </Modal>
     </View>
+  );
+}
+
+export function HtmlPreviewCard({
+  raw,
+  streaming = false,
+  fallback,
+}: {
+  raw: string;
+  streaming?: boolean;
+  fallback: React.ReactNode;
+}) {
+  const { theme } = useTheme();
+  const previewTheme: HtmlPreviewTheme = theme.colorScheme === "dark" ? "dark" : "light";
+
+  const parsed = useMemo(() => parseHtmlPreview(raw), [raw]);
+  const srcDoc = useMemo(() => {
+    if (!parsed.ok) return "";
+    return buildSandboxedHtmlDocument(parsed.value.html, previewTheme);
+  }, [parsed, previewTheme]);
+
+  if (!parsed.ok) {
+    return <>{fallback}</>;
+  }
+
+  return (
+    <SandboxedPreviewCard
+      raw={raw}
+      title={parsed.value.title}
+      badge={parsed.value.isSvgOnly ? "SVG" : "HTML"}
+      height={parsed.value.height}
+      srcDoc={srcDoc}
+      streaming={streaming}
+      streamingLabel="Generating visual preview…"
+    />
+  );
+}
+
+export function MermaidPreviewCard({
+  raw,
+  streaming = false,
+  fallback,
+  renderFallback,
+}: {
+  raw: string;
+  streaming?: boolean;
+  fallback: React.ReactNode;
+  renderFallback?: (reason: string) => React.ReactNode;
+}) {
+  const { theme } = useTheme();
+  const previewTheme: HtmlPreviewTheme = theme.colorScheme === "dark" ? "dark" : "light";
+
+  const parsed = useMemo(() => (streaming ? null : renderMermaidPreview(raw)), [raw, streaming]);
+  const srcDoc = useMemo(() => {
+    if (!parsed || !parsed.ok) return "";
+    return buildSandboxedHtmlDocument(parsed.value.svg, previewTheme);
+  }, [parsed, previewTheme]);
+
+  if (streaming) {
+    return (
+      <SandboxedPreviewCard
+        raw={raw}
+        title="Mermaid diagram"
+        badge="Mermaid"
+        height={120}
+        srcDoc=""
+        streaming
+        streamingLabel="Generating Mermaid diagram…"
+      />
+    );
+  }
+
+  if (!parsed || !parsed.ok) {
+    const reason = parsed ? formatMermaidFallbackReason(parsed.error) : "";
+    return <>{renderFallback ? renderFallback(reason) : fallback}</>;
+  }
+
+  return (
+    <SandboxedPreviewCard
+      raw={raw}
+      title={parsed.value.title}
+      badge="Mermaid"
+      height={parsed.value.height}
+      srcDoc={srcDoc}
+      streaming={false}
+      streamingLabel="Generating Mermaid diagram…"
+    />
   );
 }
 
