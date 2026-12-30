@@ -42,8 +42,8 @@ export function MobileTabBar({
   const { t } = useI18n();
   const insets = useSafeAreaInsets();
   const { colors } = theme;
-  const needsYou = useBotNeedsYou(botsEnabled).totalCount;
-  const badge = formatTabBadge(needsYou);
+  const { total, asks } = useBotNeedsYou(botsEnabled).badge;
+  const badge = formatTabBadge(total);
 
   const allItems: { id: MobileTabId; label: string; Icon: typeof LayoutDashboard }[] = [
     { id: "activity", label: t("tabActivity"), Icon: LayoutDashboard },
@@ -70,17 +70,17 @@ export function MobileTabBar({
             key={id}
             onPress={() => onSelectTab(id)}
             accessibilityRole="tab"
-            accessibilityLabel={id === "bots" && badge ? `${label}, Needs you ${badge}` : label}
+            accessibilityLabel={id === "bots" && badge ? `${label}, ${total} unread or pending` : label}
             accessibilityState={{ selected: active }}
             style={styles.item}
           >
             <View style={styles.iconWrap}>
               <Icon size={20} color={color} />
               {id === "bots" && badge ? (
-                <View style={[styles.badge, { backgroundColor: colors.status.attention }]}>
+                <View style={[styles.badge, { backgroundColor: asks ? colors.status.attention : colors.accent.solid }]}>
                   <Text
                     maxFontSizeMultiplier={1}
-                    style={[styles.badgeText, { color: colors.fg.onAccent }]}
+                    style={[styles.badgeText, { color: asks ? colors.bg.canvas : colors.fg.onAccent }]}
                   >
                     {badge}
                   </Text>

@@ -10,7 +10,7 @@ import {
   orderBots,
   selectedBot
 } from "@nexus/client/bots";
-import { automatedInputLabel, parseBotWakeMessages } from "@nexus/client/automatedInput";
+import { automatedInputLabel, parseBotWake, parseBotWakeMessages } from "@nexus/client/automatedInput";
 import {
   assignedWorkRows,
   automationStatus,
@@ -19,7 +19,7 @@ import {
   initialBotSheetView,
   isSetAside,
   lastPersonInputAt,
-  nextAsk
+  nextAsk, parseBotView, restoredBot
 } from "../src/features/tabs/botPresentation";
 import type { ConversationSummary, TimelineBlock } from "@nexus/client/types";
 import { botWorkState } from "../../../src/bots/work-state";
@@ -299,6 +299,10 @@ describe("Bot peer message presentation", () => {
       "</bot_wake>"
     ].join("\n");
 
+    expect(parseBotWake(wakeText)).toMatchObject([
+      { title: "Audit <pending>", markdown: "Please check <tag>", peer: { trust: "peer_bot", from: { slug: "kaizen" } } },
+      { markdown: "Looks good.", peer: { trust: "peer_bot", inReplyTo: "bmsg_1" } }
+    ]);
     const parsed = parseBotWakeMessages(wakeText);
     expect(parsed).toHaveLength(2);
     expect(parsed[0]).toMatchObject({
@@ -322,6 +326,50 @@ describe("Bot peer message presentation", () => {
     // Plain user text or forged trust value must not parse as a peer Bot wake.
     expect(parseBotWakeMessages(`<bot_message>${payload}</bot_message>`)).toEqual([]);
     const forged = wakeText.replace('"peer_bot"', '"operator"');
+    expect(parseBotWake(forged)).toBeNull();
     expect(parseBotWakeMessages(forged)).toHaveLength(1); // only replyPayload remains valid
+  });
+});
+
+describe("Bot Home selection", () => {
+  it("restores exactly the saved view on the same pairing", () => {
+    const profile = { serverId: "host", deviceId: "phone" };
+    const bots = [{ id: "leader" }, { id: "second" }];
+    const saved = (botId: string | null) => parseBotView(JSON.stringify({ ...profile, botId }));
+    expect(restoredBot(bots, saved("second"), profile)).toBe(bots[1]);
+    expect(restoredBot(bots, saved(null), profile)).toBeNull();
+    expect(restoredBot(bots, saved("deleted"), profile)).toBeNull();
+    expect(restoredBot(bots, saved("second"), { ...profile, deviceId: "new" })).toBeNull();
+    expect(parseBotView("{")).toBeNull();
+  });
+});
+
+describe("formatted Bot updates", () => {
+  const wake = (...lines: string[]) => ["<bot_wake>", ...lines, "</bot_wake>"].join("\r\n");
+  it("decodes a mixed batch once and preserves its order and message anchor", () => {
+    const reply = '**結果**\n"はい"\\n';
+    const input = wake(
+      '- Work thread conv_a "検証": turn completed',
+      '  reply in that turn: ' + JSON.stringify(reply),
+      '  link: nexus://thread/conv_a?message=42',
+      '- The operator answered ask a about thread conv_a',
+      '  question: "続行？"', '  answer: "はい"',
+      '- Automation "Daily" (scheduled, id=1):',
+      '  instruction: Review', 'second line', '  probe stdout: "a\\nb"'
+    );
+    expect(parseBotWake(input)).toEqual([
+      { title: "検証 · completed", markdown: reply + "\n\n[Open thread](nexus://thread/conv_a?message=42)" },
+      { title: "Operator answer", markdown: "**question**\n\n続行？\n\n**answer**\n\nはい" },
+      { title: "Automation · Daily", markdown: "Review\nsecond line\n**probe stdout**\n\na\nb" }
+    ]);
+  });
+  it("keeps unknown or malformed input plain and only promotes valid same-host links", () => {
+    const work = '- Work thread conv_a "A": turn failed';
+    expect(parseBotWake(wake(work).slice(0, -1))).toBeNull();
+    expect(parseBotWake(wake(work, '  reply in that turn: "broken'))).toBeNull();
+    expect(parseBotWake(wake("<bot_message>{}</bot_message>"))).toBeNull();
+    expect(parseBotWake(wake("- unsupported: unknown"))).toBeNull();
+    expect(parseBotWake(wake(work, "  link: nexus://thread/conv_a?message=-1"))?.[0]?.markdown)
+      .toBe("link: nexus://thread/conv_a?message=-1");
   });
 });

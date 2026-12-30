@@ -80,7 +80,15 @@ export interface BotCounts {
   pendingWakes: number;
 }
 
-export type BotSummary = Bot & { counts: BotCounts };
+export type BotSummary = Bot & {
+  counts: BotCounts;
+  /** Older Hosts omit activity and read state. */
+  seenAt?: string;
+  unreadCount?: number;
+  pendingAskCount?: number;
+  running?: boolean;
+  lastActivity?: { kind: "ask" | "notify" | "assistant" | "user"; text: string; at: string } | null;
+};
 
 export interface BotAutomation {
   id: string;
@@ -285,6 +293,58 @@ export function botWorkRows(
 /** Host timestamps are UTC, with or without an explicit zone. */
 function timestamp(value: string): number {
   return Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : value.replace(" ", "T") + "Z");
+}
+
+/** A reset can reach either independently refreshed query first. */
+export function currentBotSummary(summary: BotSummary, detail?: Pick<BotDetail, "bot" | "counts">): BotSummary {
+  return detail?.bot.id === summary.id && detail.bot.revision >= summary.revision
+    ? { ...summary, ...detail.bot, counts: detail.counts } : summary;
+}
+
+export function botListTime(value: string, now = new Date()): string {
+  const date = new Date(timestamp(value));
+  if (!Number.isFinite(date.getTime())) return "";
+  if (Math.abs(now.getTime() - date.getTime()) < 60_000) return "Now";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  if (date.toDateString() === now.toDateString()) return pad(date.getHours()) + ":" + pad(date.getMinutes());
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  return date.toDateString() === yesterday.toDateString() ? "Yesterday" : (date.getMonth() + 1) + "/" + date.getDate();
+}
+
+/** Join only within a host. Needs you also contains recovery warnings, which are
+ * still available in its own panel but aren't unread messages or decisions. */
+export function botListRows(bots: readonly BotSummary[], needs?: readonly BotNeedsYouItem[]) {
+  return bots.map(bot => {
+    const pending = needs?.filter(item => item.botId === bot.id && item.kind !== "uncertain") ?? [];
+    const decision = pending.find(item => item.kind === "approval") ?? pending[0];
+    const threadRequests = pending.filter(item => item.kind !== "bot_ask").length;
+    const asks = threadRequests + Math.max(pending.length - threadRequests, bot.pendingAskCount ?? bot.counts.pendingAsks);
+    const unread = bot.unreadCount ?? 0;
+    const paused = Boolean(bot.pausedAt);
+    const tag = decision?.kind === "approval" ? "Approval" : asks ? "Ask" : "";
+    const activity = bot.lastActivity;
+    const fallback = asks ? "Waiting for you" : paused ? "Paused" : bot.running ? "Running"
+      : activity === undefined ? "Online" : "No messages yet";
+    const preview = (decision ? botNeedsYouText(decision) : activity?.text)
+      ?.replace(/<\/?bot_(wake|message)\b[\s\S]*/gi, "").replace(/\s+/g, " ").trim()
+      || fallback;
+    const at = decision?.createdAt ?? activity?.at ?? bot.updatedAt;
+    const priority = paused ? 0 : asks ? 2 : unread ? 1 : 0;
+    return { bot, asks, unread, paused, tag, preview, at, priority };
+  }).sort((a, b) => b.priority - a.priority || timestamp(b.at) - timestamp(a.at) || a.bot.id.localeCompare(b.bot.id));
+}
+
+export type BotListRow = ReturnType<typeof botListRows>[number];
+
+export function botListBadge(rows: readonly BotListRow[]) {
+  let total = 0, asks = 0;
+  for (const row of rows) {
+    if (row.paused) continue;
+    total += row.unread + row.asks;
+    asks += row.asks;
+  }
+  return { total, asks };
 }
 
 export function botAgo(value: string, now = Date.now()): string {

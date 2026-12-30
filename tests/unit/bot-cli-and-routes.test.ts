@@ -239,6 +239,7 @@ describe("nexus bot routes", () => {
     expect(isMobileOperatorRouteAllowed("POST", "/api/bots/b/pause")).toBe(true);
     expect(isMobileOperatorRouteAllowed("POST", "/api/bots/b/asks/a/answer")).toBe(true);
     expect(isMobileOperatorRouteAllowed("POST", "/api/bots/b/asks/a/dismiss")).toBe(true);
+    expect(isMobileOperatorRouteAllowed("POST", "/api/bots/b/seen")).toBe(true);
     expect(isMobileOperatorRouteAllowed("POST", "/api/bots/agent/dispatch")).toBe(false);
     expect(isMobileOperatorRouteAllowed("POST", "/api/bots/agent/ask-withdraw")).toBe(false);
   });

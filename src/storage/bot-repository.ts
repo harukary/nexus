@@ -499,6 +499,43 @@ export class BotRepository {
     return bot;
   }
 
+  /** Same scope as the Home timeline, including replaced Homes. Read only the latest
+   * body, and never select automated input, tool events or streaming drafts. */
+  summaryActivity(workspaceId: string, botId: string) {
+    const params = { workspaceId, botId };
+    const scope = `SELECT conversation_id FROM conversations
+      WHERE workspace_id=@workspaceId AND bot_id=@botId AND bot_role='home'`;
+    const replies = "m.direction='outbound' AND m.kind='assistant' AND m.phase='final'";
+    const counts = this.db.prepare(`${LAST_SEEN}
+      SELECT strftime('%Y-%m-%dT%H:%M:%fZ',seen.at) AS seenAt,
+        (SELECT COUNT(*) FROM conversation_messages m WHERE m.workspace_id=@workspaceId
+          AND m.conversation_id IN (${scope}) AND ${replies} AND julianday(m.updated_at)>seen.at)
+        + (SELECT COUNT(*) FROM bot_notices n WHERE n.bot_id=@botId AND n.state='open'
+          AND n.kind='notify' AND julianday(n.updated_at)>seen.at) AS unreadCount
+      FROM seen`).get(params) as { seenAt: string; unreadCount: number };
+    const latest = this.db.prepare(`WITH homes AS (${scope}), candidates AS (
+      SELECT (SELECT m.id FROM conversation_messages m WHERE m.workspace_id=@workspaceId
+        AND m.conversation_id=h.conversation_id AND ${replies} ORDER BY m.id DESC LIMIT 1) AS id FROM homes h
+      UNION ALL
+      SELECT (SELECT i.message_id FROM conversation_inputs i WHERE i.workspace_id=@workspaceId
+        AND i.conversation_id=h.conversation_id AND i.origin='human' ORDER BY i.id DESC LIMIT 1) FROM homes h
+    ), activity AS (
+      SELECT m.id,m.updated_at AS at,m.kind,substr(COALESCE(b.text,m.draft_text),1,512) AS text
+        FROM conversation_messages m LEFT JOIN conversation_message_bodies b ON b.id=m.body_id
+        WHERE m.id=(SELECT MAX(id) FROM candidates) AND m.workspace_id=@workspaceId
+      UNION ALL
+      SELECT rowid,updated_at,kind,substr(text,1,512) FROM bot_notices
+        WHERE bot_id=@botId AND state='open'
+    )
+    SELECT kind,strftime('%Y-%m-%dT%H:%M:%fZ',at) AS at,text FROM activity
+      ORDER BY julianday(at) DESC,id DESC LIMIT 1`).get(params) as
+      { kind: "ask" | "notify" | "assistant" | "user"; at: string; text: string } | undefined;
+    const text = latest?.text.replace(/<\/?bot_(?:wake|message)\b[\s\S]*/gi, "")
+      .replace(/!?\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim().slice(0, 160);
+    return { ...counts, lastActivity: latest && text ? { ...latest, text } : null,
+      running: this.hasRunningWorkTurn(workspaceId, botId) };
+  }
+
   summaryCounts(workspaceId: string, botId: string): { workThreads: number; automations: number; pendingAsks: number; pendingWakes: number } {
     const row = this.db.prepare(`SELECT
       (SELECT COUNT(*) FROM conversations WHERE workspace_id=@workspaceId AND bot_id=@botId AND bot_role='work' AND archived_at IS NULL) AS workThreads,

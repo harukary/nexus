@@ -3,6 +3,27 @@ import type { TimelineEntry } from "@nexus/client/timeline";
 import type { ConversationSummary } from "@nexus/client/types";
 import { parseServerTimestamp } from "@nexus/client/time";
 
+export interface BotView {
+  serverId: string;
+  deviceId: string;
+  botId: string | null;
+}
+
+export function parseBotView(value: string | null): BotView | null {
+  if (!value) return null;
+  try {
+    const view = JSON.parse(value);
+    return typeof view?.serverId === "string" && typeof view.deviceId === "string" &&
+      (view.botId === null || typeof view.botId === "string") ? view : null;
+  } catch { return null; }
+}
+
+/** Never open a different Home for a deleted Bot or a re-paired Host. */
+export function restoredBot<T extends { id: string }>(bots: T[], view: BotView | null, profile?: Pick<BotView, "serverId" | "deviceId">) {
+  if (!view || view.serverId !== profile?.serverId || view.deviceId !== profile.deviceId) return null;
+  return bots.find(bot => bot.id === view.botId) ?? null;
+}
+
 /** The shared summary caps recent completions at ten. The Work sheet lists every assignment. */
 export function assignedWorkRows(threads: BotWorkThread[], summaries: ConversationSummary[]) {
   const byId = new Map(summaries.map(row => [row.conversationId, row]));

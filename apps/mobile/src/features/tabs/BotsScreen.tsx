@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
 import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Pause, Play, Plus, X } from "lucide-react-native";
 import {
-  BOT_NEEDS_YOU_LABELS, botHomeToolControlLabel, botHomeToolProfilePreset, botNeedsYouText, botNoticeText, orderBots, selectedBot,
+  BOT_NEEDS_YOU_LABELS, botHomeToolControlLabel, botHomeToolProfilePreset, botNeedsYouText, botNoticeText, botListTime, currentBotSummary, type BotListRow,
   type BotDetail, type BotHomeToolBackend, type BotHomeToolProfilePreset, type BotNeedsYouItem, type BotSummary, type BotWorkRow
 } from "@nexus/client/bots";
 import { NexusApiError } from "@nexus/client/client";
@@ -29,7 +30,7 @@ import { scheduleLabel } from "@nexus/client/scheduledTasks";
 import { ScheduledTasksSheet } from "./ScheduledTasksSheet";
 import {
   assignedWorkRows, automationStatus, botAttention, creationDraft, initialBotSheetView, isSetAside, lastPersonInputAt, nextAsk, workTime,
-  type BotAskItem
+  parseBotView, restoredBot, type BotView, type BotAskItem
 } from "./botPresentation";
 
 type Segment = "work" | "setup";
@@ -576,8 +577,7 @@ function BotDetailView({
     refetchInterval: active ? BOT_OPEN_DETAIL_POLL_MS : false
   });
   const detail = detailQuery.data?.bot.id === baseBot.id ? detailQuery.data : undefined;
-  const bot = detail && detail.bot.revision >= baseBot.revision
-    ? { ...detail.bot, counts: detail.counts } : baseBot;
+  const bot = currentBotSummary(baseBot, detail);
   const paused = !!bot.pausedAt;
   const ToggleIcon = paused ? Play : Pause;
   return <>
@@ -812,6 +812,39 @@ function StatusDot({ bot }: { bot: BotSummary }) {
   return <View style={[styles.dot, { backgroundColor: color }]} />;
 }
 
+const BOT_VIEW_KEY = "bots.lastView.v1";
+
+function BotConversation({ row, onPress }: { row: BotListRow; onPress: () => void }) {
+  const { theme: { colors } } = useTheme();
+  const { bot, asks, unread, paused, tag, preview, at } = row;
+  const count = asks || unread;
+  const badgeColor = paused ? "transparent" : asks ? colors.status.attention : colors.accent.solid;
+  return <Pressable accessibilityRole="button" onPress={onPress}
+    style={({ pressed }) => [styles.conversation, { backgroundColor: pressed ? colors.bg.pressed : colors.bg.canvas }]}>
+    <View style={[styles.avatar, { backgroundColor: colors.bg.subtle }]}>
+      {bot.icon ? <Text numberOfLines={1} style={{ color: colors.fg.primary, fontSize: 22 }}>{bot.icon}</Text>
+        : <Bot size={24} color={colors.fg.primary} />}
+      {bot.running && <View accessible accessibilityLabel="Running" style={[styles.running, { backgroundColor: colors.status.running, borderColor: colors.bg.canvas }]} />}
+    </View>
+    <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
+      <View style={styles.row}>
+        <Text numberOfLines={1} style={{ flex: 1, fontSize: 16, color: colors.fg.primary, fontWeight: count && !paused ? "700" : "600" }}>{bot.name}</Text>
+        <Text style={{ fontSize: 12, color: colors.fg.muted }}>{botListTime(at)}</Text>
+      </View>
+      <View style={styles.row}>
+        <Text numberOfLines={2} style={{ flex: 1, fontSize: 14, lineHeight: 19, fontWeight: asks && !paused ? "600" : "400", color: asks && !paused ? colors.fg.primary : colors.fg.secondary }}>
+          {tag ? <Text style={{ color: paused ? colors.fg.muted : colors.status.attention, fontWeight: "700" }}>{tag} · </Text> : null}{preview}
+        </Text>
+        {paused || count > 0 ? <View style={[styles.conversationBadge, { backgroundColor: badgeColor, borderColor: paused ? colors.border.strong : badgeColor }]}>
+          <Text style={{ fontWeight: "700", fontSize: 12, color: paused ? colors.fg.secondary : asks ? colors.bg.canvas : colors.fg.onAccent }}>
+            {paused ? "Paused" : count > 99 ? "99+" : count}
+          </Text>
+        </View> : null}
+      </View>
+    </View>
+  </Pressable>;
+}
+
 export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: {
   onSelectConversation: Open; routeServerId?: string; routeBotId?: string;
 }) {
@@ -825,26 +858,35 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
   const { activeProfile, selectProfile } = useAuth();
   const needsYou = useBotNeedsYou(active);
   const hosts = needsYou.hosts.filter(host => host.client);
-  const [hostId, setHostId] = useState<string | null>(null);
-  const [selection, setSelection] = useState<Record<string, string>>({});
+  const [view, setView] = useState<BotView | null | undefined>(undefined);
+  useEffect(() => {
+    let cancelled = false;
+    void AsyncStorage.getItem(BOT_VIEW_KEY).catch(() => null).then(value => {
+      if (!cancelled) setView(current => current === undefined ? parseBotView(value) : current);
+    });
+    return () => { cancelled = true; };
+  }, []);
+  const remember = (target: HostConnection, botId: string | null) => {
+    const { serverId, deviceId } = target.profile;
+    const next = { serverId, deviceId, botId };
+    setView(next);
+    void AsyncStorage.setItem(BOT_VIEW_KEY, JSON.stringify(next)).catch(() => undefined);
+  };
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const routeHost = routeBotId && routeServerId ? hosts.find(item => item.profile.serverId === routeServerId) : undefined;
-  const host = routeHost ?? hosts.find(item => item.profile.serverId === (hostId ?? activeProfile?.serverId)) ?? hosts[0];
+  const host = routeHost ?? hosts.find(item => item.profile.serverId === view?.serverId && item.profile.deviceId === view.deviceId)
+    ?? hosts.find(item => item.profile.serverId === activeProfile?.serverId) ?? hosts[0];
   const serverId = host?.profile.serverId ?? "";
-  const list = useQuery({
-    queryKey: host ? [...botKey(host), "list"] : ["bots", "none"],
-    enabled: Boolean(host && active),
-    queryFn: ({ signal }) => host!.client!.listBots(signal),
-    retry: false,
-    refetchInterval: active ? 30_000 : false
-  });
-  const bots = orderBots(list.data?.bots ?? []);
-  const selected = selectedBot(bots, routeHost && routeBotId ? routeBotId : selection[serverId] ?? null);
+  const index = host ? needsYou.hosts.indexOf(host) : -1;
+  const list = needsYou.lists[index];
+  const rows = needsYou.rows[index] ?? [];
+  const bots = rows.map(row => row.bot);
+  const selected = routeHost && routeBotId ? bots.find(item => item.id === routeBotId) ?? null
+    : restoredBot(bots, view ?? null, host?.profile);
   useEffect(() => {
     if (!active || !routeHost || !routeBotId) return;
     setSheet(null);
-    setHostId(serverId);
-    setSelection(old => ({ ...old, [serverId]: routeBotId }));
+    remember(routeHost, routeBotId);
     if (activeProfile?.serverId !== serverId) void selectProfile(serverId).catch(() => undefined);
     // Refresh Bot state even when already on /bots, so a reset Home swaps immediately.
     void queryClient.invalidateQueries({ queryKey: botKey(routeHost) });
@@ -857,10 +899,10 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
     queryFn: ({ signal }) => host!.client!.getBot(selected!.id, signal),
     refetchInterval: active ? BOT_HOME_DETAIL_POLL_MS : false
   });
-  if (!host) return <Text style={[styles.empty, { color: colors.fg.secondary }]}>{L("ホストを追加してください。", "Add a host in Settings.")}</Text>;
+  if (view === undefined && !routeHost) return <ActivityIndicator color={colors.accent.text} />;
+  if (!host || !list) return <Text style={[styles.empty, { color: colors.fg.secondary }]}>{L("ホストを追加してください。", "Add a host in Settings.")}</Text>;
   // A reset or pause may have reached one query before the other.
-  const bot = selected && detail.data?.bot.id === selected.id && detail.data.bot.revision >= selected.revision
-    ? { ...detail.data.bot, counts: detail.data.counts } : selected;
+  const bot = selected && currentBotSummary(selected, detail.data);
   const leader = bot?.isLeader ? bot : bots.find(item => item.isLeader);
   const homeId = bot?.homeConversationId;
   const needsFor = (item: HostConnection) => needsYou.queries[needsYou.hosts.indexOf(item)]?.data;
@@ -870,8 +912,12 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
     close();
     onSelectConversation(target);
   };
-  const select = (id: string) => {
-    setSelection(old => ({ ...old, [serverId]: id }));
+  const setHostId = (id: string) => {
+    const next = hosts.find(item => item.profile.serverId === id);
+    if (next) remember(next, null);
+  };
+  const select = (id: string | null) => {
+    remember(host, id);
     close();
   };
   const create = async () => {
@@ -890,7 +936,11 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
       Alert.alert(L("作成依頼を用意できませんでした", "Could not prepare the request"), failureText(error, L));
     }
   };
-  const header = <TabHeader />;
+  const header = <TabHeader center={bot ? <Pressable accessibilityRole="button" accessibilityLabel="Back to Bots list"
+    style={styles.backBtn} onPress={() => select(null)}>
+    <ChevronLeft size={19} color={colors.accent.text} />
+    <Text style={{ color: colors.accent.text, fontWeight: "600" }}>Bots</Text>
+  </Pressable> : undefined} />;
   const openMenu = () => {
     Keyboard.dismiss();
     setSheet(initialBotSheetView(bot?.id, bots.length, hosts.length));
@@ -919,10 +969,24 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
     </HostScope> : <View style={{ flex: 1, backgroundColor: colors.bg.chrome }}>
       {header}
       <View style={[styles.canvas, { backgroundColor: colors.bg.canvas, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet }]}>
-        {fab}
-        <View style={{ paddingTop: BOT_FAB_INSET }}>
-          {unavailable}
-        </View>
+        {bot ? <>{fab}<View style={{ paddingTop: BOT_FAB_INSET }}>{unavailable}</View></> : <>
+          <View style={styles.directoryHeader}>
+            <Text accessibilityRole="header" style={{ fontSize: 23, fontWeight: "700", color: colors.fg.primary }}>Bots</Text>
+            <View style={{ flex: 1 }} />
+            {needsYou.totalCount > 0 && <Pressable accessibilityRole="button" accessibilityLabel="Needs you" style={styles.target} onPress={() => setSheet({ view: "needs" })}>
+              <InlineCountBadge count={needsYou.totalCount} />
+            </Pressable>}
+            {leader?.homeConversationId && <Pressable accessibilityRole="button" accessibilityLabel="New Bot" style={styles.target} onPress={() => void create()}>
+              <Plus size={22} color={colors.accent.text} />
+            </Pressable>}
+          </View>
+          {hosts.length > 1 && <View style={styles.hostTabsWrap}>
+            <ScreenTabs compact value={serverId} onChange={setHostId} tabs={hosts.map(item => ({ id: item.profile.serverId, label: item.profile.displayName }))} />
+          </View>}
+          <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+            {rows.length ? rows.map(row => <BotConversation key={row.bot.id} row={row} onPress={() => select(row.bot.id)} />) : unavailable}
+          </ScrollView>
+        </>}
       </View>
     </View>}
 
@@ -946,7 +1010,7 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
       onOpen={openThread}
       onClose={close}
       onDeleted={deletedId => {
-        if (deletedId === bot?.id) select(leader?.id ?? "");
+        if (deletedId === bot?.id) select(null);
         else setSheet({ view: "bots" });
       }}
     /> : null}
@@ -954,6 +1018,10 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
 }
 
 const styles = StyleSheet.create({
+  directoryHeader: { flexDirection: "row", alignItems: "center", paddingLeft: 18, paddingRight: 8, minHeight: 58 },
+  conversation: { flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 18, paddingVertical: 13, minHeight: 78 },
+  running: { position: "absolute", bottom: 0, right: 0, width: 14, height: 14, borderRadius: 7, borderWidth: 2 },
+  conversationBadge: { minWidth: 22, minHeight: 22, paddingHorizontal: 5, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   canvas: { flex: 1, overflow: "hidden" },
   fabOverlay: { position: "absolute", top: 6, left: 0, right: 0, alignItems: "center", zIndex: 10 },
   fabTarget: { minWidth: 44, minHeight: 44, maxWidth: "84%", alignItems: "center", justifyContent: "center" },

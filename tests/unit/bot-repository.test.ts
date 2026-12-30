@@ -39,6 +39,37 @@ describe("bot storage and Home", () => {
     expect(() => store.bots.createBot({ id: "b3", workspaceId: ws, slug: "leader", name: "Again" })).toThrow(/UNIQUE/);
   });
 
+  it("summarizes final Home replies and open reports without marking them seen or counting asks twice", async () => {
+    const { store, bots } = setup();
+    const leader = bots.ensureLeaderBot();
+    const base = { workspaceId: ws, conversationId: leader.homeConversationId!, backendKind: "codex" as const,
+      backendSessionId: "native", turnId: "turn" };
+    const repo = store.conversations;
+    const input = { ...base, actorId: "bot-wake:" + leader.id, requestId: "wake" };
+    repo.reserveSend({ ...input, requestHash: "hash" });
+    repo.acceptedSend({ ...input, origin: "system", inputKey: "wake", text: "<bot_wake>secret</bot_wake>", mode: "start" });
+    const output = (kind: "assistant" | "tool", phase: string, text: string) => repo.upsertOutput({
+      ...base, generation: 0, mediaUrls: [], kind, phase, text, itemKey: text, sourceKey: text
+    });
+    output("assistant", "intermediate", "draft");
+    output("tool", "final", "internal log");
+    expect(bots.list()[0]).toMatchObject({ unreadCount: 0, lastActivity: null });
+    output("assistant", "final", "**完了**\n[結果](nexus://thread/conv_one)");
+    store.migrate("UPDATE conversation_turns SET status='completed'; UPDATE bots SET seen_at=datetime('now','-1 minute')");
+    expect(bots.list()[0]).toMatchObject({ unreadCount: 1, lastActivity: { kind: "assistant", text: "完了 結果" } });
+    await bots.resetBotHome(leader.id);
+    expect(bots.list()[0]?.lastActivity?.text).toBe("完了 結果");
+    store.bots.createNotice({ botId: leader.id, id: "a", kind: "ask", topicKey: "a", text: "OK?" });
+    store.bots.createNotice({ botId: leader.id, id: "n", kind: "notify", topicKey: "n", text: "Report" });
+    store.migrate("UPDATE bot_notices SET updated_at=datetime('now','-10 seconds') WHERE id='a'");
+    const summary = bots.list()[0]!;
+    expect(summary).toMatchObject({ pendingAskCount: 1, counts: { pendingAsks: 1 }, unreadCount: 2,
+      lastActivity: { kind: "notify", text: "Report" } });
+    expect(bots.list()[0]).toEqual(summary);
+    bots.markSeen(leader.id);
+    expect(bots.list()[0]).toMatchObject({ unreadCount: 0, pendingAskCount: 1, revision: summary.revision });
+  });
+
   it("keeps one wake per source", () => {
     const { store, bots } = setup();
     const botId = bots.ensureLeaderBot().id;

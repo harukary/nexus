@@ -42,6 +42,10 @@ describe("Bot work Threads route", () => {
     turn(unknown, "unknown");
     turn(done, "completed");
     turn(running, "running");
+    const summary = (await h.get("/api/bots")).json().bots[0];
+    expect(summary).toMatchObject({ id: h.botId, running: true, pendingAskCount: 0, unreadCount: 0,
+      seenAt: expect.any(String), lastActivity: null });
+    expect(JSON.stringify(summary)).not.toContain("MESSAGE-SENTINEL");
     turn(failed, "failed");
     turn(approval, "running");
     turn(question, "completed");

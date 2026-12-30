@@ -248,12 +248,14 @@ async function create(name) {
     }});
     if(created.statusCode!==200)throw new Error("Fixture specialist Bot creation failed: "+created.statusCode);
     const kaizen=created.json().bot;
+    ctx.store.migrate("UPDATE bots SET seen_at=datetime('now','-1 minute') WHERE slug='kaizen'");
+    ctx.store.bots.createNotice({id:"handoff-notice",botId:kaizen.id,kind:"notify",topicKey:"handoff",text:"Release audit ready."});
     // Seed a peer Bot wake in leader's Home timeline to test peer_bot rendering apart from user bubbles.
     const repo=ctx.store.conversations,workspaceId="default",home=leader.homeConversationId;
     const peerData=JSON.stringify({
       trust:"peer_bot",messageId:"bmsg_fixture_1",from:{id:kaizen.id,slug:kaizen.slug},
       kind:"handoff",correlationId:"bmsg_fixture_1",inReplyTo:null,hop:0,
-      subject:"Release audit handoff",text:"All local checks passed. Ready for review."
+      subject:"Release audit handoff",text:"**All local checks passed.** Ready for review.\n\nlink: nexus://thread/"+kaizen.homeConversationId
     }).replaceAll("<","\\u003c").replaceAll(">","\\u003e");
     const wakePrompt=[
       "<bot_wake>",

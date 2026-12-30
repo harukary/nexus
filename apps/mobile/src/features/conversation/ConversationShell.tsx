@@ -287,8 +287,9 @@ export function ConversationShell({
     if(!apiClient)return;
     const passive=openedBotHomeRef.current===botHomeId;
     openedBotHomeRef.current=botHomeId;
-    void apiClient.markBotSeen(botHomeId,passive).catch(()=>undefined);
-  },[apiClient,screenActive,botHomeId,readBoundaryMs]);
+    void apiClient.markBotSeen(botHomeId,passive)
+      .then(()=>queryClient.invalidateQueries({queryKey:["bots",serverId,activeProfile?.deviceId,"list"]})).catch(()=>undefined);
+  },[apiClient,screenActive,botHomeId,readBoundaryMs,serverId,activeProfile?.deviceId,queryClient]);
   // A replaced Home is archived. Refetch the Bot so its chat moves to the new one.
   const replacedHome=snapshot?.conversation.botRole==="home"&&Boolean(snapshot.conversation.archivedAt);
   useEffect(()=>{if(replacedHome&&screenActive)void queryClient.invalidateQueries({queryKey:["bots"]});},[replacedHome,screenActive,conversationId,queryClient]);
@@ -800,7 +801,7 @@ export function ConversationShell({
       return (
         <View>
           {renderBranchLinks(msg.messageId,msg.messageId,true)}
-          <AutomatedInput label={automatedInputLabel(msg,L)} text={msg.text} revealed={revealedMessageId===msg.messageId}>
+          <AutomatedInput botWake={msg.automated==="bot_wake"} label={automatedInputLabel(msg,L)} text={msg.text} revealed={revealedMessageId===msg.messageId}>
             {inputMeta}
           </AutomatedInput>
           {renderBranchLinks(msg.messageId,msg.messageId,false)}

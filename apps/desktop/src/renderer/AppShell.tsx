@@ -33,12 +33,12 @@ export function TitleBar({openPalette,pending,unread,notifications,toggleNotific
   </header>;
 }
 
-export function AppRail({section,select,botNeedsYou}:{section:AppSection;select:(section:AppSection)=>void;botNeedsYou:number}){
+export function AppRail({section,select,botBadge}:{section:AppSection;select:(section:AppSection)=>void;botBadge:{total:number;asks:number}}){
   return <nav className="app-rail" aria-label="Sections">
     {SECTIONS.filter(id=>id!=="bots"||botsEnabled).map(id=>{
-      const Icon=ICONS[id],waiting=id==="bots"?botNeedsYou:0;
-      return <button key={id} className={"rail-item rail-"+id} aria-label={SECTION_LABELS[id]} aria-current={section===id?"page":undefined} aria-description={waiting?waiting+" waiting for your action":undefined}
-        title={SECTION_LABELS[id]+" ("+shortcutLabel(id)+")"} onClick={()=>select(id)}><Icon size={19} aria-hidden="true"/><span aria-hidden="true">{SECTION_LABELS[id]}</span>{waiting>0&&<b className="rail-badge" aria-hidden="true">{waiting}</b>}</button>;
+      const Icon=ICONS[id],waiting=id==="bots"?botBadge.total:0;
+      return <button key={id} className={"rail-item rail-"+id} aria-label={SECTION_LABELS[id]} aria-current={section===id?"page":undefined} aria-description={waiting?waiting+" unread or pending":undefined}
+        title={SECTION_LABELS[id]+" ("+shortcutLabel(id)+")"} onClick={()=>select(id)}><Icon size={19} aria-hidden="true"/><span aria-hidden="true">{SECTION_LABELS[id]}</span>{waiting>0&&<b className="rail-badge" data-unread-only={!botBadge.asks} aria-hidden="true">{waiting>99?"99+":waiting}</b>}</button>;
     })}
   </nav>;
 }

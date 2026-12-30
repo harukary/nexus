@@ -6,7 +6,7 @@ import { MAX_INSPECTOR_WIDTH } from "./PaneResize";
 import {useEffect,useRef,useState,type PointerEvent as ReactPointerEvent} from "react";
 import {useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
 import type {ConversationInput,ConversationSnapshot,ForkResponse,ProjectSummary} from "@nexus/client/types";
-import {BotsNavigator,BotsView,noBotChoice,useBotNeedsYou,type BotChoice} from "./BotsView";
+import {BotsNavigator,BotsView,noBotChoice,useBotDirectory,type BotChoice} from "./BotsView";
 import {botsEnabled} from "./botsEnabled";
 import {AnalyticsView} from "./AnalyticsView";
 import {Archive,CircleAlert,ListFilter,MessageSquare,Plus,Search,X} from "lucide-react";
@@ -165,7 +165,7 @@ export function App(){
    })),
  });
 
- const bots=useBotNeedsYou(botsEnabled?hostList:[]);
+ const bots=useBotDirectory(botsEnabled?hostList:[]);
  const botNeedsYou=bots.totalCount;
  // One host choice follows the user through Dashboard, Bots, Providers and Settings.
  const [hostId,setHostId]=useHostChoice(hostList);
@@ -345,8 +345,7 @@ export function App(){
      return {
        ...old,
        bots:{...old.bots,[host.serverId]:botId},
-       segments:{...old.segments,[key]:"chat"},
-       expanded:{...old.expanded,[key]:true}
+       segments:{...old.segments,[key]:"chat"}
      };
    });
    void qc.invalidateQueries({queryKey:[...hostKey(host),"bots"]});
@@ -585,11 +584,11 @@ export function App(){
    <TitleBar openPalette={()=>setPalette(true)} pending={pending} unread={unread.data??0} notifications={inbox} toggleNotifications={()=>inbox?setInbox(false):showNotifications()}
      navigator={showNavigator} toggleNavigator={toggleNavigator} inspector={inProjects&&visibleInspector} canInspect={inProjects&&!!selection} toggleInspector={()=>setInspector(v=>!v)}/>
    <div className="workspace">
-     <AppRail section={section} select={showSection} botNeedsYou={botNeedsYou}/>
+     <AppRail section={section} select={showSection} botBadge={bots.badge}/>
      {showNavigator&&<><aside className="sidebar" aria-label={SECTION_LABELS[section]} style={{width:navigatorWidth}}>
        <div className="navigator-title"><strong>{inProjects&&archived?"Archived":SECTION_LABELS[section]}</strong>{inProjects&&<div className="inline-actions">{archived?<button className="icon-button" aria-label="Show active threads" title="Show active threads" onClick={()=>setArchived(false)}><X size={15}/></button>:<button className="icon-button project-filter" aria-label="Show only projects with threads or pinned" title="Show only projects with threads or pinned" aria-pressed={withThreads} onClick={()=>setWithThreads(v=>{writePref("with-threads",!v);return !v;})}><ListFilter size={15}/></button>}</div>}</div>
        {section==="dashboard"?<DashboardNavigator hosts={hostList} selected={hostId} select={setHostId}/>:
-       section==="bots"?<BotsNavigator hosts={hostList} hostId={hostId} setHostId={setHostId} choice={botChoice} setChoice={setBotChoice} openThread={openFromBots}/>:
+       section==="bots"?<BotsNavigator directoryData={bots} hosts={hostList} hostId={hostId} setHostId={setHostId} choice={botChoice} setChoice={setBotChoice}/>:
        section==="providers"?<ProvidersNavigator hosts={hostList} selected={hostId} select={setHostId}/>:
        section==="settings"?<SettingsNavigator hosts={hostList} selected={hostId} selectHost={setHostId} page={settingsPage} select={setSettingsPage} openNotifications={()=>showNotifications("cloud")}/>:<>
        <div className="sidebar-global">
@@ -630,7 +629,7 @@ export function App(){
      </div>
      {!inProjects&&<main className="stage-page" aria-label={SECTION_LABELS[section]}>
        {section==="dashboard"?<AnalyticsView hosts={hostList} hostId={hostId} setHostId={setHostId} picker={!navigatorOpen} openThread={openFromBots}/>:
-       section==="bots"?<BotsView hosts={hostList} hostId={hostId} setHostId={setHostId} choice={botChoice} setChoice={setBotChoice} picker={!navigatorOpen} openThread={openFromBots} renderChat={renderEmbeddedChat} requestBot={requestBot}/>:
+       section==="bots"?<BotsView directoryData={bots} hosts={hostList} hostId={hostId} setHostId={setHostId} choice={botChoice} setChoice={setBotChoice} picker={!navigatorOpen} openThread={openFromBots} renderChat={renderEmbeddedChat} requestBot={requestBot}/>:
        section==="providers"?<ProvidersView hosts={hostList} hostId={hostId} setHostId={setHostId} picker={!navigatorOpen} tab={providersTab} setTab={setProvidersTab} openThread={(host,id)=>openFrom(host,id)} openHosts={openSettings}/>:
        <SettingsView page={settingsPage} hosts={hostList} hostId={hostId} setHostId={setHostId} picker={!navigatorOpen} openProviders={()=>showSection("providers")}
          notifications={notifications} notificationTitles={notificationTitles} setNotificationTitles={configureNotificationTitles} setNotifications={configureNotifications}

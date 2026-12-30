@@ -36,7 +36,11 @@ test("shows an input the Host wrote as one line, apart from the user's own",asyn
     await expect(feed.getByText("<bot_wake>")).toHaveCount(0);
     if(shots)await page.screenshot({path:join(shots,"automated-collapsed.png")});
     await row.click();
+    await expect(feed.locator(".automated .markdown")).toHaveText("DOWN");
+    await feed.getByRole("button",{name:"Raw",exact:true}).click();
     await expect(feed.getByText("<bot_wake>")).toBeVisible();
+    await feed.getByRole("button",{name:"Formatted",exact:true}).click();
+    await expect(feed.getByText("<bot_wake>")).toHaveCount(0);
     if(shots)await page.screenshot({path:join(shots,"automated-open.png")});
     await row.click();
     await expect(feed.getByText("<bot_wake>")).toHaveCount(0);

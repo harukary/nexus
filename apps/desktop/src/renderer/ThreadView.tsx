@@ -21,7 +21,7 @@ import {
   shouldSuppressPendingBanner,
   type PendingMessageBubble
 } from "@nexus/client/pendingMessage";
-import { automatedInputLabel, parseBotWakeMessages } from "@nexus/client/automatedInput";
+import { automatedInputLabel, parseBotWake } from "@nexus/client/automatedInput";
 import {useThreadHistory} from "./useThreadHistory";
 import {ApprovalFacts,InteractionHistory} from "./InteractionHistory";
 import { extractArtifactRefIds } from "@nexus/client/artifactRef";
@@ -84,25 +84,24 @@ const en=(_ja:string,value:string)=>value;
 function AutomatedInput({message,revealed,children}:{message:ConversationMessage;revealed:boolean;children:ReactNode}){
   const [open,setOpen]=useState(revealed);
   useEffect(()=>{if(revealed)setOpen(true);},[revealed]);
-  const peerMessages=message.automated==="bot_wake"?parseBotWakeMessages(message.text):[];
-  if(peerMessages.length){
-    return <div className="peer-bot-batch">
-      {peerMessages.map(peer=><div key={peer.messageId} className="peer-bot-card" data-trust={peer.trust} data-peer-kind={peer.kind}>
-        <div className="peer-bot-head">
-          <span className="peer-bot-sender"><Bot size={14} aria-hidden="true"/><strong>@{peer.from.slug}</strong></span>
-          <span className="peer-bot-pill">{peer.inReplyTo?`reply · ${peer.kind}`:peer.kind}</span>
-          <span className="peer-bot-pill is-trust">peer_bot · untrusted</span>
-          {message.createdAt&&<time className="message-time peer-bot-time" dateTime={message.createdAt}>{formatMonthDayTime(message.createdAt)}</time>}
-        </div>
-        {peer.subject&&<div className="peer-bot-subject">{peer.subject}</div>}
-        <div className="peer-bot-body">{peer.text}</div>
-      </div>)}
-      <button className="work-summary" aria-expanded={open} onClick={()=>setOpen(!open)}><ChevronDown size={14} className={open?"":"collapsed"}/><span>Raw wake</span></button>
-      {open&&<><div className="automated-text">{message.text}</div>{children}</>}
-    </div>;
-  }
+  const [raw,setRaw]=useState(false);
+  const items=open&&message.automated==="bot_wake"?parseBotWake(message.text):null;
   return <><button className="work-summary" aria-expanded={open} onClick={()=>setOpen(!open)}><ChevronDown size={14} className={open?"":"collapsed"}/><span>{automatedInputLabel(message,en)}</span></button>
-    {open&&<><div className="automated-text">{message.text}</div>{children}</>}</>;
+    {open&&<div className="peer-bot-batch">
+      {items&&<button className="bots-report-more" aria-pressed={raw} onClick={()=>setRaw(!raw)}>{raw?"Formatted":"Raw"}</button>}
+      {raw||!items?<div className="automated-text">{message.text}</div>:items.map(({peer,title,markdown},i)=>
+        <div key={i} className={peer?"peer-bot-card":"wake-item"} data-trust={peer?.trust} data-peer-kind={peer?.kind}>
+          {peer&&<div className="peer-bot-head">
+            <span className="peer-bot-sender"><Bot size={14} aria-hidden="true"/><strong>@{peer.from.slug}</strong></span>
+            <span className="peer-bot-pill">{peer.inReplyTo?`reply · ${peer.kind}`:peer.kind}</span>
+            <span className="peer-bot-pill is-trust">peer_bot · untrusted</span>
+            {message.createdAt&&<time className="message-time peer-bot-time" dateTime={message.createdAt}>{formatMonthDayTime(message.createdAt)}</time>}
+          </div>}
+          {title&&<div className="peer-bot-subject">{title}</div>}
+          <Message text={markdown}/>
+        </div>)}
+      {children}
+    </div>}</>;
 }
 /** One request, or the requests the provider declines together. */
 function ApprovalCard({items,resolve,disabled,scope}:{scope:string;items:ApprovalInteraction[];disabled:boolean;resolve:(id:string,body:ApprovalAnswer)=>Promise<void>}) {
@@ -216,7 +215,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
   const allowed=streamState!=="revoked"&&retainsData(snapshot.error)&&retainsData(timeline.error);
   const data=allowed?snapshot.data:undefined,page=allowed?timeline.data:undefined,activeTurn=currentRunningTurn(data),running=!!activeTurn;
   const botHomeId=data?.conversation.botRole==="home"?data.conversation.botId??null:null;
-  useBotHomeSeen(serverId,botHomeId,data?.turns.at(-1)?.updatedAt??"");
+  useBotHomeSeen(host,botHomeId,data?.turns.at(-1)?.updatedAt??"");
   // A replaced Home is archived. Refetch the Bot so its chat moves to the new one.
   const replacedHome=data?.conversation.botRole==="home"&&!!data.conversation.archivedAt;
   useEffect(()=>{if(replacedHome&&host.state==="connected")void qc.invalidateQueries({queryKey:[...hostKey(host),"bots"]});},[replacedHome,host.state,serverId,threadId,qc]);

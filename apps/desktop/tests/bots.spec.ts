@@ -32,10 +32,10 @@ test("closes a Bot question without answering and keeps memory undo only in Setu
     await expect(view.getByRole("tab",{name:"Work",exact:true})).toHaveCount(0);
     await expect(view.getByRole("tab",{name:"Threads",exact:true})).toBeVisible();
     await expect(view.getByRole("tab",{name:"Automations",exact:true})).toBeVisible();
-    await expect(nav.getByRole("button",{name:"Chat",exact:true})).toBeVisible();
-    await expect(nav.getByRole("button",{name:"Threads",exact:true})).toBeVisible();
-    await expect(nav.getByRole("button",{name:"Automations",exact:true})).toBeVisible();
-    await expect(nav.getByRole("button",{name:"Setup",exact:true})).toBeVisible();
+    await expect(nav.locator(".bot-conversation")).toContainText("Publish the new top page?");
+    await expect(nav.locator(".bot-count")).toHaveText("1");
+    await expect(page.locator(".rail-bots .rail-badge")).toHaveAttribute("data-unread-only","false");
+    await expect(nav.getByRole("searchbox")).toHaveCount(0);
     await expect(view.getByLabel("Message",{exact:true})).toBeVisible();
     const report=view.locator(".bots-notices");
     await expect(report.locator("strong",{hasText:"Release check"})).toBeVisible();
@@ -54,7 +54,7 @@ test("closes a Bot question without answering and keeps memory undo only in Setu
     await expect(view.getByText("Memory was updated")).toHaveCount(0);
     if(shots)await page.screenshot({path:join(shots,"bots-open.png")});
 
-    await nav.getByRole("button",{name:"Setup",exact:true}).click();
+    await view.getByRole("tab",{name:"Setup",exact:true}).click();
     await expect(view.getByText("Memory was updated")).toBeVisible();
     await view.getByRole("tab",{name:"Threads"}).click();
     await expect(view.getByRole("heading",{name:"Active threads",exact:true})).toBeVisible();
@@ -64,6 +64,7 @@ test("closes a Bot question without answering and keeps memory undo only in Setu
 
     await needs.getByRole("button",{name:"Close without answering"}).click();
     await expect(needs).toHaveCount(0);
+    await expect(page.locator(".rail-bots .rail-badge")).toHaveCount(0);
     if(shots)await page.screenshot({path:join(shots,"bots-closed.png")});
     await more.click();
     await report.getByRole("link",{name:"Open report thread",exact:true}).click();
@@ -96,18 +97,40 @@ test("renders peer_bot messages distinctly in Home chat without any messaging ro
 
     await page.getByRole("button",{name:"Bots",exact:true}).click();
     const view=page.locator(".bots-view");
+    const rows=page.locator(".sidebar .bot-conversation");
+    await expect(rows).toHaveCount(2);
+    const kaizen=rows.filter({has:page.getByText("Kaizen",{exact:true})});
+    await expect(kaizen.locator(".bot-count")).toHaveText("1");
+    await expect(page.locator(".rail-bots .rail-badge")).toHaveAttribute("data-unread-only","true");
+    await kaizen.click();
+    await expect(view.getByRole("heading",{name:"Kaizen",exact:true})).toBeVisible();
+    await expect(view.getByLabel("Message",{exact:true})).toBeVisible();
+    await expect(page.locator(".rail-bots .rail-badge")).toHaveCount(0);
+    await rows.filter({hasText:"Nex"}).click();
     // Verify peer_bot message card appears distinct from user bubbles in Home chat.
     const peerCard=view.locator('.peer-bot-card[data-trust="peer_bot"]');
+    const update=view.getByRole("button",{name:/Peer Bot · @kaizen/});
+    await expect(update).toHaveAttribute("aria-expanded","false");
+    await expect(peerCard).toHaveCount(0);
+    await update.click();
     await expect(peerCard).toBeVisible();
+    await expect(peerCard).toContainText("untrusted");
     await expect(peerCard).toContainText("@kaizen");
     await expect(peerCard).toContainText("handoff");
     await expect(peerCard).toContainText("Release audit handoff");
-    await expect(peerCard).toContainText("All local checks passed.");
+    await expect(peerCard.locator(".markdown strong")).toHaveText("All local checks passed.");
+    await expect(peerCard.getByRole("link",{name:"Open thread"})).toHaveAttribute("href",/^nexus:\/\/thread\/conv_/);
     await expect(view.locator(".message.user")).toHaveCount(1); // Only the human input, not the peer wake.
 
+    if(process.env.NEXUS_SHOTS_DIR){
+      await page.emulateMedia({colorScheme:"dark"});
+      await page.screenshot({path:join(process.env.NEXUS_SHOTS_DIR,"bots-peer-dark.png"),scale:"css",animations:"disabled"});
+    }
     // Route configuration UI, button, and badges are abolished.
     await expect(view.getByRole("button",{name:/Messaging/})).toHaveCount(0);
     await expect(view.getByRole("heading",{name:"Messaging routes"})).toHaveCount(0);
+    await peerCard.getByRole("link",{name:"Open thread"}).click();
+    await expect(page.locator(".pane.active .thread-view")).toBeVisible();
   }finally{
     await app?.close();
     fixture.kill();

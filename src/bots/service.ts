@@ -298,11 +298,16 @@ export class BotService {
   list() {
     this.ensureLeaderBot();
     const { store, workspaceId } = this.deps;
-    return store.bots.listBots(workspaceId).map(bot => ({
-      ...this.publicBot(bot),
-      previousHomeConversationIds: store.bots.listPreviousHomeConversationIds(workspaceId, bot.id, bot.homeConversationId),
-      counts: store.bots.summaryCounts(workspaceId, bot.id)
-    }));
+    return store.bots.listBots(workspaceId).map(bot => {
+      const counts = store.bots.summaryCounts(workspaceId, bot.id);
+      return {
+        ...this.publicBot(bot),
+        previousHomeConversationIds: store.bots.listPreviousHomeConversationIds(workspaceId, bot.id, bot.homeConversationId),
+        counts,
+        pendingAskCount: counts.pendingAsks,
+        ...store.bots.summaryActivity(workspaceId, bot.id)
+      };
+    });
   }
 
   publicBot(bot: BotRecord) {
