@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { botListBadge, botListRows, botListTime, currentBotSummary, type BotSummary } from "@nexus/client/bots";
+import { botListBadge, botListRows, botListTime, botSilentReply, currentBotSummary, type BotSummary } from "@nexus/client/bots";
+import { unreadStartKey, type TimelineEntry } from "@nexus/client/timeline";
 
 function bot(id: string, overrides: Partial<BotSummary> = {}): BotSummary {
   const at = "2026-12-28T12:00:00Z";
@@ -42,5 +43,38 @@ describe("Bots navigator and rail", () => {
     const now = new Date(2026, 11, 30, 16);
     const time = (day: number, hour: number) => botListTime(new Date(2026, 11, day, hour).toISOString(), now);
     expect([time(30, 16), time(30, 12), time(29, 12), time(28, 12)]).toEqual(["Now", "12:00", "Yesterday", "12/28"]);
+  });
+
+  it("keeps pinned Bots first and leaves muted ones out of the badge", () => {
+    const rows = botListRows([
+      bot("unread", { unreadCount: 2 }),
+      bot("muted", { muted: true, unreadCount: 4, pendingAskCount: 1 }),
+      bot("pinned", { pinned: true }),
+      bot("pinned-muted", { pinned: true, muted: true, unreadCount: 9 })
+    ]);
+    expect(rows.map(row => row.bot.id)).toEqual(["pinned", "pinned-muted", "unread", "muted"]);
+    expect(botListBadge(rows)).toEqual({ total: 2, asks: 0 });
+  });
+
+  it("recognizes a silent reply, also while it streams in", () => {
+    const reply = (text: string, silent?: boolean) =>
+      botSilentReply({ direction: "outbound", kind: "assistant", text, silent });
+    expect([reply("<no_reply/>", true), reply("<no_re"), reply("<no_reply/>\n", true)]).toEqual([true, true, true]);
+    // Outside a Bot Home the Host does not mark it, so it stays visible.
+    expect([reply("<no_reply/>"), reply("<"), reply("Use <no_reply/>", true), reply("Looking.", true)]).toEqual([false, false, false, false]);
+    expect(botSilentReply({ direction: "inbound", kind: "user", text: "<no_reply/>", silent: true })).toBe(false);
+  });
+
+  it("places the unread divider only where the boundary is loaded", () => {
+    const entry = (firstId: number, lastId = firstId) => ({ kind: "assistant", firstId, lastId }) as TimelineEntry;
+    const entries = [entry(10), entry(11, 14), entry(15)];
+    expect(unreadStartKey(entries, { messageId: 15 }, true)).toBe("assistant:15");
+    expect(unreadStartKey(entries, { messageId: 12 }, true)).toBe("assistant:11");
+    expect(unreadStartKey(entries, { messageId: 10 }, true)).toBe("assistant:10");
+    // The boundary may be in older history that is not loaded yet.
+    expect(unreadStartKey(entries, { messageId: 5 }, true)).toBeNull();
+    expect(unreadStartKey(entries, { messageId: 5 }, false)).toBe("assistant:10");
+    expect(unreadStartKey(entries, { messageId: 16 }, false)).toBeNull();
+    expect(unreadStartKey(entries, null, false)).toBeNull();
   });
 });

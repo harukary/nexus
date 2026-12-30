@@ -114,7 +114,8 @@ import {useThreadComposer,makeClientRequestId} from "./useThreadComposer";
 import {resolveMobilePendingBubble} from "./pendingBubble";
 import {useThreadOperation} from "./useThreadOperation";
 import {useThreadActions} from "./useThreadActions";
-import {containsMessage,entryKey,isLiveReply,type TimelineEntry} from "@nexus/client/timeline";
+import {containsMessage,entryKey,isLiveReply,unreadStartKey,type TimelineEntry} from "@nexus/client/timeline";
+import {botSilentReply,botUnreadLabel,type BotUnreadFrom} from "@nexus/client/bots";
 import {automatedInputLabel} from "@nexus/client/automatedInput";
 import {useThreadTimeline} from "./useThreadTimeline";
 import {parseCloudReadBoundaryMs} from "../../utils/timelineScroll";
@@ -282,13 +283,18 @@ export function ConversationShell({
   const botHomeId=snapshot?.conversation.botRole==="home"?snapshot.conversation.botId??null:null;
   // Opening or returning to the Home shows the person is there; a new turn on screen does not.
   const openedBotHomeRef=useRef<string|null>(null);
+  // Where the unread replies started on arrival, kept for the visit so the divider does not vanish as they are marked read.
+  const [unread,setUnread]=useState<{botId:string;from:BotUnreadFrom}|null>(null);
   useEffect(()=>{
-    if(!screenActive||!botHomeId){openedBotHomeRef.current=null;return;}
+    if(!screenActive||!botHomeId){openedBotHomeRef.current=null;setUnread(null);return;}
     if(!apiClient)return;
     const passive=openedBotHomeRef.current===botHomeId;
     openedBotHomeRef.current=botHomeId;
     void apiClient.markBotSeen(botHomeId,passive)
-      .then(()=>queryClient.invalidateQueries({queryKey:["bots",serverId,activeProfile?.deviceId,"list"]})).catch(()=>undefined);
+      .then(result=>{
+        if(!passive&&result.unreadFrom)setUnread({botId:botHomeId,from:result.unreadFrom});
+        return queryClient.invalidateQueries({queryKey:["bots",serverId,activeProfile?.deviceId,"list"]});
+      }).catch(()=>undefined);
   },[apiClient,screenActive,botHomeId,readBoundaryMs,serverId,activeProfile?.deviceId,queryClient]);
   // A replaced Home is archived. Refetch the Bot so its chat moves to the new one.
   const replacedHome=snapshot?.conversation.botRole==="home"&&Boolean(snapshot.conversation.archivedAt);
@@ -763,7 +769,18 @@ export function ConversationShell({
         .join(" · ")
     : "";
 
-  const renderTimelineEntry = ({ item: entry }: { item: TimelineEntry }) => {
+  const unreadFrom=botHomeId&&unread?.botId===botHomeId?unread.from:null;
+  const unreadKey=unreadStartKey(timeline,unreadFrom,timelineWindow?.hasMoreOlder??false);
+  const renderTimelineEntry = ({ item: entry }: { item: TimelineEntry }) => <View>
+    {unreadFrom&&entryKey(entry)===unreadKey?<View accessible accessibilityLabel={botUnreadLabel(unreadFrom.count)} style={styles.unreadDivider}>
+      <View style={[styles.unreadRule,{backgroundColor:colors.accent.text}]}/>
+      <Text style={{color:colors.accent.text,fontSize:12,fontWeight:"600"}}>{botUnreadLabel(unreadFrom.count)}</Text>
+      <View style={[styles.unreadRule,{backgroundColor:colors.accent.text}]}/>
+    </View>:null}
+    {renderEntry(entry)}
+  </View>;
+
+  const renderEntry = (entry: TimelineEntry) => {
     if(entry.kind==="work"){
       const reveal=revealedMessageId!==undefined&&containsMessage(entry,revealedMessageId)?revealedMessageId:undefined;
       return <View>
@@ -784,6 +801,11 @@ export function ConversationShell({
       </View>;
     }
     const msg = entry.msg;
+    if(botHomeId&&entry.kind==="assistant"&&botSilentReply(msg))return <View>
+      {renderBranchLinks(msg.messageId,msg.messageId,true)}
+      <Text style={{color:colors.fg.muted,fontSize:12,paddingVertical:6}}>{L("返信不要","No reply needed")} · {formatMessageTime(msg.createdAt)}</Text>
+      {renderBranchLinks(msg.messageId,msg.messageId,false)}
+    </View>;
     const inputMeta = entry.kind === "assistant" ? null : (
       <View style={styles.userMetaRow}>
         <Text style={{ color: colors.fg.muted, fontSize: 11, fontVariant: [...TABULAR_NUMS] }}>
@@ -1868,6 +1890,8 @@ export function ConversationShell({
 }
 
 const styles = StyleSheet.create({
+  unreadDivider: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 },
+  unreadRule: { flex: 1, height: StyleSheet.hairlineWidth, opacity: 0.6 },
   header: {
     height: 52,
     flexDirection: "row",

@@ -40,14 +40,28 @@ test("closes a Bot question without answering and keeps memory undo only in Setu
     const report=view.locator(".bots-notices");
     await expect(report.locator("strong",{hasText:"Release check"})).toBeVisible();
     await expect(report.locator("li code")).toHaveText("\\n");
-    const more=report.getByRole("button",{name:"Read more",exact:true}),clip=report.locator(".bots-report-clip");
-    const folded=(await clip.boundingBox())!.height;
-    if(shots)await page.screenshot({path:join(shots,"bots-report-folded.png")});
-    await more.click();
-    expect((await clip.boundingBox())!.height).toBeGreaterThan(folded);
-    if(shots)await page.screenshot({path:join(shots,"bots-report-open.png")});
-    await report.getByRole("button",{name:"Show less",exact:true}).click();
-    await expect(more).toBeVisible();
+    await expect(report.getByRole("button",{name:"Close this topic"})).toBeVisible();
+    // Where the person left off stays marked for the visit; a silent wake leaves only a short line.
+    const divider=view.getByRole("separator",{name:"2 unread messages"});
+    await expect(divider).toBeVisible();
+    await expect(view.locator(".bot-no-reply")).toContainText("No reply needed");
+    await expect(view.getByText("<no_reply/>")).toHaveCount(0);
+    await expect(nav.locator(".bot-preview")).toContainText("Publish the new top page?");
+    if(shots)await page.screenshot({path:join(shots,"bots-unread.png")});
+
+    // Muting takes the Bot out of the badge; pinning marks it. Neither needs the Bot to be paused.
+    const row=nav.locator(".bot-conversation");
+    await view.getByRole("button",{name:"Mute Bot",exact:true}).click();
+    await expect(row).toHaveAttribute("data-tone","muted");
+    await expect(page.locator(".rail-bots .rail-badge")).toHaveCount(0);
+    await view.getByRole("button",{name:"Pin Bot",exact:true}).click();
+    await expect(row.getByLabel("Pinned")).toBeVisible();
+    if(shots)await page.screenshot({path:join(shots,"bots-muted-pinned.png")});
+    await view.getByRole("button",{name:"Unmute Bot",exact:true}).click();
+    await expect(row).toHaveAttribute("data-tone","ask");
+    await view.getByRole("button",{name:"Unpin Bot",exact:true}).click();
+    await expect(row.getByLabel("Pinned")).toHaveCount(0);
+    await expect(divider).toBeVisible();
 
     await needs.getByRole("button",{name:/Needs you · 1/}).click();
     await expect(needs.getByRole("button",{name:"Keep the old page"})).toBeVisible();
@@ -66,7 +80,6 @@ test("closes a Bot question without answering and keeps memory undo only in Setu
     await expect(needs).toHaveCount(0);
     await expect(page.locator(".rail-bots .rail-badge")).toHaveCount(0);
     if(shots)await page.screenshot({path:join(shots,"bots-closed.png")});
-    await more.click();
     await report.getByRole("link",{name:"Open report thread",exact:true}).click();
     await expect(page.getByRole("heading",{name:/report target/}).first()).toBeVisible();
   }finally{

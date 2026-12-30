@@ -88,7 +88,8 @@ export function parseBotWake(text: string): BotWakeItem[] | null {
   const items: BotWakeItem[] = [];
   let i = 0;
   if (lines[i]?.startsWith("Nexus is waking you with the events below.")) i++;
-  if (lines[i]?.startsWith("The operator is not notified of your reply")) i++;
+  // The second line is the reporting rule; older Hosts wrote the first wording.
+  if (/^(?:Your reply is the report:|The operator is not notified of your reply)/.test(lines[i] ?? "")) i++;
   while (i < lines.length) {
     const line = lines[i++]!;
     if (!line.trim()) continue;

@@ -279,10 +279,22 @@ export class BotService {
     return notice;
   }
 
-  /** The person opened this Bot's Home, or (passive) a client refreshed an open one. */
-  markSeen(botId: string, passive = false): void {
+  /** The person opened this Bot's Home, or (passive) a client refreshed an open one.
+   * Returns what was unread until now, which the client keeps on screen for the visit. */
+  markSeen(botId: string, passive = false) {
+    const { lastReadMessageId } = this.require(botId);
+    const { bots } = this.deps.store;
+    return bots.transaction(() => {
+      const unreadFrom = bots.unreadReplies(botId);
+      bots.markSeen(this.deps.workspaceId, botId, passive);
+      return { lastReadMessageId, unreadFrom };
+    });
+  }
+
+  /** Pinned Bots sort first. Muted ones stay out of unread badges and Push. */
+  setPreferences(botId: string, input: { pinned?: boolean; muted?: boolean }): BotRecord {
     this.require(botId);
-    this.deps.store.bots.markSeen(this.deps.workspaceId, botId, passive);
+    return this.deps.store.bots.setPreferences(this.deps.workspaceId, botId, input);
   }
 
   /** Repeating the same close is a no-op; a notice closed any other way is a conflict. */
@@ -311,8 +323,8 @@ export class BotService {
   }
 
   publicBot(bot: BotRecord) {
-    const { homeSeed: _homeSeed, createRequestId: _createRequestId, ...rest } = bot;
-    return rest;
+    const { homeSeed: _homeSeed, createRequestId: _createRequestId, pinnedAt, mutedAt, ...rest } = bot;
+    return { ...rest, pinned: pinnedAt !== null, muted: mutedAt !== null };
   }
 
   needsYou(botId?: string): { items: BotNeedsYouItem[]; totalCount: number } {

@@ -18,6 +18,8 @@ function setup(probeStdout: () => { exitCode: number; stdout: string; stderr: st
   const harness = createBotHarness();
   cleanups.push(harness.close);
   const bot = harness.createBot("ops");
+  // Until the first visit, replies count from the second the Bot was created in.
+  harness.store.migrate("UPDATE bots SET created_at=datetime('now','-1 minute')");
   const probeRun = vi.fn(async () => probeStdout());
   const kickWakes = vi.fn();
   const cron = new CronRuntime({
@@ -179,8 +181,12 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
     expect(woken()).toBe(5);
     expect(h.store.getCronJob(clock.id)).toMatchObject({ enabled: true });
 
-    const report = (topicKey: string, requestId = topicKey) => h.agent.notify(h.bot, { message: topicKey, topicKey, requestId });
-    for (const topic of ["one", "two", "three"]) report(topic);
+    const report = async (text: string) => {
+      const home = await h.wake(h.bot.id);
+      h.reply(home, text);
+      h.complete(home);
+    };
+    for (const text of ["one", "two", "three"]) await report(text);
     expect(h.store.bots.attention(h.bot.id)).toMatchObject({ unseen: 3, quiet: true });
 
     await run(clock.id);
@@ -212,24 +218,17 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
     expect(h.store.bots.attention(h.bot.id).quiet).toBe(false);
   });
 
-  it("keeps one open notice per topic and refuses a closed one for seven days", () => {
+  it("asks once per topic and refuses a closed one for seven days", () => {
     const h = setup();
-    const notify = (message: string, requestId: string) => h.agent.notify(h.bot, { message, topicKey: "release:v2", requestId });
     const ask = (text: string) => h.agent.ask(h.bot, { text, options: ["Yes"], topicKey: "release:v2", scope: "once" });
 
-    const first = notify("build ready", "n1");
-    expect(notify("build ready", "n1")).toMatchObject({ noticeId: first.noticeId, pushed: false });
-    expect(notify("build ready, tests green", "n2")).toMatchObject({ noticeId: first.noticeId, pushed: false });
-    expect(h.store.bots.listOpenNotices(h.bot.id, "notify")).toMatchObject([{ text: "build ready, tests green" }]);
-
-    // A question replaces the report, then blocks further notices on the topic.
+    // A report left open by an earlier version is replaced by the question, which then blocks the topic.
+    h.store.bots.createNotice({ id: "notice_old", botId: h.bot.id, kind: "notify", topicKey: "release:v2", text: "build ready" });
     const asked = ask("Deploy release?");
     expect(h.store.bots.listOpenNotices(h.bot.id, "notify")).toEqual([]);
-    expect(() => notify("still waiting", "n3")).toThrow("bot_topic_waiting");
     expect(() => ask("Deploy release again?")).toThrow("bot_topic_waiting");
 
     h.bots.dismissNotice(h.bot.id, asked.askId);
-    expect(() => notify("again", "n4")).toThrow("bot_topic_dismissed");
     expect(() => ask("Still want deploy?")).toThrow("bot_topic_dismissed");
     expect(h.agent.overview(h.bot).recentDismissed).toMatchObject([{ id: asked.askId, topicKey: "release:v2" }]);
 
@@ -237,7 +236,7 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
     const second = h.agent.ask(h.bot, { text: "Check logs?", options: ["Yes"], topicKey: "logs:check", scope: "once" });
     h.agent.withdraw(h.bot, second.askId);
     expect(h.agent.ask(h.bot, { text: "Check logs now?", options: ["Yes"], topicKey: "logs:check", scope: "once" }).state).toBe("open");
-    expect(() => h.agent.notify(h.bot, { message: "no topic", requestId: "n5" })).toThrow("bot_topic_required");
+    expect(() => h.agent.ask(h.bot, { text: "no topic", options: ["Yes"], scope: "once" })).toThrow("bot_topic_required");
   });
 
   it("lets the Bot register a change watch and nothing else", async () => {
@@ -303,7 +302,7 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
     await h.runtime.sweep();
     const home = h.bot.homeConversationId!;
     expect(view()).toMatchObject({ state: "accepted", turnStatus: "running", conversationId: home, noticeCount: 0 });
-    h.agent.notify(h.bot, { message: "found one", topicKey: "patrol", requestId: "p1" });
+    h.reply(home, "found one");
     h.complete(home);
     expect(view()).toMatchObject({ turnStatus: "completed", actionStatus: "completed", noticeCount: 1 });
   });
@@ -395,7 +394,7 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
     registerBotRoutes(app, { service: h.bots, agent: h.agent, notifyChanged: () => undefined, kickWakes: () => undefined });
     cleanups.push(() => app.close());
 
-    expect((await app.inject({ method: "POST", url: `/api/bots/${h.bot.id}/seen` })).json()).toEqual({ seen: true });
+    expect((await app.inject({ method: "POST", url: `/api/bots/${h.bot.id}/seen` })).json()).toEqual({ seen: true, lastReadMessageId: null, unreadFrom: null });
     expect((await app.inject({ method: "POST", url: "/api/bots/missing/seen" })).statusCode).toBe(404);
     expect((await app.inject({ method: "POST", url: `/api/bots/${h.bot.id}/seen`, payload: { passive: true } })).statusCode).toBe(200);
     expect((await app.inject({ method: "POST", url: `/api/bots/${h.bot.id}/seen`, payload: { passive: "yes" } })).statusCode).toBe(400);
@@ -575,7 +574,12 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
       name: "Patrol", enabled: true, schedule: { kind: "every", everySec: 3600 }, deleteAfterRun: false,
       target: { kind: "bot", botId: h.bot.id }, message: "Re-evaluate.", actionOptions: { kind: "agent" }
     });
-    for (const topic of ["u1", "u2", "u3"]) h.agent.notify(h.bot, { message: topic, topicKey: topic, requestId: topic });
+    for (const text of ["u1", "u2", "u3"]) {
+      const home = await h.wake(h.bot.id);
+      h.reply(home, text);
+      h.complete(home);
+    }
+    h.forward.mockClear();
     expect(h.store.bots.attention(h.bot.id).quiet).toBe(true);
 
     // Without revisitAt: rests.
@@ -596,11 +600,11 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
     expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(1);
     expect(h.store.getCronJob(clock.id)!.lastError).toBe("bot_quiet");
 
-    // 2. Dismissed topic 7-day refusal and unread same-topic dedup are never bypassed.
+    // 2. The 7-day refusal of a dismissed topic is never bypassed.
     const asked = h.agent.ask(h.bot, { text: "Escalate?", options: ["Yes"], topicKey: "pr:10", scope: "once" });
     h.bots.dismissNotice(h.bot.id, asked.askId);
-    expect(() => h.agent.notify(h.bot, { message: "still open", topicKey: "pr:10", requestId: "r1" })).toThrow("bot_topic_dismissed");
-    expect(h.agent.notify(h.bot, { message: "updated text", topicKey: "u1", requestId: "u1-again" })).toMatchObject({ pushed: false });
+    expect(() => h.agent.ask(h.bot, { text: "Escalate again?", options: ["Yes"], topicKey: "pr:10", scope: "once" }))
+      .toThrow("bot_topic_dismissed");
 
     // 3. Daily wake budget holds back revisitAt wakes just like any other autonomous automation wake.
     await h.bots.update(h.bot.id, { dailyWakeLimit: 0 });

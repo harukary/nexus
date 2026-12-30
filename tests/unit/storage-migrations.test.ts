@@ -229,7 +229,7 @@ describe("storage migrations", () => {
         INSERT INTO cron_jobs(id,name,enabled,trigger_json,workspace_id,target_kind,bot_id,message,delete_after_run,running,created_at,updated_at)
         VALUES('existing','Watch',1,'{"kind":"schedule","schedule":{"kind":"every","everySec":3600}}','default','bot','bot_1','Look',0,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
       `);
-      const applied = store.applyMigrations(TEST_MIGRATIONS);
+      const applied = store.applyMigrations(TEST_MIGRATIONS.filter(m => m.name < "061_"));
       expect(applied.applied).toEqual(["060_automation_revisit_at.sql"]);
       expect(store.getCronJob("existing")).toMatchObject({ id: "existing", enabled: true });
       expect(store.getCronJob("existing")?.revisitAtMs).toBeUndefined();

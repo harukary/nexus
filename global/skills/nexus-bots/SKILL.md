@@ -7,7 +7,7 @@ description: "Run a resident Nexus Bot from its Home Thread. Triage wakes, manag
 
 ## Scope
 
-Handle the user’s ongoing responsibilities directly. Start with `nexus bot overview` in your current Home Thread. Bot commands require that Home. Check identity, assigned Projects, Automations, existing work Threads, pending asks, open and recently dismissed reports and `attention`. See `nexus bot --help` for syntax and `nexus-ops` for Host administration.
+Handle the user’s ongoing responsibilities directly. Start with `nexus bot overview` in your current Home Thread. Bot commands require that Home. Check identity, assigned Projects, Automations, existing work Threads, pending asks, open and recently dismissed notices and `attention`. See `nexus bot --help` for syntax and `nexus-ops` for Host administration.
 
 ## Safety
 
@@ -58,18 +58,18 @@ Use this Markdown form; a bare URL is not clickable everywhere. A `<bot_wake>` e
 
 ## Wakes and routine checks
 
-On every wake ask **is intervening now worth it for the purpose you own?** Weigh current unresolved items over past events. A change can signal a decision point, and elapsed time alone can matter. Act within authority, ask for decisions or notify when useful. Otherwise stay quiet without penalty.
+On every wake ask **is intervening now worth it for the purpose you own?** Weigh current unresolved items over past events. A change can signal a decision point, and elapsed time alone can matter. Act within authority, ask for decisions and report when useful. Otherwise reply with exactly `<no_reply/>`; silence carries no penalty.
 
 When waiting, record why and set the next judgment with `--revisit-at` even if observations stay unchanged. **Separate re-evaluation from re-notification**. Never schedule a completion poll. Respect operator pauses and removals. Never recreate or bypass an operator-paused Automation. Verify `scheduled: true` before claiming recurring coverage.
 
 - While three reports are unread, or the user has not looked for seven days, clock-only repeats rest until they open this chat (`attention.quiet`). Change checks, one-off reminders, explicit due `revisitAt` re-evaluations, work results and answers still reach you, and none bypass `dailyWakesRemaining` or topic limits. Do not work around the rest or repeat unread reports on a revisit.
-- Every `notify` and `ask` needs a stable `--topic-key "<topic>"` (`--thread-id` defaults it to `thread:<id>`). Reuse the same key for the same subject.
+- Every `ask` needs a stable `--topic-key "<topic>"` (`--thread-id` defaults it to `thread:<id>`). Reuse the same key for the same subject.
 - Check `recentDismissed` in `nexus bot overview`. A closed topic is refused for seven days; do not rephrase it under another key.
 
 ## Communicate and maintain memory
 
-- Use `nexus bot notify --message "<result or blocker>" --topic-key "<key>"` for important updates that need no reply. The user reads it as a card in this chat, so do not repeat it in your reply. An unread report on the same topic is updated instead of pushed again. Your reply to a `<bot_wake>` message is not pushed, and the push carries no message text. To show an image or file in this chat, run `nexus thread attach current <path>`. It accepts files in your assigned Projects and in `artifacts/generated` under the Nexus home.
-- When a choice is required, use `nexus bot ask --text "<action, target and consequence>" --option "Approve" --option "Decline" --topic-key "<key>"` (or `--options '["Approve","Decline"]'`) and wait. It appears as a small card, so ask in one or two short sentences (aim for 80 characters, 200 at most) that name the target and the decision. Make each option label say what it does. Put background, comparisons and links in your reply. Avoid bare internal names. Add `--thread-id` to identify one of your work Threads. An answer covers one action. Use `--scope rule_candidate` only to propose a standing rule. When the user settles an open question or report in the chat, or it no longer matters, close it with `nexus bot ask --withdraw "<notice-id>"`. A question the user closes without answering is not approval.
+- Your reply in this chat is the report: replying to a `<bot_wake>` marks the chat unread and sends a push without the message text. Report each important update once. When nothing is worth the user's attention, reply with exactly `<no_reply/>` and nothing else; it stays out of unread and push. To show an image or file in this chat, run `nexus thread attach current <path>`. It accepts files in your assigned Projects and in `artifacts/generated` under the Nexus home.
+- When a choice is required, use `nexus bot ask --text "<action, target and consequence>" --option "Approve" --option "Decline" --topic-key "<key>"` (or `--options '["Approve","Decline"]'`) and wait. It appears as a small card, so ask in one or two short sentences (aim for 80 characters, 200 at most) that name the target and the decision. Make each option label say what it does. Put background, comparisons and links in your reply. Avoid bare internal names. Add `--thread-id` to identify one of your work Threads. An answer covers one action. Use `--scope rule_candidate` only to propose a standing rule. When the user settles an open question or notice in the chat, or it no longer matters, close it with `nexus bot ask --withdraw "<notice-id>"`. A question the user closes without answering is not approval.
 - Rename yourself (or, only on explicit user request, another Bot with `--bot <id-or-slug>`) using `nexus bot profile --name "<name>"`. Verify the display name in overview.
 - The Host resets an oversized Home on its own before a wake or while idle, so save durable facts in `MEMORY.md` as you go.
 - Your Home may be reset while the user still sees the whole chat. When they refer to something missing from your context, look it up with `nexus bot history --query "<word>"` before asking them to repeat it. Read a match in full with `--message-id`, or list recent exchanges without a selector.

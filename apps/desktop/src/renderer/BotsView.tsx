@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState,type ReactNode} from "react";
 import {useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
-import {ArrowUpRight,Bot,CircleAlert,Layers,Plus,X} from "lucide-react";
+import {ArrowUpRight,Bell,BellOff,Bot,CircleAlert,Layers,Pin,PinOff,Plus,X} from "lucide-react";
 import {
   BOT_NEEDS_YOU_LABELS,botAgo,botAutomationLiveness,botCreationPrompt,botHomeToolControlLabel,botHomeToolProfilePreset,botNeedsYouText,botNoticeText,botWorkRows,botListBadge,botListRows,botListTime,currentBotSummary,selectedBot,
   type BotAutomation,type BotDetail,type BotHomeToolBackend,type BotHomeToolProfile,type BotHomeToolProfilePreset,type BotNeedsYouItem,type BotSummary,type BotWorkRow
@@ -12,8 +12,7 @@ import {HostList} from "./SectionNavigators";
 import {unwrap,type HostStatus} from "../shared/bridge";
 import {hostKey} from "./Navigation";
 import {Modal} from "./Modal";
-import {BotReport} from "./BotReport";
-import {ThreadLinkContext} from "./Markdown";
+import {Message,ThreadLinkContext} from "./Markdown";
 
 export const botsKey=(host:HostStatus)=>[...hostKey(host),"bots"];
 
@@ -111,15 +110,30 @@ function MemoryUndo({host,detail}:{host:HostStatus;detail:BotDetail}){
   </div>;
 }
 
-/** What the Bot reported. Closing one also keeps it from raising that topic again for a week. */
+/** Notices still open: what Nexus itself raised, and reports from before Bots replied in chat.
+ * Closing one also keeps the Bot from raising that topic again for a week. */
 function Notices({host,detail,openThread}:{host:HostStatus;detail:BotDetail;openThread:OpenThread}){
   const action=useBotAction(host);
   if(!detail.notices?.length)return null;
-  return <ThreadLinkContext.Provider value={(id,messageId)=>openThread(host,id,messageId)}><div className="bots-notices">{detail.notices.map(notice=><article className="ui-card bots-card" key={notice.id}>
-    <header><strong>Report · {botAgo(notice.createdAt)}</strong>
-      <button className="icon-button" aria-label="Close this topic" title="Close this topic" disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"dismissBotAsk",detail.bot.id,notice.id)))}><X size={15}/></button></header>
-    <BotReport text={botNoticeText(notice,false)}/>
-  </article>)}{action.error&&<p className="error" role="alert">{action.error}</p>}</div></ThreadLinkContext.Provider>;
+  return <ThreadLinkContext.Provider value={(id,messageId)=>openThread(host,id,messageId)}><section className="bots-notices" aria-label="Notices">{detail.notices.map(notice=><article className="bots-notice" key={notice.id}>
+    <time dateTime={notice.createdAt}>{botAgo(notice.createdAt)}</time>
+    <Message text={botNoticeText(notice,false)}/>
+    <button className="icon-button" aria-label="Close this topic" title="Close this topic" disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"dismissBotAsk",detail.bot.id,notice.id)))}><X size={15}/></button>
+  </article>)}{action.error&&<p className="error" role="alert">{action.error}</p>}</section></ThreadLinkContext.Provider>;
+}
+
+/** Pin keeps a Bot at the top; mute keeps it out of badges and notifications. */
+function BotPreferenceButtons({host,bot}:{host:HostStatus;bot:BotSummary}){
+  const action=useBotAction(host);
+  // An older Host reports neither setting.
+  if(bot.pinned===undefined)return null;
+  const set=(preferences:{pinned?:boolean;muted?:boolean})=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"setBotPreferences",bot.id,preferences)));
+  const pin=bot.pinned?"Unpin Bot":"Pin Bot",mute=bot.muted?"Unmute Bot":"Mute Bot";
+  return <>
+    <button className="icon-button" aria-label={pin} title={pin} disabled={action.busy} onClick={()=>set({pinned:!bot.pinned})}>{bot.pinned?<PinOff size={15}/>:<Pin size={15}/>}</button>
+    <button className="icon-button" aria-label={mute} title={mute} disabled={action.busy} onClick={()=>set({muted:!bot.muted})}>{bot.muted?<Bell size={15}/>:<BellOff size={15}/>}</button>
+    {action.error&&<span className="error" role="alert">{action.error}</span>}
+  </>;
 }
 
 const THREAD_STATES:Record<BotWorkRow["state"],string>={attention:"Needs attention",running:"Running",failed:"Failed",done:"Finished",unknown:"Unconfirmed"};
@@ -321,7 +335,7 @@ function BotButtons({directory,setChoice,className}:{directory:ReturnType<typeof
   const {host,bots,bot,leader}=directory;
   if(!host)return null;
   return <>
-    {bots.map(item=><button key={item.id} className={className} aria-pressed={item.id===bot?.id} onClick={()=>setChoice(old=>({...old,bots:{...old.bots,[host.serverId]:item.id}}))}><span className="nav-label">{item.name}</span></button>)}
+    {bots.map(item=><button key={item.id} className={className} data-muted={item.muted||undefined} aria-pressed={item.id===bot?.id} onClick={()=>setChoice(old=>({...old,bots:{...old.bots,[host.serverId]:item.id}}))}><span className="nav-label">{item.name}</span></button>)}
     {leader?.homeConversationId&&<button className={className} aria-label="New Bot" title="New Bot" onClick={()=>setChoice(old=>({...old,creating:""}))}><Plus size={14}/>{className==="nav-button"&&<span className="nav-label">New Bot</span>}</button>}
   </>;
 }
@@ -340,14 +354,14 @@ export function BotsNavigator({setHostId,...props}:Choice&{setHostId:(id:string)
     </>}
     {connected.length>1&&<h3 className="nav-heading">Bots</h3>}
     {!host?<p className="empty-small">No connected host</p>:<div className="bot-list" role="group" aria-label="Bots">
-      {rows.map(({bot:item,asks,unread,paused,tag,preview,at})=>{
+      {rows.map(({bot:item,asks,unread,paused,pinned,muted,tag,preview,at})=>{
         const count=asks||unread;
         return <button key={item.id} className="bot-conversation" aria-pressed={item.id===bot?.id}
-          data-tone={paused?"paused":asks?"ask":unread?"unread":"read"} onClick={()=>select(item)}>
+          data-tone={paused?"paused":muted?"muted":asks?"ask":unread?"unread":"read"} onClick={()=>select(item)}>
           <span className="bot-avatar">{item.icon?<span>{item.icon}</span>:<Bot size={19}/>}
             {item.running&&<i role="img" aria-label="Running"/>}
           </span>
-          <strong>{item.name}</strong><time>{botListTime(at)}</time>
+          <strong>{pinned&&<Pin size={11} aria-label="Pinned"/>}{item.name}{muted&&<BellOff size={11} aria-label="Muted"/>}</strong><time>{botListTime(at)}</time>
           <span className="bot-preview">{tag&&<b>{tag}</b>}{preview}</span>
           {(paused||count>0)&&<span className="bot-count" title={paused?"Paused":tag||"Unread"}>
             {paused?"Paused":count>99?"99+":count}
@@ -377,6 +391,7 @@ export function BotsView({setHostId,picker,openThread,renderChat,requestBot,...p
       </div>
       <div className="bots-header-actions">
         {bot&&<NeedsYou key={host.serverId} host={host} items={items} bots={bots} openThread={openThread} compact/>}
+        {bot&&<BotPreferenceButtons key={host.serverId+":"+bot.id} host={host} bot={bot}/>}
         {picker&&connected.length>1&&<select aria-label="Bot host" value={host.serverId} onChange={e=>setHostId(e.target.value)}>{connected.map(item=>{
           const count=props.directoryData.queries[props.hosts.indexOf(item)]?.data?.totalCount;
           return <option key={item.serverId} value={item.serverId}>{item.name}{count?" ("+count+")":""}</option>;

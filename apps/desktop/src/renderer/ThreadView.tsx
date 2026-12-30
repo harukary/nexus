@@ -12,7 +12,8 @@ import {AnchoredPanel} from "./AnchoredPanel";
 import {GoalStrip} from "./GoalStrip";
 import {findThreadQuotaStop,lastReportedQuotaWork,quotaRecoveryWorkCursor} from "../../../packages/client/src/usageRecovery";
 import {formatMonthDayTime} from "@nexus/client/time";
-import { buildTimeline, containsMessage, entryKey, isLiveReply } from "@nexus/client/timeline";
+import { buildTimeline, containsMessage, entryKey, isLiveReply, unreadStartKey } from "@nexus/client/timeline";
+import { botSilentReply, botUnreadLabel } from "@nexus/client/bots";
 import {
   hasCanonicalPendingMessage,
   shouldClearAcceptedBubble,
@@ -215,7 +216,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
   const allowed=streamState!=="revoked"&&retainsData(snapshot.error)&&retainsData(timeline.error);
   const data=allowed?snapshot.data:undefined,page=allowed?timeline.data:undefined,activeTurn=currentRunningTurn(data),running=!!activeTurn;
   const botHomeId=data?.conversation.botRole==="home"?data.conversation.botId??null:null;
-  useBotHomeSeen(host,botHomeId,data?.turns.at(-1)?.updatedAt??"");
+  const unreadFrom=useBotHomeSeen(host,botHomeId,data?.turns.at(-1)?.updatedAt??"");
   // A replaced Home is archived. Refetch the Bot so its chat moves to the new one.
   const replacedHome=data?.conversation.botRole==="home"&&!!data.conversation.archivedAt;
   useEffect(()=>{if(replacedHome&&host.state==="connected")void qc.invalidateQueries({queryKey:[...hostKey(host),"bots"]});},[replacedHome,host.state,serverId,threadId,qc]);
@@ -289,6 +290,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
     return undefined;
   };
   const entries=page?buildTimeline(page.blocks):[];
+  const unreadKey=unreadStartKey(entries,botHomeId?unreadFrom:null,page?.hasMoreOlder??false);
   const showPendingBubble=shouldRenderPendingBubble(entries,pendingBubble,viewingLatest);
   const showPendingSpinner=shouldShowPendingSpinner(pendingBubble);
   const suppressPendingBanner=shouldSuppressPendingBanner(pendingBubble,entries,viewingLatest);
@@ -637,7 +639,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
       {parent&&!page?.hasMoreOlder&&<button className="branch-link" onClick={()=>openBranch(parent.conversationId)}><GitBranch size={13}/>Parent thread{parent.title?" · "+parent.title:""}{self?.forkBoundaryMessageId!=null?" (branched here)":""}</button>}
       {!page?.hasMoreOlder&&childLinks(null)}
       {page?.blocks.length===0&&<div className="empty-thread">Start a conversation with your agent.</div>}
-      {page&&entries.map(entry=>{if(entry.kind==="work")return <WorkLog key={entryKey(entry)} entry={entry} host={host} threadId={threadId} reveal={match.messageId} names={artifactNames} openFile={openFile}/>;const inlinedArtifactIds=new Set(extractArtifactRefIds(entry.msg.text));const actions=<div className="message-actions">
+      {page&&entries.map(entry=>{if(entry.kind==="work")return <WorkLog key={entryKey(entry)} entry={entry} host={host} threadId={threadId} reveal={match.messageId} names={artifactNames} openFile={openFile}/>;if(botHomeId&&entry.kind==="assistant"&&botSilentReply(entry.msg))return <div key={entryKey(entry)} tabIndex={-1} data-entry={entryKey(entry)} data-first-id={entry.firstId} data-last-id={entry.lastId} data-message-id={entry.msg.messageId} className="bot-no-reply">No reply needed · <time dateTime={entry.msg.createdAt}>{formatMonthDayTime(entry.msg.createdAt)}</time></div>;const inlinedArtifactIds=new Set(extractArtifactRefIds(entry.msg.text));const actions=<div className="message-actions">
         <time className="message-time" dateTime={entry.msg.createdAt}>{formatMonthDayTime(entry.msg.createdAt)}{entry.msg.phase==="unconfirmed"?" · Delivery unconfirmed":entry.msg.phase==="partial"?" · Partial output":""}</time>
         {entry.kind==="user"&&<div className="input-navigation"><button className="icon-button" aria-label="Previous input" title="Previous input" disabled={!page.hasMoreOlder&&page.blocks[0]?.id===entry.firstId} onClick={()=>void jumpInput(entry.firstId,"previous")}><ArrowUp size={13}/></button><button className="icon-button" aria-label="Next input" title="Next input" disabled={!page.hasMoreNewer&&page.blocks.at(-1)?.id===entry.firstId} onClick={()=>void jumpInput(entry.firstId,"next")}><ArrowDown size={13}/></button></div>}
         {entry.kind==="assistant"&&entry.msg.kind==="assistant"&&projectId&&target?.rootId&&host.info?.capabilities.gitDiff&&
@@ -648,7 +650,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
         {entry.kind==="assistant"&&<button aria-label="Regenerate answer in new thread" className="icon-button" disabled={!eligibleFork} onClick={()=>prepareFork("regenerate",entry.msg)}><RotateCcw size={14}/></button>}
       </>}</div>;
         const live=isLiveReply(entry);
-        return <article key={entryKey(entry)} tabIndex={-1} data-entry={entryKey(entry)} data-first-id={entry.firstId} data-last-id={entry.lastId} data-message-id={entry.msg.messageId} data-message-kind={entry.msg.kind} data-running={entry.kind==="assistant"&&entry.running} className={"message "+entry.kind}>{entry.kind==="assistant"&&!live&&<strong className="message-source">{entry.msg.kind==="error"?"Error":entry.msg.kind==="assistant"?"Agent reply":"Agent output"}</strong>}{entry.kind==="automated"?<AutomatedInput message={entry.msg} revealed={match.messageId===entry.msg.messageId}>{actions}</AutomatedInput>:entry.msg.text&&<Message text={entry.msg.text} allowHtmlPreview={entry.kind==="assistant"&&entry.msg.kind==="assistant"} streaming={entry.kind==="assistant"&&entry.running} artifactContext={{host,message:entry.msg,names:artifactNames}}/>}<InputReferences input={entry.msg} names={artifactNames} includeArtifacts={false} openFile={openFile}/><MessageArtifacts host={host} message={entry.msg} names={artifactNames} excludeIds={inlinedArtifactIds}/>{entry.kind!=="automated"&&!live&&actions}{childLinks(entry.msg.messageId)}</article>;})}
+        return <article key={entryKey(entry)} tabIndex={-1} data-entry={entryKey(entry)} data-first-id={entry.firstId} data-last-id={entry.lastId} data-message-id={entry.msg.messageId} data-message-kind={entry.msg.kind} data-running={entry.kind==="assistant"&&entry.running} className={"message "+entry.kind}>{entry.kind==="assistant"&&!live&&<strong className="message-source">{entry.msg.kind==="error"?"Error":entry.msg.kind==="assistant"?"Agent reply":"Agent output"}</strong>}{entry.kind==="automated"?<AutomatedInput message={entry.msg} revealed={match.messageId===entry.msg.messageId}>{actions}</AutomatedInput>:entry.msg.text&&<Message text={entry.msg.text} allowHtmlPreview={entry.kind==="assistant"&&entry.msg.kind==="assistant"} streaming={entry.kind==="assistant"&&entry.running} artifactContext={{host,message:entry.msg,names:artifactNames}}/>}<InputReferences input={entry.msg} names={artifactNames} includeArtifacts={false} openFile={openFile}/><MessageArtifacts host={host} message={entry.msg} names={artifactNames} excludeIds={inlinedArtifactIds}/>{entry.kind!=="automated"&&!live&&actions}{childLinks(entry.msg.messageId)}</article>;}).flatMap((node,index)=>unreadKey&&entryKey(entries[index]!)===unreadKey?[<div key="unread-divider" className="unread-divider" role="separator" aria-label={botUnreadLabel(unreadFrom!.count)}><span>{botUnreadLabel(unreadFrom!.count)}</span></div>,node]:[node])}
       {showPendingBubble&&pendingBubble&&pendingMessage&&<article className={"message user pending-message"+(pendingBubble.phase==="uncertain"?" uncertain":"")} data-pending-request-id={pendingBubble.clientRequestId} data-pending-phase={pendingBubble.phase} aria-live="polite">{pendingBubble.text&&<Message text={pendingBubble.text} artifactContext={{host,message:pendingMessage,names:artifactNames}}/>}<InputReferences input={pendingMessage} names={artifactNames} includeArtifacts={false} openFile={openFile}/><MessageArtifacts host={host} message={pendingMessage} names={artifactNames} excludeIds={new Set(extractArtifactRefIds(pendingBubble.text))}/>{showPendingSpinner?<div className="pending-message-status"><span className="pending-spinner" role="status" aria-label="Sending"/></div>:pendingBubble.phase==="uncertain"?<div className="pending-message-status"><span className="meta">Delivery unconfirmed</span></div>:null}</article>}
       <div>{groupApprovals((data?.interactions??[]).filter(i=>i.kind==="approval")).map(group=><ApprovalCard key={group[0]!.capabilities?.group??interactionViewKey(group[0]!)} scope={[host.name,data?.project?.name,rootName].filter(Boolean).join(" · ")} items={group} disabled={!writeReady||busy||snapshot.isError||verifyingVisit}
         resolve={async(id,body)=>{

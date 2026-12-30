@@ -56,11 +56,29 @@ export function createBotHarness() {
   };
   const send = (conversationId: string, requestId: string, actorId = "authenticated_operator") =>
     conversations.send({ conversationId, message: requestId, actorId, clientRequestId: requestId, origin: "human", inputKey: requestId });
+  let sequence = 0;
+  /** Assistant output in the Thread's running turn. */
+  const reply = (conversationId: string, text: string, phase = "final") => {
+    const [turnId] = store.bots.runningTurnIds(ws, conversationId);
+    const key = `reply-${++sequence}`;
+    return store.conversations.upsertOutput({ workspaceId: ws, conversationId,
+      generation: store.conversations.get(ws, conversationId)!.generation, backendKind: "codex",
+      backendSessionId: "native-" + conversationId, turnId: turnId!, kind: "assistant", phase, text, mediaUrls: [],
+      itemKey: key, sourceKey: key })!;
+  };
+  /** Starts a wake turn in the Bot's Home without a queued wake; returns the Home. */
+  const wake = async (botId: string) => {
+    const home = store.bots.getBot(ws, botId)!.homeConversationId!;
+    const key = `wake-${++sequence}`;
+    await conversations.send({ conversationId: home, message: "<bot_wake>", actorId: "bot-wake:" + botId,
+      clientRequestId: key, origin: "system", inputKey: key });
+    return home;
+  };
   const createBot = (slug: string) => bots.createBot({ slug, name: slug, projectIds: ["p"], requestId: "create-" + slug });
   const close = () => {
     store.close();
     fs.rmSync(root, { recursive: true, force: true });
   };
-  return { store, contextHome, forward, conversations, bots, agent, runtime, createRuntime, complete, send, createBot,
+  return { store, contextHome, forward, conversations, bots, agent, runtime, createRuntime, complete, send, reply, wake, createBot,
     interruptTurn, cancelTask, close };
 }

@@ -7,6 +7,16 @@ export type TimelineEntry=
 export const entryKey=(entry:TimelineEntry)=>`${entry.kind}:${entry.firstId}`;
 export const containsMessage=(entry:TimelineEntry,id:number)=>id>=entry.firstId&&id<=entry.lastId;
 
+/** The entry the "unread" divider goes above. Null when there is nothing unread, or
+ * when the boundary may still be in older history that is not loaded. */
+export function unreadStartKey(entries:readonly TimelineEntry[],unreadFrom:{messageId:number}|null|undefined,hasMoreOlder:boolean):string|null{
+  if(!unreadFrom)return null;
+  const index=entries.findIndex(entry=>entry.lastId>=unreadFrom.messageId);
+  const entry=entries[index];
+  if(!entry||(index===0&&hasMoreOlder&&entry.firstId!==unreadFrom.messageId))return null;
+  return entryKey(entry);
+}
+
 const firstId=(part:TimelinePart)=>part.kind==="work"?part.firstId:part.message.messageId;
 const lastId=(part:TimelinePart)=>part.kind==="work"?part.lastId:part.message.messageId;
 

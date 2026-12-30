@@ -63,6 +63,10 @@ export interface BotRecord {
   projectIds: string[] | null;
   dailyWakeLimit: number;
   pausedAt: string | null;
+  pinnedAt: string | null;
+  mutedAt: string | null;
+  /** Newest Home timeline message the person has read. Null until the first visit records it. */
+  lastReadMessageId: number | null;
   revision: number;
   createdAt: string;
   updatedAt: string;

@@ -236,6 +236,16 @@ async function create(name) {
     ctx.store.bots.createNotice({id:"notice_fixture",botId:bot.id,kind:"notify",topicKey:"fixture-release",text:[
       "**Release check** finished with `pnpm test`.","","- build passed","- literal `\\n` stays","",`[Open report thread](nexus://thread/${linked})`,"",
       "```sh","printf 'a\\nb'","```"].join("\n")});
+    // Three unattended wakes since the last visit: one with nothing to report, then two reports.
+    ctx.store.migrate("UPDATE bots SET seen_at=datetime('now','-1 minute'),created_at=datetime('now','-2 minutes')");
+    const repo=ctx.store.conversations,home={workspaceId:"default",conversationId:bot.homeConversationId,backendKind:"codex",backendSessionId:"fixture-home"};
+    for(const [key,text] of [["quiet","<no_reply/>"],["ready","The release is ready."],["checks","All checks passed."]]){
+      const actorId="bot-wake:"+bot.id,turnId="turn-"+key,prompt=["<bot_wake>","Nexus is waking you with the events below.","- "+key+" check","</bot_wake>"].join("\n");
+      repo.reserveSend({workspaceId:"default",conversationId:home.conversationId,actorId,requestId:key,requestHash:key});
+      repo.acceptedSend({...home,actorId,requestId:key,origin:"system",inputKey:key,text:prompt,turnId,mode:"start"});
+      repo.upsertOutput({...home,generation:0,turnId,itemKey:"reply-"+key,phase:"final",text,mediaUrls:[],sourceKey:"reply-"+key});
+      repo.markTurn({workspaceId:"default",backendKind:"codex",backendSessionId:home.backendSessionId,turnId,status:"completed"});
+    }
     const files=path.join(ctx.env.NEXUS_HOME,".nexus","agents",bot.slug),hash=text=>createHash("sha256").update(text).digest("hex");
     const before="# Memory\n",after="# Memory\n- The new page is ready.\n";
     fs.writeFileSync(path.join(files,"MEMORY.md"),after);

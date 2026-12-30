@@ -390,6 +390,9 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
     deleteBot: id => client.deleteBot(text(id,128)),
     resetBotHome: id => client.resetBotHome(text(id,128)),
     markBotSeen: (id,passive) => client.markBotSeen(text(id,128), passive===true),
+    setBotPreferences: (id,input) => client.setBotPreferences(text(id,128), {
+      ...(typeof input?.pinned==="boolean"?{pinned:input.pinned}:{}),...(typeof input?.muted==="boolean"?{muted:input.muted}:{})
+    }),
     undoBotMemory: id => client.undoBotMemory(text(id,128)),
     answerBotAsk: (botId, askId, answer) => client.answerBotAsk(text(botId,128), text(askId,128), text(answer,4000)),
     dismissBotAsk: (botId, askId) => client.dismissBotAsk(text(botId,128), text(askId,128)),

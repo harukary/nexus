@@ -147,6 +147,8 @@ export interface ConversationMessage extends ConversationInput {
   /** Latest conversation event seq observed strictly before this inbound input was accepted. */
   inputBoundarySeq: number | null;
   automated?: AutomatedInputKind;
+  /** Part of a Bot Home's <no_reply/>: history only, never unread or pushed. */
+  silent?: boolean;
   revision: number;
   createdAt: string;
   updatedAt: string;
@@ -244,6 +246,8 @@ const query = (...parts: string[]): string => parts.join(" ");
 
 const UNCOMMITTED_PHASES = new Set(["delta", "streaming", "partial"]);
 const STREAMING_PHASES = new Set(["delta", "streaming"]);
+/** A Bot Home answers with exactly this when nothing is worth the person's attention. */
+export const BOT_NO_REPLY = "<no_reply/>";
 export const MAX_TRANSIENT_SYNC_EVENTS = 512;
 
 /** Streaming fragments are never part of a stable fork/handoff prefix. */
@@ -283,7 +287,7 @@ const MESSAGE_SELECT_COLUMNS = query(
   "CASE WHEN m.source_conversation_id IS NULL THEN m.turn_id END AS turnId,",
   "m.backend_kind AS backendKind, m.backend_session_id AS backendSessionId, m.native_item_id AS nativeItemId,",
   "t.requested_model AS requestedModel, t.requested_effort AS requestedEffort, t.metadata_json AS executionMetadataJson,",
-  "m.direction, m.kind, m.phase, COALESCE(b.text, m.draft_text) AS text,",
+  "m.direction, m.kind, m.phase, m.silent, COALESCE(b.text, m.draft_text) AS text,",
   "COALESCE(b.media_urls_json, m.draft_media_urls_json) AS mediaUrlsJson, m.revision, m.file_refs_json AS fileRefsJson, m.invocations_json AS invocationsJson,",
   "(SELECT json_group_array(artifact_id) FROM (SELECT artifact_id FROM conversation_message_artifacts WHERE message_id = m.id ORDER BY position)) AS artifactIdsJson,",
   "m.source_conversation_id AS sourceConversationId, m.source_message_id AS sourceMessageId,",
@@ -1087,6 +1091,10 @@ export class ConversationRepository {
         ...(owner?.workTarget?{sourceWorkTarget:owner.workTarget}:{})
       });
       if (prior && message.revision === prior.revision && !artifactsChanged && prior.bodyId!==null) return null;
+      if (isAssistant && current.botRole === "home") {
+        this.db.prepare("UPDATE conversation_messages SET silent=? WHERE id=?")
+          .run(input.text.trim() === BOT_NO_REPLY ? 1 : 0, message.messageId);
+      }
       const seq = this.insertEvent(input.workspaceId, input.conversationId, "message.upserted",
         {messageId: message.messageId, revision: message.revision, turnId: input.turnId, phase: input.phase},
         input.sourceKey);
@@ -1251,7 +1259,7 @@ export class ConversationRepository {
   listReplies(workspaceId:string,conversationId:string,limit:number,after=0,before?:number):ConversationMessage[] {
     const scope=this.timelineScope(workspaceId,conversationId);
     const rows=this.db.prepare(query("SELECT id FROM conversation_messages WHERE workspace_id=? AND conversation_id IN (",
-      scope.map(()=>"?").join(","),") AND direction='outbound' AND kind='assistant' AND phase='final' AND id>?",
+      scope.map(()=>"?").join(","),") AND direction='outbound' AND kind='assistant' AND phase='final' AND silent=0 AND id>?",
       before!==undefined?"AND id<?":"","ORDER BY id DESC LIMIT ?"))
       .all(workspaceId,...scope,after,...(before!==undefined?[before]:[]),limit) as {id:number}[];
     return rows.reverse().map(row=>this.getTimelineMessage(workspaceId,scope,row.id)!);
@@ -1339,6 +1347,7 @@ export class ConversationRepository {
       committedSeq: row.committedSeq != null ? Number(row.committedSeq) : null,
       inputBoundarySeq: row.inputBoundarySeq != null ? Number(row.inputBoundarySeq) : null,
       ...(typeof row.automated === "string" ? {automated:row.automated as AutomatedInputKind} : {}),
+      ...(row.silent ? {silent:true} : {}),
       revision: Number(row.revision), createdAt: String(row.createdAt), updatedAt: String(row.updatedAt)
     };
   }
@@ -1493,6 +1502,7 @@ export class ConversationRepository {
       if (["completed","failed","interrupted"].includes(input.status)) {
         this.commitPartialDrafts(input.workspaceId, existing.conversationId, existing.generation, input);
       }
+      if (input.status==="completed" && conversation.botRole==="home") this.silenceNoReplyTurn(input.workspaceId,existing);
       this.db.prepare(query(
         "UPDATE conversation_turns SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE workspace_id = ?",
         "AND backend_kind = ? AND backend_session_id = ? AND turn_id = ?"
@@ -1538,6 +1548,20 @@ export class ConversationRepository {
         }
       }
     });
+  }
+
+  /** A wake turn whose last reply is <no_reply/> has nothing to report, commentary included.
+   * A turn the person joined keeps its other replies. */
+  private silenceNoReplyTurn(workspaceId: string, turn: ConversationTurn): void {
+    const args = [workspaceId, turn.conversationId, turn.backendKind, turn.backendSessionId, turn.turnId] as const;
+    const replies = `workspace_id=? AND conversation_id=? AND backend_kind=? AND backend_session_id=? AND turn_id=?
+      AND direction='outbound' AND kind='assistant'`;
+    const last = this.db.prepare(`SELECT silent FROM conversation_messages WHERE ${replies} ORDER BY id DESC LIMIT 1`)
+      .get(...args) as { silent: number } | undefined;
+    if (!last?.silent) return;
+    if (this.db.prepare(`SELECT 1 FROM conversation_inputs WHERE workspace_id=? AND conversation_id=? AND backend_kind=?
+      AND backend_session_id=? AND turn_id=? AND origin='human' LIMIT 1`).get(...args)) return;
+    this.db.prepare(`UPDATE conversation_messages SET silent=1 WHERE ${replies}`).run(...args);
   }
 
   private commitPartialDrafts(workspaceId:string, conversationId:string, generation:number,

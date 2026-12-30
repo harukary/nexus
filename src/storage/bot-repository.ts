@@ -12,7 +12,8 @@ import { hasPendingThreadWork, recoveryRequiredSql } from "./conversation-work.j
 const BOT_COLUMNS = `id,workspace_id AS workspaceId,slug,name,icon,is_leader AS isLeader,status,
   create_request_id AS createRequestId,home_conversation_id AS homeConversationId,home_seed_json AS homeSeedJson,
   home_tool_profile_json AS homeToolProfileJson,project_ids_json AS projectIdsJson,daily_wake_limit AS dailyWakeLimit,
-  paused_at AS pausedAt,revision,created_at AS createdAt,updated_at AS updatedAt`;
+  paused_at AS pausedAt,pinned_at AS pinnedAt,muted_at AS mutedAt,last_read_message_id AS lastReadMessageId,
+  revision,created_at AS createdAt,updated_at AS updatedAt`;
 const WAKE_COLUMNS = `id,bot_id AS botId,reason,source_key AS sourceKey,payload_json AS payloadJson,batch_id AS batchId,
   batch_prompt AS batchPrompt,state,send_request_id AS sendRequestId,created_at AS createdAt,updated_at AS updatedAt`;
 const NOTICE_COLUMNS = `id,bot_id AS botId,kind,topic_key AS topicKey,thread_id AS threadId,text,options_json AS optionsJson,scope,
@@ -123,6 +124,36 @@ const LAST_HUMAN_INPUT = `SELECT max(julianday(i.created_at)) FROM conversation_
   JOIN conversations c ON c.workspace_id=i.workspace_id AND c.conversation_id=i.conversation_id
   WHERE c.bot_id=@botId AND c.bot_role='home' AND i.origin='human'`;
 
+/** A reply of a turn that has not ended may still turn out to be silent. */
+const ENDED_REPLY = `m.direction='outbound' AND m.kind='assistant' AND m.phase='final' AND m.silent=0
+  AND NOT EXISTS(SELECT 1 FROM conversation_turns t WHERE t.workspace_id=m.workspace_id
+    AND t.conversation_id=m.conversation_id AND t.turn_id=m.turn_id AND t.status='running')`;
+/** Home replies the person has not read, across replaced Homes: one per turn, because
+ * commentary before the answer is not a message of its own. Without a read position
+ * (no visit since it was introduced) the time of the last visit decides. */
+const UNREAD_REPLIES = `${LAST_SEEN}, position AS (
+  SELECT CASE WHEN b.last_read_message_id IS NOT NULL THEN max(b.last_read_message_id,COALESCE((SELECT max(i.message_id)
+    FROM conversation_inputs i JOIN conversations c ON c.workspace_id=i.workspace_id AND c.conversation_id=i.conversation_id
+    WHERE i.workspace_id=b.workspace_id AND c.bot_id=b.id AND c.bot_role='home' AND i.origin='human'),0)) END AS id
+  FROM bots b WHERE b.id=@botId
+), unread AS (
+  SELECT m.id,m.workspace_id,m.conversation_id,m.turn_id FROM bots b
+  JOIN conversations h ON h.workspace_id=b.workspace_id AND h.bot_id=b.id AND h.bot_role='home'
+  JOIN conversation_messages m ON m.workspace_id=h.workspace_id AND m.conversation_id=h.conversation_id
+  CROSS JOIN seen CROSS JOIN position
+  WHERE b.id=@botId AND ${ENDED_REPLY}
+    AND CASE WHEN position.id IS NULL THEN julianday(m.updated_at)>seen.at ELSE m.id>position.id END
+    AND (m.turn_id IS NULL OR NOT EXISTS(SELECT 1 FROM conversation_messages l WHERE l.workspace_id=m.workspace_id
+      AND l.conversation_id=m.conversation_id AND l.id>m.id AND l.turn_id=m.turn_id
+      AND l.direction='outbound' AND l.kind='assistant' AND l.phase='final'))
+)`;
+
+/** Where the unread replies start and how many there are. */
+export interface BotUnreadFrom {
+  messageId: number;
+  count: number;
+}
+
 export class BotRepository {
   constructor(private readonly db: DatabaseSync) {}
 
@@ -214,7 +245,9 @@ export class BotRepository {
         r.conversation_id AS conversationId,r.backend_kind AS backendKind,r.backend_session_id AS backendSessionId,r.turn_id AS turnId,
         (SELECT t.generation FROM conversation_turns t WHERE t.workspace_id=r.workspace_id AND t.conversation_id=r.conversation_id
           AND t.backend_kind=r.backend_kind AND t.backend_session_id=r.backend_session_id AND t.turn_id=r.turn_id) AS generation,
-        (SELECT COUNT(*) FROM bot_notices n WHERE n.bot_id=w.bot_id AND n.turn_id=r.turn_id) AS noticeCount
+        (SELECT COUNT(*) FROM bot_notices n WHERE n.bot_id=w.bot_id AND n.turn_id=r.turn_id)
+          + EXISTS(SELECT 1 FROM conversation_messages m WHERE m.workspace_id=r.workspace_id AND m.conversation_id=r.conversation_id
+            AND m.turn_id=r.turn_id AND m.direction='outbound' AND m.kind='assistant' AND m.phase='final' AND m.silent=0) AS noticeCount
       FROM bot_wakes w JOIN bots b ON b.id=w.bot_id AND b.workspace_id=@workspaceId
       LEFT JOIN conversation_send_requests r ON r.workspace_id=b.workspace_id AND r.actor_id='bot-wake:'||w.bot_id
         AND r.request_id=w.send_request_id
@@ -364,21 +397,51 @@ export class BotRepository {
     this.db.prepare(`UPDATE bot_notices SET state='cancelled',updated_at=${NOW} WHERE bot_id=? AND state='open'`).run(botId);
   }
 
+  unreadReplies(botId: string): BotUnreadFrom | null {
+    const row = this.db.prepare(`${UNREAD_REPLIES} SELECT MIN(id) AS messageId,COUNT(*) AS count FROM unread`)
+      .get({ botId }) as { messageId: number | null; count: number };
+    return row.messageId === null ? null : { messageId: Number(row.messageId), count: Number(row.count) };
+  }
+
   /** The person read the Home's reports. A passive read (a client refreshing an open
    * Home, answering or closing a notice) does not show they are still there, so it
-   * keeps the last active presence. Leaves `revision` alone: looking at a Bot must
-   * not invalidate a claimed wake or an open edit. */
+   * keeps the last active presence. The read position stops before a running turn's
+   * output, which the person has not seen in full. Leaves `revision` alone: looking
+   * at a Bot must not invalidate a claimed wake or an open edit. */
   markSeen(workspaceId: string, botId: string, passive = false): void {
     const active = passive ? "COALESCE(active_seen_at,seen_at,created_at)" : NOW;
-    this.db.prepare(`UPDATE bots SET active_seen_at=${active},seen_at=${NOW} WHERE workspace_id=? AND id=?`).run(workspaceId, botId);
+    this.db.prepare(`UPDATE bots SET active_seen_at=${active},seen_at=${NOW},
+      last_read_message_id=max(COALESCE(last_read_message_id,0),COALESCE((SELECT max(m.id) FROM conversations h
+        JOIN conversation_messages m ON m.workspace_id=h.workspace_id AND m.conversation_id=h.conversation_id
+        WHERE h.workspace_id=bots.workspace_id AND h.bot_id=bots.id AND h.bot_role='home'
+          AND m.id<COALESCE((SELECT min(r.id) FROM conversation_messages r JOIN conversation_turns t
+            ON t.workspace_id=r.workspace_id AND t.conversation_id=r.conversation_id AND t.turn_id=r.turn_id
+            WHERE r.workspace_id=bots.workspace_id AND r.conversation_id=bots.home_conversation_id
+              AND r.direction='outbound' AND t.status='running'),9223372036854775807)),0))
+      WHERE workspace_id=? AND id=?`).run(workspaceId, botId);
+  }
+
+  /** Reader preferences. Like a visit, they leave `revision` alone. */
+  setPreferences(workspaceId: string, botId: string, input: { pinned?: boolean; muted?: boolean }): BotRecord {
+    const sets = ([["pinned_at", input.pinned], ["muted_at", input.muted]] as const).flatMap(([column, value]) =>
+      value === undefined ? [] : [value ? `${column}=COALESCE(${column},${NOW})` : `${column}=NULL`]);
+    if (sets.length) this.db.prepare(`UPDATE bots SET ${sets.join(",")} WHERE workspace_id=? AND id=?`).run(workspaceId, botId);
+    const bot = this.getBot(workspaceId, botId);
+    if (!bot) throw new Error("bot_not_found");
+    return bot;
   }
 
   /** Derived on every read, so opening the Home ends the rest without a resume step. */
   attention(botId: string): BotAttention {
-    const row = this.db.prepare(`${LAST_SEEN}
+    const row = this.db.prepare(`${UNREAD_REPLIES}
       SELECT strftime('%Y-%m-%dT%H:%M:%fZ',seen.at) AS seenAt,julianday('now')-seen.at AS idleDays,
         (SELECT COUNT(*) FROM bot_notices n WHERE n.bot_id=@botId AND n.state='open' AND julianday(n.created_at)>seen.at
-          AND n.topic_key NOT LIKE '${SYSTEM_TOPIC}%') AS unseen FROM seen`)
+          AND n.topic_key NOT LIKE '${SYSTEM_TOPIC}%')
+        + (SELECT COUNT(*) FROM unread u WHERE EXISTS(SELECT 1 FROM conversation_send_requests s
+            WHERE s.workspace_id=u.workspace_id AND s.conversation_id=u.conversation_id AND s.turn_id=u.turn_id
+              AND s.actor_id='bot-wake:'||@botId)
+          AND NOT EXISTS(SELECT 1 FROM conversation_inputs i WHERE i.workspace_id=u.workspace_id
+            AND i.conversation_id=u.conversation_id AND i.turn_id=u.turn_id AND i.origin='human')) AS unseen FROM seen`)
       .get({ botId }) as { seenAt: string; idleDays: number; unseen: number };
     const unseen = Number(row.unseen);
     return { seenAt: row.seenAt, unseen, quiet: unseen >= QUIET_UNSEEN_NOTICES || Number(row.idleDays) >= QUIET_IDLE_DAYS };
@@ -439,7 +502,7 @@ export class BotRepository {
       SELECT ?,?,b.id,CAST(unixepoch('subsec')*1000 AS INTEGER),
         CASE WHEN s.include_context=1 THEN substr(b.name,1,512) END
       FROM bots b JOIN cloud_notification_state s ON s.singleton=1
-      WHERE b.id=? AND b.status<>'deleted' AND b.home_conversation_id IS NOT NULL`)
+      WHERE b.id=? AND b.status<>'deleted' AND b.muted_at IS NULL AND b.home_conversation_id IS NOT NULL`)
       .run(identity, eventType, botId);
     return Number(result.changes) === 1;
   }
@@ -500,22 +563,20 @@ export class BotRepository {
   }
 
   /** Same scope as the Home timeline, including replaced Homes. Read only the latest
-   * body, and never select automated input, tool events or streaming drafts. */
+   * body, and never select automated input, tool events, silent replies or a running turn's. */
   summaryActivity(workspaceId: string, botId: string) {
     const params = { workspaceId, botId };
     const scope = `SELECT conversation_id FROM conversations
       WHERE workspace_id=@workspaceId AND bot_id=@botId AND bot_role='home'`;
-    const replies = "m.direction='outbound' AND m.kind='assistant' AND m.phase='final'";
     const counts = this.db.prepare(`${LAST_SEEN}
       SELECT strftime('%Y-%m-%dT%H:%M:%fZ',seen.at) AS seenAt,
-        (SELECT COUNT(*) FROM conversation_messages m WHERE m.workspace_id=@workspaceId
-          AND m.conversation_id IN (${scope}) AND ${replies} AND julianday(m.updated_at)>seen.at)
-        + (SELECT COUNT(*) FROM bot_notices n WHERE n.bot_id=@botId AND n.state='open'
-          AND n.kind='notify' AND julianday(n.updated_at)>seen.at) AS unreadCount
-      FROM seen`).get(params) as { seenAt: string; unreadCount: number };
+        (SELECT COUNT(*) FROM bot_notices n WHERE n.bot_id=@botId AND n.state='open'
+          AND n.kind='notify' AND julianday(n.updated_at)>seen.at) AS unreadNotices
+      FROM seen`).get({ botId }) as { seenAt: string; unreadNotices: number };
+    const unreadFrom = this.unreadReplies(botId);
     const latest = this.db.prepare(`WITH homes AS (${scope}), candidates AS (
       SELECT (SELECT m.id FROM conversation_messages m WHERE m.workspace_id=@workspaceId
-        AND m.conversation_id=h.conversation_id AND ${replies} ORDER BY m.id DESC LIMIT 1) AS id FROM homes h
+        AND m.conversation_id=h.conversation_id AND ${ENDED_REPLY} ORDER BY m.id DESC LIMIT 1) AS id FROM homes h
       UNION ALL
       SELECT (SELECT i.message_id FROM conversation_inputs i WHERE i.workspace_id=@workspaceId
         AND i.conversation_id=h.conversation_id AND i.origin='human' ORDER BY i.id DESC LIMIT 1) FROM homes h
@@ -532,8 +593,8 @@ export class BotRepository {
       { kind: "ask" | "notify" | "assistant" | "user"; at: string; text: string } | undefined;
     const text = latest?.text.replace(/<\/?bot_(?:wake|message)\b[\s\S]*/gi, "")
       .replace(/!?\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/\*\*|`/g, "").replace(/\s+/g, " ").trim().slice(0, 160);
-    return { ...counts, lastActivity: latest && text ? { ...latest, text } : null,
-      running: this.hasRunningWorkTurn(workspaceId, botId) };
+    return { seenAt: counts.seenAt, unreadCount: Number(counts.unreadNotices) + (unreadFrom?.count ?? 0), unreadFrom,
+      lastActivity: latest && text ? { ...latest, text } : null, running: this.hasRunningWorkTurn(workspaceId, botId) };
   }
 
   summaryCounts(workspaceId: string, botId: string): { workThreads: number; automations: number; pendingAsks: number; pendingWakes: number } {
@@ -588,7 +649,7 @@ export class BotRepository {
       .run(input.to, input.batchId ?? null, input.batchPrompt ?? null, input.sendRequestId ?? null, input.id, input.from).changes === 1;
   }
 
-  /** The push carries no text; a wake reply is not pushed, so this is what reaches the person. */
+  /** Questions from the Bot and notices from Nexus itself. The push carries no text. */
   createNotice(input: {
     id: string; botId: string; kind: BotNoticeKind; topicKey: string; text: string;
     threadId?: string | null; optionsJson?: string | null; scope?: BotNoticeScope; turnId?: string | null;
@@ -600,11 +661,6 @@ export class BotRepository {
     const pushed = this.enqueueNotification(JSON.stringify(["bot-notice", input.id]), input.botId,
       input.kind === "ask" ? "question.requested" : "turn.completed");
     return { notice: this.getNotice(input.botId, input.id)!, pushed };
-  }
-
-  updateNoticeText(botId: string, id: string, text: string, turnId: string | null): void {
-    this.db.prepare(`UPDATE bot_notices SET text=?,turn_id=COALESCE(?,turn_id),updated_at=${NOW} WHERE bot_id=? AND id=? AND state='open'`)
-      .run(text, turnId, botId, id);
   }
 
   listOpenTopicNotices(botId: string, topicKey: string): BotNoticeRecord[] {

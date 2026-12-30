@@ -582,8 +582,12 @@ export class NexusApiClient {
   }
   /** This Bot's Home is on screen; its reports count as read. `passive` marks a refresh
    * of an already open Home, which does not show the person is still there. */
-  markBotSeen(id: string, passive = false): Promise<{ seen: true }> {
+  /** `unreadFrom` is where the unread replies started before this visit. Older Hosts return only `seen`. */
+  markBotSeen(id: string, passive = false): Promise<{ seen: true; lastReadMessageId?: number | null; unreadFrom?: import("./bots").BotUnreadFrom | null }> {
     return this.request("POST", this.botEndpoint(id, "/seen"), { body: passive ? { passive } : {} });
+  }
+  setBotPreferences(id: string, preferences: import("./bots").BotPreferences): Promise<{ bot: import("./bots").Bot }> {
+    return this.request("POST", this.botEndpoint(id, "/preferences"), { body: preferences });
   }
   undoBotMemory(id: string): Promise<{ undone: true }> {
     return this.request("POST", this.botEndpoint(id, "/memory/undo"), { body: {} });

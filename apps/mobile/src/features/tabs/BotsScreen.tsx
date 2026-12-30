@@ -4,10 +4,10 @@ import { useRouter } from "expo-router";
 import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Pause, Play, Plus, X } from "lucide-react-native";
+import { Bell, BellOff, Bot, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Pause, Pin, PinOff, Play, Plus, X } from "lucide-react-native";
 import {
   BOT_NEEDS_YOU_LABELS, botHomeToolControlLabel, botHomeToolProfilePreset, botNeedsYouText, botNoticeText, botListTime, currentBotSummary, type BotListRow,
-  type BotDetail, type BotHomeToolBackend, type BotHomeToolProfilePreset, type BotNeedsYouItem, type BotSummary, type BotWorkRow
+  type BotDetail, type BotHomeToolBackend, type BotHomeToolProfilePreset, type BotNeedsYouItem, type BotPreferences, type BotSummary, type BotWorkRow
 } from "@nexus/client/bots";
 import { NexusApiError } from "@nexus/client/client";
 import { HostScope, useAuth, type HostConnection } from "../../state/authStore";
@@ -208,27 +208,32 @@ function MemoryUndo({ host, detail, onClose }: { host: HostConnection; detail: B
   </View>;
 }
 
-/** The newest report the person has not written past. Closing it also closes the topic for a week. */
-function NoticeCard({ host, notice }: { host: HostConnection; notice: NonNullable<BotDetail["notices"]>[number] }) {
-  const { theme: { colors, typography } } = useTheme();
+/** Notices still open, oldest first: what Nexus raised, and reports from before Bots replied in chat.
+ * Closing one also closes its topic for a week. */
+function NoticeList({ host, notices }: { host: HostConnection; notices: NonNullable<BotDetail["notices"]> }) {
+  const { theme: { colors } } = useTheme();
   const L = useL();
   const { locale } = useI18n();
+  const { height } = useWindowDimensions();
+  const keyboardVisible = useKeyboardVisible();
   const { busy, run } = useBotAction(host.profile.serverId);
-  return <View style={[styles.card, styles.ask, { backgroundColor: colors.bg.raised, borderColor: colors.border.default }]}>
-    <View style={styles.askHeader}>
-      <View style={styles.askToggle}><Text style={[styles.caption, { color: colors.fg.secondary }]}>{L("報告", "Report")}</Text></View>
+  return <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled"
+    style={[styles.notices, { maxHeight: height * (keyboardVisible ? 0.12 : 0.25), backgroundColor: colors.bg.raised, borderColor: colors.border.default }]}>
+    {notices.map((notice, index) => <View key={notice.id}
+      style={[styles.notice, index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border.subtle }]}>
+      <View style={styles.noticeBody}>
+        <Text style={{ fontSize: 12, color: colors.fg.muted }}>{botListTime(notice.createdAt)}</Text>
+        <MarkdownContent text={botNoticeText(notice, locale === "ja")} allowHtmlPreview={false} />
+      </View>
       <Pressable accessibilityRole="button" accessibilityLabel={L("この話題を閉じる", "Close this topic")} disabled={busy || !host.client}
         onPress={() => void run(() => host.client!.dismissBotAsk(notice.botId, notice.id))} style={styles.target}>
         <X size={18} color={colors.fg.secondary} />
       </Pressable>
-    </View>
-    <FoldedText lineHeight={typography.bodyLineHeight}>
-      <View style={styles.report}><MarkdownContent text={botNoticeText(notice, locale === "ja")} allowHtmlPreview={false} /></View>
-    </FoldedText>
-  </View>;
+    </View>)}
+  </ScrollView>;
 }
 
-/** Above the composer: the next question or report. Writing a message sets them aside. */
+/** Above the composer: the next question, or the open notices. Writing a message sets them aside. */
 function ComposerNotices({ host, asks, detail, homeId, timeline }: {
   host: HostConnection; asks: BotAskItem[]; detail?: BotDetail; homeId: string; timeline: readonly TimelineEntry[];
 }) {
@@ -241,9 +246,9 @@ function ComposerNotices({ host, asks, detail, homeId, timeline }: {
   const latest = lastPersonInputAt(timeline);
   if (latest > personInputAt) setPersonInputAt(latest);
   const ask = nextAsk(asks, personInputAt);
-  // A question takes the space first; reports wait behind it.
-  const notice = ask ? undefined : detail?.notices?.filter(item => !isSetAside(item.createdAt, personInputAt)).at(-1);
-  if (!ask && !notice) return null;
+  // A question takes the space first; notices wait behind it.
+  const notices = ask ? [] : detail?.notices?.filter(item => !isSetAside(item.createdAt, personInputAt)) ?? [];
+  if (!ask && !notices.length) return null;
   const chosen = ask && toggled?.askId === ask.id && toggled.at === personInputAt ? toggled.open : undefined;
   // While typing, options would leave no room for the chat. An ask without options needs the keyboard itself.
   const open = ask && (chosen ?? !isSetAside(ask.createdAt, personInputAt)) && !(keyboardVisible && ask.options.length);
@@ -260,7 +265,7 @@ function ComposerNotices({ host, asks, detail, homeId, timeline }: {
           <Text numberOfLines={1} style={{ flex: 1, color: colors.fg.primary, fontSize: 13 }}>{ask.text.trim().split("\n")[0]}</Text>
           <ChevronUp size={16} color={colors.fg.secondary} />
         </Pressable> : null}
-    {notice ? <NoticeCard key={notice.id} host={host} notice={notice} /> : null}
+    {notices.length ? <NoticeList host={host} notices={notices} /> : null}
   </View>;
 }
 
@@ -580,6 +585,7 @@ function BotDetailView({
   const bot = currentBotSummary(baseBot, detail);
   const paused = !!bot.pausedAt;
   const ToggleIcon = paused ? Play : Pause;
+  const setPreferences = (preferences: BotPreferences) => run(() => host.client!.setBotPreferences(bot.id, preferences));
   return <>
     <View style={[styles.sheetHeader, { borderBottomColor: colors.border.subtle }]}>
       <Pressable accessibilityRole="button" accessibilityLabel={L("Bots一覧に戻る", "Back to Bots list")} onPress={onBack} style={styles.backBtn}>
@@ -588,6 +594,17 @@ function BotDetailView({
         {total > 0 ? <View style={[styles.inlineDot, { backgroundColor: colors.status.attention }]} /> : null}
       </Pressable>
       <View style={styles.headerActions}>
+        {/* An older Host reports neither setting. */}
+        {bot.pinned !== undefined ? <>
+          <Pressable accessibilityRole="button" accessibilityLabel={bot.pinned ? L("ピン留めを外す", "Unpin Bot") : L("ピン留め", "Pin Bot")}
+            disabled={busy || !host.client} onPress={() => void setPreferences({ pinned: !bot.pinned })} style={styles.target}>
+            {bot.pinned ? <PinOff size={18} color={colors.fg.primary} /> : <Pin size={18} color={colors.fg.primary} />}
+          </Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={bot.muted ? L("ミュートを解除", "Unmute Bot") : L("ミュート", "Mute Bot")}
+            disabled={busy || !host.client} onPress={() => void setPreferences({ muted: !bot.muted })} style={styles.target}>
+            {bot.muted ? <Bell size={18} color={colors.fg.primary} /> : <BellOff size={18} color={colors.fg.primary} />}
+          </Pressable>
+        </> : null}
         <Pressable accessibilityRole="button" disabled={busy || !host.client}
           onPress={() => void run(() => paused ? host.client!.resumeBot(bot.id) : host.client!.pauseBot(bot.id))}
           style={[styles.target, { opacity: busy ? 0.5 : 1 }]}>
@@ -769,7 +786,9 @@ function BotMenuSheet({
                     <StatusDot bot={row} />
                     <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <View style={styles.row}>
-                        <Text numberOfLines={1} style={{ flexShrink: 1, color: colors.fg.primary, fontWeight: "600", fontSize: 15 }}>{row.name}</Text>
+                        {row.pinned ? <Pin size={13} color={colors.fg.muted} accessibilityLabel={L("ピン留め中", "Pinned")} /> : null}
+                        <Text numberOfLines={1} style={{ flexShrink: 1, color: row.muted ? colors.fg.muted : colors.fg.primary, fontWeight: "600", fontSize: 15 }}>{row.name}</Text>
+                        {row.muted ? <BellOff size={13} color={colors.fg.muted} accessibilityLabel={L("ミュート中", "Muted")} /> : null}
                         {current ? <Check size={15} color={colors.accent.text} /> : null}
                         {count > 0 ? <InlineCountBadge count={count} /> : null}
                       </View>
@@ -816,27 +835,34 @@ const BOT_VIEW_KEY = "bots.lastView.v1";
 
 function BotConversation({ row, onPress }: { row: BotListRow; onPress: () => void }) {
   const { theme: { colors } } = useTheme();
-  const { bot, asks, unread, paused, tag, preview, at } = row;
+  const { bot, asks, unread, paused, pinned, muted, tag, preview, at } = row;
+  const L = useL();
   const count = asks || unread;
-  const badgeColor = paused ? "transparent" : asks ? colors.status.attention : colors.accent.solid;
+  // A muted or paused Bot shows its state without calling for attention.
+  const quiet = paused || muted;
+  const badgeColor = paused ? "transparent" : muted ? colors.bg.subtle : asks ? colors.status.attention : colors.accent.solid;
   return <Pressable accessibilityRole="button" onPress={onPress}
     style={({ pressed }) => [styles.conversation, { backgroundColor: pressed ? colors.bg.pressed : colors.bg.canvas }]}>
-    <View style={[styles.avatar, { backgroundColor: colors.bg.subtle }]}>
+    <View style={[styles.avatar, { backgroundColor: colors.bg.subtle, opacity: muted ? 0.5 : 1 }]}>
       {bot.icon ? <Text numberOfLines={1} style={{ color: colors.fg.primary, fontSize: 22 }}>{bot.icon}</Text>
         : <Bot size={24} color={colors.fg.primary} />}
       {bot.running && <View accessible accessibilityLabel="Running" style={[styles.running, { backgroundColor: colors.status.running, borderColor: colors.bg.canvas }]} />}
     </View>
     <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
       <View style={styles.row}>
-        <Text numberOfLines={1} style={{ flex: 1, fontSize: 16, color: colors.fg.primary, fontWeight: count && !paused ? "700" : "600" }}>{bot.name}</Text>
+        <View style={[styles.row, { flex: 1, minWidth: 0, gap: 5 }]}>
+          {pinned ? <Pin size={13} color={colors.fg.muted} accessibilityLabel={L("ピン留め中", "Pinned")} /> : null}
+          <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: 16, color: muted ? colors.fg.muted : colors.fg.primary, fontWeight: count && !quiet ? "700" : "600" }}>{bot.name}</Text>
+          {muted ? <BellOff size={13} color={colors.fg.muted} accessibilityLabel={L("ミュート中", "Muted")} /> : null}
+        </View>
         <Text style={{ fontSize: 12, color: colors.fg.muted }}>{botListTime(at)}</Text>
       </View>
       <View style={styles.row}>
-        <Text numberOfLines={2} style={{ flex: 1, fontSize: 14, lineHeight: 19, fontWeight: asks && !paused ? "600" : "400", color: asks && !paused ? colors.fg.primary : colors.fg.secondary }}>
-          {tag ? <Text style={{ color: paused ? colors.fg.muted : colors.status.attention, fontWeight: "700" }}>{tag} · </Text> : null}{preview}
+        <Text numberOfLines={2} style={{ flex: 1, fontSize: 14, lineHeight: 19, fontWeight: asks && !quiet ? "600" : "400", color: asks && !quiet ? colors.fg.primary : colors.fg.secondary }}>
+          {tag ? <Text style={{ color: quiet ? colors.fg.muted : colors.status.attention, fontWeight: "700" }}>{tag} · </Text> : null}{preview}
         </Text>
         {paused || count > 0 ? <View style={[styles.conversationBadge, { backgroundColor: badgeColor, borderColor: paused ? colors.border.strong : badgeColor }]}>
-          <Text style={{ fontWeight: "700", fontSize: 12, color: paused ? colors.fg.secondary : asks ? colors.bg.canvas : colors.fg.onAccent }}>
+          <Text style={{ fontWeight: "700", fontSize: 12, color: quiet ? colors.fg.secondary : asks ? colors.bg.canvas : colors.fg.onAccent }}>
             {paused ? "Paused" : count > 99 ? "99+" : count}
           </Text>
         </View> : null}
@@ -1069,7 +1095,9 @@ const styles = StyleSheet.create({
   askHeader: { flexDirection: "row", alignItems: "center" },
   askToggle: { flex: 1, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 4 },
   askText: { fontSize: 15, lineHeight: ASK_LINE_HEIGHT, fontWeight: "500", paddingRight: 14 },
-  report: { paddingRight: 14 },
+  notices: { flexGrow: 0, borderWidth: StyleSheet.hairlineWidth, borderRadius: 18 },
+  notice: { flexDirection: "row", alignItems: "flex-start", paddingLeft: 14 },
+  noticeBody: { flex: 1, minWidth: 0, paddingVertical: 8, gap: 2 },
   askLine: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 14, borderWidth: StyleSheet.hairlineWidth, borderRadius: 14 },
   more: { alignSelf: "flex-start", minHeight: 32, justifyContent: "center" },
   card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 18, padding: 14, gap: 10 },

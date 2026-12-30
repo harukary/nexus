@@ -56,6 +56,8 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
 
       const applied = store.applyMigrations([m059!]);
       expect(applied.applied).toEqual(["059_bot_home_tool_profile.sql"]);
+      // The repository reads the current schema.
+      store.applyMigrations(TEST_MIGRATIONS);
 
       const bot = store.bots.getBot(WS, "bot_legacy");
       expect(bot).not.toBeNull();

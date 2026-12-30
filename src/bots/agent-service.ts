@@ -334,28 +334,6 @@ export class BotAgentService {
     return this.deps.automations;
   }
 
-  /** One open notice per topic: an unread one is updated in place instead of pushed again. */
-  notify(bot: BotRecord, input: { message: string; requestId: string; topicKey?: string; threadId?: string }) {
-    const { store } = this.deps;
-    const topicKey = this.topicFor(bot, input);
-    const id = "notice_" + createHash("sha256").update(JSON.stringify([bot.id, input.requestId])).digest("hex").slice(0, 32);
-    if (store.bots.getNotice(bot.id, id)) return { noticeId: id, topicKey, pushed: false };
-    const open = this.assertTopicOpenForNotice(bot, topicKey);
-    const turnId = this.homeTurnId(bot);
-    const { seenAt } = store.bots.attention(bot.id);
-    for (const notice of open) {
-      if (Date.parse(utcTime(notice.createdAt)) > Date.parse(seenAt)) {
-        store.bots.updateNoticeText(bot.id, notice.id, input.message, turnId);
-        return { noticeId: notice.id, topicKey, pushed: false };
-      }
-      store.bots.closeNotice(bot.id, notice.id, "withdrawn");
-    }
-    const created = store.bots.createNotice({
-      id, botId: bot.id, kind: "notify", topicKey, text: input.message, threadId: input.threadId ?? null, turnId
-    });
-    return { noticeId: id, topicKey, pushed: created.pushed };
-  }
-
   ask(bot: BotRecord, input: { text: string; options: string[]; threadId?: string; topicKey?: string; scope: BotNoticeScope }) {
     const { store } = this.deps;
     const topicKey = this.topicFor(bot, input);

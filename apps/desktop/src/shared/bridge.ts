@@ -44,6 +44,7 @@ export type ApiMethods = {
   deleteBot: (id:string) => ClientMethod<"deleteBot">;
   resetBotHome: (id:string) => ClientMethod<"resetBotHome">;
   markBotSeen: (id:string,passive?:boolean) => ClientMethod<"markBotSeen">;
+  setBotPreferences: (id:string,preferences:{pinned?:boolean;muted?:boolean}) => ClientMethod<"setBotPreferences">;
   undoBotMemory: (id:string) => ClientMethod<"undoBotMemory">;
   answerBotAsk: (botId:string,askId:string,answer:string) => ClientMethod<"answerBotAsk">;
   dismissBotAsk: (botId:string,askId:string) => ClientMethod<"dismissBotAsk">;

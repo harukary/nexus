@@ -336,21 +336,84 @@ describe("Bot notifications", () => {
     return events;
   };
   const enroll = (h: ReturnType<typeof setup>) => {
+    // Until the first visit, replies count from the second the Bot was created in.
+    h.store.migrate("UPDATE bots SET created_at=datetime('now','-1 minute')");
     h.store.cloudOutbox.configure("scope");
     h.store.cloudOutbox.setContext("scope", true);
   };
 
-  it("pushes a wake turn only through an explicit notice", async () => {
+  it("pushes the reply of a wake turn, once", async () => {
     const h = setup();
     enroll(h);
     h.enqueue("a");
     await h.runtime.sweep();
+    h.reply(h.home, "checking", "intermediate");
+    h.reply(h.home, "down");
+    h.complete(h.home);
+    const event = h.store.cloudOutbox.next("scope", Date.now())!;
+    // The Bot itself is the target, which survives a Home reset.
+    expect(event).toMatchObject({ eventType: "turn.completed", targetId: h.bot.id });
+    h.store.cloudOutbox.remove("scope", event.seq);
+    expect(drain(h)).toEqual([]);
+  });
+
+  it.each([
+    ["a wake turn without a reply", []],
+    ["<no_reply/>", ["<no_reply/>"]],
+    ["commentary followed by <no_reply/>", ["Looking at the logs.", "<no_reply/>\n"]]
+  ])("stays silent for %s", async (_name, replies) => {
+    const h = setup();
+    enroll(h);
+    h.enqueue("a");
+    await h.runtime.sweep();
+    for (const text of replies) h.reply(h.home, text);
     h.complete(h.home);
     expect(drain(h)).toEqual([]);
+    expect(h.store.bots.unreadReplies(h.bot.id)).toBeNull();
+    expect(h.bots.list()[0]).toMatchObject({ unreadCount: 0, lastActivity: null });
+    expect(h.store.bots.attention(h.bot.id).unseen).toBe(0);
+  });
 
-    h.enqueue("b");
+  it("keeps a reply that only mentions the sentinel, and commentary before an answer", async () => {
+    const h = setup();
+    enroll(h);
+    h.enqueue("a");
     await h.runtime.sweep();
-    h.agent.notify(h.store.bots.getBot(ws, h.bot.id)!, { message: "down", topicKey: "health", requestId: "n1" });
+    h.reply(h.home, "<no_reply/>");
+    const answer = h.reply(h.home, "Use <no_reply/> when nothing changed.");
+    h.complete(h.home);
+    expect(drain(h)).toEqual([["turn.completed", "worker"]]);
+    expect(h.store.bots.unreadReplies(h.bot.id)).toEqual({ messageId: answer.messageId, count: 1 });
+  });
+
+  it("does not let a silent turn hide the operator's own exchange", async () => {
+    const h = setup();
+    enroll(h);
+    await h.send(h.home, "question");
+    const answer = h.reply(h.home, "Here it is.");
+    h.reply(h.home, "<no_reply/>");
+    h.complete(h.home);
+    expect(h.store.conversations.getMessage(ws, h.home, answer.messageId)?.silent).toBeUndefined();
+    expect(drain(h)).toEqual([["turn.completed", "worker"]]);
+  });
+
+  it("pushes nothing from a muted Bot and resumes when unmuted", async () => {
+    const h = setup();
+    enroll(h);
+    h.bots.setPreferences(h.bot.id, { muted: true });
+    h.enqueue("a");
+    await h.runtime.sweep();
+    h.reply(h.home, "report");
+    h.agent.ask(h.store.bots.getBot(ws, h.bot.id)!, { text: "Restart?", options: ["Yes"], topicKey: "restart", scope: "once" });
+    h.complete(h.home);
+    await h.send(h.home, "question");
+    h.complete(h.home, "failed");
+    await h.send(h.home, "again");
+    h.complete(h.home, "interrupted");
+    expect(drain(h)).toEqual([]);
+
+    h.bots.setPreferences(h.bot.id, { muted: false });
+    await h.send(h.home, "once more");
     h.complete(h.home);
     expect(drain(h)).toEqual([["turn.completed", "worker"]]);
   });
@@ -361,7 +424,9 @@ describe("Bot notifications", () => {
     h.enqueue("a");
     await h.runtime.sweep();
     h.agent.ask(h.store.bots.getBot(ws, h.bot.id)!, { text: "Restart?", options: ["Yes", "No"], topicKey: "restart", scope: "once" });
+    h.reply(h.home, "I need your decision.");
     h.complete(h.home);
+    // The question already pushed; the reply of the same turn does not push again.
     expect(drain(h)).toEqual([["question.requested", "worker"]]);
   });
 
@@ -390,7 +455,7 @@ describe("Bot notifications", () => {
     const h = setup();
     enroll(h);
     h.agent.profile(h.store.bots.getBot(ws, h.bot.id)!, { name: "Nex" });
-    h.agent.notify(h.store.bots.getBot(ws, h.bot.id)!, { message: "hello", topicKey: "hello", requestId: "n1" });
+    h.store.bots.createNotice({ id: "notice_1", botId: h.bot.id, kind: "notify", topicKey: "hello", text: "hello" });
     expect(drain(h)).toEqual([["turn.completed", "Nex"]]);
   });
 });

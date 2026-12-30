@@ -240,8 +240,64 @@ describe("nexus bot routes", () => {
     expect(isMobileOperatorRouteAllowed("POST", "/api/bots/b/asks/a/answer")).toBe(true);
     expect(isMobileOperatorRouteAllowed("POST", "/api/bots/b/asks/a/dismiss")).toBe(true);
     expect(isMobileOperatorRouteAllowed("POST", "/api/bots/b/seen")).toBe(true);
+    expect(isMobileOperatorRouteAllowed("POST", "/api/bots/b/preferences")).toBe(true);
     expect(isMobileOperatorRouteAllowed("POST", "/api/bots/agent/dispatch")).toBe(false);
     expect(isMobileOperatorRouteAllowed("POST", "/api/bots/agent/ask-withdraw")).toBe(false);
+  });
+
+  it("pins and mutes a Bot without invalidating an open edit", async () => {
+    const h = setup();
+    const path = `/api/bots/${h.leader.id}/preferences`;
+    expect(await h.call(path, { pinned: true, muted: true }))
+      .toMatchObject({ status: 200, body: { bot: { pinned: true, muted: true, revision: h.leader.revision } } });
+    expect(h.bots.list()[0]).toMatchObject({ pinned: true, muted: true });
+    expect(await h.call(path, { muted: false })).toMatchObject({ body: { bot: { pinned: true, muted: false } } });
+    for (const invalid of [{}, { pinned: "yes" }, { pinned: true, name: "x" }]) {
+      expect((await h.call(path, invalid)).status).toBe(400);
+    }
+    expect((await h.call("/api/bots/missing/preferences", { pinned: true })).status).toBe(404);
+  });
+
+  it("returns where the unread replies start, then moves the read position past them", async () => {
+    const h = setup();
+    h.store.migrate("UPDATE bots SET created_at=datetime('now','-1 minute')");
+    const home = h.leader.homeConversationId!;
+    const seen = () => h.call(`/api/bots/${h.leader.id}/seen`, {});
+    const turn = async (...replies: string[]) => {
+      await h.wake(h.leader.id);
+      const messages = replies.map((text, index) => h.reply(home, text, index < replies.length - 1 ? "intermediate" : "final"));
+      h.complete(home);
+      return messages.at(-1)!;
+    };
+    const first = await turn("working", "first report");
+    const second = await turn("second report");
+    await turn("<no_reply/>");
+    expect(h.bots.list()[0]).toMatchObject({ unreadCount: 2, unreadFrom: { messageId: first.messageId, count: 2 },
+      lastReadMessageId: null, lastActivity: { text: "second report" } });
+
+    // A running turn is neither unread nor read: the position stops before its output.
+    await h.wake(h.leader.id);
+    const streaming = h.reply(home, "half a rep");
+    expect(h.bots.list()[0]).toMatchObject({ unreadCount: 2, lastActivity: { text: "second report" } });
+    const opened = await seen();
+    expect(opened.body).toEqual({ seen: true, lastReadMessageId: null, unreadFrom: { messageId: first.messageId, count: 2 } });
+    const read = h.bots.list()[0]!;
+    expect(read).toMatchObject({ unreadCount: 0, unreadFrom: null });
+    expect(read.lastReadMessageId).toBeGreaterThanOrEqual(second.messageId);
+    expect(read.lastReadMessageId).toBeLessThan(streaming.messageId);
+    h.complete(home);
+    expect(h.bots.list()[0]).toMatchObject({ unreadCount: 1, unreadFrom: { messageId: streaming.messageId, count: 1 } });
+    expect((await seen()).body).toMatchObject({ lastReadMessageId: read.lastReadMessageId });
+    expect(h.bots.list()[0]).toMatchObject({ unreadCount: 0, revision: h.leader.revision });
+  });
+
+  it("answers the retired notify command with how to report instead", async () => {
+    const h = setup();
+    const result = await h.agent("notify", h.leader.homeConversationId!, { message: "done", topicKey: "t", requestId: "r" });
+    expect(result).toMatchObject({ status: 410, body: { error: "bot_notify_retired" } });
+    expect(result.body.message).toContain("<no_reply/>");
+    expect(h.store.bots.listOpenNotices(h.leader.id, "notify")).toEqual([]);
+    expect(() => buildBotRequest(["notify", "--message", "done", "--topic-key", "t"])).toThrow("bot notify was retired");
   });
 
   it("builds CLI requests without a caller identity", async () => {

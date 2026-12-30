@@ -1,5 +1,5 @@
 /** Nexus Bots: Host API shapes and the small projections Mobile and Desktop share. */
-import type { AutomationDisabledBy, AutomationTrigger, ConversationSummary, ScheduledTaskCondition } from "./types";
+import type { AutomationDisabledBy, AutomationTrigger, ConversationMessage, ConversationSummary, ScheduledTaskCondition } from "./types";
 
 /** `active` lists ordinary Threads, `bots` lists Bot-owned Threads, `all` lists both. */
 export type BotFilter = "active" | "bots" | "all";
@@ -68,9 +68,38 @@ export interface Bot {
   projectIds: string[] | null;
   dailyWakeLimit: number;
   pausedAt: string | null;
+  /** The reader's own settings and read position. Absent on older Hosts. */
+  pinned?: boolean;
+  muted?: boolean;
+  lastReadMessageId?: number | null;
   revision: number;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Where the unread replies start and how many there are. */
+export interface BotUnreadFrom {
+  messageId: number;
+  count: number;
+}
+
+export interface BotPreferences {
+  pinned?: boolean;
+  muted?: boolean;
+}
+
+export function botUnreadLabel(count: number): string {
+  return count === 1 ? "1 unread message" : count + " unread messages";
+}
+
+export const BOT_NO_REPLY = "<no_reply/>";
+
+/** A wake the Bot had nothing to say about, including one still streaming in.
+ * Only meaningful for messages of a Bot Home. */
+export function botSilentReply(message: Pick<ConversationMessage, "direction" | "kind" | "text" | "silent">): boolean {
+  if (message.direction !== "outbound" || message.kind !== "assistant") return false;
+  const text = message.text.trim();
+  return text === BOT_NO_REPLY ? message.silent === true : text.length > 2 && BOT_NO_REPLY.startsWith(text);
 }
 
 export interface BotCounts {
@@ -85,6 +114,7 @@ export type BotSummary = Bot & {
   /** Older Hosts omit activity and read state. */
   seenAt?: string;
   unreadCount?: number;
+  unreadFrom?: BotUnreadFrom | null;
   pendingAskCount?: number;
   running?: boolean;
   lastActivity?: { kind: "ask" | "notify" | "assistant" | "user"; text: string; at: string } | null;
@@ -322,6 +352,7 @@ export function botListRows(bots: readonly BotSummary[], needs?: readonly BotNee
     const asks = threadRequests + Math.max(pending.length - threadRequests, bot.pendingAskCount ?? bot.counts.pendingAsks);
     const unread = bot.unreadCount ?? 0;
     const paused = Boolean(bot.pausedAt);
+    const pinned = Boolean(bot.pinned), muted = Boolean(bot.muted);
     const tag = decision?.kind === "approval" ? "Approval" : asks ? "Ask" : "";
     const activity = bot.lastActivity;
     const fallback = asks ? "Waiting for you" : paused ? "Paused" : bot.running ? "Running"
@@ -330,9 +361,9 @@ export function botListRows(bots: readonly BotSummary[], needs?: readonly BotNee
       ?.replace(/<\/?bot_(wake|message)\b[\s\S]*/gi, "").replace(/\s+/g, " ").trim()
       || fallback;
     const at = decision?.createdAt ?? activity?.at ?? bot.updatedAt;
-    const priority = paused ? 0 : asks ? 2 : unread ? 1 : 0;
-    return { bot, asks, unread, paused, tag, preview, at, priority };
-  }).sort((a, b) => b.priority - a.priority || timestamp(b.at) - timestamp(a.at) || a.bot.id.localeCompare(b.bot.id));
+    const priority = paused || muted ? 0 : asks ? 2 : unread ? 1 : 0;
+    return { bot, asks, unread, paused, pinned, muted, tag, preview, at, priority };
+  }).sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.priority - a.priority || timestamp(b.at) - timestamp(a.at) || a.bot.id.localeCompare(b.bot.id));
 }
 
 export type BotListRow = ReturnType<typeof botListRows>[number];
@@ -340,7 +371,7 @@ export type BotListRow = ReturnType<typeof botListRows>[number];
 export function botListBadge(rows: readonly BotListRow[]) {
   let total = 0, asks = 0;
   for (const row of rows) {
-    if (row.paused) continue;
+    if (row.paused || row.muted) continue;
     total += row.unread + row.asks;
     asks += row.asks;
   }

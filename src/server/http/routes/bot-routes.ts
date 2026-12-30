@@ -41,11 +41,13 @@ const STATUS: Record<string, number> = {
   conversation_execution_closed: 409, conversation_attr_revision_conflict: 409, host_maintenance_in_progress: 503,
   bot_automation_interval_too_short: 400, bot_automation_invalid: 400, bot_automation_invalid_action: 400,
   scheduled_time_must_be_future: 400, bot_automation_limit: 409, bot_automation_operator_paused: 409,
-  bot_automation_running: 409, automation_unavailable: 503, bot_automation_decision_requires_watch: 400
+  bot_automation_running: 409, automation_unavailable: 503, bot_automation_decision_requires_watch: 400,
+  bot_notify_retired: 410
 };
 
 /** What the agent should do instead of retrying. */
 const HINTS: Record<string, string> = {
+  bot_notify_retired: "`nexus bot notify` was retired. Write the report as your reply in this chat; when nothing needs reporting reply with exactly <no_reply/>. Use `nexus bot ask` for decisions.",
   bot_thread_repeated_failure: "The last two turns of this thread failed. Do not retry; use `nexus bot ask` to consult the operator.",
   bot_approval_declined: "The operator declined an approval in the latest turn you started. Do not repeat that operation; use `nexus bot ask`.",
   bot_paused: "This Bot is paused. Wait for the operator to resume it.",
@@ -103,7 +105,6 @@ const automationSchema = z.discriminatedUnion("action", [
   z.object({ ...caller, action: z.literal("delete"), automationId: id }).strict()
 ]).refine(body => body.action !== "update" || body.name !== undefined || body.schedule !== undefined || body.prompt !== undefined || body.deleteAfterRun !== undefined || body.revisitAtMs !== undefined, "at least one field to update");
 const topic = { threadId: id.optional(), topicKey: z.string().trim().min(1).max(128).optional() };
-const notifySchema = z.object({ ...caller, ...topic, requestId, message: z.string().trim().min(1).max(2000) }).strict();
 const askSchema = z.object({
   // Short enough for the card above the composer. Details belong in the chat.
   ...caller, ...topic, text: z.string().trim().min(1).max(200), options: z.array(z.string().trim().min(1).max(60)).min(1).max(10),
@@ -113,6 +114,8 @@ const withdrawSchema = z.object({ ...caller, askId: id }).strict();
 const profileSchema = z.object({ ...caller, target: z.string().trim().min(1).max(128).optional(), name: z.string().trim().min(1).max(80), icon: z.string().trim().min(1).max(64).optional() }).strict();
 const askParams = z.object({ id, askId: id });
 const seenSchema = z.object({ passive: z.boolean().optional() }).strict();
+const preferencesSchema = z.object({ pinned: z.boolean().optional(), muted: z.boolean().optional() }).strict()
+  .refine(body => body.pinned !== undefined || body.muted !== undefined, "pinned or muted");
 const answerSchema = z.object({ answer: z.string().trim().min(1).max(4000) }).strict();
 const needsYouQuery = z.object({ botId: z.string().min(1).max(128).optional() }).strict();
 
@@ -174,8 +177,8 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
     deps.agent.organize(bot, defined(body)));
   agentRoute("/api/bots/agent/automation", automationSchema, (bot, { conversationId: _caller, ...body }) =>
     deps.agent.automation(bot, defined(body) as BotAutomationInput));
-  agentRoute("/api/bots/agent/notify", notifySchema, (bot, { conversationId: _caller, ...body }) =>
-    deps.agent.notify(bot, defined(body)));
+  // Kept so that a Home still following the old instructions learns what replaced it.
+  agentRoute("/api/bots/agent/notify", envelope, () => { throw new Error("bot_notify_retired"); }, false);
   agentRoute("/api/bots/agent/ask", askSchema, (bot, { conversationId: _caller, ...body }) => deps.agent.ask(bot, defined(body)));
   agentRoute("/api/bots/agent/ask-withdraw", withdrawSchema, (bot, body) => deps.agent.withdraw(bot, body.askId));
   agentRoute("/api/bots/agent/profile", profileSchema, (bot, { conversationId: _caller, ...body }) =>
@@ -225,9 +228,14 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
     const parsed = seenSchema.safeParse(request.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
     try {
-      deps.service.markSeen(id, parsed.data.passive);
-      return { seen: true };
+      return { seen: true, ...deps.service.markSeen(id, parsed.data.passive) };
     } catch (error) { return sendError(reply, error); }
+  });
+  secured.post("/api/bots/:id/preferences", async (request, reply) => {
+    const { id } = params.parse(request.params);
+    const parsed = preferencesSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: parsed.error.issues });
+    return respond(reply, () => ({ bot: deps.service.publicBot(deps.service.setPreferences(id, defined(parsed.data))) }));
   });
 
   secured.get("/api/bots", async (_request, reply) => {

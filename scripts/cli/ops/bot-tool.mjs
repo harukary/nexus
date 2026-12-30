@@ -21,7 +21,6 @@ export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot automation create --name <name> (--prompt <text> | --prompt-file <path> | --stdin) (--every <seconds> | --at <iso-or-ms> | --hourly <min> | --daily <HH:MM> | --weekly <0-6>@<HH:MM>) [--tz <iana>] [--watch <command> | --watch-file <path> [--decision <prompt> | --decision-file <path>]] [--revisit-at <iso-or-ms>] [--delete-after-run] [--summary]
   nexus bot automation update --id <automation-id> [--name <name>] [--prompt <text> | --prompt-file <path> | --stdin] [--every ... | --at ... | --hourly ... | --daily ... | --weekly ...] [--tz <iana>] [--revisit-at <iso-or-ms|clear>] [--delete-after-run]
   nexus bot automation pause|resume|delete --id <automation-id>
-  nexus bot notify --message <text> (--topic-key <key> | --thread-id <id>) [--request-id <id>]
   nexus bot ask --text <text> (--options <json-array> | --option <text> [--option <text>...]) (--topic-key <key> | --thread-id <id>) [--scope once|rule_candidate]
   nexus bot ask --withdraw <notice-id>
   nexus bot profile [--bot <id-or-slug>] --name <name> [--icon <icon>]
@@ -30,8 +29,9 @@ New work can set --reasoning-effort to a value listed by bot models. Reused work
 Bot Automations run in this Bot's Home via the canonical Automation engine (up to 10; --every must be 1800s or more).
 history covers this Bot's chat before Home resets. Without a selector it lists recent exchanges with the user.
 ask --text is at most 200 characters and each option at most 60. Put details in your reply.
-notify and ask need a stable topic (--thread-id defaults it to thread:<id>). An unread report on a topic is updated in place,
-a waiting question blocks further notices on it, and a topic the user closes is refused for 7 days.
+Report to the user in your reply. When a wake needs no report, reply with exactly <no_reply/>.
+ask needs a stable topic (--thread-id defaults it to thread:<id>). A waiting question blocks further asks on it,
+and a topic the user closes is refused for 7 days.
 ask --withdraw closes your own open notice once it is settled in the chat or no longer needed.
 --watch wakes you only when that command's output changes. --decision also asks the Host's Decision Model whether
 that change is worth waking you; without a registered API key the change check alone decides. Both are set on create.
@@ -273,9 +273,7 @@ export function buildBotRequest(argv) {
       body = {action};
     }
   } else if (command === "notify") {
-    need("message");
-    if (!flags["thread-id"] && !flags["topic-key"]) invalid("bot notify requires --topic-key or --thread-id");
-    body = {requestId: requestId(), message: flags.message, ...optional("thread-id","threadId"), ...optional("topic-key","topicKey")};
+    invalid("bot notify was retired: write the report as your reply in this chat, or reply with exactly <no_reply/> when nothing needs reporting. Use bot ask for decisions.");
   } else if (command === "ask" && flags.withdraw !== undefined) {
     need("withdraw");
     if (["text","options","option","thread-id","topic-key","scope"].some(key => flags[key] !== undefined)) invalid("--withdraw cannot be combined with other flags");
