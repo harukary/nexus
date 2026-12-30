@@ -1,12 +1,14 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { hash, messageId, messageKind, MessageRoutes, permitted } from "../bots/message-routes.js";
 import { messageOrigin, type MessageOrigin } from "../bots/message-origin.js";
 import type { BotRecord, BotWakeRecord } from "../bots/types.js";
 import type { BotRepository } from "./bot-repository.js";
 
 const hour = 3_600_000;
+export const messageKind = z.enum(["info", "question", "handoff"]);
+export const messageId = z.string().trim().min(1).max(128).refine(value => !value.includes("\0"));
+const hash = (input: unknown) => createHash("sha256").update(JSON.stringify(input)).digest("hex");
 const content = { requestId: messageId, text: z.string().refine(s => !!s.trim() && !s.includes("\0")) };
 export const sendMessage = z.object({ ...content, to: messageId, kind: messageKind.default("info"),
   subject: z.string().trim().min(1).refine(s => [...s].length <= 120 && !s.includes("\0")).optional()
@@ -16,16 +18,13 @@ type Message = {
   id: string; sender_bot_id: string; recipient_bot_id: string; subject: string | null; text: string;
   kind: string; correlation_id: string; hop: number; in_reply_to: string | null; request_hash: string;
   created_at: number; expires_at: number; terminal_at: number | null; revoked: string | null;
-  wake_id: string; state: BotWakeRecord["state"]; batch_id: string | null;
+  wake_id: string; state: BotWakeRecord["state"]; batch_id: string | null; send_request_id: string | null;
 };
-const select = "SELECT m.*,w.state,w.batch_id FROM bot_messages m JOIN bot_wakes w ON w.id=m.wake_id WHERE m.workspace_id=?";
+const select = "SELECT m.*,w.state,w.batch_id,w.send_request_id FROM bot_messages m JOIN bot_wakes w ON w.id=m.wake_id WHERE m.workspace_id=?";
 const iso = (ms: number) => new Date(ms).toISOString();
 
 export class BotMessageRepository {
-  readonly routes: MessageRoutes;
-  constructor(private db: DatabaseSync, private bots: BotRepository, private ws: string) {
-    this.routes = new MessageRoutes(db, bots, ws, () => this.invalidate());
-  }
+  constructor(private db: DatabaseSync, private bots: BotRepository, private ws: string) {}
 
   caller(bot: BotRecord) {
     const current = this.bots.getBot(this.ws, bot.id);
@@ -49,25 +48,18 @@ export class BotMessageRepository {
     return this.db.prepare(select + " AND m.id=?").get(this.ws, id) as Message | undefined;
   }
 
-  private canDeliver(m: Message, doc: ReturnType<MessageRoutes["list"]>) {
-    return m.in_reply_to ? permitted(doc, m.recipient_bot_id, m.sender_bot_id, m.kind, true)
-      : permitted(doc, m.sender_bot_id, m.recipient_bot_id, m.kind, false);
-  }
-
   /** All writers hold the same immediate transaction. Latch a revocation even during
    * dispatch, but apply it only if the send is subsequently proven never sent. */
   invalidate(all = true) {
     const pending = this.db.prepare(select + " AND m.terminal_at IS NULL" +
       (all ? "" : " AND m.expires_at<=?")).all(this.ws, ...(all ? [] : [Date.now()])) as Message[];
     if (!pending.length) return;
-    const doc = this.routes.list();
     const now = Date.now();
     for (const m of pending) {
       const recipient = this.bots.getBot(this.ws, m.recipient_bot_id);
       const sender = this.bots.getBot(this.ws, m.sender_bot_id);
       const reason = m.revoked ?? (recipient?.status === "deleted" ? "recipient_deleted"
-        : sender?.status === "deleted" ? "sender_deleted" : m.expires_at <= now ? "message_expired"
-        : !this.canDeliver(m, doc) ? "permission_revoked" : null);
+        : sender?.status === "deleted" ? "sender_deleted" : m.expires_at <= now ? "message_expired" : null);
       if (!reason) continue;
       if (m.state === "dispatching") {
         this.db.prepare("UPDATE bot_messages SET revoked=? WHERE id=?").run(reason, m.id);
@@ -99,27 +91,34 @@ export class BotMessageRepository {
     return wakes.filter(wake => {
       if (wake.reason !== "bot_message") return true;
       const m = this.forWake(wake);
-      if (m.revoked || m.expires_at <= Date.now() || this.bots.getBot(this.ws, m.sender_bot_id)?.pausedAt) return false;
+      const sender = this.bots.getBot(this.ws, m.sender_bot_id);
+      if (m.revoked || m.expires_at <= Date.now() || sender?.status !== "active" || sender.pausedAt) return false;
       bytes += Buffer.byteLength(m.text);
       return ++count <= 4 && bytes <= 12288;
     });
   }
 
-  admitted(wakes: BotWakeRecord[]) {
+  admitted(wakes: BotWakeRecord[], sendRequestId?: string) {
     const peers = wakes.filter(w => w.reason === "bot_message");
     if (!peers.length) return true;
-    const doc = this.routes.list();
     return peers.every(w => {
       const m = this.forWake(w);
       const sender = this.bots.getBot(this.ws, m.sender_bot_id);
-      return m.state === "claimed" && m.batch_id === w.batchId && sender?.status === "active" && !sender.pausedAt &&
-        !m.revoked && m.expires_at > Date.now() && this.canDeliver(m, doc);
+      const recipient = this.bots.getBot(this.ws, m.recipient_bot_id);
+      const inAttempt = sendRequestId
+        ? m.state === "dispatching" && m.send_request_id === sendRequestId
+        : m.state === "claimed";
+      return inAttempt && m.batch_id === w.batchId &&
+        sender?.status === "active" && !sender.pausedAt &&
+        recipient?.status === "active" && !recipient.pausedAt &&
+        !m.revoked && m.expires_at > Date.now();
     });
   }
 
   prompt(wake: BotWakeRecord) {
     const m = this.forWake(wake);
-    const sender = this.routes.resolve(m.sender_bot_id);
+    const sender = this.bots.getBot(this.ws, m.sender_bot_id);
+    if (!sender || sender.status !== "active") throw new Error("bot_not_found");
     const data = JSON.stringify({ trust: "peer_bot", messageId: m.id, from: { id: sender.id, slug: sender.slug },
       kind: m.kind, correlationId: m.correlation_id, inReplyTo: m.in_reply_to, hop: m.hop, subject: m.subject, text: m.text })
       .replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
@@ -186,12 +185,12 @@ export class BotMessageRepository {
       }
       if (target.id === bot.id) throw new Error("invalid_bot_message");
       if (target.status !== "active" || !target.homeConversationId || target.pausedAt) throw new Error("bot_recipient_unavailable");
-      const doc = this.routes.list();
       const now = Date.now();
       if (parent) {
-        if (parent.state !== "accepted" || !parent.terminal_at || parent.terminal_at + 72 * hour <= now || this.replied(parent.id) ||
-            !permitted(doc, target.id, bot.id, kind, true)) throw new Error("bot_message_reply_closed");
-      } else if (!permitted(doc, bot.id, target.id, kind, false)) throw new Error("bot_message_not_allowed");
+        if (parent.state !== "accepted" || !parent.terminal_at || parent.terminal_at + 72 * hour <= now || this.replied(parent.id)) {
+          throw new Error("bot_message_reply_closed");
+        }
+      }
       this.invalidate(false);
       const limited = this.db.prepare(`SELECT
         (SELECT count(*) FROM bot_messages WHERE sender_bot_id=@sender AND created_at>=unixepoch('now','localtime','start of day','utc')*1000)>=60

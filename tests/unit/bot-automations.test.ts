@@ -425,9 +425,6 @@ it.each([true, false])("carries the creating Home's peer restriction into a sche
   const h = setup();
   const sender = h.createBot("sender"), recipient = h.createBot("recipient");
   const messaging = h.agent.messaging;
-  messaging.routes.update({ action: "replace", expectedRevision: 0, requestId: "setup", routes: [
-    { from: sender.id, to: h.bot.id, kinds: ["info"] }, { from: h.bot.id, to: recipient.id, kinds: ["info"] }
-  ] });
   if (peer) {
     await h.send(sender.homeConversationId!, "start");
     messaging.send(sender, { to: h.bot.id, text: "check", requestId: "first" });
@@ -445,6 +442,4 @@ it.each([true, false])("carries the creating Home's peer restriction into a sche
   const send = () => messaging.send(h.bot, { to: recipient.id, text: "done", requestId: "follow-up" });
   if (peer) expect(send).toThrow("hop_limit");
   else expect(send().state).toBe("queued");
-  expect(() => messaging.routes.update({ action: "replace", expectedRevision: 1, routes: [], requestId: "edit" }, h.bot))
-    .toThrow("forbidden");
 });

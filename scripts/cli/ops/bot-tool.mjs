@@ -11,10 +11,6 @@ export const usage = `Usage (run from a Bot's Home Thread):
   nexus bot send --to <id-or-slug> [--kind info|question|handoff] [--subject <text>] (--message <text> | --stdin) [--request-id <id>]
   nexus bot reply --to-message <id> (--message <text> | --stdin) [--request-id <id>]
   nexus bot message-status --id <id>
-  nexus bot routes list
-  nexus bot routes allow --from <bot> --to <bot> --kinds <csv> [--allow-reply] --expected-revision <n> [--dry-run] [--request-id <id>]
-  nexus bot routes deny --from <bot> --to <bot> --expected-revision <n> [--dry-run] [--request-id <id>]
-  nexus bot routes replace --stdin --expected-revision <n> [--dry-run] [--request-id <id>]
   nexus bot history [--query <text> | --before <message-id> | --message-id <id>] [--limit <1-50>]
   nexus bot models --backend <name>
   nexus bot create --name <name> --slug <slug> [--projects <id,...>] [--agents-md <text>] [--request-id <id>]
@@ -48,14 +44,13 @@ overview includes only lightweight metadata for other Bots; never directly acces
 const allowed = {
   send: ["to","kind","subject","message","stdin","request-id"],
   reply: ["to-message","message","stdin","request-id"], "message-status": ["id"],
-  routes: ["from","to","kinds","allow-reply","expected-revision","stdin","dry-run","request-id"],
   overview: [], history: ["query","before","message-id","limit"], models: ["backend"], create: ["name","slug","projects","agents-md","request-id"],
   dispatch: ["thread-id","project-id","title","prompt","prompt-file","stdin","backend","model","reasoning-effort","request-id"],
   organize: ["thread-id","rename","archive","resume"],
   automation: ["id","name","prompt","prompt-file","stdin","every","at","hourly","daily","weekly","tz","watch","watch-file","decision","decision-file","delete-after-run","summary"],
   notify: ["message","thread-id","topic-key","request-id"], ask: ["text","options","option","thread-id","topic-key","scope","withdraw"], profile: ["bot","name","icon"]
 };
-const booleans = ["allow-reply","dry-run","archive","resume","delete-after-run","pretty","stdin","summary"];
+const booleans = ["archive","resume","delete-after-run","pretty","stdin","summary"];
 const invalid = message => { throw new CliInputError(message); };
 
 function json(value, name) {
@@ -158,7 +153,7 @@ export function buildBotRequest(argv) {
   const {positional, flags} = parseArgs(argv, {booleans, multiple: ["option"]});
   const [command, action] = positional;
   if (!Object.hasOwn(allowed, command)) invalid(usage);
-  if (positional.length !== (["automation","routes"].includes(command) ? 2 : 1)) invalid(usage);
+  if (positional.length !== (command === "automation" ? 2 : 1)) invalid(usage);
   for (const [key, value] of Object.entries(flags)) {
     if (key !== "pretty" && !allowed[command].includes(key)) invalid("Unknown flag: --" + key);
     if (key === "option") continue;
@@ -171,31 +166,6 @@ export function buildBotRequest(argv) {
   if (command === "models") {
     need("backend");
     return {endpoint:"/api/conversations/models?backend="+encodeURIComponent(flags.backend),body,pretty:flags.pretty==="true"};
-  }
-  if (command === "routes") {
-    if (!["list","allow","deny","replace"].includes(action)) invalid(usage);
-    const keys = action === "replace" ? ["stdin"] : action === "allow" ? ["from","to","kinds","allow-reply"] : ["from","to"];
-    if (Object.keys(flags).some(k => k !== "pretty" && (action === "list" ||
-        ![...keys,"expected-revision","request-id","dry-run"].includes(k)))) invalid("Unexpected route flag");
-    if (action !== "list") {
-      if (!/^\d+$/.test(flags["expected-revision"])) invalid("Expected a revision number");
-      if (action === "replace") {
-        if (flags.stdin !== "true") invalid("replace requires --stdin");
-        body = json(fs.readFileSync(0,"utf8"),"stdin");
-        if (!Array.isArray(body?.routes) || Object.keys(body).some(k => !["routes","enabled","defaultAction"].includes(k)))
-          invalid("Expected a routes document");
-      } else {
-        need("from","to");
-        body = {from: flags.from, to: flags.to};
-        if (action === "allow") {
-          need("kinds");
-          body.kinds = flags.kinds.split(",").map(s => s.trim());
-          body.allowReply = flags["allow-reply"] === "true";
-        }
-      }
-      Object.assign(body,{action,expectedRevision:Number(flags["expected-revision"]),requestId:requestId(),dryRun:flags["dry-run"] === "true"});
-    }
-    return {endpoint: "/api/bots/agent/routes/" + (action === "list" ? "list" : "update"), body, pretty: flags.pretty === "true"};
   }
   if (command === "send" || command === "reply") {
     if ((flags.message !== undefined) === (flags.stdin === "true")) invalid("Choose --message or --stdin");

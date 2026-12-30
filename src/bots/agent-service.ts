@@ -82,7 +82,6 @@ export class BotAgentService {
     const projectIds = bot.projectIds ?? [...new Set(threads.flatMap(thread => thread.projectId ? [thread.projectId] : []))];
     return {
       bot: { id: bot.id, slug: bot.slug, name: bot.name, isLeader: bot.isLeader, paused: Boolean(bot.pausedAt), projectIds: bot.projectIds },
-      messaging: this.messaging.routes.overview(bot),
       workDefaults: this.deps.workDefaults?.(),
       workThreads: threads.slice(0, 20).map(thread => ({
         conversationId: thread.conversationId, title: thread.title, projectId: thread.projectId,

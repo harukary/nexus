@@ -227,7 +227,7 @@ export class BotService {
     store.bots.transaction(() => {
       if (bot.status !== "deleted") {
         store.bots.updateBot({ workspaceId, id: botId, status: "deleted", paused: true });
-        store.bots.messaging(workspaceId).routes.removeBot(botId);
+        store.bots.messaging(workspaceId).invalidate();
       }
       store.bots.cancelPendingWakes(botId);
       store.bots.cancelOpenNotices(botId);
