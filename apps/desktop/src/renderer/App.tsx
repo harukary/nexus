@@ -27,7 +27,8 @@ import {NotificationsPanel} from "./Inbox";
 import {commandForKey,shortcutLabel,type CommandId} from "../shared/commands";
 import {ProjectView} from "./ProjectView";
 import {NewThreadPicker} from "./NewThreadPicker";
-import {emptyInput,hasInput} from "./ComposerInput";
+import {hasInput} from "./ComposerInput";
+import {clearSubmittedDraft,emptyInput} from "./composerDraft";
 import type {ThreadRowAction} from "./ThreadSettings";
 import {
   MAX_AUTO_OPEN_TABS,
@@ -463,7 +464,7 @@ export function App(){
      consumeAction={()=>{}}
      draft={drafts[chatKey]??emptyInput()}
      setDraft={value=>setDrafts(old=>({...old,[chatKey]:typeof value==="function"?value(old[chatKey]??emptyInput()):value}))}
-     clearSubmittedDraft={original=>setDrafts(old=>old[chatKey]===original?{...old,[chatKey]:emptyInput()}:old)}
+     clearSubmittedDraft={original=>setDrafts(old=>clearSubmittedDraft(old,chatKey,original))}
      artifactNames={artifactNames[chatScope]??{}}
      nameArtifact={(id,name)=>setArtifactNames(old=>({...old,[chatScope]:{...old[chatScope],[id]:name}}))}
      notice={notices[chatKey]}
@@ -525,7 +526,7 @@ export function App(){
          consumeAction={token=>setLayout(cur=>consumeTabRowAction(cur,pane.id,currentTab.id,token))}
          draft={drafts[tabDraftKey]??emptyInput()}
          setDraft={value=>setDrafts(old=>({...old,[tabDraftKey]:typeof value==="function"?value(old[tabDraftKey]??emptyInput()):value}))}
-         clearSubmittedDraft={original=>setDrafts(old=>old[tabDraftKey]===original?{...old,[tabDraftKey]:emptyInput()}:old)}
+         clearSubmittedDraft={original=>setDrafts(old=>clearSubmittedDraft(old,tabDraftKey,original))}
          artifactNames={artifactNames[tabArtifactScope]??{}}
          nameArtifact={(id,name)=>setArtifactNames(old=>({...old,[tabArtifactScope]:{...old[tabArtifactScope],[id]:name}}))}
          notice={notices[tabDraftKey]}

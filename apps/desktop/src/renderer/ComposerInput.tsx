@@ -9,7 +9,7 @@ import {AttachmentChip} from "./AttachmentChip";
 import {completionToken,consumeCompletion} from "@nexus/client/composerCompletion";
 import {threadCommand,THREAD_COMMANDS} from "@nexus/client/queueUi";
 
-export const emptyInput=():ConversationInput=>({text:"",fileRefs:[],artifactIds:[],invocations:[]});
+export {emptyInput} from "./composerDraft";
 export const hasInput=(input:ConversationInput)=>!!input.text.trim()||!!input.invocations?.length;
 function invocationLabel(ref:InvocationRef){
   return ref.kind==="subagent"?(ref.selection.kind==="named"?ref.selection.name:ref.selection.settings.model):ref.name;
@@ -69,7 +69,7 @@ export function appendCompletion(input:ConversationInput,item:CompletionItem):Co
  if(invocations.length>=20||invocations.some(other=>JSON.stringify(other)===JSON.stringify(ref)))return null;
  return {...input,invocations:[...invocations,ref]};
 }
-export function ComposerTextInput({host,threadId,input,change,hasFileScope,disabled,submit,pasteFiles}:{host:HostStatus;threadId:string;input:ConversationInput;change:(value:ConversationInput)=>void;hasFileScope:boolean;disabled:boolean;submit:()=>void;pasteFiles?:(files:File[])=>void}){
+export function ComposerTextInput({host,threadId,input,change,hasFileScope,editable,submit,pasteFiles}:{host:HostStatus;threadId:string;input:ConversationInput;change:(value:ConversationInput)=>void;hasFileScope:boolean;editable:boolean;submit:()=>void;pasteFiles?:(files:File[])=>void}){
  const ref=useRef<HTMLTextAreaElement>(null);
  const listId=useId();
  const [caret,setCaret]=useState({start:0,end:0});
@@ -81,7 +81,7 @@ export function ComposerTextInput({host,threadId,input,change,hasFileScope,disab
  const command=threadCommand(input);
  const token=command&&command.name!=="btw"?null:completionToken(input.text,caret);
  const identity=token?JSON.stringify([threadId,token.start,token.raw]):"";
- const visible=!!token&&focused&&!composing&&!disabled&&dismissed!==identity&&(token.kind!=="file"||hasFileScope);
+ const visible=!!token&&focused&&!composing&&editable&&dismissed!==identity&&(token.kind!=="file"||hasFileScope);
  useEffect(()=>{if(!visible)return;const timer=setTimeout(()=>setDebounced(identity),160);return()=>clearTimeout(timer);},[visible,identity]);
  useEffect(()=>{setIndex(0);},[identity]);
  const results=useQuery({queryKey:[...threadKey(host,threadId),"completion",token?.kind,token?.query],enabled:visible&&debounced===identity,queryFn:()=>window.nexus.call(host.serverId,"completeInput",threadId,token!.kind,token!.query).then(unwrap),staleTime:0,retry:false,gcTime:5000});
@@ -114,7 +114,7 @@ export function ComposerTextInput({host,threadId,input,change,hasFileScope,disab
      {commands.map((item,i)=><button id={listId+"-"+i} role="option" aria-selected={i===active} className={"completion-row "+(i===active?"selected":"")} key={"command:"+item.name} onMouseDown={e=>e.preventDefault()} onClick={()=>selectCommand(item.name)}><span><strong>/{item.name}</strong><small>{item.description}</small></span></button>)}
      {!ready&&!results.isError?<p className="meta">Searching…</p>:results.isError?<button onMouseDown={e=>e.preventDefault()} onClick={()=>void results.refetch()}>Could not load · Retry</button>:candidates.length?candidates.map((item,i)=><button id={listId+"-"+(commands.length+i)} role="option" aria-selected={commands.length+i===active} className={"completion-row "+(commands.length+i===active?"selected":"")} key={item.kind+":"+item.label+":"+i} onMouseDown={e=>e.preventDefault()} onClick={()=>select(item)}><span><strong>{item.label}</strong><small>{item.detail}</small>{"description" in item&&item.description&&<small>{item.description}</small>}</span></button>):commands.length?null:<p className="meta">No available matches</p>}
    </div>}
-   <textarea ref={ref} aria-label="Message" placeholder={host.state==="connected"?"Message Nexus…":host.name+" is not connected. Sending resumes after it reconnects."} value={input.text} rows={3} maxLength={200000} disabled={disabled} aria-expanded={visible} aria-controls={visible?listId:undefined} aria-activedescendant={visible&&total?listId+"-"+active:undefined} onFocus={e=>{setFocused(true);syncCaret(e.currentTarget);}} onBlur={()=>setFocused(false)} onSelect={e=>syncCaret(e.currentTarget)} onPaste={e=>{const files=Array.from(e.clipboardData.files);if(files.length&&pasteFiles){e.preventDefault();pasteFiles(files);}}} onCompositionStart={()=>setComposing(true)} onCompositionEnd={e=>{setComposing(false);syncCaret(e.currentTarget);}} onChange={e=>{change({...input,text:e.target.value});syncCaret(e.currentTarget);}} onKeyDown={e=>{
+   <textarea ref={ref} aria-label="Message" placeholder={host.state==="connected"?"Message Nexus…":host.name+" is not connected. Sending resumes after it reconnects."} value={input.text} rows={3} maxLength={200000} disabled={!editable} aria-expanded={visible} aria-controls={visible?listId:undefined} aria-activedescendant={visible&&total?listId+"-"+active:undefined} onFocus={e=>{setFocused(true);syncCaret(e.currentTarget);}} onBlur={()=>setFocused(false)} onSelect={e=>syncCaret(e.currentTarget)} onPaste={e=>{const files=Array.from(e.clipboardData.files);if(files.length&&pasteFiles){e.preventDefault();pasteFiles(files);}}} onCompositionStart={()=>setComposing(true)} onCompositionEnd={e=>{setComposing(false);syncCaret(e.currentTarget);}} onChange={e=>{change({...input,text:e.target.value});syncCaret(e.currentTarget);}} onKeyDown={e=>{
      if(e.nativeEvent.isComposing||composing||e.keyCode===229)return;
      if((e.metaKey||e.ctrlKey)&&e.key==="Enter"&&!e.repeat){e.preventDefault();submit();return;}
      if(!visible)return;

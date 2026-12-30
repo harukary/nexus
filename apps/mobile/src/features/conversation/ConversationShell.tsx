@@ -244,7 +244,7 @@ export function ConversationShell({
   const [renameText, setRenameText] = useState("");
   const [renameModalOpen, setRenameModalOpen] = useState(false);
   const operation=useThreadOperation(screenActive);
-  const busyAction=operation.busy!==null;
+  const busyAction=operation.busy!==null||operation.uploading;
   const [forkPlan,setForkPlan]=useState<{
     boundary:ForkBoundary;
   }&(
@@ -379,7 +379,7 @@ export function ConversationShell({
   const goalVisible = Boolean(goal && GOAL_VISIBLE_STATUSES.has(goal.status));
   const queue=snapshot?.queue;
   const actions=inputActions(snapshot,draft);
-  const {checkingPending,pendingBubble,clearPendingBubble,handleSend,handleCheckPendingDelivery,reconcilePendingSend,retryPendingQueue,retryFreshThread,
+  const {editable,canSubmit,canAttach,checkingPending,pendingBubble,clearPendingBubble,handleSend,handleCheckPendingDelivery,reconcilePendingSend,retryPendingQueue,retryFreshThread,
     handleQueueMutation,restorePendingToDraft,submitFork,forgetPendingFork,forgetPendingFreshThread,attachFile,attachImage,attachPastedImage,artifactNameMap,artifactPreviewMap}=useThreadComposer({
       conversationId,snapshot:snapshotQuery.isError?undefined:snapshot,local,updateQueue,invalidateConversation,followAfterSend,
       getTimelineTail:()=>timelineWindow&&!timelineWindow.hasMoreNewer?{lastMessageId:timelineWindow.blocks.at(-1)?.lastId??0,latestSeq:timelineWindow.latestSeq}:null,
@@ -492,19 +492,21 @@ export function ConversationShell({
     if(current)handleFork({kind:"latest",expectedSeq:current.latestSeq},{kind:"fork",text:question},undefined,undefined,()=>setAside(null));
   };
   const handleComposerAction=async(action:ComposerAction)=>{
+    if(!canSubmit||operation.isBusy()||getPendingSend(serverId,conversationId))return;
     if(action!=="fork"&&action!=="compact"&&action!=="btw"){await handleSend(action);return;}
     const current=readSnapshot(),command=threadCommand(draft);
-    // A side question takes no Thread lock: it works while a turn or another request is in flight.
+    // Once admitted, a side question does not hold the Thread lock.
     if(command?.name==="btw"){
       setDraft(serverId,conversationId,{text:""});void askAside(command.question);
       return;
     }
-    if(!apiClient||!current||!command||command.name!==action||operation.isBusy()||pendingSend)return;
+    if(!apiClient||!current||!command||command.name!==action)return;
     const clearDraft=()=>setDraft(serverId,conversationId,{text:""});
     if(command.name==="fork"){clearDraft();chooseForkTarget();return;}
+    if(!operation.begin("action"))return;
     try{await apiClient.compactConversation(conversationId,makeClientRequestId());clearDraft();}
     catch(error){Alert.alert(L("圧縮できませんでした","Could not compact"),error instanceof Error?error.message:String(error));}
-    finally{invalidateConversation();}
+    finally{operation.end();invalidateConversation();}
   };
   const submitForkPlan=()=>{
     if(!forkPlan||!snapshot||operation.isBusy()||pendingSend||!forkTargetReady)return;
@@ -529,7 +531,7 @@ export function ConversationShell({
   };
 
   const appendReference=(ref:FileRef,nextText:string)=>{
-    if(operation.isBusy()||getPendingSend(serverId,conversationId))return;
+    if(!editable)return;
     const draft=getDraft(serverId,conversationId);
     if(!hasFileScope||ref.rootId!==rootId){
       Alert.alert(L("参照先が異なります","Different work target"),L("現在のThreadの作業先から選択してください。","Choose a reference in the current Thread working target."));
@@ -541,7 +543,7 @@ export function ConversationShell({
     setDraft(serverId,conversationId,{text:nextText,fileRefs:index<0?[...draft.fileRefs,ref]:draft.fileRefs.map((item,i)=>i===index?ref:item)});
   };
   const appendCompletion=(ref:CompletionReference,nextText:string)=>{
-    if(operation.isBusy()||getPendingSend(serverId,conversationId))return;
+    if(!editable)return;
     const draft=getDraft(serverId,conversationId);
     if("rootId" in ref){appendReference(ref,nextText);return;}
     const selected=draft.invocations??[];
@@ -1336,7 +1338,7 @@ export function ConversationShell({
           }
           onRemoveArtifact={(id) => {
             setDraft(serverId, conversationId, {
-              artifactIds: draft.artifactIds.filter((a) => a !== id)
+              artifactIds: getDraft(serverId,conversationId).artifactIds.filter((a) => a !== id)
             });
           }}
           onPressPlus={() => setAttachSheetOpen(true)}
@@ -1350,7 +1352,9 @@ export function ConversationShell({
           executionContext={snapshot?.executionContext}
           runningBackend={activeTurn?.backendKind ?? null}
           isRunning={isRunning}
-          disabled={!snapshot || snapshotQuery.isError || !isHydrated || busyAction || Boolean(pendingSend)}
+          editable={editable}
+          canSubmit={canSubmit}
+          canAttach={canAttach}
           bottomInset={keyboardVisible || embedded || hideBottomInset ? 0 : insets.bottom}
         />
       ) : null}

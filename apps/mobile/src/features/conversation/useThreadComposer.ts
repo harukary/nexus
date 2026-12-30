@@ -65,6 +65,11 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
   const {isHydrated,getDraft,setDraft,clearDraftIfUnchanged,flushDraft,getPendingSend,setPendingSendPersisted}=local;
   const {busy,begin,end,isMounted,isBusy}=operation;
   const checkingPending=busy==="check";
+  const pending=getPendingSend(serverId,conversationId);
+  const editable=Boolean(isHydrated&&snapshot&&!snapshot.conversation.archivedAt&&busy!=="action"&&
+    !pending?.fork&&pending?.freshThreadRevision===undefined);
+  const canSubmit=editable&&!busy&&!operation.uploading&&!pending;
+  const canAttach=editable&&!operation.uploading&&!!apiClient&&!!activeProfile&&getDraft(serverId,conversationId).artifactIds.length<20;
   const [pendingBubble,setPendingBubble]=useState<PendingMessageBubble|null>(null);
   const [artifactNameMap,setArtifactNameMap]=useState<Record<string,string>>({});
   const [artifactPreviewMap,setArtifactPreviewMap]=useState<Record<string,string>>({});
@@ -306,7 +311,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
   }
   async function retryFreshThread(){
     const record=currentPending();
-    if(!record||record.freshThreadRevision===undefined||record.deviceId!==activeProfile?.deviceId||!begin("send"))return;
+    if(!record||record.freshThreadRevision===undefined||record.deviceId!==activeProfile?.deviceId||!begin("action"))return;
     try{await submitFresh(record,true);}finally{end();}
   }
   async function handleSend(action:ComposerAction){
@@ -322,7 +327,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
       Alert.alert(t("deliveryUncertain"),L("前の入力を確認または下書きに戻してから送信してください。","Check or restore the previous input before sending another."));
       return;
     }
-    if(!begin("send"))return;
+    if(!begin(action==="new"?"action":"send"))return;
     try{
       const tail=action==="send"||action==="steer"?getTimelineTail?.()??null:null;
       const record:PendingSendRecord={...createPendingSend({
@@ -431,7 +436,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
     })()}]);
   }
   async function uploadArtifactPayload(payload:{fileName:string;mimeType?:string;contentBase64:string}){
-    if(!apiClient||!isMounted()||currentPending())return;
+    if(!apiClient||!isMounted())return;
     const uploaded=await apiClient.uploadArtifact(conversationId,{
       fileName:payload.fileName,
       ...(payload.mimeType?{mimeType:payload.mimeType}:{}),
@@ -441,7 +446,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
     // overwritten by a closure over the original array.
     if(!isMounted())return;
     const latest=getDraft(serverId,conversationId);
-    if(latest.artifactIds.length>=20||currentPending())return;
+    if(latest.artifactIds.length>=20)return;
     if(!latest.artifactIds.includes(uploaded.artifactId)){
       setDraft(serverId,conversationId,{artifactIds:[...latest.artifactIds,uploaded.artifactId]});
       await flushDraft(serverId,conversationId);
@@ -471,9 +476,8 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
       });
     }
   }
-  function canAttach():boolean{
-    return Boolean(apiClient&&activeProfile&&isHydrated&&snapshot&&!snapshot.conversation.archivedAt&&!currentPending()&&
-      getDraft(serverId,conversationId).artifactIds.length<20);
+  function beginUpload(){
+    return canAttach&&getDraft(serverId,conversationId).artifactIds.length<20&&operation.beginUpload();
   }
   async function uploadPickedAssets<T extends {uri:string}>(
     assets:readonly T[],
@@ -481,7 +485,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
   ){
     const remaining=Math.max(1,20-getDraft(serverId,conversationId).artifactIds.length);
     for(const asset of assets.slice(0,remaining)){
-      if(!isMounted()||currentPending()||getDraft(serverId,conversationId).artifactIds.length>=20)break;
+      if(!isMounted()||getDraft(serverId,conversationId).artifactIds.length>=20)break;
       const meta=resolve(asset),file=new File(asset.uri);
       if((file.size||meta.size||0)>MAX_BINARY_BYTES){
         Alert.alert(L("ファイルが大きすぎます","File too large"),L("添付できるのは 1 ファイル 25 MB までです。","Attachments are limited to 25 MB per file."));
@@ -495,16 +499,16 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
     }
   }
   async function attachFile(){
-    if(!canAttach()||!begin("action"))return;
+    if(!beginUpload())return;
     try{
       const picked=await DocumentPicker.getDocumentAsync({copyToCacheDirectory:true,multiple:true});
       if(picked.canceled||!picked.assets.length||!isMounted())return;
       await uploadPickedAssets(picked.assets,asset=>({size:asset.size,fileName:asset.name,mimeType:asset.mimeType}));
     }catch(error){showError("Upload failed",error);}
-    finally{end();}
+    finally{operation.endUpload();}
   }
   async function attachImage(){
-    if(!canAttach()||!begin("action"))return;
+    if(!beginUpload())return;
     try{
       const remaining=Math.max(1,20-getDraft(serverId,conversationId).artifactIds.length);
       const picked=await ImagePicker.launchImageLibraryAsync({
@@ -523,7 +527,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
         };
       });
     }catch(error){showError("Upload failed",error);}
-    finally{end();}
+    finally{operation.endUpload();}
   }
   async function attachPastedImage(payload:{fileName?:string;mimeType?:string;contentBase64?:string;error?:string}){
     if(payload.error){
@@ -538,7 +542,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
       return;
     }
     if(!payload.contentBase64||!payload.mimeType)return;
-    if(!canAttach()||!begin("action"))return;
+    if(!beginUpload())return;
     try{
       await uploadArtifactPayload({
         fileName:payload.fileName||`pasted-${Date.now()}.png`,
@@ -546,8 +550,8 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
         contentBase64:payload.contentBase64
       });
     }catch(error){showError(L("画像を貼り付けできませんでした","Could not paste image"),error);}
-    finally{end();}
+    finally{operation.endUpload();}
   }
-  return {checkingPending,pendingBubble,clearPendingBubble,handleSend,handleCheckPendingDelivery,reconcilePendingSend,retryPendingQueue,retryFreshThread,
+  return {editable,canSubmit,canAttach,checkingPending,pendingBubble,clearPendingBubble,handleSend,handleCheckPendingDelivery,reconcilePendingSend,retryPendingQueue,retryFreshThread,
     handleQueueMutation,restorePendingToDraft,submitFork,forgetPendingFork,forgetPendingFreshThread,attachFile,attachImage,attachPastedImage,artifactNameMap,artifactPreviewMap};
 }

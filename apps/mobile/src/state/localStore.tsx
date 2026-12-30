@@ -352,7 +352,11 @@ export class LocalStateStore {
     if(!this.isCurrent(serverId,generation))return;
     const state=this.thread(serverId,id);
     state.draftTouched=true;
-    state.draft={...(state.draft??EMPTY_DRAFT),...patch,updatedAt:Math.max(Date.now(),(state.draft?.updatedAt??0)+1)};
+    // Clearing the submitted draft resets its local clock. Never reuse its
+    // revision for a follow-up typed before the receipt arrives.
+    const submitted=state.pending?.draftUpdatedAt??state.pending?.queue?.draftUpdatedAt??0;
+    const updatedAt=Math.max(Date.now(),(state.draft?.updatedAt??0)+1,submitted+1);
+    state.draft={...(state.draft??EMPTY_DRAFT),...patch,updatedAt};
     if(state.timer)clearTimeout(state.timer);
     state.timer=setTimeout(()=>{void this.flushThread(serverId,id).catch(()=>undefined);},DRAFT_DEBOUNCE_MS);
     this.emit(state);

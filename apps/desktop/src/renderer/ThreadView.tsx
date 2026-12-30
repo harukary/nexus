@@ -34,6 +34,7 @@ import { ThreadDetails, ThreadSettings, type ThreadRowAction, type ThreadDetails
 import { threadKey,useThreadSync } from "./useThreadSync";
 import {useBotHomeSeen} from "./useBotHomeSeen";
 import {sendReceiptDisposition} from "@nexus/client/client";
+import {appendArtifact,composerAccess,editDraft} from "./composerDraft";
 import { hasInput, InputReferences, ReferencePicker, ComposerTextInput } from "./ComposerInput";
 import { MessageArtifacts } from "./MessageArtifacts";
 import { QueuePanel } from "./QueuePanel";
@@ -186,7 +187,10 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
   const executionRef=useRef<HTMLSpanElement>(null);
   const [visitNotice,setVisitNotice]=useState("");
   const composerRef=useRef<HTMLDivElement>(null);
-  const [busy,setBusy]=useState(false);
+  const [operationBusy,setOperationBusy]=useState(false);
+  const [uploading,setUploading]=useState(false);
+  const uploadLock=useRef(false);
+  const busy=operationBusy||uploading;
   const [error,setError]=useState("");
   const [pending,setPending]=useState<PendingOperation|null>(null);
   const [pendingBubble,setPendingBubble]=useState<PendingMessageBubble|null>(null);
@@ -254,9 +258,12 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
   const childLinks=(messageId:number|null)=>nodes.filter(node=>node.relation==="child"&&node.forkBoundaryMessageId===messageId).map(node=><button key={node.conversationId} className="branch-link" onClick={()=>openBranch(node.conversationId)}><GitBranch size={13}/>Branch · {node.title||"Untitled"}</button>);
   const actions=inputActions(data,draft);
   const primary=actions[0];
-  const canSend=writeReady&&receiptReady&&!!data&&!snapshot.isError&&!busy&&!pending&&dialog!=="settings"&&hasInput(draft);
-  const begin=()=>{if(!writeReady||operationLock.current)return false;operationLock.current=true;setBusy(true);setError("");return true;};
-  const end=()=>{operationLock.current=false;setBusy(false);};
+  const {editable,canSubmit,canAttach:attachmentAllowed}=composerAccess({data,receiptReady,writeReady,operationBusy,uploading,pending});
+  const canSend=canSubmit&&dialog!=="settings"&&hasInput(draft);
+  const canAttach=attachmentAllowed&&host.info?.capabilities.artifacts===true&&draft.artifactIds.length<20;
+  const changeDraft=(next:ConversationInput)=>setDraft(current=>editDraft(current,draft,next));
+  const begin=()=>{if(!writeReady||operationLock.current||uploadLock.current)return false;operationLock.current=true;setOperationBusy(true);setError("");return true;};
+  const end=()=>{operationLock.current=false;setOperationBusy(false);};
   const submittedDraft=useRef<{requestId:string;input:ConversationInput}|null>(null);
   const settleDraft=(requestId:string)=>{
     const submitted=submittedDraft.current;
@@ -348,13 +355,14 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
     if(outcome.state==="success")setAside(null);else if(outcome.message)setError(outcome.message);
   };
   const send=async(action:ComposerAction)=>{
-    // A side question takes no Thread lock: it works while a turn or another request is in flight.
+    if(!canSend||!data||!actions.includes(action)||operationLock.current||uploadLock.current)return;
+    // Once admitted, a side question does not hold the Thread lock.
     if(action==="btw"){
       const command=threadCommand(draft);
-      if(command?.name==="btw"&&actions.includes(action)){clearSubmittedDraft(draft);void askAside(command.question);}
+      if(command?.name==="btw"){clearSubmittedDraft(draft);void askAside(command.question);}
       return;
     }
-    if(!canSend||!data||!actions.includes(action)||!begin())return;
+    if(!begin())return;
     const requestId=crypto.randomUUID();
     if(action==="new"){
       try{await createFresh({kind:"fresh-thread",requestId,deviceId:host.deviceId,sourceRevision:data.conversation.attrRevision});}
@@ -449,21 +457,23 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
       return {state:current===null?"rejected":"pending",message:(e as Error).message};
     }finally{end();}
   };
-  const appendArtifact=(id:string)=>{
-    setDraft(current=>current.artifactIds.includes(id)||current.artifactIds.length>=20
-      ?current:{...current,artifactIds:[...current.artifactIds,id]});
+  // Uploads may start while an immutable message is in flight. Keep their
+  // lock independent so settling either operation cannot admit another send.
+  const beginUpload=()=>{
+    if(!canAttach||uploadLock.current||(operationLock.current&&!pending))return false;
+    uploadLock.current=true;setUploading(true);return true;
   };
+  const endUpload=()=>{uploadLock.current=false;setUploading(false);};
   const attach=async()=>{
-    if(pending||draft.artifactIds.length>=20||!begin())return;
+    if(!beginUpload())return;
     try{
       const result=unwrap(await window.nexus.attachFile(serverId,threadId));
-      if(result){nameArtifact(result.artifactId,result.fileName);appendArtifact(result.artifactId);}
-    }catch(e){setError((e as Error).message);}finally{end();}
+      if(result){nameArtifact(result.artifactId,result.fileName);setDraft(current=>appendArtifact(current,result.artifactId));}
+    }catch(e){setError((e as Error).message);}finally{endUpload();}
   };
-  const canAttach=writeReady&&receiptReady&&!!data&&!snapshot.isError&&!busy&&!pending&&!data.conversation.archivedAt&&host.info?.capabilities.artifacts===true&&draft.artifactIds.length<20;
   const attachFiles=async(files:File[])=>{
     setDragging(false);
-    if(!canAttach||!files.length||!begin())return;
+    if(!files.length||!beginUpload())return;
     const remaining=20-draft.artifactIds.length;
     try{
       if(files.length>remaining||files.some(file=>file.size===0||file.size>25*1024*1024))throw new Error("Select up to "+remaining+" non-empty files (25 MiB each).");
@@ -471,9 +481,9 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
         const result=unwrap(await window.nexus.attachBytes({serverId,deviceId:host.deviceId,threadId},file.name,new Uint8Array(await file.arrayBuffer())));
         if(result.conversationId!==threadId||!result.artifactId)throw new Error("Attachment result not confirmed.");
         nameArtifact(result.artifactId,result.fileName);
-        appendArtifact(result.artifactId);
+        setDraft(current=>appendArtifact(current,result.artifactId));
       }
-    }catch(e){setError((e as Error).message);}finally{end();}
+    }catch(e){setError((e as Error).message);}finally{endUpload();}
   };
   const eligibleFork=writeReady&&receiptReady&&!busy&&!pending&&host.info?.capabilities.forks;
   useEffect(()=>{
@@ -684,12 +694,12 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
           </div>
         </details>}
         {data?.recoveryRequired&&<div className="operation-notice"><p className="error">Execution cannot continue here. Fork committed history into a new thread. Unconfirmed inputs are not resent.</p><button className="secondary" disabled={!eligibleFork} onClick={()=>prepareFork("fork")}>Fork history</button>{!data.conversation.executionClosedAt&&<button className="secondary" disabled={!writeReady||busy||running} onClick={()=>{setDetailsAction("archive");setDialog("details");}}>Archive unresolved work</button>}</div>}
-        <InputReferences host={host} input={draft} names={artifactNames} change={setDraft} disabled={busy||!!pending}/>
-        <ComposerTextInput host={host} threadId={threadId} input={draft} change={setDraft} hasFileScope={!!data?.workTarget?.rootId&&!!data.workTarget.workingDirectory} disabled={!receiptReady||busy||!!pending||!!data?.conversation.archivedAt} pasteFiles={canAttach?files=>void attachFiles(files):undefined} submit={()=>{if(canSend&&primary&&primary!=="steer")void send(primary);}}/>
+        <InputReferences host={host} input={draft} names={artifactNames} change={changeDraft} disabled={!editable}/>
+        <ComposerTextInput host={host} threadId={threadId} input={draft} change={changeDraft} hasFileScope={!!data?.workTarget?.rootId&&!!data.workTarget.workingDirectory} editable={editable} pasteFiles={canAttach?files=>void attachFiles(files):undefined} submit={()=>{if(canSend&&primary&&primary!=="steer")void send(primary);}}/>
         <div className="composer-bar">
           <div className="inline-actions composer-tools">
-            <button className="icon-button" aria-label="Add reference" disabled={!writeReady||!data||busy||!!pending||!receiptReady||!!data.conversation.archivedAt} onClick={()=>setDialog("references")}><Plus size={18}/></button>
-            {host.info?.capabilities.artifacts&&<button className="icon-button" aria-label="Attach file" disabled={!writeReady||!data||busy||!!pending||!receiptReady||!!data.conversation.archivedAt||draft.artifactIds.length>=20} onClick={()=>void attach()}><Paperclip size={16}/></button>}
+            <button className="icon-button" aria-label="Add reference" disabled={!writeReady||!editable} onClick={()=>setDialog("references")}><Plus size={18}/></button>
+            {host.info?.capabilities.artifacts&&<button className="icon-button" aria-label="Attach file" disabled={!canAttach} onClick={()=>void attach()}><Paperclip size={16}/></button>}
             <div className="composer-models popover-anchor">
               <button
                 className="model-trigger"
@@ -716,7 +726,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
     </div>
     <fieldset className="stable-controls" disabled={!writeReady&&!!data}>
     {data&&dialog==="details"&&<ThreadDetails key={detailsAction??"all"} host={host} snapshot={data} action={detailsAction} close={()=>setDialog(null)} saved={()=>void refresh()} removed={removed}/>}
-    {dialog==="references"&&<ReferencePicker host={host} threadId={threadId} input={draft} selected={setDraft} close={()=>setDialog(null)}/>}
+    {dialog==="references"&&<ReferencePicker host={host} threadId={threadId} input={draft} selected={changeDraft} close={()=>setDialog(null)}/>}
     {dialog==="interactions"&&<InteractionHistory host={host} threadId={threadId} close={()=>setDialog(null)}/>}
     {dialog==="branches"&&<BranchesDialog host={host} threadId={threadId} close={()=>setDialog(null)} open={openBranch}/>}
     {data&&forkPlan&&<ForkDialog host={host} threadId={threadId} snapshot={data} plan={forkPlan} pending={pending?.kind==="fork"} submit={submitFork} close={()=>setForkPlan(null)}/>}

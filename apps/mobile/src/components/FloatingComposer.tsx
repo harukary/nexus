@@ -35,7 +35,9 @@ export function FloatingComposer({
   executionContext,
   runningBackend,
   isRunning,
-  disabled,
+  editable,
+  canSubmit: submissionAllowed,
+  canAttach,
   bottomInset
 }: {
   text: string;
@@ -62,7 +64,9 @@ export function FloatingComposer({
   executionContext?: ConversationExecutionContext | null;
   runningBackend: BackendKind | null;
   isRunning: boolean;
-  disabled?: boolean;
+  editable: boolean;
+  canSubmit: boolean;
+  canAttach: boolean;
   bottomInset: number;
 }) {
   const { theme } = useTheme();
@@ -74,12 +78,12 @@ export function FloatingComposer({
   const onPasteImageRef=useRef(onPasteImage);
   useEffect(()=>{onPasteImageRef.current=onPasteImage;},[onPasteImage]);
   useEffect(()=>{
-    if(Platform.OS!=="android"||!focused||disabled)return;
+    if(Platform.OS!=="android"||!focused||!canAttach)return;
     const sub=DeviceEventEmitter.addListener("nexusImagePaste",(payload:{fileName?:string;mimeType?:string;contentBase64?:string;error?:string})=>{
       onPasteImageRef.current?.(payload);
     });
     return()=>sub.remove();
-  },[disabled,focused]);
+  },[canAttach,focused]);
   const attachmentCount = fileRefs.length + invocations.length + artifactNames.length;
   const hasInput = text.trim().length > 0 || attachmentCount > 0;
   const backend = settings?.backend ?? null;
@@ -91,7 +95,7 @@ export function FloatingComposer({
   const contextLabel = formatContextPercent(percent);
   const showInlineStop = isRunning && hasInput;
   const action=actions[0];
-  const canSubmit=Boolean(action&&hasInput&&!disabled);
+  const canSubmit=Boolean(action&&hasInput&&submissionAllowed);
   const actionLabel=(mode:ComposerAction)=>mode==="new"?L("新規スレッド","New thread"):mode==="fork"?L("分岐する","Fork thread"):mode==="compact"?L("圧縮する","Compact"):mode==="btw"?L("横で質問","Ask aside"):mode==="queue"?L("順番に送る","Queue next"):mode==="steer"?L("今の作業に追記","Add to run"):t("composerSend");
   const stopLabel=runningBackend?`${L("今の実行を停止","Stop current run")} (${BACKEND_LABELS[runningBackend].full})`:L("今の実行を停止","Stop current run");
   const placeholder=action==="queue"?L("次の入力を準備","Prepare a follow-up"):action==="steer"?t("composerSteerPlaceholder"):t("composerPlaceholder");
@@ -139,7 +143,7 @@ export function FloatingComposer({
       </View>
 
       <ComposerCompletion conversationId={conversationId} scope={action==="new"||action==="fork"||action==="compact"?null:completionScope} hasFileScope={hasFileScope} text={text}
-        selection={selection} focused={focused} enabled={!disabled} onSelect={onSelectReference} onCommand={onChangeText}/>
+        selection={selection} focused={focused} enabled={editable} onSelect={onSelectReference} onCommand={onChangeText}/>
       <View
         style={[
           styles.pill,
@@ -189,7 +193,7 @@ export function FloatingComposer({
                   <Text numberOfLines={1} ellipsizeMode="middle" style={{ color: colors.accent.text, fontSize: 12, fontWeight: "500", maxWidth: 168 }}>
                     {`@${name}${ref.kind==="directory"?"/":range}`}
                   </Text>
-                  <Pressable onPress={() => onRemoveFileRef(idx)} hitSlop={14} accessibilityRole="button" accessibilityLabel="Remove file reference">
+                  <Pressable disabled={!editable} onPress={() => onRemoveFileRef(idx)} hitSlop={14} accessibilityRole="button" accessibilityLabel="Remove file reference">
                     <X size={13} color={colors.fg.muted} />
                   </Pressable>
                 </View>
@@ -198,7 +202,7 @@ export function FloatingComposer({
             {invocations.map((ref,idx)=><View key={invocationKey(ref)+":"+idx}
               style={[styles.chip,{backgroundColor:colors.accent.soft,borderColor:colors.border.subtle,borderRadius:radius.xs}]}>
               <Text numberOfLines={1} style={{color:colors.accent.text,fontSize:12,fontWeight:"500",maxWidth:200}}>{invocationLabel(ref)}</Text>
-              <Pressable onPress={()=>onRemoveInvocation(idx)} hitSlop={14} accessibilityRole="button" accessibilityLabel={`Remove ${invocationLabel(ref)}`}><X size={13} color={colors.fg.muted}/></Pressable>
+              <Pressable disabled={!editable} onPress={()=>onRemoveInvocation(idx)} hitSlop={14} accessibilityRole="button" accessibilityLabel={`Remove ${invocationLabel(ref)}`}><X size={13} color={colors.fg.muted}/></Pressable>
             </View>)}
             {artifactNames.map((art) =>
               art.previewUri ? (
@@ -224,6 +228,7 @@ export function FloatingComposer({
                     />
                   </Pressable>
                   <Pressable
+                    disabled={!editable}
                     onPress={() => onRemoveArtifact(art.id)}
                     hitSlop={14}
                     accessibilityRole="button"
@@ -245,7 +250,7 @@ export function FloatingComposer({
                   <Text numberOfLines={1} ellipsizeMode="middle" style={{ color: colors.fg.primary, fontSize: 12, maxWidth: 148 }}>
                     {art.name}
                   </Text>
-                  <Pressable onPress={() => onRemoveArtifact(art.id)} hitSlop={14} accessibilityRole="button" accessibilityLabel="Remove attachment">
+                  <Pressable disabled={!editable} onPress={() => onRemoveArtifact(art.id)} hitSlop={14} accessibilityRole="button" accessibilityLabel="Remove attachment">
                     <X size={13} color={colors.fg.muted} />
                   </Pressable>
                 </View>
@@ -261,8 +266,8 @@ export function FloatingComposer({
             hitSlop={6}
             accessibilityRole="button"
             accessibilityLabel={t("composerAttach")}
-            disabled={disabled}
-            accessibilityState={{ disabled: Boolean(disabled) }}
+            disabled={!canAttach}
+            accessibilityState={{ disabled: !canAttach }}
             style={({ pressed }) => [
               styles.iconCircle,
               pressed && { backgroundColor: colors.bg.pressed }
@@ -280,7 +285,7 @@ export function FloatingComposer({
             onBlur={()=>setFocused(false)}
             placeholder={placeholder}
             placeholderTextColor={colors.fg.muted}
-            editable={!disabled}
+            editable={editable}
             accessibilityLabel={placeholder}
             style={[
               styles.input,
