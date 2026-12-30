@@ -126,9 +126,13 @@ export function registerSystemActivityRoutes(secured: FastifyInstance, deps: {
       catch(error){if(error instanceof HostPowerError)return reply.code(error.statusCode).send({error:error.code});throw error;}
     });
     secured.post("/api/system/host/update/check",async(request,reply)=>{
-      if(!z.object({}).strict().safeParse(request.body??{}).success)return reply.code(400).send({error:"invalid_update_check"});
+      const parsed=z.object({
+        allowSameVersion:z.boolean().optional(),
+        targetTag:z.string().regex(/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/).optional()
+      }).strict().safeParse(request.body??{});
+      if(!parsed.success)return reply.code(400).send({error:"invalid_update_check"});
       if(busy())return reply.code(409).send({error:"host_maintenance_in_progress"});
-      try{return await host.maintenance.check();}
+      try{return await host.maintenance.check(parsed.data);}
       catch(error){if(error instanceof HostMaintenanceError)return reply.code(error.statusCode).send({error:error.code});throw error;}
     });
     secured.post("/api/system/host/update",async(request,reply)=>{

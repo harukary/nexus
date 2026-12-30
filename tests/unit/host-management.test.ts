@@ -95,19 +95,26 @@ describe("host power leases",()=>{
   });
 });
 describe("revision-bound host update",()=>{
-  function fixture(){
+  function fixture(opts:{remoteVersion?:string;checkThrows?:Error;includeSameVersionFlag?:boolean}={}){
     const store=storeFixture();let enabled=false,remote=b,invalid=false,installed:BuildIdentity|null=null;
+    const remoteVersion=opts.remoteVersion??"0.1.1";
     const preparedRoot="/fixture-home/runtime/releases/candidate";
     const activatePrepared=vi.fn(),discardPrepared=vi.fn();
-    const approval=()=>({format:1,version:"0.1.1",revision:remote,platform:"darwin",arch:"arm64",nodeMajor:22,
-      sha256:"d".repeat(64),size:100,tag:"v0.1.1",releaseId:1,assetId:2,manifestAssetId:3,manifestSha256:"e".repeat(64)});
+    const approval=()=>({format:1,version:remoteVersion,revision:remote,platform:"darwin",arch:"arm64",nodeMajor:22,
+      sha256:"d".repeat(64),size:100,tag:"v"+remoteVersion,releaseId:1,assetId:2,manifestAssetId:3,manifestSha256:"e".repeat(64)});
     const run=vi.fn(async(command:string,args:string[])=>{
       if(command==="node"&&args[0]==="scripts/runtime-package.mjs"){
         if(args[1]==="verify"&&invalid)throw Error("invalid package");
-        if(args[1]==="check")return JSON.stringify(approval());
+        if(args[1]==="check"){
+          if(opts.checkThrows)throw opts.checkThrows;
+          const allow=args.includes("--allow-same-version");
+          if(remoteVersion==="0.1.0"&&!allow)return "null";
+          if(remoteVersion==="0.1.0"&&remote===a)return "null";
+          return JSON.stringify(opts.includeSameVersionFlag?{...approval(),sameVersion:true}:approval());
+        }
         if(args[1]==="prepare-official"){
           if(args[3]!==JSON.stringify(approval()))throw Error("host_release_approval_changed");
-          installed={...stamp(remote),version:"0.1.1"};return preparedRoot;
+          installed={...stamp(remote),version:remoteVersion};return preparedRoot;
         }
       }
       return "";
@@ -205,5 +212,51 @@ describe("revision-bound host update",()=>{
       f.service.recover();expect(f.store.host.update()?.state).toBe("interrupted");
       expect(f.store.host.maintenanceActive()).toBe(false);
     }finally{f.store.close();}
+  });
+  it("supports opt-in same-version different-revision checks while refusing downgrades and identical revisions",async()=>{
+    const sameDiff=fixture({remoteVersion:"0.1.0",includeSameVersionFlag:true});
+    try{
+      sameDiff.enable();
+      expect(await sameDiff.service.check()).toMatchObject({updateAvailability:"current",availableRevision:a,sameVersion:false});
+      expect(sameDiff.run).toHaveBeenCalledWith("node",["scripts/runtime-package.mjs","check","0.1.0"],90000);
+      expect(await sameDiff.service.check({allowSameVersion:true,targetTag:"v0.1.0"})).toMatchObject({updateAvailability:"available",availableRevision:b,sameVersion:true});
+      expect(sameDiff.run).toHaveBeenCalledWith("node",["scripts/runtime-package.mjs","check","0.1.0","--allow-same-version","--current-revision",a,"--target-tag","v0.1.0"],90000);
+      const op=sameDiff.service.begin(a,b);
+      await sameDiff.service.apply(op);
+      expect(sameDiff.run).toHaveBeenCalledWith("node",["scripts/runtime-package.mjs","prepare-official","/fixture-home",JSON.stringify(sameDiff.approval()),op.operationId],10*60*1000);
+    }finally{sameDiff.store.close();}
+    const sameRev=fixture({remoteVersion:"0.1.0",includeSameVersionFlag:true});
+    try{
+      sameRev.enable();sameRev.setRemote(a);
+      expect(await sameRev.service.check({allowSameVersion:true})).toMatchObject({updateAvailability:"current",availableRevision:a,sameVersion:false});
+    }finally{sameRev.store.close();}
+    const downgradePayload=fixture({remoteVersion:"0.0.9"});
+    try{
+      downgradePayload.enable();
+      expect(await downgradePayload.service.check({allowSameVersion:true})).toMatchObject({updateAvailability:"unavailable",availableRevision:null,sameVersion:false,updateReason:"host_release_downgrade_refused"});
+    }finally{downgradePayload.store.close();}
+    const downgradeError=fixture({checkThrows:Object.assign(new Error("Command failed"),{stderr:"Error: host_release_downgrade_refused:0.1.0"})});
+    try{
+      downgradeError.enable();
+      expect(await downgradeError.service.check({targetTag:"v0.0.9"})).toMatchObject({updateAvailability:"unavailable",availableRevision:null,sameVersion:false,updateReason:"host_release_downgrade_refused"});
+      await expect(downgradeError.service.check({targetTag:"main"})).rejects.toThrow("invalid_host_release_tag");
+    }finally{downgradeError.store.close();}
+  });
+  it("rejects incompatible concurrent update check options",async()=>{
+    const store=storeFixture();
+    let releaseCheck!:()=>void;
+    const gate=new Promise<void>(resolve=>{releaseCheck=resolve;});
+    const run=vi.fn(async(_cmd:string,args:string[])=>{
+      if(args[1]==="check"){await gate;return "null";}
+      return "";
+    });
+    const service=new HostMaintenance({repo:store.host,repoRoot:"/fixture",nexusHome:"/fixture-home",restartSupported:true,identity:stamp(a),enabled:()=>true,run,managed:()=>true,packaged:()=>true});
+    try{
+      const first=service.check();
+      await Promise.resolve();
+      await expect(service.check({allowSameVersion:true})).rejects.toThrow("host_update_check_in_progress");
+      releaseCheck();
+      await first;
+    }finally{store.close();}
   });
 });

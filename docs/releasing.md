@@ -116,7 +116,11 @@ Verify each surface independently rather than assuming they share one version:
 - **Running Host** (keeps the active Host serving while downloading and verifying):
   1. `node scripts/runtime-package.mjs check <current-version>`
      (returns `null` when the version number matches even if the revision differs;
-     compare `nexus-host-darwin-arm64.json` directly for same-version revision updates).
+     pass `--allow-same-version --current-revision <current-sha>` and optionally
+     `--target-tag vX.Y.Z` to accept a same-version, different-revision immutable
+     release with `sameVersion: true`. Identical revisions return `null`, and
+     downgrades are refused. Via an authenticated Host, the equivalent command is
+     `nexusctl host check-update --allow-same-version [--target-tag vX.Y.Z]`).
   2. `node scripts/runtime-package.mjs prepare-official <HOME> '<approval-json>' <operation-uuid>`
   3. `node scripts/runtime-release.mjs check <HOME> <candidate-dir> <target-revision>`
   4. `nexusctl host switch-release <candidate-dir> --revision <target-revision> --confirm true`

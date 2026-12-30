@@ -10,6 +10,8 @@ import type {HostRepository,HostUpdate} from "../storage/host-repository.js";
 import type {RestartStartupOperation} from "./restart-activity.js";
 
 const SHA=/^[a-f0-9]{40}$/;
+const VERSION=/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+const TAG=/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const exec=promisify(execFile);
 const ACTIVE=new Set(["draining","building","restarting"]);
 const identitySchema=z.object({version:z.string().min(1),revision:z.string().regex(SHA).nullable(),builtAt:z.string().datetime()}).strict();
@@ -21,7 +23,18 @@ const approvalSchema=z.object({
   tag:z.string(),releaseId:z.number().int().positive(),assetId:z.number().int().positive(),
   manifestAssetId:z.number().int().positive(),manifestSha256:z.string().regex(/^[0-9a-f]{64}$/)
 }).strict();
+const checkResultSchema=approvalSchema.extend({sameVersion:z.boolean().optional()}).strict();
 type ReleaseApproval=z.infer<typeof approvalSchema>;
+export type HostUpdateCheckOptions={allowSameVersion?:boolean|undefined;targetTag?:string|undefined};
+function compareSemver(a:string,b:string):number|null{
+  if(!VERSION.test(a)||!VERSION.test(b))return null;
+  const pa=a.split(".").map(Number),pb=b.split(".").map(Number);
+  for(let i=0;i<3;i++){
+    const x=pa[i]!,y=pb[i]!;
+    if(x!==y)return x>y?1:-1;
+  }
+  return 0;
+}
 export class HostMaintenanceError extends Error{
   constructor(readonly code:string,readonly statusCode=409){super(code);}
 }
@@ -48,8 +61,8 @@ export function managedRuntimeRoot(nexusHome:string,repoRoot:string):boolean{
   }catch{return false;}
 }
 export class HostMaintenance{
-  private checked:{state:"available"|"current"|"unavailable"|"unsupported";revision:string|null;reason:string|null;checkedAt:string;approval:ReleaseApproval|null}|null=null;
-  private checking:Promise<unknown>|null=null;
+  private checked:{state:"available"|"current"|"unavailable"|"unsupported";revision:string|null;reason:string|null;checkedAt:string;approval:ReleaseApproval|null;sameVersion:boolean}|null=null;
+  private checking:{key:string;promise:Promise<unknown>}|null=null;
   private prepared:{operationId:string;release:PreparedRelease}|null=null;
   private readonly runner:Runner;
   constructor(private readonly deps:{repo:HostRepository;repoRoot:string;nexusHome:string;restartSupported:boolean;identity:BuildIdentity|null;enabled:()=>boolean;run?:Runner;managed?:()=>boolean;packaged?:()=>boolean;readPreparedIdentity?:(root:string)=>BuildIdentity|null;activatePrepared?:(release:PreparedRelease)=>void;discardPrepared?:(release:PreparedRelease,operationId:string)=>void}){
@@ -91,7 +104,9 @@ export class HostMaintenance{
     return {revision,builtAt:this.deps.identity?.builtAt??null,versionSource:this.deps.identity?"build":"source_manifest",
       restartSupported,updateSupported:Boolean(enabled&&revision),checking:Boolean(this.checking),
       updateAvailability:!enabled||!revision?"unsupported":fresh?check.state:"unchecked",
-      availableRevision:fresh?check.revision:null,updateReason:!restartSupported?"restart_supervisor_unavailable":!optedIn?"local_update_opt_in_required":!managed?"runtime_release_required":!packaged?"published_release_required":!revision?"unverified_runtime_build":fresh?check.reason:null,
+      availableRevision:fresh?check.revision:null,
+      sameVersion:Boolean(fresh&&check.state==="available"&&check.sameVersion),
+      updateReason:!restartSupported?"restart_supervisor_unavailable":!optedIn?"local_update_opt_in_required":!managed?"runtime_release_required":!packaged?"published_release_required":!revision?"unverified_runtime_build":fresh?check.reason:null,
       checkedAt:check?.checkedAt??null,operation:this.deps.repo.update()};
   }
   private async preflight(expected:string){
@@ -104,26 +119,48 @@ export class HostMaintenance{
       await this.runner("node",["scripts/runtime-package.mjs","verify",this.deps.repoRoot,expected],15000);
     }catch{throw new HostMaintenanceError("installed_package_invalid");}
   }
-  async check(){
+  async check(options:HostUpdateCheckOptions={}){
     if(this.active())throw new HostMaintenanceError("host_update_in_progress");
-    if(this.checking){await this.checking;return this.view();}
+    const allowSameVersion=options.allowSameVersion===true;
+    const targetTag=options.targetTag??null;
+    if(targetTag!==null&&!TAG.test(targetTag))throw new HostMaintenanceError("invalid_host_release_tag",400);
+    const key=JSON.stringify({allowSameVersion,targetTag});
+    if(this.checking){
+      if(this.checking.key!==key)throw new HostMaintenanceError("host_update_check_in_progress");
+      await this.checking.promise;return this.view();
+    }
     const work=(async()=>{
       const current=this.deps.identity?.revision??null;
-      const result=(state:NonNullable<typeof this.checked>["state"],revision:string|null,reason:string|null,approval:ReleaseApproval|null=null)=>{
-        this.checked={state,revision,reason,checkedAt:new Date().toISOString(),approval};
+      const result=(state:NonNullable<typeof this.checked>["state"],revision:string|null,reason:string|null,approval:ReleaseApproval|null=null,sameVersion=false)=>{
+        this.checked={state,revision,reason,checkedAt:new Date().toISOString(),approval,sameVersion};
       };
       if(!this.view().updateSupported||!current){result("unsupported",null,"installation_unsupported");return;}
       try{
         await this.preflight(current);
-        const output=await this.runner("node",["scripts/runtime-package.mjs","check",this.deps.identity!.version],90000);
-        const approved=approvalSchema.nullable().parse(JSON.parse(output));
-        if(!approved||approved.revision===current)result("current",current,null);
-        else result("available",approved.revision,null,approved);
+        const args=["scripts/runtime-package.mjs","check",this.deps.identity!.version];
+        if(allowSameVersion)args.push("--allow-same-version","--current-revision",current);
+        if(targetTag!==null)args.push("--target-tag",targetTag);
+        const output=await this.runner("node",args,90000);
+        const parsed=checkResultSchema.nullable().parse(JSON.parse(output));
+        if(!parsed||parsed.revision===current){result("current",current,null);return;}
+        const {sameVersion:_ignored,...approved}=parsed;
+        const cmp=compareSemver(approved.version,this.deps.identity!.version);
+        if(cmp===null){result("unavailable",null,"update_check_failed");return;}
+        if(cmp<0){result("unavailable",null,"host_release_downgrade_refused");return;}
+        if(cmp===0){
+          if(!allowSameVersion){result("current",current,null);return;}
+          result("available",approved.revision,null,approved,true);
+          return;
+        }
+        result("available",approved.revision,null,approved,false);
       }catch(error){
-        result(error instanceof HostMaintenanceError?"unsupported":"unavailable",null,error instanceof HostMaintenanceError?error.code:"update_check_failed");
+        const detail=error instanceof Error?`${error.message}\n${String((error as {stderr?:unknown}).stderr??"")}`:String(error);
+        if(error instanceof HostMaintenanceError)result("unsupported",null,error.code);
+        else if(detail.includes("host_release_downgrade_refused"))result("unavailable",null,"host_release_downgrade_refused");
+        else result("unavailable",null,"update_check_failed");
       }
     })();
-    this.checking=work;
+    this.checking={key,promise:work};
     try{await work;}finally{this.checking=null;}
     return this.view();
   }

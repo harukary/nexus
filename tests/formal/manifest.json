@@ -770,7 +770,7 @@
         },
         {
           "path": "src/runtime/host-maintenance.ts",
-          "contract": "begin, apply, startDrain, readyToRestart, activate, recover and completeStartup; separate preparation reservation, owned selection and readiness confirmation; failed owner may discard only fresh unselected candidate"
+          "contract": "check (default newer semver; opt-in allowSameVersion requires different revision and targetTag pinning while refusing downgrades and stripping non-approval metadata), begin, apply, startDrain, readyToRestart, activate, recover and completeStartup; separate preparation reservation, owned selection and readiness confirmation; failed owner may discard only fresh unselected candidate"
         },
         {
           "path": "scripts/runtime-release.mjs",
@@ -778,7 +778,7 @@
         },
         {
           "path": "scripts/runtime-package.mjs",
-          "contract": "Published immutable release identity, digest and platform verification before staging; local operation ownership marker on fresh remote candidate (network, archive validation and marker tested outside bounded model)"
+          "contract": "Published immutable release identity, digest and platform verification before staging; default check requires newer semver, opt-in allow-same-version requires current-revision difference and optional target-tag while refusing downgrades; local operation ownership marker on fresh remote candidate (network, archive validation and marker tested outside bounded model)"
         },
         {
           "path": "scripts/install-cli.sh",
@@ -841,7 +841,7 @@
         "Candidate build reserves maintenance while leaving execution admission open. Preparation success synchronously establishes drain and its barrier; preparation failure leaves the old release active. Activation requires an active scheduled update with a verified target. Bind correlates selected release, compiled identity and schedule evidence; only completed service startup settles the update. Failure before readiness is interrupted. Filesystem identity, independent dependency installation and pointer replacement are exercised by isolated runtime-release tests.",
         "No liveness guarantee for native probes, processes or builds. No direct CLI drain-to-restart gap, active provider maintenance or external Git writers.",
         "This slice models approved restart/update outcomes, not competing bootstrap and scheduler lifetime; listener-ownership separately explores binding, admission, startup heartbeat and graceful handoff. A startup receipt is emitted only after runtime.start returns and shutdown has not begun.",
-        "Fresh official update approval is required before Begin. A drain failure persists its code with failed operation state; specific reason strings and provider login are outside this model.",
+        "Fresh official update approval is required before Begin. Same-version updates require explicit opt-in and a different revision (downgrades are refused); non-approval metadata is stripped before pinning approval for apply. A drain failure persists its code with failed operation state; specific reason strings and provider login are outside this model.",
         "Notification capture and usage polling observe state without owning maintenance transitions. The supervisor resolves Node shims to the real executable so the gateway parent is the preflight process, and waits for its log readers after the child exits; gateway descendants do not inherit those log descriptors. Bounded log flushing is outside the model."
       ],
       "cases": [
@@ -873,8 +873,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "191218cb179c2ff186d9d18532f59286d51c6762",
-      "fingerprint": "725f444b0f3ae77553ff35ceea195b4bcfb88ee91b2b974dd8f672be59d641c8"
+      "reviewedCommit": "0232cc2296550626044b22911a2f001915b014d4",
+      "fingerprint": "e99cce0a8db39e36c4926006872fa2a46a081a9235a2608a78a5b84ca04b7714"
     },
     {
       "id": "client-sync",
@@ -1887,8 +1887,8 @@
           "property": "NoRollbackAfterLaunch"
         }
       ],
-      "reviewedCommit": "191218cb179c2ff186d9d18532f59286d51c6762",
-      "fingerprint": "995e3e340dd93c7b82742f2e1633c84483988a61f580858b5e58a8f6c8a99758"
+      "reviewedCommit": "0232cc2296550626044b22911a2f001915b014d4",
+      "fingerprint": "349b6eb6cad1bc74bb46a68994e6158f219e4f8eef3423059da7829bf18a3fd4"
     },
     {
       "id": "release-recovery-retention",
@@ -1958,8 +1958,8 @@
           "property": "SafeReclamation"
         }
       ],
-      "reviewedCommit": "3bfb0b8f8376e95b9c14d45b1b0bc00cae4d9c98",
-      "fingerprint": "ef1ee5bbfd5a4a0fcc3f1ab1021097cd347b8489c71d707def101a8d6c9e6565"
+      "reviewedCommit": "0232cc2296550626044b22911a2f001915b014d4",
+      "fingerprint": "1531acb3ee666632ecb0c11cff33311af3c4e37f37f6dd2ee2955809e4fdaa96"
     },
     {
       "id": "timeline-navigation",

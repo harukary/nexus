@@ -5,6 +5,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { RestartDrainFailure } from "../../src/runtime/host-restart.js";
+import { buildHostRequest } from "../../scripts/cli/ops/host-tool.mjs";
 import { registerSystemActivityRoutes } from "../../src/server/http/routes/system-activity-routes.js";
 import {TaskExecutionService} from "../../src/runtime/task-execution.js";
 import { SqliteStore } from "../../src/storage/sqlite.js";
@@ -158,5 +159,56 @@ describe("mobile system activity without Discord", () => {
       expect((await app.inject({method:"POST",url:"/api/system/activity/restart",payload:{command:"not allowed"}})).statusCode).toBe(400);
       expect((await app.inject({method:"POST",url:"/api/system/activity/jobs/missing/run"})).statusCode).toBe(404);
     } finally {await app.close();store.close();}
+  });
+  it("passes opt-in same-version and target-tag options through HTTP and nexusctl host check-update", async () => {
+    const store = new SqliteStore(":memory:");
+    applyTestMigrations(store);
+    const app = Fastify();
+    const check = vi.fn(async (options?: { allowSameVersion?: boolean; targetTag?: string }) => ({
+      updateAvailability: options?.allowSameVersion ? "available" : "current",
+      sameVersion: Boolean(options?.allowSameVersion),
+    }));
+    registerSystemActivityRoutes(app, {
+      store,
+      taskExecution: new TaskExecutionService({ store, workspaceId: "default" }),
+      startedAt: "2026-12-03T00:00:00Z",
+      requestRestart: () => ({ status: "requested", requestId: randomUUID() }),
+      host: {
+        power: { view: () => ({}) } as never,
+        maintenance: { view: () => ({}), check } as never,
+        requestUpdate: vi.fn() as never,
+      },
+    });
+    try {
+      const def = await app.inject({ method: "POST", url: "/api/system/host/update/check", payload: {} });
+      expect(def.statusCode).toBe(200);
+      expect(check).toHaveBeenLastCalledWith({});
+      const optIn = await app.inject({
+        method: "POST",
+        url: "/api/system/host/update/check",
+        payload: { allowSameVersion: true, targetTag: "v0.2.0" },
+      });
+      expect(optIn.statusCode).toBe(200);
+      expect(optIn.json()).toMatchObject({ updateAvailability: "available", sameVersion: true });
+      expect(check).toHaveBeenLastCalledWith({ allowSameVersion: true, targetTag: "v0.2.0" });
+      expect((await app.inject({ method: "POST", url: "/api/system/host/update/check", payload: { targetTag: "main" } })).statusCode).toBe(400);
+      expect((await app.inject({ method: "POST", url: "/api/system/host/update/check", payload: { allowSameVersion: "yes" } })).statusCode).toBe(400);
+      expect((await app.inject({ method: "POST", url: "/api/system/host/update/check", payload: { extra: true } })).statusCode).toBe(400);
+      expect(buildHostRequest(["check-update"])).toMatchObject({ method: "POST", endpoint: "/api/system/host/update/check", body: {} });
+      expect(buildHostRequest(["check-update", "--allow-same-version", "--target-tag", "v0.2.0"])).toMatchObject({
+        method: "POST",
+        endpoint: "/api/system/host/update/check",
+        body: { allowSameVersion: true, targetTag: "v0.2.0" },
+      });
+      expect(buildHostRequest(["check-update", "--allow-same-version", "false"])).toMatchObject({
+        method: "POST",
+        endpoint: "/api/system/host/update/check",
+        body: {},
+      });
+      expect(() => buildHostRequest(["check-update", "--target-tag", "main"])).toThrow(/target-tag/);
+    } finally {
+      await app.close();
+      store.close();
+    }
   });
 });

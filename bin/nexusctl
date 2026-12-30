@@ -171,7 +171,8 @@ Approve exact source, enable a supported backend, then publish. Native trust and
       ;;
     host)
       printf '%s\n' 'Usage:
-  nexusctl host status|devices|check-update [--pretty]
+  nexusctl host status|devices [--pretty]
+  nexusctl host check-update [--allow-same-version] [--target-tag vX.Y.Z] [--pretty]
   nexusctl host events [--limit N] [--source ui|app-server|system] [--event-type TYPE] [--from TIME] [--to TIME] [--pretty]
   nexusctl host revoke <device-id> --confirm true
   nexusctl host power --input-json <json>

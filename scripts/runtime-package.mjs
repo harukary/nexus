@@ -16,6 +16,7 @@ const REPO="harukary/nexus";
 const API="https://api.github.com/repos/"+REPO+"/releases";
 const ASSET="nexus-host-darwin-arm64";
 const VERSION=/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
+const TAG=/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 const REV=/^[0-9a-f]{40}$/;
 const DIGEST=/^[0-9a-f]{64}$/;
 const OPERATION=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -221,7 +222,7 @@ export async function requiredNodeMajor(){
   return value.nodeMajor;
 }
 export async function resolveOfficialRelease(tag=null){
-  if(tag!==null&&!/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(tag))fail("invalid_host_release_tag");
+  if(tag!==null&&!TAG.test(tag))fail("invalid_host_release_tag");
   const response=await fetch(API+(tag?"/tags/"+tag:"/latest"),{
     redirect:"error",signal:AbortSignal.timeout(30000),headers:{Accept:"application/vnd.github+json"}
   });
@@ -243,6 +244,41 @@ export function isNewerVersion(candidate,current){
   const a=candidate.split(".").map(Number),b=current.split(".").map(Number);
   for(let i=0;i<3;i++){if(a[i]!==b[i])return a[i]>b[i];}
   return false;
+}
+export function parseCheckArgs(args){
+  if(args.length<1)fail("invalid_host_check_args");
+  const currentVersion=args[0];
+  let allowSameVersion=false,currentRevision=null,targetTag=null;
+  const seen=new Set();
+  for(let i=1;i<args.length;i++){
+    const flag=args[i];
+    if(seen.has(flag))fail("invalid_host_check_args");
+    seen.add(flag);
+    if(flag==="--allow-same-version")allowSameVersion=true;
+    else if(flag==="--current-revision"&&i+1<args.length)currentRevision=args[++i];
+    else if(flag==="--target-tag"&&i+1<args.length)targetTag=args[++i];
+    else fail("invalid_host_check_args");
+  }
+  if(!VERSION.test(currentVersion??""))fail("invalid_host_version");
+  if(currentRevision!==null&&!REV.test(currentRevision))fail("invalid_host_revision");
+  if(targetTag!==null&&!TAG.test(targetTag))fail("invalid_host_release_tag");
+  if(allowSameVersion&&!currentRevision)fail("current_revision_required");
+  if(targetTag!==null&&isNewerVersion(currentVersion,targetTag.slice(1)))fail("host_release_downgrade_refused:"+currentVersion);
+  return {currentVersion,allowSameVersion,currentRevision,targetTag};
+}
+export function evaluateOfficialRelease(release,currentVersion,{allowSameVersion=false,currentRevision=null,targetTag=null}={}){
+  if(!VERSION.test(currentVersion??""))fail("invalid_host_version");
+  if(currentRevision!==null&&!REV.test(currentRevision))fail("invalid_host_revision");
+  if(targetTag!==null&&!TAG.test(targetTag))fail("invalid_host_release_tag");
+  if(isNewerVersion(release.version,currentVersion))return release;
+  if(isNewerVersion(currentVersion,release.version)){
+    if(allowSameVersion||targetTag!==null)fail("host_release_downgrade_refused:"+currentVersion);
+    return null;
+  }
+  if(!allowSameVersion)return null;
+  if(!currentRevision)fail("current_revision_required");
+  if(release.revision===currentRevision)return null;
+  return {...release,sameVersion:true};
 }
 export async function prepareOfficial(home,input,operationId=null){
   const approved=approval(input);
@@ -326,9 +362,10 @@ async function main(){
   else if(cmd==="required-node-requirement"&&!args.length)console.log(await requiredNodeRequirement());
   else if(cmd==="verify"&&args.length===2)console.log(JSON.stringify(verifyPackagedRoot(args[0],args[1])));
   else if(cmd==="stage"&&args.length===3)console.log(await stagePackage(args[0],args[1],json(args[2])));
-  else if(cmd==="check"&&args.length===1){
-    const release=await resolveOfficialRelease();
-    console.log(JSON.stringify(isNewerVersion(release.version,args[0])?release:null));
+  else if(cmd==="check"&&args.length>=1){
+    const opts=parseCheckArgs(args);
+    const release=await resolveOfficialRelease(opts.targetTag);
+    console.log(JSON.stringify(evaluateOfficialRelease(release,opts.currentVersion,opts)));
   }else if(cmd==="prepare-official"&&args.length===3)console.log(await prepareOfficial(args[0],JSON.parse(args[1]),args[2]));
   else if(cmd==="install"&&args.length>=1){
     const home=path.resolve(args[0]);
@@ -337,7 +374,7 @@ async function main(){
       const candidate=await prepareOfficial(home,release);
       run(candidate,"bash",[path.join(candidate,"scripts/install.sh"),...args.slice(1),"--home",home,"--release-root",candidate]);
     });
-  }else fail("Usage: runtime-package.mjs pack [OUT] | verify ROOT REV | stage HOME ARCHIVE DESCRIPTOR | check VERSION | prepare-official HOME APPROVAL OPERATION | install HOME [INSTALL OPTIONS] | required-node");
+  }else fail("Usage: runtime-package.mjs pack [OUT] | verify ROOT REV | stage HOME ARCHIVE DESCRIPTOR | check VERSION [--allow-same-version --current-revision SHA] [--target-tag vX.Y.Z] | prepare-official HOME APPROVAL OPERATION | install HOME [INSTALL OPTIONS] | required-node");
 }
 if(process.argv[1]&&fs.existsSync(process.argv[1])&&fs.realpathSync(process.argv[1])===fileURLToPath(import.meta.url)){
   // Allow module evaluation to finish before pack imports runtime-release.

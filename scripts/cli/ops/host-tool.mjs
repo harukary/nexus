@@ -3,9 +3,9 @@ import {pathToFileURL} from "node:url";
 import {buildGatewayEnv,loadNexusDotenv,parseArgs,requestJson,CliInputError} from "../lib/cli-common.mjs";
 
 export function buildHostRequest(argv){
-  const {positional,flags}=parseArgs(argv,{booleans:["pretty","confirm","force"]});
+  const {positional,flags}=parseArgs(argv,{booleans:["pretty","confirm","force","allow-same-version"]});
   const [action,id]=positional;
-  const options={status:[],devices:[],events:["limit","source","event-type","from","to"],revoke:["confirm"],power:["input-json"],"check-update":[],update:["current","target","confirm"],restart:["force"]};
+  const options={status:[],devices:[],events:["limit","source","event-type","from","to"],revoke:["confirm"],power:["input-json"],"check-update":["allow-same-version","target-tag"],update:["current","target","confirm"],restart:["force"]};
   if(!Object.hasOwn(options,action)||positional.length!==(action==="revoke"?2:1)||
     Object.keys(flags).some(key=>key!=="pretty"&&!options[action].includes(key))||
     (flags.pretty!==undefined&&!["true","false"].includes(flags.pretty)))throw new CliInputError("Invalid host command. Run nexusctl host --help.");
@@ -34,7 +34,19 @@ export function buildHostRequest(argv){
     if(!body||typeof body!=="object"||Array.isArray(body))throw new CliInputError("Use --input-json with revision and power intent");
     return {method:"PATCH",endpoint:base+"/power",body,pretty};
   }
-  if(action==="check-update")return {method:"POST",endpoint:base+"/update/check",body:{},timeoutMs:90000,pretty};
+  if(action==="check-update"){
+    const body={};
+    if(flags["allow-same-version"]!==undefined){
+      if(!["true","false"].includes(flags["allow-same-version"]))throw new CliInputError("Invalid --allow-same-version");
+      if(flags["allow-same-version"]==="true")body.allowSameVersion=true;
+    }
+    if(flags["target-tag"]!==undefined){
+      if(!/^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(flags["target-tag"]))
+        throw new CliInputError("Invalid --target-tag (expected vX.Y.Z)");
+      body.targetTag=flags["target-tag"];
+    }
+    return {method:"POST",endpoint:base+"/update/check",body,timeoutMs:90000,pretty};
+  }
   if(action==="update"){
     const sha=/^[a-f0-9]{40}$/;
     if(flags.confirm!=="true"||!sha.test(flags.current??"")||!sha.test(flags.target??""))throw new CliInputError("Exact --current and --target SHA plus --confirm true required");
