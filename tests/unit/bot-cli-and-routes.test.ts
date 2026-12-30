@@ -292,4 +292,19 @@ describe("nexus bot routes", () => {
     expect(tool.buildBotRequest(["automation", "update", "--id", "auto-1", "--prompt-file", promptFile]).body)
       .toEqual({ action: "update", automationId: "auto-1", prompt: "Line 1 with $(echo safe)\nLine 2 ?\n" });
   });
+
+  it("keeps global/skills/nexus-bots/SKILL.md and default AGENTS.md aligned with unified Bot principles and revisitAt", () => {
+    const h = setup();
+    const instructions = h.bots.detail(h.leader.id).agentsMd;
+    expect(instructions).toContain("revisitAt");
+    expect(instructions).toContain("separate re-evaluation from re-notification");
+
+    const skill = fs.readFileSync(path.resolve("global/skills/nexus-bots/SKILL.md"), "utf8");
+    expect(skill).toContain("is intervening now worth it for the purpose you own?");
+    expect(skill).toContain("Separate re-evaluation from re-notification");
+    expect(skill).toContain("--revisit-at <iso-or-ms|clear>");
+    expect(skill).toContain('nexus bot automation update --id "<automation-id>" --revisit-at clear');
+    expect(skill).toContain("Only `--watch` and `--decision` are set at `create`");
+    expect(skill).not.toContain("Prefer waking on change over waking on the clock");
+  });
 });
