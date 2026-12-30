@@ -86,7 +86,14 @@ test("Dashboard Neon 2-layer telemetry: populated, light/dark, responsive 960px,
     await expect(page.locator(".dashboard-provider-card", { hasText: "Claude" })).toContainText("Account quota");
     await expect(page.locator(".dashboard-provider-card", { hasText: "Antigravity" })).toContainText("Context-only");
     await expect(page.locator(".dashboard-daily-card")).toContainText("Weekly reset");
-    await expect(page.locator(".dashboard-daily-card")).toContainText("5h cap");
+    await expect(page.locator(".dashboard-daily-card")).toContainText("100% observed (≥99.5%)");
+    const history = page.locator(".dashboard-provider-card", { hasText: "Claude" }).locator(".dashboard-quota-history");
+    await history.locator("summary").click();
+    await expect(history.getByRole("img", { name: "5h quota used, 0 to 100%" })).toBeVisible();
+    await expect(history.getByRole("img", { name: "Weekly quota used, 0 to 100%" })).toBeVisible();
+    await expect(history).toContainText("100% (≥99.5%) observed runs · 1");
+    await expect(history).toContainText("Inferred resets · 1");
+    await history.locator("summary").click();
     // Ensure no legacy "Work" terminology appears anywhere in the Dashboard.
     await expect(page.locator(".dashboard-view")).not.toContainText("Home+Work");
     await expect(page.locator(".dashboard-view")).not.toContainText("Home + Work");

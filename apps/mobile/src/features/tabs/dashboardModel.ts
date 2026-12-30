@@ -17,16 +17,6 @@ import {
 
 export type DashboardBreakdownTab = "bots" | "projects" | "models" | "threads";
 
-export interface ProviderQuotaSummary {
-  backend: BackendKind;
-  weekly: UsageQuotaWindowHistory | null;
-  shortWindow: UsageQuotaWindowHistory | null;
-  primaryWindow: UsageQuotaWindowHistory | null;
-  capHitCount: number;
-  resetDates: string[];
-  capHitDates: string[];
-}
-
 export interface DailyStackedBar {
   date: string;
   shortLabel: string;
@@ -78,59 +68,32 @@ export function providerChartColor(backend: BackendKind, scheme: "light" | "dark
 export function summarizeBackendQuota(
   quotaHistory: readonly UsageQuotaHistoryBackend[] | undefined,
   backend: BackendKind
-): ProviderQuotaSummary | null {
-  const entry = quotaHistory?.find(item => item.backend === backend);
-  if (!entry || entry.windows.length === 0) return null;
-
-  const weekly =
-    entry.windows.find(w => w.durationMinutes !== null && w.durationMinutes >= 7 * 1440) ??
-    entry.windows.find(w => /week|7d/i.test(w.label)) ??
-    null;
-  const shortWindow =
-    entry.windows.find(w => w.durationMinutes !== null && w.durationMinutes > 0 && w.durationMinutes <= 360) ??
-    entry.windows.find(w => /5h|session/i.test(w.label)) ??
-    null;
-  const primaryWindow = weekly ?? shortWindow ?? entry.windows[0] ?? null;
-
-  const resetDates = new Set<string>();
-  const capHitDates = new Set<string>();
-  let capHitCount = 0;
-  for (const w of entry.windows) {
-    capHitCount += w.capHitCount;
-    for (const dt of w.capHitDates) capHitDates.add(dt);
-    for (const ts of w.resetEvents) resetDates.add(ts.slice(0, 10));
-  }
-
-  return {
-    backend,
-    weekly,
-    shortWindow,
-    primaryWindow,
-    capHitCount,
-    resetDates: [...resetDates].sort(),
-    capHitDates: [...capHitDates].sort()
-  };
+): UsageQuotaWindowHistory[] {
+  const windows = quotaHistory?.find(item => item.backend === backend)?.windows ?? [];
+  const short = windows.find(w => w.durationMinutes === 300) ??
+    windows.find(w => /5h|session/i.test(w.label));
+  const week = windows.find(w => w.durationMinutes === 10080) ??
+    windows.find(w => /week|7d/i.test(w.label));
+  const selected = [short, week].filter((w): w is UsageQuotaWindowHistory => !!w);
+  return selected.length ? [...new Set(selected)] : windows.slice(0, 2);
 }
 
-export function formatQuotaLine(
-  quota: ProviderQuotaSummary | null,
-  locale: "ja" | "en"
-): string {
-  if (!quota || !quota.primaryWindow) {
-    return locale === "ja" ? "枠履歴なし" : "No quota history";
-  }
-  const parts: string[] = [];
-  const win = quota.weekly ?? quota.primaryWindow;
-  const prefix = quota.weekly ? (locale === "ja" ? "週枠" : "Wk") : win.label;
-  if (win.consumedDeltaPercent !== null && win.consumedDeltaPercent > 0) {
-    parts.push(`${prefix} +${Math.round(win.consumedDeltaPercent)}%`);
-  } else if (win.latestUsedPercent !== null) {
-    parts.push(`${prefix} ${Math.round(win.latestUsedPercent)}%`);
-  }
-  if (quota.capHitCount > 0) {
-    parts.push(locale === "ja" ? `上限 ${quota.capHitCount}回` : `cap ${quota.capHitCount}x`);
-  }
-  return parts.length > 0 ? parts.join(" · ") : (locale === "ja" ? "枠履歴記録中" : "Recording quota");
+export function quotaLabel(win: UsageQuotaWindowHistory, locale: "ja" | "en"): string {
+  if (win.durationMinutes === 300) return locale === "ja" ? "5時間" : "5h";
+  if (win.durationMinutes === 10080) return locale === "ja" ? "週間" : "Weekly";
+  return win.label;
+}
+
+export function formatQuotaLine(windows: UsageQuotaWindowHistory[], locale: "ja" | "en"): string {
+  if (!windows.length) return locale === "ja" ? "枠履歴なし" : "No quota history";
+  const group = windows[0]?.quotaGroupLabel;
+  const sharedGroup = group && windows.every(win => win.quotaGroupLabel === group);
+  const values = windows.map(win => {
+    const used = win.latestUsedPercent === null ? "—" : `${win.latestUsedPercent}%`;
+    const label = [!sharedGroup && win.quotaGroupLabel, quotaLabel(win, locale)].filter(Boolean).join(" · ");
+    return `${label} ${used}`;
+  }).join(" · ");
+  return sharedGroup ? `${group}\n${values}` : values;
 }
 
 function emptyTotals(): UsageMetricsTotals {

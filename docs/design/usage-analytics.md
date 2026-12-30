@@ -117,6 +117,15 @@ Thread and summary windows use the ledger update time. The 24h range rolls back 
 
 `resumption` compares an observed turn to its preceding ledger turn in the same conversation, including preceding turns outside the filter. The groups distinguish same native session, backend change, new native session, retained Claude, Codex or OpenCode compaction on the previous turn, and unknown. Absent evidence cannot establish a cache hit, expiry, or a reason to split a Thread.
 
+## Account quota history
+
+The summary groups observations by provider and window, using the latest account scope in the selected range. Each window has its own percentage scale. No conversion to dollars or addition across windows is defined.
+
+- `resetEvents` records the first lower observation when usage falls by at least 15 percentage points or falls and the scheduled reset moves forward by more than ten minutes. These are inferred boundaries. `latestResetsAt` is the last reported schedule.
+- `consumedDeltaPercent` measures increases above the running peak within each cycle, starting at the first reading in range and at zero after an inferred reset. One observation gives no delta. Changes between samples can be missed.
+- `observedIntervals` contains independent runs of consecutive samples at ≥90% and ≥99.5% (displayed as 100%). Each run includes the first and last qualifying timestamps and the peak. Runs can overlap. `capHitCount` and `capHitDates` count the latter runs and list their distinct UTC start dates. Only execution evidence supports a quota stop.
+- Chart points retain both sides of inferred resets, run boundaries, adjacent lows and peaks. The usual 120-point budget expands if necessary. Older Hosts omit intervals, so clients leave those details unavailable.
+
 ## Quota recovery
 
 Dashboard shows currently running and quota-stopped regular Threads by provider, scoped to the selected window and filters. Bot, system, archived and superseded turns are excluded. The Host checks retained terminal provider errors on failed turns. It sends status and history pointers without raw error text. OpenCode marks known quota failures on the terminal lifecycle event. Older failures without that evidence can be missing from the list. A provider may have several independent accounts or quota groups. Check recent quota readings before parallel work. In a Thread the recovery panel requires matching terminal execution evidence in the loaded history. The latest completed turn and recent completed tool entry are checkpoints only. Check artifacts and unresolved external actions before continuing. A reset time requires an explicit dated provider indication. Model choice and resumption are manual.

@@ -1122,6 +1122,11 @@ mark{background:color-mix(in srgb,#ffd54a 55%,transparent);color:inherit;border-
 .dashboard-provider-zone-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
 .dashboard-zone-label{font-size:11px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:var(--muted)}
 .dashboard-provider-usd{font-size:18px;font-weight:650;line-height:1.15;letter-spacing:-.25px;font-variant-numeric:tabular-nums;color:var(--fg)}
+.dashboard-quota-history{min-width:0;font-size:12px;line-height:1.5}
+.dashboard-quota-history summary{cursor:pointer;color:var(--focus);padding:4px 0}
+.dashboard-quota-series{margin-top:8px;border-top:1px solid var(--border-subtle);padding-top:8px}
+.dashboard-quota-series svg{display:block;width:100%;height:92px}
+.dashboard-quota-series .dashboard-quota-meta{white-space:pre-line}
 .dashboard-quota-list{display:grid;gap:7px;min-width:0}
 .dashboard-quota-window{display:grid;gap:3px;min-width:0}
 .dashboard-quota-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:12px;font-variant-numeric:tabular-nums}

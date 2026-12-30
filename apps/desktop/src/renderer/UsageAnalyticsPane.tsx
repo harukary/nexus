@@ -304,8 +304,8 @@ function summarizeQuotaForBackend(
   } else if (weekly.latestUsedPercent !== null) {
     parts.push(`${label} ${Math.round(weekly.latestUsedPercent)}%`);
   }
-  const caps = entry.windows.reduce((sum, w) => sum + w.capHitCount, 0);
-  if (caps > 0) parts.push(`cap ${caps}x`);
+  const caps = weekly.capHitCount;
+  if (caps > 0) parts.push(`100% observed ${caps}x`);
   return parts.length > 0 ? parts.join(" · ") : "Recording quota";
 }
 
@@ -472,7 +472,7 @@ function OverviewView({ summary }: { summary: UsageAnalyticsSummaryResponse }) {
                         : null,
                       `${entry.point.turns} turns`,
                       entry.hasReset ? "Weekly reset observed" : null,
-                      entry.hasCapHit ? "Quota cap reached" : null
+                      entry.hasCapHit ? "100% observed (≥99.5%)" : null
                     ]
                       .filter(Boolean)
                       .join(" · ");
@@ -482,7 +482,7 @@ function OverviewView({ summary }: { summary: UsageAnalyticsSummaryResponse }) {
                         key={entry.date}
                         title={tooltip}
                       >
-                        {entry.hasCapHit && <span className="usage-analytics-daily-cap" title="Quota cap reached" />}
+                        {entry.hasCapHit && <span className="usage-analytics-daily-cap" title="100% observed (≥99.5%)" />}
                         <div className="usage-analytics-daily-track">
                           {entry.segs.length > 0 ? (
                             entry.segs.map(seg => (
@@ -513,7 +513,7 @@ function OverviewView({ summary }: { summary: UsageAnalyticsSummaryResponse }) {
                     {capHitDates.size > 0 && (
                       <span className="usage-analytics-daily-legend-item">
                         <span className="usage-analytics-daily-cap" style={{ marginBottom: 0 }} />
-                        Cap reached
+                        100% observed (≥99.5%)
                       </span>
                     )}
                   </div>

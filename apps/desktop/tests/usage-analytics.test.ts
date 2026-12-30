@@ -445,7 +445,7 @@ describe("UsageAnalyticsPane rendering", () => {
       expect(html).toContain("71.4% priced · 4 no tokens");
       expect(html).not.toContain("4 unpriced");
       expect(html).toContain("10 exact · 4 context-only");
-      expect(html).toContain("Wk +64% · cap 1x");
+      expect(html).toContain("Wk +64% · 100% observed 1x");
       expect(html).toContain("Attribution (MECE)");
       expect(html).toContain("Bot · Home+Work");
       expect(html).toContain("By model");
@@ -815,7 +815,16 @@ describe("AnalyticsView (Neon 2-layer Dashboard)", () => {
               resetEvents: [],
               capHitCount: 1,
               capHitDates: ["2026-12-28"],
-              points: []
+              observedIntervals: [{
+                thresholdPercent: 99.5,
+                firstObservedAt: "2026-12-28T05:00:00Z",
+                lastObservedAt: "2026-12-28T05:00:00Z",
+                peakUsedPercent: 100
+              }],
+              points: [
+                { observedAt: "2026-12-28T05:00:00Z", usedPercent: 100, resetsAt: null },
+                { observedAt: "2026-12-28T06:00:00Z", usedPercent: 36, resetsAt: null }
+              ]
             }
           ]
         }
@@ -861,7 +870,12 @@ describe("AnalyticsView (Neon 2-layer Dashboard)", () => {
       expect(html).toContain("Nexus API equiv.");
       expect(html).toContain("Account quota");
       expect(html).toContain("Weekly reset");
-      expect(html).toContain("5h cap");
+      expect(html).toContain("100% observed (≥99.5%)");
+      expect(html).toContain("5h quota used, 0 to 100%");
+      expect(html).toContain("Inferred resets · 1");
+      expect(html).toContain("100% (≥99.5%) observed runs · 1");
+      expect(html).toContain("Observation intervals unavailable on this Host");
+      expect(html).toContain("Scheduled reset · 2027-01-03 00:00:00");
       expect(html).toContain("Nexus Core");
       expect(html).toContain("Telemetry JSON");
       expect(html).toContain("Aggregate-only telemetry");

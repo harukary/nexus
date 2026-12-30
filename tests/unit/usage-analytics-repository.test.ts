@@ -966,6 +966,52 @@ describe("UsageAnalyticsRepository", () => {
     ]);
   });
 
+  const minute = (i: number) => new Date(Date.UTC(2026, 3, 12, 0, i)).toISOString();
+
+  function quotaSeries(values: number[], schedules: number[] = []) {
+    const { store, db } = openStore();
+    const insert = db.prepare(`INSERT INTO usage_quota_history
+      (backend_kind, window_key, window_label, duration_minutes, used_percent, resets_at, observed_at)
+      VALUES ('codex', 'shared::5h', '5h', 300, ?, ?, ?)`);
+    values.forEach((value, i) => insert.run(value, schedules[i] ? minute(schedules[i]!) : null, minute(i)));
+    return store.usageAnalytics.getQuotaHistory({ range: "all", from: null, to: null })[0]!.windows[0]!;
+  }
+
+  it("ignores moving schedules and corrections, counting only gains within each inferred cycle", () => {
+    const win = quotaSeries([0, 0, 30, 30, 35, 34, 35, 32, 17], [300, 320, 320, 340, 360, 360, 360, 380, 380]);
+    expect(win.resetEvents).toEqual([minute(7), minute(8)]);
+    expect(win.consumedDeltaPercent).toBe(35 + 32 + 17);
+    expect(win.observedIntervals).toEqual([]);
+    expect(quotaSeries([0]).consumedDeltaPercent).toBeNull();
+  });
+
+  it("retains brief peaks, low samples and both sides of resets in a long series", () => {
+    const values = Array<number>(500).fill(0);
+    values.splice(51, 7, 90, 99.5, 100, 99.4, 99.5, 91, 89);
+    values[334] = 90;
+    const win = quotaSeries(values);
+    expect(win.observedIntervals).toEqual([
+      { thresholdPercent: 90, firstObservedAt: minute(51), lastObservedAt: minute(56), peakUsedPercent: 100 },
+      { thresholdPercent: 99.5, firstObservedAt: minute(52), lastObservedAt: minute(53), peakUsedPercent: 100 },
+      { thresholdPercent: 99.5, firstObservedAt: minute(55), lastObservedAt: minute(55), peakUsedPercent: 99.5 },
+      { thresholdPercent: 90, firstObservedAt: minute(334), lastObservedAt: minute(334), peakUsedPercent: 90 }
+    ]);
+    expect(win.capHitCount).toBe(2);
+    expect(win.capHitDates).toEqual(["2026-04-12"]);
+    expect(win.resetEvents).toEqual([minute(58), minute(335)]);
+    expect(win.points).toHaveLength(120);
+    expect(win.points.map(p => p.observedAt)).toEqual(expect.arrayContaining(
+      [0, 50, 51, 52, 53, 54, 55, 56, 57, 58, 334, 335, 499].map(minute)
+    ));
+  });
+
+  it("keeps all threshold crossings even when they exceed the sample budget", () => {
+    const win = quotaSeries(Array.from({ length: 151 }, (_, i) => i % 2 ? 0 : 100));
+    expect(win.points).toHaveLength(151);
+    expect(win.capHitCount).toBe(76);
+    expect(win.resetEvents).toHaveLength(75);
+  });
+
   it("persists quota history with deduplication and detects resets, consumed delta, and cap hits", () => {
     const { store } = openStore();
     const obs = (usedPercent: number, resetsAt: string, observedAt: string) =>

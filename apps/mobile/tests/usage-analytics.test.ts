@@ -2,6 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { NexusApiClient, NexusApiError } from "@nexus/client/client";
 import {
+  quotaOnlyProviders,
+  quotaTrend,
+  quotaHistoryLines,
   contextPeakPercent,
   formatCacheHitRate,
   formatGapDuration,
@@ -38,6 +41,7 @@ vi.mock("react-native-svg", () => ({
   default: () => null,
   Circle: () => null,
   Line: () => null,
+  Polyline: () => null,
   Rect: () => null,
   Text: () => null
 }));
@@ -312,11 +316,39 @@ describe("Dashboard primary-data view model", () => {
     expect(chart.bars[1]?.capHitBackends).toEqual(["claude"]);
 
     const quota = summarizeBackendQuota(summary.quotaHistory, "claude");
-    expect(formatQuotaLine(quota, "en")).toBe("Wk +68% · cap 1x");
-    expect(formatQuotaLine(null, "en")).toBe("No quota history");
+    expect(formatQuotaLine(quota, "en")).toBe("Weekly 45%");
+    expect(formatQuotaLine([], "en")).toBe("No quota history");
+    expect(quotaOnlyProviders(summary)).toEqual([]);
+    expect(quotaOnlyProviders({ ...summary, byBackend: [] })).toEqual(summary.quotaHistory);
+    expect(quotaHistoryLines(quota[0]!, "ja")).toContain("このホストは到達区間を未提供");
 
     expect(buildDailyChartModel({ ...summary, dailyByBackend: undefined }).bars[0]?.segments[0]?.backend)
       .toBeNull();
+  });
+
+  it("shows 5h and weekly usage separately and plots reset markers at observation time", () => {
+    const start = "2026-12-28T00:00:00Z";
+    const reset = "2026-12-28T01:00:00Z";
+    const end = "2026-12-28T04:00:00Z";
+    const weekly = {
+      windowKey: "shared::week", label: "week", quotaGroupId: "shared", quotaGroupLabel: null,
+      bucketId: "week", durationMinutes: 10080, latestUsedPercent: 45, latestResetsAt: null,
+      latestObservedAt: end, peakUsedPercent: 45, consumedDeltaPercent: 12, resetEvents: [],
+      capHitCount: 0, capHitDates: [], points: []
+    };
+    const short = {
+      ...weekly, windowKey: "shared::5h", label: "5h", bucketId: "5h", durationMinutes: 300,
+      latestUsedPercent: 0, peakUsedPercent: 90, resetEvents: [reset],
+      points: [
+        { observedAt: start, usedPercent: 90, resetsAt: reset },
+        { observedAt: reset, usedPercent: 0, resetsAt: null },
+        { observedAt: end, usedPercent: 0, resetsAt: null }
+      ]
+    };
+    const both = summarizeBackendQuota([{ backend: "claude", windows: [weekly, short] }], "claude");
+    expect(formatQuotaLine(both, "en")).toBe("5h 0% · Weekly 45%");
+    expect(formatQuotaLine(both, "ja")).toBe("5時間 0% · 週間 45%");
+    expect(quotaTrend(short)).toMatchObject({ markers: [75], line: "0.00,10 75.00,100 300.00,100" });
   });
 });
 

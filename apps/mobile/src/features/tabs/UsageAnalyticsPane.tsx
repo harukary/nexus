@@ -2,11 +2,15 @@ import React, { useMemo, useState } from "react";
 import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import * as Clipboard from "expo-clipboard";
-import Svg, { Circle, Line, Rect, Text as SvgText } from "react-native-svg";
+import Svg, { Circle, Line, Polyline, Rect, Text as SvgText } from "react-native-svg";
 import { ChevronRight, Code2, Copy, Check, Info, RefreshCw } from "lucide-react-native";
 import { NexusApiError } from "@nexus/client/client";
 import { BACKEND_LABELS, type BackendKind } from "@nexus/client/types";
 import {
+  quotaOnlyProviders,
+  quotaHistoryLines,
+  quotaTrend,
+  type UsageQuotaWindowHistory,
   contextPeakPercent,
   formatCacheHitRate,
   formatEstimatedUsd,
@@ -49,6 +53,7 @@ import {
   threadListCoverage,
   threadTurnCoverage,
   formatQuotaLine,
+  quotaLabel,
   formatTotalsAmount,
   formatUsageCoverageBadge,
   providerChartColor,
@@ -58,6 +63,56 @@ import {
 } from "./dashboardModel";
 
 type Localize = (ja: string, en: string) => string;
+
+function QuotaHistory({
+  windows, backend, locale, L
+}: {
+  windows: UsageQuotaWindowHistory[];
+  backend: BackendKind;
+  locale: Locale;
+  L: Localize;
+}) {
+  const { theme: { colors, colorScheme, radius } } = useTheme();
+  const stroke = providerChartColor(backend, colorScheme);
+  const caption = { fontSize: 12, color: colors.fg.secondary };
+  return (
+    <View style={{ gap: 8 }}>
+      <Text style={caption}>
+        {L("使用率の観測履歴（UTC）。利用拒否の記録とは別です。", "Observed usage (UTC). Execution failures are tracked separately.")}
+      </Text>
+      {windows.map(win => {
+        const chart = quotaTrend(win);
+        const title = [win.quotaGroupLabel, quotaLabel(win, locale)].filter(Boolean).join(" · ");
+        return (
+          <View key={win.windowKey} style={{ gap: 5, padding: 10, borderRadius: radius.sm, backgroundColor: colors.bg.subtle }}>
+            <Text style={[styles.tabularMed, { color: colors.fg.primary }]}>
+              {title}{win.latestUsedPercent !== null ? ` · ${win.latestUsedPercent}%` : ""}
+            </Text>
+            <Text style={caption}>
+              {win.consumedDeltaPercent !== null && `${L("期間消費", "Used in range")} ${win.consumedDeltaPercent}% · `}
+              {win.peakUsedPercent !== null && `${L("最大", "Peak")} ${win.peakUsedPercent}%`}
+            </Text>
+            {chart && (
+              <>
+                <Svg width="100%" height={92} viewBox="-3 -4 306 108" preserveAspectRatio="none">
+                  <Line x1={0} x2={300} y1={100} y2={100} stroke={colors.border.subtle} />
+                  <Line x1={0} x2={300} y1={10} y2={10} stroke={colors.fg.muted} strokeDasharray="4 4" />
+                  {chart.markers.map((x, i) => <Line key={i} x1={x} x2={x} y1={0} y2={100} stroke={colors.fg.muted} strokeDasharray="2 3" />)}
+                  {chart.single === null
+                    ? <Polyline points={chart.line} fill="none" stroke={stroke} strokeWidth={2} />
+                    : <Circle cx={150} cy={chart.single} r={3} fill={stroke} />}
+                </Svg>
+                <Text style={caption}>{chart.from} – {chart.to}</Text>
+                <Text style={caption}>{L("横線 90% · 縦線 推定リセット", "Horizontal 90% · Vertical inferred reset")}</Text>
+              </>
+            )}
+            <Text style={[caption, { lineHeight: 19 }]}>{quotaHistoryLines(win, locale).join("\n")}</Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
 
 const RANGE_OPTIONS: readonly { id: UsageAnalyticsRange; ja: string; en: string }[] = [
   { id: "24h", ja: "直近24h", en: "Last 24h" },
@@ -208,7 +263,7 @@ export function orderedCacheGapBuckets(buckets: readonly UsageCacheGapBucket[]):
 
 type DrilldownTarget =
   | { kind: "summary" }
-  | { kind: "provider"; backend: BackendKind; totals: UsageMetricsTotals }
+  | { kind: "provider"; backend: BackendKind; totals?: UsageMetricsTotals }
   | { kind: "breakdown"; item: BreakdownRowItem }
   | { kind: "thread"; thread: ThreadUsageAnalyticsItem }
   | { kind: "json" }
@@ -446,13 +501,13 @@ function DailyStackedChart({
         ) : null}
         {model.hasResetEvents ? (
           <View style={styles.legendItem}>
-            <Text style={{ fontSize: 10.5, color: colors.fg.muted }}>┆ {L("週リセット", "Wk reset")}</Text>
+            <Text style={{ fontSize: 10.5, color: colors.fg.muted }}>┆ {L("週リセット（推定）", "Wk reset (inferred)")}</Text>
           </View>
         ) : null}
         {model.hasCapHits ? (
           <View style={styles.legendItem}>
             <View style={[styles.legendDot, { backgroundColor: colors.status.attention }]} />
-            <Text style={{ fontSize: 10.5, color: colors.fg.muted }}>{L("枠上限到達", "Cap reached")}</Text>
+            <Text style={{ fontSize: 10.5, color: colors.fg.muted }}>{L("100% 観測（99.5%以上）", "100% observed (≥99.5%)")}</Text>
           </View>
         ) : null}
       </View>
@@ -875,6 +930,7 @@ export function UsageAnalyticsPane({
       ) : summary ? (
         (() => {
           const { totals } = summary;
+          const quotaOnly = quotaOnlyProviders(summary);
           const coverage = pricingCoveragePercent(totals);
           const heroAmount = formatTotalsAmount(totals);
           const totalTok = totalExactTokens(totals);
@@ -970,10 +1026,10 @@ export function UsageAnalyticsPane({
                     {L("Provider 別", "By Provider")}
                   </Text>
                   <Text style={{ fontSize: 11, color: colors.fg.muted }}>
-                    {L("$ Nexus記録 / % アカウント枠", "$ Nexus est. / % Account quota")}
+                    {L("$ Nexus記録 / % 枠使用率", "$ Nexus est. / % Quota used")}
                   </Text>
                 </View>
-                {summary.byBackend.length === 0 ? (
+                {summary.byBackend.length === 0 && !quotaOnly.length ? (
                   <Text style={{ fontSize: 12, color: colors.fg.muted }}>
                     {L("この期間の記録はまだありません。", "No recorded usage in this range.")}
                   </Text>
@@ -1020,7 +1076,7 @@ export function UsageAnalyticsPane({
                             </View>
                           )}
                         </View>
-                        <View style={{ alignItems: "flex-end", gap: 2 }}>
+                        <View style={{ alignItems: "flex-end", maxWidth: "55%", gap: 2 }}>
                           <Text style={[styles.tabularMed, { color: entry.totals.estimatedUsd === null ? colors.fg.muted : colors.fg.primary }]}>
                             {amount.text}
                           </Text>
@@ -1028,10 +1084,21 @@ export function UsageAnalyticsPane({
                             {formatQuotaLine(quota, locale)}
                           </Text>
                         </View>
+                        <ChevronRight size={14} color={colors.fg.muted} />
                       </Pressable>
                     );
                   })
                 )}
+                {quotaOnly.map(({ backend }) => (
+                  <Pressable key={backend} accessibilityRole="button" style={styles.providerRow}
+                    onPress={() => setDrilldown({ kind: "provider", backend })}>
+                    <BackendName backend={backend} size={15} style={{ color: colors.fg.primary }} />
+                    <Text style={[styles.tabularSmall, { flex: 1, textAlign: "right", color: colors.fg.muted }]}>
+                      {formatQuotaLine(summarizeBackendQuota(summary.quotaHistory, backend), locale)}
+                    </Text>
+                    <ChevronRight size={14} color={colors.fg.muted} />
+                  </Pressable>
+                ))}
               </View>
 
               {/* 3. Daily Stacked Chart + Weekly Reset + Cap Hit */}
@@ -1041,7 +1108,7 @@ export function UsageAnalyticsPane({
                     {L("日別消費と枠イベント（UTC）", "Daily Spend & Quota Events (UTC)")}
                   </Text>
                   <Text style={{ fontSize: 11, color: colors.fg.muted }}>
-                    {L("積み上げ / 週リセット / 上限", "Stacked / Reset / Cap")}
+                    {L("積み上げ / 週リセット / 観測", "Stacked / Reset / Observations")}
                   </Text>
                 </View>
                 <DailyStackedChart summary={summary} L={L} />
@@ -1309,6 +1376,13 @@ export function UsageAnalyticsPane({
                     : drilldown.kind === "provider"
                       ? summary.byBackend.find(entry => entry.backend === drilldown.backend)?.totals ?? drilldown.totals
                       : rows.find(row => row.key === drilldown.item.key)?.totals ?? drilldown.item.totals;
+                const history = drilldown.kind === "provider"
+                  ? summary.quotaHistory?.find(entry => entry.backend === drilldown.backend)
+                  : undefined;
+                const quotaDetail = history?.windows.length
+                  ? <QuotaHistory windows={history.windows} backend={history.backend} locale={locale} L={L} />
+                  : null;
+                if (!targetTotals) return quotaDetail;
                 const peakPct = contextPeakPercent(targetTotals.peakContextUsed, targetTotals.contextWindow);
                 const amount = formatTotalsAmount(targetTotals);
 
@@ -1331,6 +1405,7 @@ export function UsageAnalyticsPane({
                       </View>
                     </View>
 
+                    {quotaDetail}
                     <TokenCompositionSection totals={targetTotals} L={L} />
 
                     {drilldown.kind === "summary" ? (

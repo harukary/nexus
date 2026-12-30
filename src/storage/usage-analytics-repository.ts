@@ -163,6 +163,14 @@ export interface UsageQuotaHistoryPoint {
   resetsAt: string | null;
 }
 
+/** Inclusive first and last samples in a run, scoped to the containing window. */
+export interface UsageQuotaObservedInterval {
+  thresholdPercent: 90 | 99.5;
+  firstObservedAt: string;
+  lastObservedAt: string;
+  peakUsedPercent: number;
+}
+
 export interface UsageQuotaWindowHistory {
   windowKey: string;
   label: string;
@@ -176,6 +184,9 @@ export interface UsageQuotaWindowHistory {
   peakUsedPercent: number | null;
   consumedDeltaPercent: number | null;
   resetEvents: string[];
+  /** These observations do not indicate execution failures. */
+  observedIntervals: UsageQuotaObservedInterval[];
+  /** Number of observed runs at or above 99.5%. */
   capHitCount: number;
   capHitDates: string[];
   points: UsageQuotaHistoryPoint[];
@@ -800,15 +811,62 @@ function sameResetTarget(a: string | null, b: string | null): boolean {
   return Math.abs(aMs - bMs) <= 60_000;
 }
 
-function downsampleQuotaPoints(points: readonly UsageQuotaHistoryPoint[]): UsageQuotaHistoryPoint[] {
-  if (points.length <= QUOTA_MAX_SERIES_POINTS) return [...points];
-  const step = (points.length - 1) / (QUOTA_MAX_SERIES_POINTS - 1);
-  const sampled: UsageQuotaHistoryPoint[] = [];
-  for (let i = 0; i < QUOTA_MAX_SERIES_POINTS; i++) {
-    const idx = i === QUOTA_MAX_SERIES_POINTS - 1 ? points.length - 1 : Math.round(i * step);
-    sampled.push(points[idx]!);
+function isObservedReset(prev: QuotaHistoryRow, curr: QuotaHistoryRow): boolean {
+  const drop = prev.used_percent - curr.used_percent;
+  if (drop <= 0) return false;
+  if (drop >= QUOTA_DROP_RESET_THRESHOLD) return true;
+  const before = parseTimestampMs(prev.resets_at);
+  const after = parseTimestampMs(curr.resets_at);
+  return before !== null && after !== null && after - before > QUOTA_RESET_ADVANCE_MS;
+}
+
+function observedRuns(
+  rows: readonly QuotaHistoryRow[],
+  thresholdPercent: UsageQuotaObservedInterval["thresholdPercent"],
+  keep: Set<number>
+): UsageQuotaObservedInterval[] {
+  const runs: UsageQuotaObservedInterval[] = [];
+  for (let start = 0; start < rows.length; start++) {
+    if (rows[start]!.used_percent < thresholdPercent) continue;
+    let end = start;
+    let peak = start;
+    while (end + 1 < rows.length && rows[end + 1]!.used_percent >= thresholdPercent) {
+      end++;
+      if (rows[end]!.used_percent > rows[peak]!.used_percent) peak = end;
+    }
+    // Include the adjacent low samples so short dips between runs stay visible.
+    if (start > 0) keep.add(start - 1);
+    keep.add(start);
+    keep.add(peak);
+    keep.add(end);
+    if (end + 1 < rows.length) keep.add(end + 1);
+    runs.push({
+      thresholdPercent,
+      firstObservedAt: rows[start]!.observed_at,
+      lastObservedAt: rows[end]!.observed_at,
+      peakUsedPercent: rows[peak]!.used_percent
+    });
+    start = end;
   }
-  return sampled;
+  return runs;
+}
+
+function downsampleQuotaPoints(rows: readonly QuotaHistoryRow[], keep: Set<number>): UsageQuotaHistoryPoint[] {
+  // A soft budget: never discard event boundaries to meet the regular sample target.
+  const budget = Math.max(0, QUOTA_MAX_SERIES_POINTS - keep.size);
+  const remaining = rows.length - keep.size;
+  let accumulator = 0;
+  const points: UsageQuotaHistoryPoint[] = [];
+  rows.forEach((row, i) => {
+    if (!keep.has(i)) {
+      // Spread the remaining budget evenly over non-event samples.
+      accumulator += budget;
+      if (accumulator < remaining) return;
+      accumulator -= remaining;
+    }
+    points.push({ observedAt: row.observed_at, usedPercent: row.used_percent, resetsAt: row.resets_at });
+  });
+  return points;
 }
 
 /** The active rate tables and where they came from. */
@@ -978,51 +1036,30 @@ export class UsageAnalyticsRepository {
       const windows: UsageQuotaWindowHistory[] = [];
       for (const [windowKey, wRows] of byWin.entries()) {
         const last = wRows[wRows.length - 1]!;
-        let peak = last.used_percent;
+        const keep = new Set([0, wRows.length - 1]);
+        let peakIndex = 0;
         let consumedDelta = 0;
+        let cyclePeak = wRows[0]!.used_percent;
         const resetEvents: string[] = [];
-        let capHitCount = 0;
-        const capHitDatesSet = new Set<string>();
-        let inCap = false;
-
-        for (let i = 0; i < wRows.length; i++) {
+        for (let i = 1; i < wRows.length; i++) {
           const curr = wRows[i]!;
-          if (curr.used_percent > peak) peak = curr.used_percent;
-          let resetCrossed = false;
-          if (i > 0) {
-            const prev = wRows[i - 1]!;
-            const prevResetMs = parseTimestampMs(prev.resets_at);
-            const currResetMs = parseTimestampMs(curr.resets_at);
-            const resetAdvanced =
-              prevResetMs !== null && currResetMs !== null && currResetMs - prevResetMs > QUOTA_RESET_ADVANCE_MS;
-            const steepDrop = prev.used_percent - curr.used_percent >= QUOTA_DROP_RESET_THRESHOLD;
-            resetCrossed = resetAdvanced || steepDrop;
-            if (resetCrossed) {
-              resetEvents.push(curr.observed_at);
-              consumedDelta += Math.max(0, curr.used_percent);
-              inCap = false;
-            } else if (curr.used_percent > prev.used_percent) {
-              consumedDelta += curr.used_percent - prev.used_percent;
-            }
+          if (curr.used_percent > wRows[peakIndex]!.used_percent) peakIndex = i;
+          if (isObservedReset(wRows[i - 1]!, curr)) {
+            resetEvents.push(curr.observed_at);
+            keep.add(i - 1);
+            keep.add(i);
+            cyclePeak = 0;
           }
-          if (curr.used_percent >= QUOTA_CAP_HIT_THRESHOLD) {
-            if (!inCap) {
-              capHitCount += 1;
-              capHitDatesSet.add(curr.observed_at.slice(0, 10));
-              inCap = true;
-            }
-          } else {
-            inCap = false;
+          // Recovering from a small correction must not charge the same usage twice.
+          if (curr.used_percent > cyclePeak) {
+            consumedDelta += curr.used_percent - cyclePeak;
+            cyclePeak = curr.used_percent;
           }
         }
-
-        const points = downsampleQuotaPoints(
-          wRows.map((r) => ({
-            observedAt: r.observed_at,
-            usedPercent: r.used_percent,
-            resetsAt: r.resets_at
-          }))
-        );
+        keep.add(peakIndex);
+        const high = observedRuns(wRows, 90, keep);
+        const capped = observedRuns(wRows, QUOTA_CAP_HIT_THRESHOLD, keep);
+        const points = downsampleQuotaPoints(wRows, keep);
 
         windows.push({
           windowKey,
@@ -1034,11 +1071,12 @@ export class UsageAnalyticsRepository {
           latestUsedPercent: last.used_percent,
           latestResetsAt: last.resets_at,
           latestObservedAt: last.observed_at,
-          peakUsedPercent: Math.round(peak * 10) / 10,
+          peakUsedPercent: wRows[peakIndex]!.used_percent,
           consumedDeltaPercent: wRows.length >= 2 ? Math.round(consumedDelta * 10) / 10 : null,
           resetEvents,
-          capHitCount,
-          capHitDates: [...capHitDatesSet].sort(),
+          observedIntervals: [...high, ...capped].sort((a, b) => a.firstObservedAt.localeCompare(b.firstObservedAt)),
+          capHitCount: capped.length,
+          capHitDates: [...new Set(capped.map(run => run.firstObservedAt.slice(0, 10)))],
           points
         });
       }

@@ -47,6 +47,10 @@ import {
   type UsageMetricsTotals,
   type UsageModelBreakdown,
   type UsageProjectBreakdown,
+  quotaOnlyProviders,
+  quotaHistoryLines,
+  quotaTrend,
+  type UsageQuotaWindowHistory,
   type UsageQuotaHistoryBackend
 } from "@nexus/client/usageAnalytics";
 import { unwrap, type HostStatus } from "../shared/bridge";
@@ -233,11 +237,15 @@ export function resolveProviderQuota(
   if (liveEntry && !liveEntry.error && liveEntry.windows.length > 0) {
     const windows: ProviderQuotaWindowView[] = liveEntry.windows.slice(0, 2).map((w, idx) => {
       const rem = remainingPercent(w);
-      const used = rem === null ? null : Math.max(0, Math.min(100, 100 - rem));
+      const used = rem === null ? null : w.usedPercent;
       const matchedHistory = historyEntry?.windows.find(
         hw =>
-          (w.bucketId && hw.bucketId === w.bucketId) ||
-          hw.label.toLowerCase() === w.label.toLowerCase()
+          (w.quotaGroupId ?? w.quotaGroupLabel ?? "") === (hw.quotaGroupId ?? hw.quotaGroupLabel ?? "") &&
+          (w.bucketId && hw.bucketId
+            ? hw.bucketId === w.bucketId
+            : w.durationMinutes && hw.durationMinutes
+              ? hw.durationMinutes === w.durationMinutes
+              : hw.label.toLowerCase() === w.label.toLowerCase())
       );
       return {
         key: `${w.bucketId ?? w.label}:${idx}`,
@@ -367,12 +375,12 @@ export function buildDailyChartModel(summary: UsageAnalyticsSummaryResponse): Da
         for (const ts of w.resetEvents) {
           const day = ts.slice(0, 10);
           const list = weeklyResetsByDate.get(day) ?? [];
-          list.push(`${providerName} weekly reset`);
+          list.push(`${providerName} weekly reset (inferred)`);
           weeklyResetsByDate.set(day, list);
         }
       }
       const shortCap = isShortCapWindow(w.durationMinutes, w.label);
-      const capTag = shortCap ? `${providerName} 5h cap` : `${providerName} ${w.label} cap`;
+      const capTag = [providerName, w.quotaGroupLabel, shortQuotaLabel(w.label, w.durationMinutes), "100% observed"].filter(Boolean).join(" · ");
       for (const day of w.capHitDates) {
         const entry = capHitsByDate.get(day) ?? { labels: [], hasFiveHour: false };
         if (!entry.labels.includes(capTag)) entry.labels.push(capTag);
@@ -724,6 +732,45 @@ function TokenMixMiniBar({ totals }: { totals: UsageMetricsTotals }) {
   );
 }
 
+function QuotaHistory({ windows }: { windows: UsageQuotaWindowHistory[] }) {
+  return (
+    <details className="dashboard-quota-history">
+      <summary>Usage trends &amp; reset history</summary>
+      <div className="dashboard-quota-meta">
+        Observed usage (UTC). Execution failures are tracked separately.
+        Horizontal line 90% · Vertical lines indicate inferred resets.
+      </div>
+      {windows.map(win => {
+        const chart = quotaTrend(win);
+        const label = [win.quotaGroupLabel, shortQuotaLabel(win.label, win.durationMinutes)].filter(Boolean).join(" · ");
+        return (
+          <div key={win.windowKey} className="dashboard-quota-series">
+            <strong>{label}</strong>
+            <div className="dashboard-quota-meta">
+              {win.consumedDeltaPercent !== null && `+${win.consumedDeltaPercent}% in range · `}
+              {win.peakUsedPercent !== null && `Peak ${win.peakUsedPercent}%`}
+            </div>
+            {chart && (
+              <>
+                <svg viewBox="-3 -4 306 108" preserveAspectRatio="none" role="img" aria-label={`${label} quota used, 0 to 100%`}>
+                  <line x2="300" y1="100" y2="100" stroke="var(--border)" />
+                  <line x2="300" y1="10" y2="10" stroke="var(--attention)" strokeDasharray="4 4" />
+                  {chart.markers.map((x, i) => <line key={i} x1={x} x2={x} y2="100" stroke="var(--muted)" strokeDasharray="2 3" />)}
+                  {chart.single === null
+                    ? <polyline points={chart.line} fill="none" stroke="var(--focus)" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+                    : <circle cx="150" cy={chart.single} r="3" fill="var(--focus)" />}
+                </svg>
+                <div className="dashboard-quota-meta">{chart.from} – {chart.to}</div>
+              </>
+            )}
+            <div className="dashboard-quota-meta">{quotaHistoryLines(win, "en").join("\n")}</div>
+          </div>
+        );
+      })}
+    </details>
+  );
+}
+
 function ProviderCardsSection({
   summary,
   unifiedUsage,
@@ -733,7 +780,8 @@ function ProviderCardsSection({
   unifiedUsage?: UnifiedUsageResponse;
   now: number;
 }) {
-  if (!summary.byBackend.length) return null;
+  const quotaOnly = quotaOnlyProviders(summary);
+  if (!summary.byBackend.length && !quotaOnly.length) return null;
 
   return (
     <section className="dashboard-section" aria-label="Providers">
@@ -746,6 +794,7 @@ function ProviderCardsSection({
           const providerName = BACKEND_LABELS[item.backend]?.full ?? item.backend;
           const isContextOnly =
             item.totals.exactTokenTurns === 0 && item.totals.contextOnlyTurns > 0;
+          const history = summary.quotaHistory?.find(entry => entry.backend === item.backend);
           const quota = resolveProviderQuota(
             item.backend,
             unifiedUsage?.backends,
@@ -818,12 +867,12 @@ function ProviderCardsSection({
                             .join(" · ")
                         : null;
                       const usedText =
-                        win.usedPercent !== null ? `${Math.round(win.usedPercent)}% used` : "—";
+                        win.usedPercent !== null ? `${win.usedPercent}% used` : "—";
                       const deltaText =
                         win.consumedDeltaPercent !== null && win.consumedDeltaPercent > 0
-                          ? `+${Math.round(win.consumedDeltaPercent)}% in range`
+                          ? `+${win.consumedDeltaPercent}% in range`
                           : null;
-                      const capText = win.capHitCount > 0 ? `cap ${win.capHitCount}×` : null;
+                      const capText = win.capHitCount > 0 ? `100% observed ${win.capHitCount}×` : null;
 
                       return (
                         <div className="dashboard-quota-window" key={win.key}>
@@ -856,6 +905,7 @@ function ProviderCardsSection({
                     })}
                   </div>
                 )}
+                {!!history?.windows.length && <QuotaHistory windows={history.windows} />}
               </div>
 
               {/* Zone C: Token-mix mini-bar */}
@@ -863,6 +913,24 @@ function ProviderCardsSection({
             </article>
           );
         })}
+        {quotaOnly.map(({ backend, windows }) => (
+          <article className="dashboard-provider-card" key={backend}>
+            <header className="dashboard-provider-head">
+              <h3>{BACKEND_LABELS[backend]?.full ?? backend}</h3>
+              <span className="ui-badge">0 turns</span>
+            </header>
+            <div className="dashboard-provider-zone is-quota">
+              <span className="dashboard-zone-label">Account quota (recorded)</span>
+              {windows.map(win => (
+                <div className="dashboard-quota-row" key={win.windowKey}>
+                  <span className="dashboard-quota-name">{win.label}</span>
+                  <span>{win.latestUsedPercent === null ? "—" : `${win.latestUsedPercent}% used`}</span>
+                </div>
+              ))}
+              <QuotaHistory windows={windows} />
+            </div>
+          </article>
+        ))}
       </div>
     </section>
   );
@@ -898,13 +966,13 @@ function DailyStackedChartCard({ summary }: { summary: UsageAnalyticsSummaryResp
           {model.hasWeeklyReset && (
             <span className="dashboard-legend-item">
               <span className="dashboard-legend-reset" aria-hidden="true" />
-              Weekly reset
+              Weekly reset (inferred)
             </span>
           )}
           {(model.hasFiveHourCap || model.hasOtherCap) && (
             <span className="dashboard-legend-item">
               <span className="dashboard-legend-cap" aria-hidden="true" />
-              {model.hasFiveHourCap ? "5h cap" : "Quota cap"}
+              100% observed (≥99.5%)
             </span>
           )}
         </div>
@@ -2149,6 +2217,9 @@ export function AnalyticsView({
                       pricingNote={summary.data.pricingNote}
                     />
 
+                    {summary.data.totals.turns === 0 && (
+                      <ProviderCardsSection summary={summary.data} now={now} />
+                    )}
                     {summary.data.totals.turns === 0 ? (
                       <section className="ui-card dashboard-empty-card">
                         <div className="ui-empty">

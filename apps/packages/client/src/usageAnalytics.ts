@@ -160,6 +160,14 @@ export interface UsageQuotaHistoryPoint {
   resetsAt: string | null;
 }
 
+/** Inclusive first and last samples in a run, scoped to the containing window. */
+export interface UsageQuotaObservedInterval {
+  thresholdPercent: 90 | 99.5;
+  firstObservedAt: string;
+  lastObservedAt: string;
+  peakUsedPercent: number;
+}
+
 export interface UsageQuotaWindowHistory {
   windowKey: string;
   label: string;
@@ -173,6 +181,9 @@ export interface UsageQuotaWindowHistory {
   peakUsedPercent: number | null;
   consumedDeltaPercent: number | null;
   resetEvents: string[];
+  /** Absent on older Hosts. These observations do not indicate execution failures. */
+  observedIntervals?: UsageQuotaObservedInterval[];
+  /** Number of observed runs at or above 99.5%. */
   capHitCount: number;
   capHitDates: string[];
   points: UsageQuotaHistoryPoint[];
@@ -181,6 +192,68 @@ export interface UsageQuotaWindowHistory {
 export interface UsageQuotaHistoryBackend {
   backend: BackendKind;
   windows: UsageQuotaWindowHistory[];
+}
+
+/** Providers may report quota even when the ledger contains no turns in range. */
+export function quotaOnlyProviders(summary: UsageAnalyticsSummaryResponse) {
+  return (summary.quotaHistory ?? []).filter(entry =>
+    entry.windows.length > 0 && !summary.byBackend.some(row => row.backend === entry.backend)
+  );
+}
+
+/** Host timestamps are normalized to UTC. Keep chart bounds and event times in that zone. */
+export function quotaTime(iso: string): string {
+  return iso.slice(0, 19).replace("T", " ");
+}
+
+/** Shared 300 x 100 plot, with a fixed 0–100% scale and elapsed time on the x axis. */
+export function quotaTrend(win: UsageQuotaWindowHistory) {
+  const { points } = win;
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (!first || !last) return null;
+  const start = Date.parse(first.observedAt);
+  const span = Date.parse(last.observedAt) - start;
+  const resets = new Set(win.resetEvents);
+  const markers: number[] = [];
+  const line = points.map(point => {
+    const x = span > 0 ? 300 * (Date.parse(point.observedAt) - start) / span : 150;
+    if (resets.has(point.observedAt)) markers.push(x);
+    return `${x.toFixed(2)},${100 - Math.min(100, Math.max(0, point.usedPercent))}`;
+  });
+  return {
+    line: line.join(" "),
+    markers,
+    from: quotaTime(first.observedAt).slice(0, 16),
+    to: quotaTime(last.observedAt).slice(0, 16),
+    single: points.length === 1 ? 100 - first.usedPercent : null
+  };
+}
+
+export function quotaHistoryLines(win: UsageQuotaWindowHistory, locale: "ja" | "en") {
+  const ja = locale === "ja";
+  const lines: string[] = [];
+  if (win.latestResetsAt) {
+    lines.push(`${ja ? "リセット予定" : "Scheduled reset"} · ${quotaTime(win.latestResetsAt)}`);
+  }
+  const resets = ja ? "推定リセット（観測時刻）" : "Inferred resets";
+  lines.push(`${resets} · ${win.resetEvents.length}`);
+  for (const time of [...win.resetEvents].reverse()) lines.push(quotaTime(time));
+
+  if (!win.observedIntervals) {
+    lines.push(ja ? "このホストは到達区間を未提供" : "Observation intervals unavailable on this Host");
+    return lines;
+  }
+  for (const threshold of [90, 99.5]) {
+    const runs = win.observedIntervals.filter(run => run.thresholdPercent === threshold);
+    const label = threshold === 90 ? "≥90%" : "100% (≥99.5%)";
+    lines.push(`${label} ${ja ? "観測区間" : "observed runs"} · ${runs.length}`);
+    for (const run of runs.reverse()) {
+      const end = run.lastObservedAt === run.firstObservedAt ? "" : " – " + quotaTime(run.lastObservedAt);
+      lines.push(`${quotaTime(run.firstObservedAt)}${end} · ${ja ? "最大" : "peak"} ${run.peakUsedPercent}%`);
+    }
+  }
+  return lines;
 }
 
 export interface UsageAnalyticsInsight {
