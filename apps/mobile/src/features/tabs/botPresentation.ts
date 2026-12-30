@@ -1,8 +1,4 @@
-import {
-  botAgo, botAutomationLiveness, botCreationPrompt, botWorkRows,
-  type BotMessageRoute, type BotMessageRouteChange, type BotMessagingDiffConflict, type BotMessagingDocumentDiff,
-  type BotNeedsYouItem, type BotSummary, type BotWorkThread
-} from "@nexus/client/bots";
+import { botAgo, botAutomationLiveness, botCreationPrompt, botWorkRows, type BotNeedsYouItem, type BotWorkThread } from "@nexus/client/bots";
 import type { TimelineEntry } from "@nexus/client/timeline";
 import type { ConversationSummary } from "@nexus/client/types";
 import { parseServerTimestamp } from "@nexus/client/time";
@@ -66,72 +62,5 @@ export function automationStatus(automation: Parameters<typeof botAutomationLive
     case "paused": return { ...status, text: ago ? "一時停止中 · 前回 " + ago : "一時停止中" };
     case "error": return { ...status, text: "✕ エラー · " + (automation.lastError ?? "不明") + " · " + ago };
     case "ok": return { ...status, text: "✓ " + ago + (automation.lastStatus === "skipped" ? " · スキップ" : "に実行") };
-  }
-}
-
-export function botMessagingBotLabel(bots: readonly Pick<BotSummary, "id" | "name" | "slug">[], id: string): string {
-  const bot = bots.find(item => item.id === id);
-  return bot ? bot.name || `@${bot.slug}` : id;
-}
-
-export function botMessagingActorLabel(
-  actorType: BotMessageRouteChange["actorType"],
-  actorBotId: string | null,
-  bots: readonly Pick<BotSummary, "id" | "name" | "slug">[],
-  japanese: boolean
-): string {
-  if (actorType === "operator") return japanese ? "Operator" : "Operator";
-  if (actorType === "delete") {
-    const name = actorBotId ? botMessagingBotLabel(bots, actorBotId) : null;
-    return japanese ? (name ? `Bot削除 · ${name}` : "Bot削除") : (name ? `Bot deleted · ${name}` : "Bot deleted");
-  }
-  const name = actorBotId ? botMessagingBotLabel(bots, actorBotId) : null;
-  return name ? `Bot · ${name}` : "Bot";
-}
-
-export function botMessagingRouteSummary(
-  route: Pick<BotMessageRoute, "enabled" | "kinds" | "allowReply" | "disabledBy">,
-  japanese: boolean
-): string {
-  if (!route.enabled) {
-    return route.disabledBy === "operator"
-      ? (japanese ? "停止中（operator保護）" : "Stopped (operator)")
-      : (japanese ? "停止中" : "Stopped");
-  }
-  const reply = route.allowReply
-    ? (japanese ? "返信許可" : "reply allowed")
-    : (japanese ? "返信なし" : "no reply");
-  return `${route.kinds.join(", ")} · ${reply}`;
-}
-
-export function botMessagingDiffSummary(diff: BotMessagingDocumentDiff, japanese: boolean): string {
-  const parts: string[] = [];
-  if (diff.enabledChanged) {
-    parts.push(diff.afterEnabled
-      ? (japanese ? "全体通信を再開" : "Messaging resumed")
-      : (japanese ? "全体通信を停止" : "Messaging paused"));
-  }
-  if (diff.added.length) parts.push(japanese ? `追加 ${diff.added.length}` : `+${diff.added.length} added`);
-  if (diff.changed.length) parts.push(japanese ? `変更 ${diff.changed.length}` : `~${diff.changed.length} changed`);
-  if (diff.removed.length) parts.push(japanese ? `削除 ${diff.removed.length}` : `-${diff.removed.length} removed`);
-  return parts.length ? parts.join(" · ") : (japanese ? "ルート変更なし" : "No route changes");
-}
-
-export function botMessagingConflictText(
-  conflict: BotMessagingDiffConflict,
-  bots: readonly Pick<BotSummary, "id" | "name" | "slug">[],
-  japanese: boolean
-): string {
-  switch (conflict.kind) {
-    case "global_disabled":
-      return japanese ? "全体通信が operator により停止保護されています。" : "Global messaging is stopped by operator protection.";
-    case "operator_disabled": {
-      const pair = `${botMessagingBotLabel(bots, conflict.from)} → ${botMessagingBotLabel(bots, conflict.to)}`;
-      return japanese ? `${pair} は operator により停止保護されています。` : `${pair} is stopped by operator protection.`;
-    }
-    case "reply_locked": {
-      const pair = `${botMessagingBotLabel(bots, conflict.from)} → ${botMessagingBotLabel(bots, conflict.to)}`;
-      return japanese ? `${pair} の返信禁止は operator により保護されています。` : `${pair} has replies locked off by operator.`;
-    }
   }
 }

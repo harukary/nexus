@@ -3,7 +3,7 @@ import { useRouter } from "expo-router";
 import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeftRight, Bot, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Pause, Play, Plus, X } from "lucide-react-native";
+import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Pause, Play, Plus, X } from "lucide-react-native";
 import {
   BOT_NEEDS_YOU_LABELS, botNeedsYouText, botNoticeText, orderBots, selectedBot,
   type BotDetail, type BotNeedsYouItem, type BotSummary, type BotWorkRow
@@ -31,7 +31,6 @@ import {
   assignedWorkRows, automationStatus, botAttention, creationDraft, initialBotSheetView, isSetAside, lastPersonInputAt, nextAsk, workTime,
   type BotAskItem
 } from "./botPresentation";
-import { BotMessagingView, useMobileBotMessagingProposalCount } from "./BotMessagingView";
 
 type Segment = "work" | "setup";
 type Localize = (ja: string, en: string) => string;
@@ -410,7 +409,7 @@ function LimitSheet({ host, detail, onClose }: { host: HostConnection; detail: B
   </BottomSheetModal>;
 }
 
-function SetupSegment({ host, detail, onDeleted, onOpenMessaging }: { host: HostConnection; detail: BotDetail; onDeleted: () => void; onOpenMessaging: () => void }) {
+function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detail: BotDetail; onDeleted: () => void }) {
   const L = useL();
   const { busy, run } = useBotAction(host.profile.serverId);
   const { theme: { colors, radius } } = useTheme();
@@ -440,7 +439,6 @@ function SetupSegment({ host, detail, onDeleted, onOpenMessaging }: { host: Host
     <Section title={L("動作", "Behavior")} />
     <Line title={L("対象プロジェクト", "Target Projects")} sub={bot.projectIds === null ? L("すべて", "All") : L(`${bot.projectIds.length}件`, `${bot.projectIds.length} selected`)} onPress={() => setSheet("projects")} />
     <Line title={L("1日の起動上限", "Daily wake limit")} sub={String(bot.dailyWakeLimit)} onPress={() => setSheet("limit")} />
-    <Line title={L("Bot間通信ルート", "Messaging routes")} sub={L("許可ルール・提案承認・変更履歴", "Route permissions, proposals & history")} onPress={onOpenMessaging} />
     <View style={styles.body}>
       <Button danger label="Stop All" disabled={disabled} onPress={() => confirm("Stop All", L("Botを一時停止し、実行中の作業を中断します。", "Pause the Bot and interrupt its running work."), "Stop All",
         () => void run(async () => partial((await client!.stopAllBot(bot.id)).failed.length)))} />
@@ -459,7 +457,7 @@ function SetupSegment({ host, detail, onDeleted, onOpenMessaging }: { host: Host
   </ScrollView>;
 }
 
-type SheetState = { view: "detail"; botId: string } | { view: "bots" } | { view: "needs" } | { view: "messaging" };
+type SheetState = { view: "detail"; botId: string } | { view: "bots" } | { view: "needs" };
 
 const BOT_FAB_INSET = 48;
 
@@ -506,7 +504,6 @@ function BotDetailView({
   onBack,
   onClose,
   onOpen,
-  onOpenMessaging,
   onDeleted
 }: {
   host: HostConnection;
@@ -516,7 +513,6 @@ function BotDetailView({
   onBack: () => void;
   onClose: () => void;
   onOpen: Open;
-  onOpenMessaging: () => void;
   onDeleted: (deletedId: string) => void;
 }) {
   const { theme: { colors } } = useTheme();
@@ -579,7 +575,7 @@ function BotDetailView({
     </View>
     {detailQuery.isError ? <View style={styles.body}><Button label={L("最新の状態を取得できません · 再試行", "Unable to refresh · Retry")} onPress={() => void detailQuery.refetch()} /></View> : null}
     {detail ? segment === "work" ? <WorkSegment host={host} detail={detail} onOpen={onOpen} />
-      : <SetupSegment host={host} detail={detail} onDeleted={() => onDeleted(bot.id)} onOpenMessaging={onOpenMessaging} />
+      : <SetupSegment host={host} detail={detail} onDeleted={() => onDeleted(bot.id)} />
       : !detailQuery.isError ? <ActivityIndicator style={styles.body} color={colors.accent.text} /> : null}
   </>;
 }
@@ -628,13 +624,12 @@ function BotMenuSheet({
   const { theme: { colors, radius } } = useTheme();
   const insets = useSafeAreaInsets();
   const L = useL();
-  const proposalCount = useMobileBotMessagingProposalCount(host, active);
   const listScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   useEffect(() => {
     if (sheet.view === "bots") listScrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [sheet.view, serverId]);
   const onRequestClose = () => {
-    if (sheet.view === "needs" || sheet.view === "messaging") onNavigate({ view: "bots" });
+    if (sheet.view === "needs") onNavigate({ view: "bots" });
     else onClose();
   };
   const inspectedBot = sheet.view === "detail"
@@ -660,17 +655,7 @@ function BotMenuSheet({
             onBack={() => onNavigate({ view: "bots" })}
             onClose={onClose}
             onOpen={onOpen}
-            onOpenMessaging={() => onNavigate({ view: "messaging" })}
             onDeleted={onDeleted}
-          />
-        ) : sheet.view === "messaging" ? (
-          <BotMessagingView
-            key={serverId}
-            host={host}
-            bots={bots}
-            active={active}
-            onBack={() => onNavigate({ view: "bots" })}
-            onClose={onClose}
           />
         ) : sheet.view === "needs" ? (
           <>
@@ -722,19 +707,6 @@ function BotMenuSheet({
                   tabs={hosts.map(item => ({ id: item.profile.serverId, label: item.profile.displayName, count: needsFor(item)?.totalCount || undefined }))} />
               </View>
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={L("Bot間通信ルート", "Messaging routes")}
-              onPress={() => onNavigate({ view: "messaging" })}
-              style={({ pressed }) => [styles.messagingEntry, { backgroundColor: colors.bg.subtle, opacity: pressed ? 0.8 : 1 }]}
-            >
-              <ArrowLeftRight size={15} color={colors.fg.primary} />
-              <Text style={{ color: colors.fg.primary, fontWeight: "600", fontSize: 14, flex: 1 }}>
-                {L("通信ルート設定", "Messaging routes")}
-              </Text>
-              {proposalCount > 0 ? <InlineCountBadge count={proposalCount} /> : null}
-              <ChevronRight size={15} color={colors.fg.secondary} />
-            </Pressable>
             <ScrollView ref={listScrollRef} contentContainerStyle={styles.botListContent}>
               {!bots.length ? unavailable : bots.map(item => {
                 const current = item.id === activeBot?.id;
@@ -956,7 +928,6 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: "row", alignItems: "center" },
   inlineDot: { width: 7, height: 7, borderRadius: 4, marginLeft: 3 },
   needsBanner: { marginHorizontal: 14, marginTop: 12, marginBottom: 4, minHeight: 44, borderRadius: 12, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 8 },
-  messagingEntry: { marginHorizontal: 14, marginTop: 10, marginBottom: 2, minHeight: 44, borderRadius: 12, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 8 },
   hostTabsWrap: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 2 },
   botListContent: { paddingHorizontal: 10, paddingVertical: 8, gap: 4 },
   sheetScroll: { padding: 16, gap: 12 },

@@ -923,24 +923,6 @@ mark{background:color-mix(in srgb,#ffd54a 55%,transparent);color:inherit;border-
 .bots-header{position:relative;z-index:5}
 .bots-header-title{display:flex;align-items:center;gap:8px;min-width:0}
 .bots-header-actions{display:flex;align-items:center;gap:8px;flex:none;margin-left:auto}
-.bots-messaging-toggle{min-height:28px;padding:4px 10px;gap:5px;border-radius:var(--r-pill);font-size:12px}
-.bots-messaging-toggle.has-proposals{border-color:color-mix(in srgb,var(--attention) 40%,transparent);color:var(--attention)}
-.bot-msg-panel{display:grid;gap:14px}
-.bot-msg-section{display:grid;gap:8px}
-.bot-msg-list{display:grid;gap:8px}
-.bot-msg-status-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.bot-msg-badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:var(--r-pill);font-size:11px;font-weight:600;background:var(--subtle);color:var(--muted)}
-.bot-msg-badge.is-active{background:color-mix(in srgb,var(--running) 12%,transparent);color:var(--running)}
-.bot-msg-badge.is-protected{background:color-mix(in srgb,var(--attention) 14%,transparent);color:var(--attention)}
-.bot-msg-route-row,.bot-msg-change-row{align-items:center;gap:12px}
-.bot-msg-route-main{display:grid;gap:3px;min-width:0;flex:1}
-.bot-msg-route-direction{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.bot-msg-diff{display:grid;gap:4px;font-size:12.5px}
-.bot-msg-diff-line{padding:4px 8px;border-radius:var(--r-sm);background:var(--subtle);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;overflow-wrap:anywhere}
-.bot-msg-diff-line.is-added{color:var(--running)}
-.bot-msg-diff-line.is-removed{color:var(--danger)}
-.bot-msg-diff-line.is-conflict{display:flex;align-items:center;gap:6px;color:var(--attention);background:color-mix(in srgb,var(--attention) 12%,transparent)}
-.bot-msg-error{align-items:center;justify-content:space-between;gap:10px}
 .bots-view .page-header select{width:auto}
 .bots-pills{display:flex;flex-wrap:wrap;gap:6px;padding:10px 24px 0;flex:none}
 .bots-pill{min-height:30px;padding:4px 12px;border:1px solid var(--control-border);border-radius:var(--r-pill);font-size:12.5px;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

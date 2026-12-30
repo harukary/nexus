@@ -113,14 +113,6 @@ async function create(name) {
     ],hasMore:false,nextCursor:null})
   }});
   fixtures.push(ctx);
-  if(process.env.NEXUS_BOT_MESSAGING_FIXTURE==="1"&&name==="Beta"){
-    // Simulate a legacy/unsupported Host denying messaging routes with 403 device_scope_forbidden.
-    ctx.app.addHook("onRequest",async(request,reply)=>{
-      if(request.url.split("?")[0].startsWith("/api/bots/messaging/")){
-        return reply.code(403).send({error:"device_scope_forbidden"});
-      }
-    });
-  }
   const common=path.join(ctx.env.NEXUS_HOME,"global");
   fs.mkdirSync(path.join(common,"skills"),{recursive:true});
   fs.writeFileSync(path.join(common,"AGENTS.md"),"# Common fixture instructions\n");
@@ -275,20 +267,10 @@ async function create(name) {
     repo.acceptedSend({workspaceId,conversationId:home,actorId:"bot-wake:"+leader.id,requestId:wakeReq,origin:"system",inputKey:wakeReq,text:wakePrompt,backendKind:"codex",backendSessionId:"fixture-home-peer",turnId:"turn-peer-1",mode:"start"});
     repo.upsertOutput({workspaceId,conversationId:home,generation:0,backendKind:"codex",backendSessionId:"fixture-home-peer",turnId:"turn-peer-1",itemKey:"peer-reply",phase:"final",text:"Reviewed Kaizen's handoff.",mediaUrls:[],sourceKey:"peer-reply-final"});
     repo.markTurn({workspaceId,backendKind:"codex",backendSessionId:"fixture-home-peer",turnId:"turn-peer-1",status:"completed"});
-    // Seed initial operator route (rev 1) and a live human Home turn with a pending proposal at expectedRevision=1.
-    const messaging=ctx.store.bots.messaging(workspaceId);
-    messaging.routes.update({
-      action:"allow",requestId:"fixture-route-1",expectedRevision:0,
-      from:kaizen.id,to:leader.id,kinds:["info","question","handoff"],allowReply:true
-    },undefined,"device:fixture-seed");
-    const propReq="fixture-proposal-start";
-    repo.reserveSend({workspaceId,conversationId:home,actorId:"authenticated_operator",requestId:propReq,requestHash:propReq});
-    repo.acceptedSend({workspaceId,conversationId:home,actorId:"authenticated_operator",requestId:propReq,origin:"human",inputKey:propReq,text:"Allow Nex to send info to Kaizen.",backendKind:"codex",backendSessionId:"fixture-home-peer",turnId:"turn-proposal-live",mode:"start"});
-    const liveLeader=ctx.store.bots.getBot(workspaceId,leader.id);
-    messaging.routes.update({
-      action:"allow",requestId:"fixture-proposal-1",expectedRevision:1,
-      from:leader.id,to:kaizen.id,kinds:["info"],allowReply:false
-    },liveLeader);
+    const humanReq="fixture-human-start";
+    repo.reserveSend({workspaceId,conversationId:home,actorId:"authenticated_operator",requestId:humanReq,requestHash:humanReq});
+    repo.acceptedSend({workspaceId,conversationId:home,actorId:"authenticated_operator",requestId:humanReq,origin:"human",inputKey:humanReq,text:"Check Kaizen's release handoff.",backendKind:"codex",backendSessionId:"fixture-home-peer",turnId:"turn-human-1",mode:"start"});
+    repo.markTurn({workspaceId,backendKind:"codex",backendSessionId:"fixture-home-peer",turnId:"turn-human-1",status:"completed"});
   }
   if(process.env.NEXUS_ANALYTICS_FIXTURE==="1"&&name==="Alpha"){
     const coreRoot=path.join(allowed,"nexus-core");

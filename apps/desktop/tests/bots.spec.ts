@@ -75,7 +75,7 @@ test("closes a Bot question without answering and keeps memory undo only in Setu
   }
 });
 
-test("manages Bot messaging routes, proposals, operator protection, revert, unsupported 403 and peer_bot Home display",async()=>{
+test("renders peer_bot messages distinctly in Home chat without any messaging routes UI",async()=>{
   const profile=await mkdtemp(join(tmpdir(),"nexus-desktop-bot-msg-"));
   const fixture=spawn(process.execPath,["--import","tsx",resolve("tests/fixture-daemon.mjs")],
     {cwd:resolve("../.."),stdio:["pipe","pipe","pipe"],env:{...process.env,NEXUS_BOT_MESSAGING_FIXTURE:"1"}});
@@ -88,16 +88,11 @@ test("manages Bot messaging routes, proposals, operator protection, revert, unsu
     });
     app=await electron.launch({args:[resolve("."),"--user-data-dir="+profile]});
     const page=await app.firstWindow();
-    // Connect both Alpha (paired device allowed without env pin) and Beta (legacy 403).
     await page.getByRole("button",{name:"Connect a host",exact:true}).click();
     await page.getByLabel("Connection name").fill(hosts[0]!.name);
     await page.getByLabel("Pairing JSON").fill(hosts[0]!.qrPayload);
     await page.getByRole("button",{name:"Connect host",exact:true}).click();
     await expect(page.locator('.status-host[title="'+hosts[0]!.name+' · connected"]')).toBeVisible({timeout:15000});
-    await page.getByLabel("Connection name").fill(hosts[1]!.name);
-    await page.getByLabel("Pairing JSON").fill(hosts[1]!.qrPayload);
-    await page.getByRole("button",{name:"Connect host",exact:true}).click();
-    await expect(page.locator('.status-host[title="'+hosts[1]!.name+' · connected"]')).toBeVisible({timeout:15000});
 
     await page.getByRole("button",{name:"Bots",exact:true}).click();
     const view=page.locator(".bots-view");
@@ -108,41 +103,11 @@ test("manages Bot messaging routes, proposals, operator protection, revert, unsu
     await expect(peerCard).toContainText("handoff");
     await expect(peerCard).toContainText("Release audit handoff");
     await expect(peerCard).toContainText("All local checks passed.");
-    await expect(view.locator(".message.user")).toHaveCount(1); // Only the live human input, not the peer wake.
+    await expect(view.locator(".message.user")).toHaveCount(1); // Only the human input, not the peer wake.
 
-    // Open Messaging routes panel on Alpha (badge shows 1 pending proposal).
-    await view.getByRole("button",{name:/Messaging · 1/}).click();
-    await expect(view.getByRole("heading",{name:"Messaging routes",exact:true})).toBeVisible();
-    await expect(view.getByText(/Revision 1 · Default action:/)).toBeVisible();
-    await expect(view.getByText("Proposal from Nex")).toBeVisible();
-    await expect(view.getByText(/\+ Nex → Kaizen/)).toBeVisible();
-
-    // Approve pending proposal (advances to rev 2).
-    await view.getByRole("button",{name:"Approve",exact:true}).click();
-    await expect(view.getByText(/Revision 2 · Default action:/)).toBeVisible();
-    await expect(view.getByText("Routes (2)")).toBeVisible();
-
-    // Stop one direction -> shows operator protection badge (advances to rev 3).
-    const firstRoute=view.locator(".bot-msg-route-row").first();
-    await firstRoute.getByRole("button",{name:"Stop",exact:true}).click();
-    await expect(view.getByText(/Revision 3 · Default action:/)).toBeVisible();
-    await expect(view.getByText("Stopped · Protected (operator)")).toBeVisible();
-
-    // Global pause -> protected global pause badge (advances to rev 4), then revert back to rev 5.
-    await view.getByRole("button",{name:"Pause all",exact:true}).click();
-    await expect(view.getByText("Messaging paused",{exact:true})).toBeVisible();
-    await expect(view.getByText("Protected · operator",{exact:true})).toBeVisible();
-    await expect(view.getByText(/Revision 4 · Default action:/)).toBeVisible();
-    await view.getByRole("button",{name:"Revert",exact:true}).click();
-    await expect(view.getByText("Messaging enabled",{exact:true})).toBeVisible();
-    await expect(view.getByText(/Revision 5 · Default action:/)).toBeVisible();
-
-    // Switch to Beta (unsupported 403 host) -> gentle unavailable guidance without breaking Bots.
-    await page.locator(".sidebar").getByRole("button",{name:"Beta"}).click();
-    await expect(view.getByText("Messaging routes unavailable on this host")).toBeVisible();
-    await expect(view.getByText(/Update the host to manage routes/)).toBeVisible();
-    await view.getByRole("button",{name:/Back to/}).click();
-    await expect(view.getByRole("tab",{name:"Chat",exact:true})).toBeVisible();
+    // Route configuration UI, button, and badges are abolished.
+    await expect(view.getByRole("button",{name:/Messaging/})).toHaveCount(0);
+    await expect(view.getByRole("heading",{name:"Messaging routes"})).toHaveCount(0);
   }finally{
     await app?.close();
     fixture.kill();
