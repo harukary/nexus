@@ -202,23 +202,38 @@ export class BotWakeRuntime {
     const prompt = wakes[0]!.batchPrompt!;
     const backend = this.deps.resolveBackend?.(home);
     const overrides = this.deps.resolveOverrides?.(home);
+    let dispatching = false;
     try {
       const result = await conversations.send({
         conversationId: home, message: prompt, actorId, clientRequestId: requestId,
         // Not "bot" or "human", so Bot wakes never fire input or turn Event triggers.
         origin: "system", inputKey: requestId, requireStart: true,
         ...(backend ? { backend } : {}), ...(overrides ? { overrides } : {}),
-        // Runs under the Home lock immediately before the native send.
-        beforeDispatch: () => store.bots.transaction(() => {
-          if (this.admission(botId, batchId, claim, wakes) !== "send" || store.bots.runningTurnIds(workspaceId, home).length) {
-            throw new BackendMessageNotSentError("bot_wake_stale");
-          }
-          for (const wake of wakes) {
-            if (!store.bots.transitionWake({ id: wake.id, from: "claimed", to: "dispatching", sendRequestId: requestId })) {
+        // Runs under the Home lock before forwarding and again right before each backend send.
+        beforeDispatch: () => {
+          store.bots.transaction(() => {
+            if (this.admission(botId, batchId, claim, wakes, dispatching ? requestId : undefined) !== "send" ||
+                store.bots.runningTurnIds(workspaceId, home).length) {
               throw new BackendMessageNotSentError("bot_wake_stale");
             }
-          }
-        })
+            if (dispatching) {
+              const current = new Map(store.bots.listBatch(botId, batchId).map(item => [item.id, item]));
+              if (wakes.some(wake => {
+                const row = current.get(wake.id);
+                return !row || row.state !== "dispatching" || row.sendRequestId !== requestId;
+              })) {
+                throw new BackendMessageNotSentError("bot_wake_stale");
+              }
+              return;
+            }
+            for (const wake of wakes) {
+              if (!store.bots.transitionWake({ id: wake.id, from: "claimed", to: "dispatching", sendRequestId: requestId })) {
+                throw new BackendMessageNotSentError("bot_wake_stale");
+              }
+            }
+          });
+          dispatching = true;
+        }
       });
       return this.settle(botId, batchId, result.status === "accepted" ? "accepted" : "uncertain");
     } catch (error) {
@@ -235,12 +250,12 @@ export class BotWakeRuntime {
     }
   }
 
-  private admission(botId: string, batchId: string, claim: Claim | undefined, wakes: BotWakeRecord[]): "send" | "defer" | "cancel" {
+  private admission(botId: string, batchId: string, claim: Claim | undefined, wakes: BotWakeRecord[], sendRequestId?: string): "send" | "defer" | "cancel" {
     const bot = this.deps.store.bots.getBot(this.deps.workspaceId, botId);
     if (!bot || bot.status === "deleted") return "cancel";
     if (!claim || bot.pausedAt || bot.revision !== claim.revision || bot.homeConversationId !== claim.homeConversationId) return "defer";
     if (this.deps.canDispatch && !this.deps.canDispatch()) return "defer";
-    if (!this.messages.admitted(wakes)) return "defer";
+    if (!this.messages.admitted(wakes, sendRequestId)) return "defer";
     const home = this.deps.store.conversations.get(this.deps.workspaceId, claim.homeConversationId);
     if (!home || home.archivedAt || home.executionClosedAt) return "defer";
     if (wakes.some(wake => isAutonomousWake(wake.reason)) && this.isDailyLimitReached(bot, batchId)) return "defer";

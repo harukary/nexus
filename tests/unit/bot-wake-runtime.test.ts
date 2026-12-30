@@ -152,6 +152,63 @@ describe("Bot wake dispatch", () => {
     expect(h.states()).toEqual(["pending"]);
   });
 
+  it("allows repeated beforeDispatch checks within the same send attempt without bot_wake_stale", async () => {
+    const h = setup();
+    h.store.bots.enqueueWake({
+      id: "w-turn", botId: h.bot.id, reason: "turn_completed", sourceKey: "turn:work:t1",
+      payloadJson: JSON.stringify({ conversationId: "work", turnId: "t1", status: "completed" })
+    });
+    let checks = 0;
+    h.forward.mockImplementationOnce(async input => {
+      // Mirrors backend-forwarder + adapter pre-send + adapter recovery retry hooks.
+      input.beforeDispatch?.();
+      checks += 1;
+      input.beforeDispatch?.();
+      checks += 1;
+      input.beforeDispatch?.();
+      checks += 1;
+      return { threadId: "native-home", turnId: "turn-multi", mode: "start" as const, backend: "codex" as const };
+    });
+    await h.runtime.sweep();
+    expect(checks).toBe(3);
+    expect(h.states()).toEqual(["accepted"]);
+    expect(h.forward).toHaveBeenCalledTimes(1);
+    await h.runtime.sweep();
+    expect(h.forward).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["pause", "revision", "reset", "delete", "running_turn", "external_release"] as const)(
+    "rejects on the second beforeDispatch check when %s happens after the first check",
+    async mode => {
+      const h = setup();
+      h.enqueue("a");
+      let nativeSent = false;
+      h.forward.mockImplementationOnce(async input => {
+        input.beforeDispatch?.();
+        if (mode === "pause") h.bots.setPaused(h.bot.id, true);
+        if (mode === "revision") h.store.bots.updateBot({ workspaceId: ws, id: h.bot.id, name: "renamed" });
+        if (mode === "reset") h.store.bots.updateBot({ workspaceId: ws, id: h.bot.id, homeConversationId: "conv_replaced" });
+        if (mode === "delete") h.store.bots.updateBot({ workspaceId: ws, id: h.bot.id, status: "deleted", paused: true });
+        if (mode === "running_turn") {
+          h.store.migrate(`INSERT INTO conversation_turns(workspace_id,conversation_id,generation,backend_kind,backend_session_id,turn_id,status)
+            VALUES('${ws}','${h.home}',0,'codex','native-home','turn-concurrent','running')`);
+        }
+        if (mode === "external_release") {
+          const batchId = h.store.bots.listWakes(h.bot.id)[0]!.batchId!;
+          h.store.bots.releaseBatch(h.bot.id, batchId, "pending");
+        }
+        input.beforeDispatch?.();
+        nativeSent = true;
+        return { threadId: "native-home", turnId: "turn-never", mode: "start" as const, backend: "codex" as const };
+      });
+      const claimed = h.runtime.claimPendingBatch(h.bot.id)!;
+      const outcome = await h.runtime.dispatchBatch(h.bot.id, claimed.batchId);
+      expect(nativeSent).toBe(false);
+      expect(outcome).toBe(mode === "delete" ? "cancelled" : "pending");
+      expect(h.states()).toEqual([mode === "delete" ? "cancelled" : "pending"]);
+    }
+  );
+
   it("stops an uncertain send without retrying", async () => {
     const h = setup();
     h.enqueue("a");
