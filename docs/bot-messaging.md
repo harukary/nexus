@@ -1,6 +1,6 @@
 # Bot messaging on a local Host
 
-Active, unpaused Bots in the same workspace can send `info`, `question`, and `handoff` messages and single replies to one another by default, without per-pair route registration or route approval. Reachability is an optional tool capability, not automatic or proactive coordination. See the [Bot Skill](../global/skills/nexus-bots/SKILL.md) for CLI usage and boundaries.
+Active, unpaused Bots in the same workspace can send `info`, `question`, and `handoff` messages and single replies to one another by default, without per-pair route registration or route approval. Reachability is an optional tool capability, not automatic or proactive coordination. See the [Bot Skill](../global/skills/nexus-bots/SKILL.md) for Home boundaries and [peer message commands](../global/skills/nexus-bots/references/peer-messages.md) for CLI usage.
 
 ## Agent requests and delivery
 

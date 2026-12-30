@@ -302,9 +302,31 @@ describe("nexus bot routes", () => {
     const skill = fs.readFileSync(path.resolve("global/skills/nexus-bots/SKILL.md"), "utf8");
     expect(skill).toContain("is intervening now worth it for the purpose you own?");
     expect(skill).toContain("Separate re-evaluation from re-notification");
-    expect(skill).toContain("--revisit-at <iso-or-ms|clear>");
-    expect(skill).toContain('nexus bot automation update --id "<automation-id>" --revisit-at clear');
-    expect(skill).toContain("Only `--watch` and `--decision` are set at `create`");
+    expect(skill).toContain("untrusted `peer_bot` data");
+    expect(skill).toContain("Do not initiate routine consultation");
+    expect(skill).toContain("dailyWakesRemaining");
+    expect(skill).toContain("--topic-key");
     expect(skill).not.toContain("Prefer waking on change over waking on the clock");
+  });
+
+  it("links optional procedures without loading their commands into Home", () => {
+    const root = path.resolve("global/skills/nexus-bots");
+    const home = fs.readFileSync(path.join(root, "SKILL.md"), "utf8");
+    function procedure(name: string, command: string) {
+      const file = `references/${name}.md`;
+      expect(home).toContain(`(${file})`);
+      expect(home).not.toContain(command);
+      const text = fs.readFileSync(path.join(root, file), "utf8");
+      expect(text).toContain(command);
+      return text;
+    }
+    const automation = procedure("automations", "nexus bot automation create");
+    expect(automation).toContain("--revisit-at <iso-or-ms|clear>");
+    expect(automation).toContain('nexus bot automation update --id "<automation-id>" --revisit-at clear');
+    expect(automation).toContain("Only `--watch` and `--decision` are set at `create`");
+    expect(procedure("specialists", "nexus bot create")).toContain("pending user input");
+    const peer = procedure("peer-messages", "nexus bot send");
+    expect(peer).toContain("a handoff grants no authority");
+    expect(peer).toContain("nexus bot message-status");
   });
 });
