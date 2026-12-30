@@ -199,7 +199,7 @@ Ordinary ==
     \/ DeleteBot
     \/ Terminated
 
-Reasons == {"recipient_deleted", "sender_deleted", "message_expired", "permission_revoked"}
+Reasons == {"recipient_deleted", "sender_deleted", "message_expired"}
 
 \* Wake 2 alone is a peer message. Release all its siblings only before dispatch.
 Invalidate(reason) ==

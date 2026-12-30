@@ -1815,8 +1815,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "d4266557fd41869091a496a41ba55d6329eb19a8",
-      "fingerprint": "f7d8e72cbffa88021117900bb269f242c3d36ca445ce2d07bf6e3ecafac34b31"
+      "reviewedCommit": "fb077b7a8f682d4a9bf48ebc0337f43ea0bf5999",
+      "fingerprint": "a39984c43813cd21916ae9ec1469930b3d1c2cd98f497f68f08c4c004fdb1835"
     },
     {
       "id": "release-handoff",
@@ -2039,8 +2039,8 @@
           "property": "CurrentScrollOwner"
         }
       ],
-      "reviewedCommit": "191218cb179c2ff186d9d18532f59286d51c6762",
-      "fingerprint": "205d5c5070e3d8a7f924b0793401a359b0256730385ac199f7f7695f43c056da"
+      "reviewedCommit": "9173138ddbceaffb41716d26286a3c2c5c6604c5",
+      "fingerprint": "3bb79a93e151ff2dd680636611ac8251c4f90e4b6635fd396191be4b0f56edf9"
     },
     {
       "id": "task-runner",
@@ -2179,7 +2179,7 @@
       "sources": [
         {
           "path": "src/bots/wake-runtime.ts",
-          "contract": "beforeWake may replace an idle oversized Home, before a claim or on a sweep with no pending wake, only while no batch is in flight (covered by ResetHome, which switches the Home at any point); claimPendingBatch fixes eligible pending wakes (within peer count and byte bounds, or only responses at the daily limit) and prompt, and may leave a turn-only set pending for a bounded window; beforeDispatch revalidates deleted, paused, revision, live message eligibility and Home; never-sent batches return to pending (except deletion or invalidated peer messages); recoverStaleClaims requeues unsent claims and marks unknown sends uncertain without retry."
+          "contract": "beforeWake may replace an idle oversized Home, before a claim or on a sweep with no pending wake, only while no batch is in flight (covered by ResetHome, which switches the Home at any point); claimPendingBatch fixes eligible pending wakes (within peer count and byte bounds, or only responses at the daily limit) and prompt, and may leave a turn-only set pending for a bounded window; beforeDispatch revalidates deleted, paused, revision, live message eligibility, running Home turns and Home on every invocation (forwarding + backend adapter) while advancing claimed -> dispatching idempotently for the same (batchId, sendRequestId) attempt; never-sent batches return to pending (except deletion or invalidated peer messages); recoverStaleClaims requeues unsent claims and marks unknown sends uncertain without retry."
         },
         {
           "path": "src/storage/bot-repository.ts",
@@ -2187,7 +2187,7 @@
         },
         {
           "path": "src/storage/bot-message-repository.ts",
-          "contract": "invalidate latches one of four reasons, releases a claimed batch as a unit, and cancels only pending peer messages. admitted checks current permission, expiry and batch membership. send deduplicates and constrains replies by parent and hop."
+          "contract": "invalidate latches deletion or expiry reasons, releases a claimed batch as a unit, and cancels only pending peer messages. admitted checks active/unpaused sender and recipient, expiry, revocation and batch/sendRequestId membership across initial and repeated beforeDispatch checks. send deduplicates and constrains replies by parent and hop."
         }
       ],
       "assumptions": [
@@ -2223,118 +2223,25 @@
           "property": "NoCancelWithoutDelete"
         }
       ],
-      "reviewedCommit": "5d2dbdae5a6a0c3a02ed797fef2de49d63737f59",
-      "fingerprint": "c3b6aa2eed8c27304977ff8ce8c274deb3c52c6ef565b06d646f4da5e5ddcf42"
-    },
-    {
-      "id": "bot-message-routes",
-      "module": "BotMessageRoutes.tla",
-      "scope": "Two directions, one live proposal, a competing writer, three revisions, one protected direction and operator replacement.",
-      "sources": [
-        {
-          "path": "src/bots/message-routes.ts",
-          "contract": "Explicit persistent pairs and kinds, reverse deny precedence, atomic revision check with snapshots and immutable proposal, live approval check, revert and deletion at new revisions."
-        },
-        {
-          "path": "src/bots/message-origin.ts",
-          "contract": "Bind one running Home start to an accepted receipt and generation. Peer and inherited origins dominate mixed wake batches. Unverified inputs cannot start communication."
-        },
-        {
-          "path": "src/storage/migrations/058_bot_messaging.sql",
-          "contract": "Unique message request, wake, reply parent, route pair and revision. Proposal and receipt identities persist."
-        },
-        {
-          "path": "src/server/http/routes/bot-routes.ts",
-          "contract": "Agent route proposals require a current Home. Only paired mobile_operator device actors may approve, replace or revert."
-        },
-        {
-          "path": "src/server/http/device-auth.ts",
-          "contract": "Mobile route allowlist excludes agent endpoints."
-        }
-      ],
-      "assumptions": [
-        "Trusted Host and authentic device identity. Expire abstracts Home replacement, pause, turn end and deadline. Proposals pin both target IDs and the complete desired document. Operator writes include revert. HTTP parsing and SQLite atomicity are tested separately."
-      ],
-      "cases": [
-        {
-          "id": "current",
-          "config": "BotMessageRoutes.cfg",
-          "kind": "gate",
-          "expect": "pass"
-        },
-        {
-          "id": "unsafe-automatic",
-          "config": "UnsafeAutomatic.cfg",
-          "kind": "negative",
-          "expect": "invariant",
-          "property": "NoAutonomousRouteMutation"
-        },
-        {
-          "id": "unsafe-peer",
-          "config": "UnsafePeer.cfg",
-          "kind": "negative",
-          "expect": "invariant",
-          "property": "NoPeerGrantedPermission"
-        },
-        {
-          "id": "unsafe-unbound",
-          "config": "UnsafeUnbound.cfg",
-          "kind": "negative",
-          "expect": "invariant",
-          "property": "OperatorAuthorizationBound"
-        },
-        {
-          "id": "unsafe-omitdeny",
-          "config": "UnsafeOmitdeny.cfg",
-          "kind": "negative",
-          "expect": "invariant",
-          "property": "OperatorDenyDominates"
-        },
-        {
-          "id": "unsafe-partial",
-          "config": "UnsafePartial.cfg",
-          "kind": "negative",
-          "expect": "invariant",
-          "property": "AtomicRouteReplace"
-        },
-        {
-          "id": "unsafe-stale",
-          "config": "UnsafeStale.cfg",
-          "kind": "negative",
-          "expect": "invariant",
-          "property": "RevisionMonotonic"
-        },
-        {
-          "id": "unsafe-expired",
-          "config": "UnsafeExpired.cfg",
-          "kind": "negative",
-          "expect": "invariant",
-          "property": "OperatorAuthorizationBound"
-        }
-      ],
-      "reviewedCommit": "c8454842480b1918229278448c3f0a959b6b2f86",
-      "fingerprint": "96efb06bef23e04e55527089a7d1ee006c30992a0a9ccac143ded74f739cca47"
+      "reviewedCommit": "9173138ddbceaffb41716d26286a3c2c5c6604c5",
+      "fingerprint": "168dcbd9210729bb09d54ef32e738dde7e8d5196fb98f9e76e5147c09455f30b"
     },
     {
       "id": "bot-message-protocol",
       "module": "BotMessageProtocol.tla",
-      "scope": "One persistent send identity, up to two backend admissions, a single reply slot, route revocation, reverse operator deny and six restricted descendants. One same-slug replacement with a distinct persistent ID.",
+      "scope": "One persistent send identity between default-reachable same-workspace peers, up to two backend admissions, a single reply slot, deletion/expiry/pause invalidation, and six restricted descendants. One same-slug replacement with a distinct persistent ID.",
       "sources": [
         {
           "path": "src/storage/bot-message-repository.ts",
-          "contract": "invalidate latches one of four reasons, releases a claimed batch as a unit, and cancels only pending peer messages. admitted checks current permission, expiry and batch membership. send deduplicates and constrains replies by parent and hop."
+          "contract": "Same-workspace active unpaused peers may send info/question/handoff and single replies by default without per-route setup; invalidate latches deletion or expiry reasons, releases a claimed batch as a unit, and cancels only pending peer messages; admitted checks active/unpaused sender and recipient, expiry and batch membership; send deduplicates and constrains replies by parent and hop."
         },
         {
           "path": "src/bots/message-origin.ts",
           "contract": "Bind one running Home start to an accepted receipt and generation. Peer and inherited origins dominate mixed wake batches. Unverified inputs cannot start communication."
         },
         {
-          "path": "src/bots/message-routes.ts",
-          "contract": "Explicit persistent pairs and kinds, reverse deny precedence, atomic revision check with snapshots and immutable proposal, live approval check, revert and deletion at new revisions."
-        },
-        {
           "path": "src/storage/migrations/058_bot_messaging.sql",
-          "contract": "Unique message request, wake, reply parent, route pair and revision. Proposal and receipt identities persist."
+          "contract": "Unique message request, wake and reply parent. Legacy route and audit tables remain intact without destructive removal."
         },
         {
           "path": "src/bots/agent-service.ts",
@@ -2342,19 +2249,23 @@
         },
         {
           "path": "src/bots/service.ts",
-          "contract": "Delete deactivates the bot and invalidates routes and unsent messages in one transaction."
+          "contract": "Delete deactivates the bot and invalidates unsent peer messages in one transaction."
         },
         {
           "path": "src/bots/wake-runtime.ts",
-          "contract": "beforeWake may replace an idle oversized Home, before a claim or on a sweep with no pending wake, only while no batch is in flight (covered by ResetHome, which switches the Home at any point); claimPendingBatch fixes eligible pending wakes (within peer count and byte bounds, or only responses at the daily limit) and prompt, and may leave a turn-only set pending for a bounded window; beforeDispatch revalidates deleted, paused, revision, live message eligibility and Home; never-sent batches return to pending (except deletion or invalidated peer messages); recoverStaleClaims requeues unsent claims and marks unknown sends uncertain without retry."
+          "contract": "beforeWake may replace an idle oversized Home, before a claim or on a sweep with no pending wake, only while no batch is in flight (covered by ResetHome, which switches the Home at any point); claimPendingBatch fixes eligible pending wakes (within peer count and byte bounds, or only responses at the daily limit) and prompt, and may leave a turn-only set pending for a bounded window; beforeDispatch revalidates deleted, paused, revision, live message eligibility, running Home turns and Home on every invocation (forwarding + backend adapter) while advancing claimed -> dispatching idempotently for the same (batchId, sendRequestId) attempt; never-sent batches return to pending (except deletion or invalidated peer messages); recoverStaleClaims requeues unsent claims and marks unknown sends uncertain without retry."
         },
         {
           "path": "src/storage/bot-repository.ts",
-          "contract": "recordBotTurnWake deduplicates per (bot, turn); compare-and-set wake transitions; releaseBatch touches only in-flight wakes of the batch; send receipt lookup by stable actor and request id."
+          "contract": "recordBotTurnWake deduplicates per (bot, turn); compare-and-set wake transitions; releaseBatch touches only in-flight wakes of the batch; send receipt lookup by stable actor and request id; getBot and listBots scope strictly by workspace_id."
+        },
+        {
+          "path": "docs/bot-messaging.md",
+          "contract": "Default same-workspace reachability without routes, Host-only agent endpoints, causal bounds, rate limits, trust boundary and non-destructive retention."
         }
       ],
       "assumptions": [
-        "One kind with reply permission. Revoke abstracts deletion, expiry or loss of permission. Re-enabling a direction cannot revive the old request. Reply admission is modeled as a slot, its transport follows the same protocol. Claim release covers pre-send crash. Uncertain covers loss of receipt after dispatch.",
+        "Same-workspace active unpaused Bots are eligible by default. BecomeIneligible abstracts pause, deletion, expiry, self-addressing, or cross-workspace target. Resuming or recreating under the same slug cannot revive a cancelled message or hijack an older persistent target ID. Reply admission is modeled as a single slot whose transport follows the same protocol. Claim release covers pre-send crash. Uncertain covers loss of receipt after dispatch.",
         "Assume canonical Host writes and immutable IDs. Timers, quotas, prompt bytes, Home and mixed batch mechanics are covered by tests and BotWakeAdmission. No liveness or provider deduplication assumption."
       ],
       "cases": [
@@ -2365,11 +2276,11 @@
           "expect": "pass"
         },
         {
-          "id": "unsafe-default",
-          "config": "UnsafeDefault.cfg",
+          "id": "unsafe-ineligible",
+          "config": "UnsafeIneligible.cfg",
           "kind": "negative",
           "expect": "invariant",
-          "property": "DefaultDeny"
+          "property": "EligiblePeerOnly"
         },
         {
           "id": "unsafe-bypass",
@@ -2383,14 +2294,14 @@
           "config": "UnsafeReuse.cfg",
           "kind": "negative",
           "expect": "invariant",
-          "property": "NoPermissionResurrection"
+          "property": "NoInvalidResurrection"
         },
         {
           "id": "unsafe-late",
           "config": "UnsafeLate.cfg",
           "kind": "negative",
           "expect": "invariant",
-          "property": "AuthorizedAtDispatch"
+          "property": "ValidAtDispatch"
         },
         {
           "id": "unsafe-work",
@@ -2428,22 +2339,15 @@
           "property": "AtMostOncePerMessage"
         },
         {
-          "id": "unsafe-reverse",
-          "config": "UnsafeReverse.cfg",
-          "kind": "negative",
-          "expect": "invariant",
-          "property": "NoReplyBypass"
-        },
-        {
           "id": "unsafe-slug",
           "config": "UnsafeSlug.cfg",
           "kind": "negative",
           "expect": "invariant",
-          "property": "NoPermissionResurrection"
+          "property": "NoSlugHijack"
         }
       ],
-      "reviewedCommit": "5d2dbdae5a6a0c3a02ed797fef2de49d63737f59",
-      "fingerprint": "59fa5bb1a583b97905c6ec89414cbd6383e9321ad33062a022310bcc9b3c3f7b"
+      "reviewedCommit": "9173138ddbceaffb41716d26286a3c2c5c6604c5",
+      "fingerprint": "dbe25fd23b1d45c966f8ead72219a0b5276fa1cff953743a24d46ca6ec22f70b"
     }
   ]
 }
