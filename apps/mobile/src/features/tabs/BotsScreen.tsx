@@ -1,10 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
 import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, BellOff, Bot, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Pause, Pin, PinOff, Play, Plus, X } from "lucide-react-native";
+import { ArrowLeft, Bell, BellOff, Bot, Check, ChevronDown, MoreHorizontal, ChevronRight, ChevronUp, CircleAlert, Pause, Pin, PinOff, Play, Plus, X } from "lucide-react-native";
 import {
   BOT_NEEDS_YOU_LABELS, botHomeToolControlLabel, botHomeToolProfilePreset, botNeedsYouText, botNoticeText, botListTime, currentBotSummary, type BotListRow,
   type BotDetail, type BotHomeToolBackend, type BotHomeToolProfilePreset, type BotNeedsYouItem, type BotPreferences, type BotSummary, type BotWorkRow
@@ -12,6 +12,8 @@ import {
 import { NexusApiError } from "@nexus/client/client";
 import { HostScope, useAuth, type HostConnection } from "../../state/authStore";
 import { useLocalStore } from "../../state/localStore";
+import { useAndroidBack } from "../../utils/useAndroidBack";
+import type { SseConnectionState } from "@nexus/client/sse";
 import { useScreenActive } from "../../state/screenActivity";
 import {BOT_HOME_DETAIL_POLL_MS,BOT_OPEN_DETAIL_POLL_MS,BOT_WORK_FALLBACK_POLL_MS,BOT_WORK_THREADS_POLL_MS} from "../../utils/pollingPolicy";
 import { useTheme } from "../../theme";
@@ -29,7 +31,7 @@ import { ConversationShell } from "../conversation/ConversationShell";
 import { scheduleLabel } from "@nexus/client/scheduledTasks";
 import { ScheduledTasksSheet } from "./ScheduledTasksSheet";
 import {
-  assignedWorkRows, automationStatus, botAttention, creationDraft, initialBotSheetView, isSetAside, lastPersonInputAt, nextAsk, workTime,
+  assignedWorkRows, automationStatus, botAttention, creationDraft, botHomeStatus, isSetAside, lastPersonInputAt, nextAsk, workTime,
   parseBotView, restoredBot, type BotView, type BotAskItem
 } from "./botPresentation";
 
@@ -513,60 +515,48 @@ function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detai
   </ScrollView>;
 }
 
-type SheetState = { view: "detail"; botId: string } | { view: "bots" } | { view: "needs" };
+type SheetState = { view: "detail"; botId: string } | { view: "needs" };
 
-const BOT_FAB_INSET = 48;
-
-function InlineCountBadge({ count }: { count: number }) {
+function BotHomeHeader({ bot, status, hostName, approval, onBack, onDetails }: {
+  bot: BotSummary; status: string; hostName?: string; approval: boolean; onBack: () => void; onDetails: () => void;
+}) {
   const { theme: { colors } } = useTheme();
-  return <View style={[styles.countBadge, { backgroundColor: colors.status.attentionBg }]}>
-    <CircleAlert size={12} color={colors.status.attention} />
-    <Text maxFontSizeMultiplier={1.2} style={{ color: colors.status.attention, fontWeight: "700", fontSize: 12 }}>{count > 99 ? "99+" : count}</Text>
-  </View>;
-}
-
-function BotFab({ bot, total, onPress }: { bot: BotSummary | null; total: number; onPress: () => void }) {
-  const { theme: { colors } } = useTheme();
-  const L = useL();
-  const baseLabel = bot ? bot.name + ", " + statusLabel(bot, L) : "Bots";
-  const label = total > 0 ? `${baseLabel}, ${L(`要対応 ${total}件`, `${total} needs attention`)}` : baseLabel;
-  return (
-    <View pointerEvents="box-none" style={styles.fabOverlay}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        accessibilityHint={bot ? L("Botの詳細と切替を開く", "Open Bot details and switcher") : L("Bot一覧とホスト切替を開く", "Open Bots and host switcher")}
-        onPress={onPress}
-        style={({ pressed }) => [styles.fabTarget, { opacity: pressed ? 0.85 : 1 }]}
-      >
-        <View style={[styles.fabPill, { backgroundColor: colors.bg.raised, borderColor: colors.border.default }]}>
-          {bot ? <StatusDot bot={bot} /> : <Bot size={15} color={colors.fg.primary} />}
-          <Text numberOfLines={1} style={{ flexShrink: 1, fontWeight: "600", color: colors.fg.primary, fontSize: 15 }}>
-            {bot ? bot.name : "Bots"}
-          </Text>
-          {total > 0 ? <InlineCountBadge count={total} /> : null}
-          <ChevronDown size={15} color={colors.fg.secondary} />
-        </View>
-      </Pressable>
+  return <View style={[styles.homeHeader, { backgroundColor: colors.bg.chrome }]}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Back to Bots list" onPress={onBack} style={styles.target}>
+      <ArrowLeft size={22} color={colors.fg.primary} strokeWidth={1.75} />
+    </Pressable>
+    <View style={{ flex: 1, minWidth: 0 }}>
+      <View style={styles.row}>
+        <Text accessibilityRole="header" numberOfLines={1} ellipsizeMode="tail" maxFontSizeMultiplier={1.35}
+          style={{ flexShrink: 1, fontSize: 16, fontWeight: "600", color: colors.fg.primary }}>{bot.name}</Text>
+        {bot.muted ? <BellOff size={14} color={colors.fg.secondary} accessibilityLabel="Muted" /> : null}
+      </View>
+      <View style={styles.row}>
+        {status === "Running" ? <View style={[styles.dot, { backgroundColor: colors.status.running }]} /> : null}
+        <Text numberOfLines={1} maxFontSizeMultiplier={1.25} style={{ flex: 1, fontSize: 12, color: colors.fg.secondary }}>
+          {status}{hostName ? " · " + hostName : ""}
+        </Text>
+      </View>
     </View>
-  );
+    <Pressable accessibilityRole="button" accessibilityLabel={approval ? "Bot details, approval pending" : "Bot details"}
+      onPress={onDetails} style={styles.target}>
+      <MoreHorizontal size={22} color={colors.fg.primary} />
+      {approval ? <View style={[styles.approvalDot, { backgroundColor: colors.status.attention }]} /> : null}
+    </Pressable>
+  </View>;
 }
 
 function BotDetailView({
   host,
   baseBot,
-  total,
   active,
-  onBack,
   onClose,
   onOpen,
   onDeleted
 }: {
   host: HostConnection;
   baseBot: BotSummary;
-  total: number;
   active: boolean;
-  onBack: () => void;
   onClose: () => void;
   onOpen: Open;
   onDeleted: (deletedId: string) => void;
@@ -588,11 +578,6 @@ function BotDetailView({
   const setPreferences = (preferences: BotPreferences) => run(() => host.client!.setBotPreferences(bot.id, preferences));
   return <>
     <View style={[styles.sheetHeader, { borderBottomColor: colors.border.subtle }]}>
-      <Pressable accessibilityRole="button" accessibilityLabel={L("Bots一覧に戻る", "Back to Bots list")} onPress={onBack} style={styles.backBtn}>
-        <ChevronLeft size={19} color={colors.accent.text} />
-        <Text style={{ color: colors.accent.text, fontSize: 15, fontWeight: "600" }}>Bots</Text>
-        {total > 0 ? <View style={[styles.inlineDot, { backgroundColor: colors.status.attention }]} /> : null}
-      </Pressable>
       <View style={styles.headerActions}>
         {/* An older Host reports neither setting. */}
         {bot.pinned !== undefined ? <>
@@ -647,62 +632,11 @@ function BotDetailView({
   </>;
 }
 
-function BotMenuSheet({
-  sheet,
-  hosts,
-  host,
-  serverId,
-  bots,
-  activeBot,
-  leader,
-  total,
-  counts,
-  needsFor,
-  active,
-  unavailable,
-  setHostId,
-  onNavigate,
-  onSelectBot,
-  onCreate,
-  onOpen,
-  onClose,
-  onDeleted
-}: {
-  sheet: SheetState;
-  hosts: HostConnection[];
-  host: HostConnection;
-  serverId: string;
-  bots: BotSummary[];
-  activeBot: BotSummary | null;
-  leader: BotSummary | undefined;
-  total: number;
-  counts: Map<string, number>;
-  needsFor: (item: HostConnection) => { totalCount: number; items: BotNeedsYouItem[] } | undefined;
-  active: boolean;
-  unavailable: React.ReactNode;
-  setHostId: (id: string) => void;
-  onNavigate: (next: SheetState) => void;
-  onSelectBot: (id: string) => void;
-  onCreate: () => void;
-  onOpen: Open;
-  onClose: () => void;
-  onDeleted: (deletedId: string) => void;
-}) {
+function BotSheet({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   const { theme: { colors, radius } } = useTheme();
   const insets = useSafeAreaInsets();
   const L = useL();
-  const listScrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  useEffect(() => {
-    if (sheet.view === "bots") listScrollRef.current?.scrollTo({ y: 0, animated: false });
-  }, [sheet.view, serverId]);
-  const onRequestClose = () => {
-    if (sheet.view === "needs") onNavigate({ view: "bots" });
-    else onClose();
-  };
-  const inspectedBot = sheet.view === "detail"
-    ? (bots.find(item => item.id === sheet.botId) ?? (activeBot?.id === sheet.botId ? activeBot : null))
-    : null;
-  return <Modal visible transparent animationType="slide" statusBarTranslucent onRequestClose={onRequestClose}>
+  return <Modal visible transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
     <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: colors.bg.scrim, paddingTop: insets.top }}>
       <Pressable accessibilityLabel={L("閉じる", "Close")} style={StyleSheet.absoluteFill} onPress={onClose} />
       <View accessibilityViewIsModal style={{
@@ -712,110 +646,7 @@ function BotMenuSheet({
         <View style={styles.grabberWrap}>
           <View style={[styles.grabber, { backgroundColor: colors.border.default }]} />
         </View>
-        {sheet.view === "detail" && inspectedBot ? (
-          <BotDetailView
-            key={JSON.stringify([serverId, inspectedBot.id])}
-            host={host}
-            baseBot={inspectedBot.id === activeBot?.id ? activeBot : inspectedBot}
-            total={total}
-            active={active}
-            onBack={() => onNavigate({ view: "bots" })}
-            onClose={onClose}
-            onOpen={onOpen}
-            onDeleted={onDeleted}
-          />
-        ) : sheet.view === "needs" ? (
-          <>
-            <View style={[styles.sheetHeader, { borderBottomColor: colors.border.subtle }]}>
-              <Pressable accessibilityRole="button" accessibilityLabel={L("Bots一覧に戻る", "Back to Bots list")}
-                onPress={() => onNavigate({ view: "bots" })} style={styles.backBtn}>
-                <ChevronLeft size={19} color={colors.accent.text} />
-                <Text style={{ color: colors.accent.text, fontSize: 15, fontWeight: "600" }}>Bots</Text>
-              </Pressable>
-              <Text accessibilityRole="header" style={[styles.sheetTitle, { color: colors.fg.primary }]}>Needs you</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel={L("閉じる", "Close")} style={styles.target} onPress={onClose}>
-                <X size={20} color={colors.fg.secondary} />
-              </Pressable>
-            </View>
-            <ScrollView contentContainerStyle={styles.sheetScroll}>
-              {hosts.map(item => {
-                const items = needsFor(item)?.items;
-                return items?.length ? <NeedsGroup key={item.profile.serverId} host={item} items={items} onOpen={onOpen} /> : null;
-              })}
-              {total === 0 ? <Text style={{ color: colors.fg.secondary }}>{L("要対応の項目はありません", "Nothing needs your attention")}</Text> : null}
-            </ScrollView>
-          </>
-        ) : (
-          <>
-            <View style={[styles.sheetHeader, { borderBottomColor: colors.border.subtle }]}>
-              <Text accessibilityRole="header" style={[styles.sheetTitle, { color: colors.fg.primary, paddingLeft: 8 }]}>Bots</Text>
-              <Pressable accessibilityRole="button" accessibilityLabel={L("閉じる", "Close")} style={styles.target} onPress={onClose}>
-                <X size={20} color={colors.fg.secondary} />
-              </Pressable>
-            </View>
-            {total > 0 ? (
-              <Pressable accessibilityRole="button" accessibilityLabel={L(`要対応 ${total}件`, `Needs you ${total}`)}
-                onPress={() => onNavigate({ view: "needs" })}
-                style={({ pressed }) => [styles.needsBanner, { backgroundColor: colors.status.attentionBg, opacity: pressed ? 0.85 : 1 }]}>
-                <CircleAlert size={16} color={colors.status.attention} />
-                <Text style={{ color: colors.status.attention, fontWeight: "700", fontSize: 14 }}>
-                  {L(`要対応 ${total}件`, `Needs you · ${total}`)}
-                </Text>
-                <View style={{ flex: 1 }} />
-                <Text style={{ color: colors.status.attention, fontSize: 12, fontWeight: "600" }}>
-                  {hosts.length > 1 ? L("全ホスト横断", "All hosts") : L("確認する", "View")}
-                </Text>
-                <ChevronRight size={15} color={colors.status.attention} />
-              </Pressable>
-            ) : null}
-            {hosts.length > 1 ? (
-              <View style={styles.hostTabsWrap}>
-                <ScreenTabs compact value={serverId} onChange={setHostId}
-                  tabs={hosts.map(item => ({ id: item.profile.serverId, label: item.profile.displayName, count: needsFor(item)?.totalCount || undefined }))} />
-              </View>
-            ) : null}
-            <ScrollView ref={listScrollRef} contentContainerStyle={styles.botListContent}>
-              {!bots.length ? unavailable : bots.map(item => {
-                const current = item.id === activeBot?.id;
-                const row = current ? activeBot : item;
-                const count = counts.get(item.id) ?? 0;
-                return <View key={item.id} style={[styles.botRow, { backgroundColor: current ? colors.accent.soft : "transparent" }]}>
-                  <Pressable accessibilityRole="button" accessibilityState={{ selected: current }}
-                    onPress={() => onSelectBot(item.id)}
-                    style={({ pressed }) => [styles.botRowMain, { opacity: pressed ? 0.72 : 1 }]}>
-                    <StatusDot bot={row} />
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <View style={styles.row}>
-                        {row.pinned ? <Pin size={13} color={colors.fg.muted} accessibilityLabel={L("ピン留め中", "Pinned")} /> : null}
-                        <Text numberOfLines={1} style={{ flexShrink: 1, color: row.muted ? colors.fg.muted : colors.fg.primary, fontWeight: "600", fontSize: 15 }}>{row.name}</Text>
-                        {row.muted ? <BellOff size={13} color={colors.fg.muted} accessibilityLabel={L("ミュート中", "Muted")} /> : null}
-                        {current ? <Check size={15} color={colors.accent.text} /> : null}
-                        {count > 0 ? <InlineCountBadge count={count} /> : null}
-                      </View>
-                      <Text numberOfLines={1} style={{ color: colors.fg.secondary, fontSize: 12 }}>
-                        {statusLabel(row, L)}{row.isLeader ? " · Leader" : ""}
-                      </Text>
-                    </View>
-                  </Pressable>
-                  <Pressable accessibilityRole="button" accessibilityLabel={L(`${row.name} の詳細`, `${row.name} details`)}
-                    onPress={() => onNavigate({ view: "detail", botId: item.id })}
-                    hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
-                    style={({ pressed }) => [styles.detailPill, { backgroundColor: colors.bg.raised, borderColor: colors.border.default, opacity: pressed ? 0.75 : 1 }]}>
-                    <Text style={{ color: colors.fg.primary, fontSize: 12, fontWeight: "600" }}>{L("詳細", "Details")}</Text>
-                    <ChevronRight size={14} color={colors.fg.secondary} />
-                  </Pressable>
-                </View>;
-              })}
-            </ScrollView>
-            <View style={[styles.sheetFooter, { borderTopColor: colors.border.subtle }]}>
-              <Pressable accessibilityRole="button" disabled={!leader?.homeConversationId} onPress={onCreate}
-                style={[styles.create, { backgroundColor: colors.accent.solid, opacity: leader?.homeConversationId ? 1 : 0.5 }]}>
-                <Plus size={18} color={colors.fg.onAccent} />
-                <Text style={{ fontWeight: "600", color: colors.fg.onAccent }}>{L("新しい Bot を作る", "Create a new Bot")}</Text>
-              </Pressable>
-            </View>
-          </>
-        )}
+        {children}
       </View>
     </View>
   </Modal>;
@@ -827,7 +658,7 @@ function statusLabel(bot: BotSummary, L: Localize) {
 
 function StatusDot({ bot }: { bot: BotSummary }) {
   const { theme: { colors } } = useTheme();
-  const color = bot.pausedAt ? colors.status.attention : bot.status === "active" ? colors.status.success : colors.fg.muted;
+  const color = bot.pausedAt ? colors.status.attention : bot.running ? colors.status.running : colors.fg.muted;
   return <View style={[styles.dot, { backgroundColor: color }]} />;
 }
 
@@ -871,7 +702,8 @@ function BotConversation({ row, onPress }: { row: BotListRow; onPress: () => voi
   </Pressable>;
 }
 
-export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: {
+export function BotsScreen({ onSelectConversation, routeServerId, routeBotId, reselectRef }: {
+  reselectRef: React.Ref<() => void>;
   onSelectConversation: Open; routeServerId?: string; routeBotId?: string;
 }) {
   const { theme: { colors, radius } } = useTheme();
@@ -892,12 +724,11 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
     });
     return () => { cancelled = true; };
   }, []);
-  const remember = (target: HostConnection, botId: string | null) => {
-    const { serverId, deviceId } = target.profile;
+  const remember = useCallback(({ serverId, deviceId }: Omit<BotView, "botId">, botId: string | null) => {
     const next = { serverId, deviceId, botId };
     setView(next);
     void AsyncStorage.setItem(BOT_VIEW_KEY, JSON.stringify(next)).catch(() => undefined);
-  };
+  }, []);
   const [sheet, setSheet] = useState<SheetState | null>(null);
   const routeHost = routeBotId && routeServerId ? hosts.find(item => item.profile.serverId === routeServerId) : undefined;
   const host = routeHost ?? hosts.find(item => item.profile.serverId === view?.serverId && item.profile.deviceId === view.deviceId)
@@ -907,32 +738,43 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
   const list = needsYou.lists[index];
   const rows = needsYou.rows[index] ?? [];
   const bots = rows.map(row => row.bot);
-  const selected = routeHost && routeBotId ? bots.find(item => item.id === routeBotId) ?? null
-    : restoredBot(bots, view ?? null, host?.profile);
+  const target = routeHost && routeBotId ? { ...routeHost.profile, botId: routeBotId } : view;
+  const selected = restoredBot(list?.isPending ? undefined : bots, target ?? null, host?.profile);
   useEffect(() => {
     if (!active || !routeHost || !routeBotId) return;
     setSheet(null);
-    remember(routeHost, routeBotId);
+    remember(routeHost.profile, routeBotId);
     if (activeProfile?.serverId !== serverId) void selectProfile(serverId).catch(() => undefined);
     // Refresh Bot state even when already on /bots, so a reset Home swaps immediately.
     void queryClient.invalidateQueries({ queryKey: botKey(routeHost) });
     // Consume the tap so manual switching and a later tap on the same Bot both work.
     router.setParams({ serverId: undefined, botId: undefined });
-  }, [active, routeHost, routeBotId, serverId, activeProfile?.serverId, selectProfile, queryClient, router]);
+  }, [active, routeHost, routeBotId, serverId, activeProfile?.serverId, selectProfile, queryClient, router, remember]);
   const detail = useQuery({
     queryKey: host && selected ? [...botKey(host), "detail", selected.id] : ["bots", "none", "detail"],
     enabled: Boolean(host && selected && active),
     queryFn: ({ signal }) => host!.client!.getBot(selected!.id, signal),
     refetchInterval: active ? BOT_HOME_DETAIL_POLL_MS : false
   });
-  if (view === undefined && !routeHost) return <ActivityIndicator color={colors.accent.text} />;
-  if (!host || !list) return <Text style={[styles.empty, { color: colors.fg.secondary }]}>{L("ホストを追加してください。", "Add a host in Settings.")}</Text>;
   // A reset or pause may have reached one query before the other.
   const bot = selected && currentBotSummary(selected, detail.data);
+  const listRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const backToList = useCallback(() => {
+    Keyboard.dismiss();
+    setSheet(null);
+    if (view) remember(view, null);
+  }, [view, remember]);
+  useImperativeHandle(reselectRef, () => () => {
+    if (selected !== null) backToList();
+    else listRef.current?.scrollTo({ y: 0, animated: true });
+  }, [selected, backToList]);
+  useAndroidBack(active && selected !== null && !bot?.homeConversationId ? backToList : null);
+  if ((view === undefined && !routeHost) || selected === undefined) return <ActivityIndicator color={colors.accent.text} />;
+  if (!host || !list) return <><TabHeader /><Text style={[styles.empty, { color: colors.fg.secondary }]}>{L("ホストを追加してください。", "Add a host in Settings.")}</Text></>;
   const leader = bot?.isLeader ? bot : bots.find(item => item.isLeader);
   const homeId = bot?.homeConversationId;
   const needsFor = (item: HostConnection) => needsYou.queries[needsYou.hosts.indexOf(item)]?.data;
-  const { counts, asks } = botAttention(needsFor(host)?.items ?? [], bot?.id ?? "");
+  const { threadCount, approval, asks } = botAttention(needsFor(host)?.items ?? [], bot?.id ?? "");
   const close = () => setSheet(null);
   const openThread = (target: ConversationTarget) => {
     close();
@@ -940,10 +782,13 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
   };
   const setHostId = (id: string) => {
     const next = hosts.find(item => item.profile.serverId === id);
-    if (next) remember(next, null);
+    if (next) {
+      listRef.current?.scrollTo({ y: 0, animated: false });
+      remember(next.profile, null);
+    }
   };
   const select = (id: string | null) => {
-    remember(host, id);
+    remember(host.profile, id);
     close();
   };
   const create = async () => {
@@ -962,16 +807,11 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
       Alert.alert(L("作成依頼を用意できませんでした", "Could not prepare the request"), failureText(error, L));
     }
   };
-  const header = <TabHeader center={bot ? <Pressable accessibilityRole="button" accessibilityLabel="Back to Bots list"
-    style={styles.backBtn} onPress={() => select(null)}>
-    <ChevronLeft size={19} color={colors.accent.text} />
-    <Text style={{ color: colors.accent.text, fontWeight: "600" }}>Bots</Text>
-  </Pressable> : undefined} />;
-  const openMenu = () => {
-    Keyboard.dismiss();
-    setSheet(initialBotSheetView(bot?.id, bots.length, hosts.length));
-  };
-  const fab = <BotFab bot={bot} total={needsYou.totalCount} onPress={openMenu} />;
+  const homeHeader = ({ sseState, isRunning }: { sseState?: SseConnectionState; isRunning?: boolean } = {}) =>
+    bot && <BotHomeHeader bot={bot} hostName={hosts.length > 1 ? host.profile.displayName : undefined}
+      status={botHomeStatus(bot, threadCount, sseState, isRunning)} approval={approval} onBack={backToList}
+      onDetails={() => { Keyboard.dismiss(); setSheet({ view: "detail", botId: bot.id }); }} />;
+  const total = needsYou.totalCount;
   const unsupported = list.error instanceof NexusApiError && list.error.kind === "not_found";
   const unavailable = <View style={styles.body}>
     {list.isLoading ? <ActivityIndicator color={colors.accent.text} /> : <>
@@ -984,101 +824,74 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
 
   return <>
     {homeId ? <HostScope serverId={serverId}>
-      <ConversationShell key={homeId} conversationId={homeId} embedded={{
-        header,
-        canvasOverlay: fab,
-        timelineTopInset: BOT_FAB_INSET,
+      <ConversationShell key={JSON.stringify([...botKey(host), homeId])} conversationId={homeId} embedded={{
+        header: homeHeader,
+        onBack: backToList,
         aboveComposer: timeline =>
           <ComposerNotices key={homeId} host={host} asks={asks} detail={detail.data} homeId={homeId} timeline={timeline} />
       }}
         onOpenConversation={(conversationId, anchorMessageId) => openThread({ serverId, conversationId, anchorMessageId })} />
     </HostScope> : <View style={{ flex: 1, backgroundColor: colors.bg.chrome }}>
-      {header}
+      {bot ? homeHeader() : <TabHeader rightExtra={leader?.homeConversationId ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="New Bot" style={styles.target} onPress={() => void create()}>
+          <Plus size={22} color={colors.accent.text} />
+        </Pressable>
+      ) : null} />}
       <View style={[styles.canvas, { backgroundColor: colors.bg.canvas, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet }]}>
-        {bot ? <>{fab}<View style={{ paddingTop: BOT_FAB_INSET }}>{unavailable}</View></> : <>
-          <View style={styles.directoryHeader}>
-            <Text accessibilityRole="header" style={{ fontSize: 23, fontWeight: "700", color: colors.fg.primary }}>Bots</Text>
-            <View style={{ flex: 1 }} />
-            {needsYou.totalCount > 0 && <Pressable accessibilityRole="button" accessibilityLabel="Needs you" style={styles.target} onPress={() => setSheet({ view: "needs" })}>
-              <InlineCountBadge count={needsYou.totalCount} />
-            </Pressable>}
-            {leader?.homeConversationId && <Pressable accessibilityRole="button" accessibilityLabel="New Bot" style={styles.target} onPress={() => void create()}>
-              <Plus size={22} color={colors.accent.text} />
-            </Pressable>}
-          </View>
+        {bot ? unavailable : <>
           {hosts.length > 1 && <View style={styles.hostTabsWrap}>
-            <ScreenTabs compact value={serverId} onChange={setHostId} tabs={hosts.map(item => ({ id: item.profile.serverId, label: item.profile.displayName }))} />
+            <ScreenTabs compact value={serverId} onChange={setHostId}
+              tabs={hosts.map(item => ({ id: item.profile.serverId, label: item.profile.displayName, count: needsFor(item)?.totalCount ?? null }))} />
           </View>}
-          <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
+          {total > 0 ? <Pressable accessibilityRole="button" onPress={() => setSheet({ view: "needs" })}
+            style={[styles.needsBanner, { backgroundColor: colors.status.attentionBg }]}>
+            <CircleAlert size={16} color={colors.status.attention} />
+            <Text style={{ flex: 1, color: colors.status.attention, fontWeight: "700" }}>Needs you · {total}</Text>
+            {hosts.length > 1 ? <Text style={{ color: colors.status.attention }}>All hosts</Text> : null}
+            <ChevronRight size={15} color={colors.status.attention} />
+          </Pressable> : null}
+          <ScrollView ref={listRef} contentContainerStyle={{ paddingBottom: 24 }}>
             {rows.length ? rows.map(row => <BotConversation key={row.bot.id} row={row} onPress={() => select(row.bot.id)} />) : unavailable}
           </ScrollView>
         </>}
       </View>
     </View>}
-
-    {sheet ? <BotMenuSheet
-      sheet={sheet}
-      hosts={hosts}
-      host={host}
-      serverId={serverId}
-      bots={bots}
-      activeBot={bot}
-      leader={leader}
-      total={needsYou.totalCount}
-      counts={counts}
-      needsFor={needsFor}
-      active={active}
-      unavailable={unavailable}
-      setHostId={setHostId}
-      onNavigate={setSheet}
-      onSelectBot={select}
-      onCreate={() => void create()}
-      onOpen={openThread}
-      onClose={close}
-      onDeleted={deletedId => {
-        if (deletedId === bot?.id) select(null);
-        else setSheet({ view: "bots" });
-      }}
-    /> : null}
+    {sheet?.view === "detail" && bot?.id === sheet.botId ? <BotSheet onClose={close}>
+      <BotDetailView host={host} baseBot={bot} active={active} onClose={close} onOpen={openThread} onDeleted={backToList} />
+    </BotSheet> : null}
+    {sheet?.view === "needs" ? <BotSheet onClose={close}>
+      <View style={[styles.sheetHeader, { borderBottomColor: colors.border.subtle }]}>
+        <Text accessibilityRole="header" style={[styles.sheetTitle, { color: colors.fg.primary }]}>Needs you</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Close" style={styles.target} onPress={close}>
+          <X size={20} color={colors.fg.secondary} />
+        </Pressable>
+      </View>
+      <ScrollView contentContainerStyle={styles.sheetScroll}>
+        {hosts.map(item => {
+          const items = needsFor(item)?.items;
+          return items?.length ? <NeedsGroup key={item.profile.serverId} host={item} items={items} onOpen={openThread} /> : null;
+        })}
+        {total === 0 ? <Text style={{ color: colors.fg.secondary }}>{L("要対応の項目はありません", "Nothing needs your attention")}</Text> : null}
+      </ScrollView>
+    </BotSheet> : null}
   </>;
 }
 
 const styles = StyleSheet.create({
-  directoryHeader: { flexDirection: "row", alignItems: "center", paddingLeft: 18, paddingRight: 8, minHeight: 58 },
   conversation: { flexDirection: "row", alignItems: "center", gap: 13, paddingHorizontal: 18, paddingVertical: 13, minHeight: 78 },
   running: { position: "absolute", bottom: 0, right: 0, width: 14, height: 14, borderRadius: 7, borderWidth: 2 },
   conversationBadge: { minWidth: 22, minHeight: 22, paddingHorizontal: 5, borderRadius: 12, borderWidth: 1, alignItems: "center", justifyContent: "center" },
   canvas: { flex: 1, overflow: "hidden" },
-  fabOverlay: { position: "absolute", top: 6, left: 0, right: 0, alignItems: "center", zIndex: 10 },
-  fabTarget: { minWidth: 44, minHeight: 44, maxWidth: "84%", alignItems: "center", justifyContent: "center" },
-  fabPill: {
-    flexDirection: "row",
-    gap: 7,
-    borderRadius: 20,
-    minHeight: 36,
-    paddingHorizontal: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.12,
-    shadowRadius: 8,
-    elevation: 4
-  },
-  countBadge: { flexDirection: "row", alignItems: "center", gap: 3, borderRadius: 12, paddingHorizontal: 6, paddingVertical: 2 },
+  homeHeader: { minHeight: 52, flexDirection: "row", alignItems: "center", paddingHorizontal: 10, gap: 8 },
+  approvalDot: { position: "absolute", top: 8, right: 6, width: 8, height: 8, borderRadius: 4 },
   grabberWrap: { alignItems: "center", paddingTop: 8, paddingBottom: 2 },
   grabber: { width: 36, height: 4, borderRadius: 2 },
   sheetHeader: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   sheetTitle: { fontSize: 17, fontWeight: "700" },
-  backBtn: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 6 },
   headerActions: { flexDirection: "row", alignItems: "center" },
-  inlineDot: { width: 7, height: 7, borderRadius: 4, marginLeft: 3 },
   needsBanner: { marginHorizontal: 14, marginTop: 12, marginBottom: 4, minHeight: 44, borderRadius: 12, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 8 },
   hostTabsWrap: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 2 },
-  botListContent: { paddingHorizontal: 10, paddingVertical: 8, gap: 4 },
   sheetScroll: { padding: 16, gap: 12 },
-  sheetFooter: { paddingHorizontal: 14, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth },
   target: { minWidth: 44, minHeight: 44, maxWidth: "100%", alignItems: "center", justifyContent: "center" },
   pill: { flexDirection: "row", gap: 6, borderRadius: 20, minHeight: 34, paddingHorizontal: 13, alignItems: "center", justifyContent: "center" },
   dot: { width: 8, height: 8, borderRadius: 4 },
@@ -1086,10 +899,6 @@ const styles = StyleSheet.create({
   segment: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: 44, borderRadius: 13 },
   avatar: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center" },
   row: { flexDirection: "row", alignItems: "center", gap: 8 },
-  botRow: { flexDirection: "row", alignItems: "center", paddingLeft: 12, paddingRight: 8, minHeight: 60, gap: 8, borderRadius: 16 },
-  botRowMain: { flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 10, minHeight: 56, paddingVertical: 6 },
-  detailPill: { minHeight: 36, paddingLeft: 11, paddingRight: 7, borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, flexDirection: "row", alignItems: "center", gap: 2 },
-  create: { flexDirection: "row", gap: 6, minHeight: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
   inline: { paddingHorizontal: 12, paddingTop: 6, gap: 4 },
   ask: { paddingTop: 0, paddingRight: 0, gap: 8 },
   askHeader: { flexDirection: "row", alignItems: "center" },

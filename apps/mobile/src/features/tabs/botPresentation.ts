@@ -1,4 +1,5 @@
-import { botAgo, botAutomationLiveness, botCreationPrompt, botWorkRows, type BotNeedsYouItem, type BotWorkThread } from "@nexus/client/bots";
+import { botAgo, botAutomationLiveness, botCreationPrompt, botWorkRows, type BotSummary, type BotNeedsYouItem, type BotWorkThread } from "@nexus/client/bots";
+import type { SseConnectionState } from "@nexus/client/sse";
 import type { TimelineEntry } from "@nexus/client/timeline";
 import type { ConversationSummary } from "@nexus/client/types";
 import { parseServerTimestamp } from "@nexus/client/time";
@@ -19,8 +20,9 @@ export function parseBotView(value: string | null): BotView | null {
 }
 
 /** Never open a different Home for a deleted Bot or a re-paired Host. */
-export function restoredBot<T extends { id: string }>(bots: T[], view: BotView | null, profile?: Pick<BotView, "serverId" | "deviceId">) {
-  if (!view || view.serverId !== profile?.serverId || view.deviceId !== profile.deviceId) return null;
+export function restoredBot<T extends { id: string }>(bots: T[] | undefined, view: BotView | null, profile?: Pick<BotView, "serverId" | "deviceId">) {
+  if (!view?.botId || view.serverId !== profile?.serverId || view.deviceId !== profile.deviceId) return null;
+  if (!bots) return undefined; // Pending list. Do not flash the directory before the saved Home.
   return bots.find(bot => bot.id === view.botId) ?? null;
 }
 
@@ -34,17 +36,25 @@ export function assignedWorkRows(threads: BotWorkThread[], summaries: Conversati
   });
 }
 
-/** The list comes first when there is another Bot or Host to switch to. */
-export function initialBotSheetView(botId: string | undefined, botCount: number, hostCount: number) {
-  return botId && botCount <= 1 && hostCount <= 1 ? { view: "detail" as const, botId } : { view: "bots" as const };
+export function botHomeStatus(
+  bot: Pick<BotSummary, "pausedAt" | "status" | "homeConversationId" | "running">,
+  threadCount: number, connection?: SseConnectionState, homeRunning = false
+) {
+  if (connection === "offline" || connection === "revoked") return "Offline";
+  if (connection === "reconnecting") return "Reconnecting";
+  if (bot.pausedAt) return "Paused";
+  if (!bot.homeConversationId || bot.status === "provisioning" || connection === "connecting") return "Preparing";
+  if (threadCount) return `Needs you in Threads · ${threadCount}`;
+  return bot.running || homeRunning ? "Running" : "Online";
 }
 
 /** Items are already scoped to one host. Bot IDs can repeat across hosts. */
 export function botAttention(items: readonly BotNeedsYouItem[], botId: string) {
-  const counts = new Map<string, number>();
-  for (const item of items) counts.set(item.botId, (counts.get(item.botId) ?? 0) + 1);
-  const asks = items.filter((item): item is BotAskItem => item.kind === "bot_ask" && item.botId === botId);
-  return { counts, asks };
+  const selected = items.filter(item => item.botId === botId);
+  const asks = selected.filter((item): item is BotAskItem => item.kind === "bot_ask");
+  const threads = selected.filter(item => item.kind === "uncertain" ? item.source === "thread"
+    : item.kind !== "bot_ask" && item.threadRole === "work");
+  return { selected, asks, threadCount: threads.length, approval: threads.some(item => item.kind === "approval") };
 }
 
 export type BotAskItem = Extract<BotNeedsYouItem, { kind: "bot_ask" }>;

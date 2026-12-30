@@ -68,6 +68,7 @@ import {
 } from "@nexus/client/types";
 import { KeyboardAvoidingScreen, useKeyboardVisible } from "../../components/keyboard";
 import {RetainedPane} from "../../components/RetainedPane";
+import type { SseConnectionState } from "@nexus/client/sse";
 import { useAndroidBack } from "../../utils/useAndroidBack";
 import { conversationDisplayName } from "../../utils/conversationName";
 import {invocationKey,invocationLabel} from "../../utils/invocationReference";
@@ -163,9 +164,8 @@ export function ConversationShell({
   onBack?: () => void;
   /** The tab supplies both safe areas. Keep the Thread header for file navigation. */
   embedded?: {
-    header: React.ReactNode;
-    canvasOverlay?: React.ReactNode;
-    timelineTopInset?: number;
+    header: (state: { sseState: SseConnectionState; isRunning: boolean }) => React.ReactNode;
+    onBack: () => void;
     aboveComposer?: (timeline: readonly TimelineEntry[]) => React.ReactNode;
   };
   /** Set when a footer tab bar below this screen owns the bottom safe area inset. */
@@ -369,7 +369,6 @@ export function ConversationShell({
     queryFn: ({signal}) => apiClient!.getGitStatus(projectId!, rootId,signal)
   });
 
-  useAndroidBack(activeTab === "changes" ? showChatPane : null);
   const {timelineWindow,timeline,atBottom,anchorWindow,loadingHistory,loadingOlder,openingError,setOpeningError,
     setIgnoreOpeningAnchor,anchorUnavailable,setAnchorUnavailable,canLoadOlder,canLoadNewer,revealedMessageId,
     scrollRef,scrollTarget,maintainVisibleContentPosition,viewabilityConfig,onViewableItemsChanged,inputNavigating,canJumpInput,jumpInput,
@@ -747,7 +746,10 @@ export function ConversationShell({
   const dirtyCount = gitStatusQuery.data?.files.length ?? 0;
   const maxContentWidth = width >= 768 ? 760 : undefined;
   const showChat = activeTab === "chat" || (activeTab==="files"?!hasFileScope:!projectId);
-  const embeddedTopInset = showChat ? (embedded?.timelineTopInset ?? 0) : 0;
+  // Keep this handler stable so the composer's later completion listener gets first refusal.
+  useAndroidBack(!screenActive ? null : embedded
+    ? (showChat ? embedded.onBack : showChatPane)
+    : activeTab === "changes" ? showChatPane : null);
   const composerArtifacts = draft.artifactIds.map((id) => ({
     id,
     name: artifactNameMap[id] ?? `artifact ${id.slice(0, 8)}`,
@@ -1071,12 +1073,12 @@ export function ConversationShell({
     <ThreadLinkContext.Provider value={onOpenConversation}>
     <KeyboardAvoidingScreen style={{ backgroundColor: colors.bg.chrome, paddingTop: embedded ? 0 : insets.top }}>
       {/* 1-line quiet chrome header (52pt) */}
-      {embedded && showChat ? embedded.header : <View style={styles.header}>
-        {onBack ? (
+      {embedded && showChat ? embedded.header({ sseState, isRunning }) : <View style={styles.header}>
+        {onBack || embedded ? (
           <Pressable
             onPress={() => {
               if (activeTab !== "chat") setActiveTab("chat");
-              else onBack();
+              else onBack?.();
             }}
             hitSlop={8}
             accessibilityRole="button"
@@ -1156,13 +1158,13 @@ export function ConversationShell({
         {/* Panes stay mounted after first visit so their state survives tab switches. */}
         <View style={{flex:1,position:"relative"}}>
         {hasFileScope && fileSource && mountedPanes.files ? (
-          <RetainedPane active={activeTab==="files"} style={{paddingBottom:keyboardVisible||hideBottomInset?0:insets.bottom}}>
+          <RetainedPane active={activeTab==="files"} style={{paddingBottom:keyboardVisible||embedded||hideBottomInset?0:insets.bottom}}>
             <FilesViewerPane
               source={fileSource}
               sourceLabel={fileSource.kind==="thread"?snapshot?.workTarget?.workingDirectory?.split("/").filter(Boolean).at(-1):undefined}
               initialLocation={filesNav.path&&(!filesNav.rootId||filesNav.rootId===rootId)?filesNav.kind==="directory"?{kind:"directory",path:filesNav.path}:{kind:"file",path:filesNav.path,line:filesNav.line}:undefined}
               navKey={filesNav.key}
-              backActive={activeTab === "files"}
+              backActive={!embedded && screenActive && activeTab === "files"}
               onBackFromRoot={showChatPane}
               onAskAi={handleAskAiFromFile}
             />
@@ -1170,7 +1172,7 @@ export function ConversationShell({
         ) : null}
 
         {projectId && mountedPanes.changes ? (
-          <RetainedPane active={activeTab==="changes"} style={{paddingBottom:keyboardVisible||hideBottomInset?0:insets.bottom}}>
+          <RetainedPane active={activeTab==="changes"} style={{paddingBottom:keyboardVisible||embedded||hideBottomInset?0:insets.bottom}}>
             <GitChangesPane projectId={projectId} rootId={rootId} visible={activeTab==="changes"} onAskAi={handleAskAiFromFile} />
           </RetainedPane>
         ) : null}
@@ -1179,7 +1181,7 @@ export function ConversationShell({
           {/* Timeline overlays stay inside the viewport, above fixed status bars. */}
           <View style={{flex:1,position:"relative"}}>
           {timelineWindow===null?(
-            <View style={{flex:1,alignItems:"center",gap:12,paddingVertical:48,paddingTop:48+embeddedTopInset}}>
+            <View style={{flex:1,alignItems:"center",gap:12,paddingVertical:48}}>
               {(openingError||snapshotQuery.isError&&!snapshot)?<>
                 <Text style={{color:colors.fg.secondary}}>{t("loadFailed")}</Text>
                 <Pressable accessibilityRole="button" onPress={()=>{
@@ -1223,17 +1225,15 @@ export function ConversationShell({
             scrollEventThrottle={32}
             contentContainerStyle={[
               styles.timelineContent,
-              embeddedTopInset > 0 ? { paddingTop: 16 + embeddedTopInset } : null,
               maxContentWidth ? { maxWidth: maxContentWidth, alignSelf: "center", width: "100%" } : null
             ]}
           />}
 
-          {loadingHistory?<View pointerEvents="none" style={{position:"absolute",left:0,right:0,alignItems:"center",...(loadingHistory==="older"?{top:embeddedTopInset+8}:{bottom:8})}}>
+          {loadingHistory?<View pointerEvents="none" style={{position:"absolute",left:0,right:0,alignItems:"center",...(loadingHistory==="older"?{top:8}:{bottom:8})}}>
             <View style={{backgroundColor:colors.bg.raised,borderRadius:radius.pill,padding:8}}>
               <ActivityIndicator size="small" color={colors.fg.secondary}/>
             </View>
           </View>:null}
-          {showChat ? embedded?.canvasOverlay : null}
           {/* Scroll-to-bottom FAB when reading history */}
           {timelineWindow!==null&&!atBottom ? (
             <Pressable

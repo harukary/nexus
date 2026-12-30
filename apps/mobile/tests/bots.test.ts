@@ -3,6 +3,7 @@ import { buildTimeline } from "@nexus/client/timeline";
 import { NexusApiClient } from "@nexus/client/client";
 import {
   botAutomationLiveness,
+  botListBadge, botListRows, currentBotSummary, type BotSummary,
   botHomeToolControlLabel,
   botHomeToolProfilePreset,
   botNeedsYouText,
@@ -16,7 +17,7 @@ import {
   automationStatus,
   botAttention,
   creationDraft,
-  initialBotSheetView,
+  botHomeStatus,
   isSetAside,
   lastPersonInputAt,
   nextAsk, parseBotView, restoredBot
@@ -118,21 +119,24 @@ describe("Bot presentation", () => {
     expect(selectedBot(bots, "a")?.id).toBe("a");
   });
 
-  it("counts all Needs you kinds but only puts the selected Bot’s asks above the composer", () => {
+  it("separates work requests, Home interactions and Ask cards for the selected Bot", () => {
     const base = { botId: "a", botName: "A", createdAt: "2026-01-01", threadId: "thread" };
     const ask = { ...base, kind: "bot_ask" as const, id: "ask", options: ["Yes", "No"], text: "Proceed?", scope: "once" as const };
     const other = { ...ask, botId: "lead", id: "other" };
     const thread = { ...base, threadRole: "work" as const, title: null };
-    const { counts, asks } = botAttention([
+    const { selected, asks, threadCount, approval } = botAttention([
       other, { ...thread, kind: "approval", id: "approval", method: "exec" },
       { ...thread, kind: "question", id: "question", prompts: [] },
       { ...base, kind: "uncertain", id: "wake", source: "wake" },
+      { ...thread, threadRole: "home", kind: "approval", id: "home", method: "exec" },
       ask, { ...ask, id: "next" }
     ], "a");
-    expect([...counts]).toEqual([["lead", 1], ["a", 5]]);
+    expect(selected).toHaveLength(6);
+    expect(threadCount).toBe(2);
+    expect(approval).toBe(true);
     expect(asks.map(item => item.id)).toEqual(["ask", "next"]);
     expect(botAttention([other], "a").asks).toEqual([]);
-    expect(botAttention([], "lead").counts.size).toBe(0);
+    expect(botAttention([ask], "a")).toMatchObject({ approval: false, threadCount: 0 });
   });
 
   it("sets a question aside once the person writes something else", () => {
@@ -238,18 +242,44 @@ describe("Bot presentation", () => {
   });
 });
 
-describe("initialBotSheetView", () => {
-  it("opens the details when there is nothing to switch to", () => {
-    expect(initialBotSheetView("b", 1, 1)).toEqual({ view: "detail", botId: "b" });
+describe("Bot Home header", () => {
+  const bot = { status: "active" as const, pausedAt: null, homeConversationId: "chat", running: false };
+  it("shows only the highest priority state", () => {
+    const paused = { ...bot, pausedAt: "today", homeConversationId: null };
+    expect(botHomeStatus(paused, 2, "offline", true)).toBe("Offline");
+    expect(botHomeStatus(paused, 2, "reconnecting", true)).toBe("Reconnecting");
+    expect(botHomeStatus(paused, 2, "connected", true)).toBe("Paused");
+    expect(botHomeStatus({ ...bot, homeConversationId: null }, 2)).toBe("Preparing");
+    expect(botHomeStatus({ ...bot, status: "provisioning" }, 2)).toBe("Preparing");
+    expect(botHomeStatus(bot, 2, "connected", true)).toBe("Needs you in Threads · 2");
   });
 
-  it("opens the list when another Bot or Host can be chosen", () => {
-    expect(initialBotSheetView("b", 2, 1)).toEqual({ view: "bots" });
-    expect(initialBotSheetView("b", 1, 2)).toEqual({ view: "bots" });
+  it("includes both work and Home runs", () => {
+    expect(botHomeStatus({ ...bot, running: true }, 0)).toBe("Running");
+    expect(botHomeStatus(bot, 0, "connected", true)).toBe("Running");
+    expect(botHomeStatus(bot, 0, "connected", false)).toBe("Online");
+  });
+});
+
+describe("Bot tab badges", () => {
+  const bot: BotSummary = {
+    id: "same", name: "Example", workspaceId: "w", slug: "example", icon: null, isLeader: false,
+    status: "active", homeConversationId: "chat", projectIds: null, dailyWakeLimit: 5, pausedAt: null,
+    revision: 1, createdAt: "2026-01-01", updatedAt: "2026-01-01",
+    counts: { pendingAsks: 0, pendingWakes: 0, workThreads: 0, automations: 0 }
+  };
+  it("counts each Host separately and keeps Ask after read, excluding quiet Bots", () => {
+    const first = botListRows([{ ...bot, pendingAskCount: 1 }, { ...bot, id: "muted", muted: true, unreadCount: 8 },
+      { ...bot, id: "paused", pausedAt: "2026-01-01", pendingAskCount: 4 }]);
+    const second = (unreadCount: number) => botListRows([{ ...bot, unreadCount }]);
+    expect(botListBadge([...first, ...second(3)])).toEqual({ total: 4, asks: 1 });
+    expect(botListBadge([...first, ...second(0)])).toEqual({ total: 1, asks: 1 });
   });
 
-  it("opens the list when there is no Bot", () => {
-    expect(initialBotSheetView(undefined, 0, 1)).toEqual({ view: "bots" });
+  it("keeps the newest Home when reset responses arrive out of order", () => {
+    const reset = { ...bot, revision: 2, homeConversationId: "next" };
+    expect(currentBotSummary(bot, { bot: reset, counts: reset.counts }).homeConversationId).toBe("next");
+    expect(currentBotSummary(reset, { bot, counts: bot.counts })).toBe(reset);
   });
 });
 
@@ -336,6 +366,9 @@ describe("Bot Home selection", () => {
     const profile = { serverId: "host", deviceId: "phone" };
     const bots = [{ id: "leader" }, { id: "second" }];
     const saved = (botId: string | null) => parseBotView(JSON.stringify({ ...profile, botId }));
+    expect(restoredBot(undefined, saved("second"), profile)).toBeUndefined();
+    expect(restoredBot(undefined, saved(null), profile)).toBeNull();
+    expect(restoredBot(bots, saved("second"), { ...profile, serverId: "other" })).toBeNull();
     expect(restoredBot(bots, saved("second"), profile)).toBe(bots[1]);
     expect(restoredBot(bots, saved(null), profile)).toBeNull();
     expect(restoredBot(bots, saved("deleted"), profile)).toBeNull();

@@ -1,4 +1,4 @@
-import React,{useEffect,useRef,useState} from "react";
+import React,{useCallback,useEffect,useLayoutEffect,useRef,useState} from "react";
 import {ActivityIndicator,Pressable,ScrollView,Text,View} from "react-native";
 import {useQuery} from "@tanstack/react-query";
 import {File,Folder,BookOpen,Sparkles,Bot,X} from "lucide-react-native";
@@ -34,8 +34,9 @@ export function ComposerCompletion({conversationId,scope,hasFileScope,text,selec
     staleTime:0,retry:false,gcTime:5000
   });
   const latest=useRef({identity,text,selection,visible,onSelect});
-  latest.current={identity,text,selection,visible,onSelect};
-  useAndroidBack(visible?()=>setDismissed(identity):null);
+  useLayoutEffect(()=>{latest.current={identity,text,selection,visible,onSelect};},[identity,text,selection,visible,onSelect]);
+  const dismiss=useCallback(()=>setDismissed(latest.current.identity),[]);
+  useAndroidBack(visible?dismiss:null);
   if(!visible||!token)return null;
   const waiting=debounced!==identity||query.isFetching||query.isPending;
   const needsWorkTarget=token.kind==="subagent"&&query.error instanceof NexusApiError&&query.error.code==="subagent_work_target_required";
@@ -44,7 +45,7 @@ export function ComposerCompletion({conversationId,scope,hasFileScope,text,selec
   return <View style={{marginHorizontal:2,marginBottom:6,borderWidth:1,borderColor:colors.border.subtle,borderRadius:radius.md,backgroundColor:colors.bg.raised,overflow:"hidden"}}>
     <View style={{minHeight:36,flexDirection:"row",alignItems:"center",paddingHorizontal:10}}>
       <Text style={{flex:1,fontSize:12,color:colors.fg.secondary}}>{token.kind==="file"?L("ファイル・フォルダ","Files & folders"):token.kind==="subagent"?L("Subagent・モデル","Subagents & models"):L("コマンド・Skill・Prompt","Commands, skills & prompts")}</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel={L("補完を閉じる","Dismiss suggestions")} onPress={()=>setDismissed(identity)} style={{minWidth:40,minHeight:40,alignItems:"center",justifyContent:"center"}}><X size={16} color={colors.fg.secondary}/></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel={L("補完を閉じる","Dismiss suggestions")} onPress={dismiss} style={{minWidth:40,minHeight:40,alignItems:"center",justifyContent:"center"}}><X size={16} color={colors.fg.secondary}/></Pressable>
     </View>
     {commands.map(item=><Pressable key={item.name} accessibilityRole="button" accessibilityLabel={"/"+item.name}
       onPress={()=>onCommand("/"+item.name+(item.name==="btw"?" ":""))}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Tabs, useGlobalSearchParams, usePathname, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -21,15 +21,15 @@ import { NotificationsScreen } from "../../src/features/notifications/Notificati
 import { resourceKey } from "@nexus/client/projectOrder";
 import { RetainedPane } from "../../src/components/RetainedPane";
 import { mobileTabBarStyle } from "../../src/features/tabs/MobileTabBar";
-import { resolveMainTabFromPathname, setLastMainTab, TABLET_BREAKPOINT } from "../../src/features/tabs/mobileTabState";
+import { formatTabBadge, resolveMainTabFromPathname, setLastMainTab, TABLET_BREAKPOINT } from "../../src/features/tabs/mobileTabState";
 
 export const unstable_settings = { initialRouteName: "index" };
 
-function TabletAdaptiveLayout(){
+function TabletAdaptiveLayout({total,asks}:{total:number;asks:number}){
   const router=useRouter(),pathname=usePathname(),insets=useSafeAreaInsets();const {theme}=useTheme();const {t}=useI18n();const {colors}=theme;
   const showingNotifications=pathname==="/notifications";
   type TabletTab="activity"|"projects"|"bots"|"providers"|"settings";
-  const needsYou=useBotNeedsYou(botsEnabled).totalCount;
+  const reselectBots=useRef<(() => void) | null>(null);
   const [tab,setTab]=useState<TabletTab>("projects");
   const [visited,setVisited]=useState<Set<TabletTab>>(()=>new Set(["projects"]));
   const {serverId,botId}=useGlobalSearchParams<{serverId?:string;botId?:string}>();
@@ -45,6 +45,7 @@ function TabletAdaptiveLayout(){
     setVisited(previous=>previous.has("bots")?previous:new Set([...previous,"bots"]));
   },[openingBot,serverId,botId]);
   const selectTab=(next:TabletTab)=>{
+    if(!showingNotifications && next==="bots" && tab==="bots") return reselectBots.current?.();
     setTab(next);
     setVisited(previous=>previous.has(next)?previous:new Set([...previous,next]));
     if(showingNotifications)router.back();
@@ -52,14 +53,14 @@ function TabletAdaptiveLayout(){
   const [selected,setSelected]=useState<ConversationTarget|null>(null);
   const items=[{id:"activity" as const,label:t("tabActivity"),Icon:LayoutDashboard},{id:"projects" as const,label:t("tabProjects"),Icon:Folder},{id:"bots" as const,label:"Bots",Icon:Bot},{id:"providers" as const,label:t("tabProviders"),Icon:Layers},{id:"settings" as const,label:t("tabSettings"),Icon:Settings}].filter(item=>botsEnabled||item.id!=="bots");
   return <View style={{flex:1,flexDirection:"row",paddingTop:insets.top,backgroundColor:colors.bg.chrome}}>
-    <View style={[styles.rail,{borderRightColor:colors.border.subtle,paddingBottom:insets.bottom}]}>{items.map(({id,label,Icon})=>{const active=!showingNotifications&&tab===id;return <Pressable key={id} onPress={()=>selectTab(id)} accessibilityRole="tab" accessibilityLabel={id==="bots"&&needsYou?label+", Needs you "+needsYou:label} accessibilityState={{selected:active}} style={[styles.railItem,active&&{backgroundColor:colors.accent.soft,borderRadius:theme.radius.sm}]}><Icon size={20} color={active?colors.accent.text:colors.fg.secondary}/>{id==="bots"&&needsYou?<View style={[styles.railBadge,{backgroundColor:colors.status.attention}]}><Text maxFontSizeMultiplier={1} style={{fontSize:10,fontWeight:"700",color:colors.fg.onAccent}}>{needsYou>99?"99+":needsYou}</Text></View>:null}<Text numberOfLines={1} maxFontSizeMultiplier={1.35} style={{fontSize:11,color:active?colors.accent.text:colors.fg.secondary}}>{label}</Text></Pressable>;})}</View>
+    <View style={[styles.rail,{borderRightColor:colors.border.subtle,paddingBottom:insets.bottom}]}>{items.map(({id,label,Icon})=>{const active=!showingNotifications&&tab===id;return <Pressable key={id} onPress={()=>selectTab(id)} accessibilityRole="tab" accessibilityLabel={id==="bots"&&total?label+", "+total+" unread or pending":label} accessibilityState={{selected:active}} style={[styles.railItem,active&&{backgroundColor:colors.accent.soft,borderRadius:theme.radius.sm}]}><Icon size={20} color={active?colors.accent.text:colors.fg.secondary}/>{id==="bots"&&total?<View style={[styles.railBadge,{backgroundColor:asks?colors.status.attention:colors.accent.solid}]}><Text maxFontSizeMultiplier={1} style={{fontSize:10,fontWeight:"700",color:colors.fg.onAccent}}>{formatTabBadge(total)}</Text></View>:null}<Text numberOfLines={1} maxFontSizeMultiplier={1.35} style={{fontSize:11,color:active?colors.accent.text:colors.fg.secondary}}>{label}</Text></Pressable>;})}</View>
     {showingNotifications?<View style={{flex:1,backgroundColor:colors.bg.canvas,borderTopLeftRadius:theme.radius.sheet,borderTopRightRadius:theme.radius.sheet,overflow:"hidden"}}><NotificationsScreen embedded/></View>:<>
     <View style={{...(tab==="bots"?{flex:1}:{width:340,borderRightWidth:StyleSheet.hairlineWidth}),borderRightColor:colors.border.subtle,paddingBottom:insets.bottom,backgroundColor:colors.bg.chrome}}>
       {tab!=="bots"?<TabHeader title={items.find(item=>item.id===tab)?.label??"Projects"}/>:null}
       <View style={{flex:1,position:"relative",backgroundColor:colors.bg.canvas}}>
       {items.map(({id})=>visited.has(id)?<ScreenActivityContext.Provider key={id} value={tab===id}>
         <RetainedPane active={tab===id}>
-          {id==="activity"?<DashboardScreen onSelectConversation={setSelected}/>:id==="projects"?<ProjectsScreen onOpenProject={({serverId,projectId,name})=>router.push({pathname:"/project/[projectId]",params:{projectId,serverId,name}})} selectedConversation={selected} onSelectConversation={setSelected} onOpenProjectFiles={({serverId,projectId})=>router.push({pathname:"/project-files/[projectId]",params:{projectId,serverId}})}/>:id==="bots"?<BotsScreen routeServerId={openingBot?serverId:undefined} routeBotId={openingBot?botId:undefined} onSelectConversation={target=>router.push({pathname:"/conversation/[id]",params:conversationRouteParams(target)})}/>:id==="providers"?<UsageScreen/>:<SettingsScreen/>}
+          {id==="activity"?<DashboardScreen onSelectConversation={setSelected}/>:id==="projects"?<ProjectsScreen onOpenProject={({serverId,projectId,name})=>router.push({pathname:"/project/[projectId]",params:{projectId,serverId,name}})} selectedConversation={selected} onSelectConversation={setSelected} onOpenProjectFiles={({serverId,projectId})=>router.push({pathname:"/project-files/[projectId]",params:{projectId,serverId}})}/>:id==="bots"?<BotsScreen reselectRef={reselectBots} routeServerId={openingBot?serverId:undefined} routeBotId={openingBot?botId:undefined} onSelectConversation={target=>router.push({pathname:"/conversation/[id]",params:conversationRouteParams(target)})}/>:id==="providers"?<UsageScreen/>:<SettingsScreen/>}
         </RetainedPane>
       </ScreenActivityContext.Provider>:null)}
       </View>
@@ -73,17 +74,17 @@ function TabletAdaptiveLayout(){
 export default function TabsLayout(){
   const {width}=useWindowDimensions();const {theme}=useTheme();const {t}=useI18n();const insets=useSafeAreaInsets();const {colors}=theme;
   const pathname=usePathname();
-  const needsYou=useBotNeedsYou(botsEnabled).totalCount;
+  const {total,asks}=useBotNeedsYou(botsEnabled).badge;
   useEffect(()=>{
     const active=resolveMainTabFromPathname(pathname);
     if(active)setLastMainTab(active);
   },[pathname]);
-  if(width>=TABLET_BREAKPOINT)return <TabletAdaptiveLayout/>;
+  if(width>=TABLET_BREAKPOINT)return <TabletAdaptiveLayout total={total} asks={asks}/>;
   return <Tabs backBehavior="history" screenOptions={{headerShown:false,tabBarActiveTintColor:colors.accent.text,tabBarInactiveTintColor:colors.fg.secondary,tabBarStyle:mobileTabBarStyle(colors,insets.bottom),tabBarLabelStyle:{fontSize:11,fontWeight:"500"},tabBarLabel:({color,children})=><Text numberOfLines={1} maxFontSizeMultiplier={1.35} style={{color,fontSize:11,fontWeight:"500"}}>{children}</Text>}}>
     <Tabs.Screen name="activity" options={{title:t("tabActivity"),tabBarIcon:({color})=><LayoutDashboard size={20} color={color}/>}}/>
     <Tabs.Screen name="index" options={{title:t("tabProjects"),tabBarIcon:({color})=><Folder size={20} color={color}/>}}/>
     <Tabs.Screen name="projects" options={{href:null}}/>
-    <Tabs.Screen name="bots" options={botsEnabled?{title:"Bots",tabBarIcon:({color})=><Bot size={20} color={color}/>,tabBarBadge:needsYou>0?needsYou:undefined}:{href:null}}/>
+    <Tabs.Screen name="bots" options={botsEnabled?{title:"Bots",tabBarIcon:({color})=><Bot size={20} color={color}/>,tabBarBadge:formatTabBadge(total)??undefined,tabBarBadgeStyle:{backgroundColor:asks?colors.status.attention:colors.accent.solid,color:colors.fg.onAccent},tabBarAccessibilityLabel:total?"Bots, "+total+" unread or pending":"Bots"}:{href:null}}/>
     <Tabs.Screen name="usage" options={{title:t("tabProviders"),tabBarIcon:({color})=><Layers size={20} color={color}/>}}/>
     <Tabs.Screen name="settings" options={{title:t("tabSettings"),tabBarIcon:({color})=><Settings size={20} color={color}/>}}/>
     <Tabs.Screen name="notifications" options={{tabBarButton:()=>null,tabBarItemStyle:{display:"none"}}}/>

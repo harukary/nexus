@@ -9,12 +9,10 @@ import { NotificationBell } from "../notifications/NotificationBell";
 import { NexusWordmark } from "../../components/NexusWordmark";
 
 export function TabHeader({
-  center,
   rightExtra
 }: {
   /** Kept for compatibility with existing callers; tab names are no longer rendered in the header. */
   title?: string;
-  center?: React.ReactNode;
   rightExtra?: React.ReactNode;
 } = {}) {
   const { hosts } = useAuth();
@@ -36,7 +34,6 @@ export function TabHeader({
       <View style={styles.brand}>
         <NexusWordmark height={22} />
       </View>
-      <View style={styles.center}>{center}</View>
       <View style={styles.right}>
         {rightExtra}
         <NotificationBell />
@@ -55,13 +52,7 @@ const styles = StyleSheet.create({
     gap: 8
   },
   brand: {
-    flexShrink: 0,
-    justifyContent: "center"
-  },
-  center: {
     flex: 1,
-    minWidth: 0,
-    alignItems: "center",
     justifyContent: "center"
   },
   right: {
