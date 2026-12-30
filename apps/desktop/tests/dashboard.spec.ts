@@ -88,12 +88,18 @@ test("Dashboard Neon 2-layer telemetry: populated, light/dark, responsive 960px,
     await expect(page.locator(".dashboard-daily-card")).toContainText("Weekly reset");
     await expect(page.locator(".dashboard-daily-card")).toContainText("100% observed (≥99.5%)");
     const history = page.locator(".dashboard-provider-card", { hasText: "Claude" }).locator(".dashboard-quota-history");
-    await history.locator("summary").click();
+    await history.locator(":scope > summary").click();
     await expect(history.getByRole("img", { name: "5h quota used, 0 to 100%" })).toBeVisible();
     await expect(history.getByRole("img", { name: "Weekly quota used, 0 to 100%" })).toBeVisible();
     await expect(history).toContainText("100% (≥99.5%) observed runs · 1");
     await expect(history).toContainText("Inferred resets · 1");
-    await history.locator("summary").click();
+    await expect(history).toContainText("5h limit · Message match");
+    const short = history.locator(".dashboard-quota-series").filter({ has: page.getByRole("img", { name: "5h quota used, 0 to 100%" }) });
+    await short.locator("summary").click();
+    await expect(short).toContainText("Account usage 28% → 100% (+72pt)");
+    await expect(short).toContainText("Gap over 30 min");
+    await expect(short.getByRole("button", { name: /Desktop shell layout refactor.*fixture-model/ })).toBeVisible();
+    await history.locator(":scope > summary").click();
     // Ensure no legacy "Work" terminology appears anywhere in the Dashboard.
     await expect(page.locator(".dashboard-view")).not.toContainText("Home+Work");
     await expect(page.locator(".dashboard-view")).not.toContainText("Home + Work");
@@ -143,7 +149,7 @@ test("Dashboard Neon 2-layer telemetry: populated, light/dark, responsive 960px,
     await expect(drawer.locator(".dashboard-json-pre")).not.toContainText("Nexus Core");
     await drawer.getByRole("checkbox", { name: "Include details with identifiers" }).check();
     await expect(drawer.locator(".dashboard-json-pre")).toContainText('"quotaHistory"');
-    await expect(drawer).toContainText("Thread lists and turn details are excluded");
+    await expect(drawer).toContainText("Quota history includes Thread and Bot references");
     await drawer.getByRole("checkbox", { name: "Include details with identifiers" }).uncheck();
     await expect(drawer.locator(".dashboard-json-pre")).not.toContainText('"insights"');
     await shot(page, "05-dashboard-json.png");
@@ -168,6 +174,12 @@ test("Dashboard Neon 2-layer telemetry: populated, light/dark, responsive 960px,
     await page.locator(".sidebar").getByRole("button", { name: "Beta", exact: true }).click();
     await expect(page.locator(".dashboard-empty-card")).toContainText("No recorded turns in this window");
     await shot(page, "06-dashboard-empty.png");
+
+    await page.locator(".sidebar").getByRole("button", { name: "Alpha", exact: true }).click();
+    await history.locator(":scope > summary").click();
+    await history.getByRole("button", { name: /Desktop shell layout refactor.*fixture-model/ }).click();
+    await expect(page.locator(".dashboard-view")).toHaveCount(0);
+    await expect(page.getByText("Desktop shell layout refactor", { exact: true }).first()).toBeVisible();
   } finally {
     if (app) await app.close();
     lines.close();

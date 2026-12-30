@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { NexusApiClient, NexusApiError } from "@nexus/client/client";
 import {
-  quotaOnlyProviders,
+  quotaOnlyProviders, quotaFailureLabel, quotaIncreaseLabel, quotaWorkLabel, quotaActivityNote,
   quotaTrend,
   quotaHistoryLines,
   contextPeakPercent,
@@ -139,7 +139,7 @@ import {
   threadTurnCoverage,
   buildModelRows,
   buildNeutralJsonSnapshot,
-  formatQuotaLine,
+  formatQuotaLine, providerQuotaLine,
   formatUsageCoverageBadge,
   summarizeBackendQuota
 } from "../src/features/tabs/dashboardModel";
@@ -324,6 +324,23 @@ describe("Dashboard primary-data view model", () => {
 
     expect(buildDailyChartModel({ ...summary, dailyByBackend: undefined }).bars[0]?.segments[0]?.backend)
       .toBeNull();
+  });
+
+  it("labels provider failures separately from candidate work in both locales", () => {
+    const from = "2026-12-28T23:59:00Z";
+    const to = "2026-12-29T01:00:00Z";
+    const work = { conversationId: "thread", title: "Check", bot: "Helper", model: null, startedAt: from };
+    const credit = { failedAt: to, reason: "workspace_credits_depleted", evidence: "code", work } as const;
+    const increase = { from, to, fromPercent: 22.2, toPercent: 22.3, longGap: true, candidates: [work] };
+    const line = providerQuotaLine([{ backend: "codex", windows: [], failures: [credit] }], "codex", "ja");
+    expect(line).toContain("上限による失敗 0件 · 残高不足 1件");
+    expect(quotaFailureLabel(credit, "en")).toContain("Workspace out of credits · Provider code");
+    expect(quotaFailureLabel({ ...credit, reason: "five_hour_limit", evidence: "message" }, "ja")).toContain("5時間上限 · 文面から判定");
+    expect(quotaIncreaseLabel(increase, "ja")).toContain("2026-12-29 01:00:00 · アカウント使用率 22.2% → 22.3% (+0.1pt) · 単独候補 · 観測間隔が30分超");
+    expect(quotaIncreaseLabel({ ...increase, candidates: [work, work] }, "en")).toContain("2 candidate turns");
+    expect(quotaIncreaseLabel({ ...increase, candidates: [] }, "ja")).toContain("候補なし");
+    expect(quotaWorkLabel(work, "ja")).toContain("Bot · Helper · Check · モデル不明");
+    expect(quotaActivityNote("ja")).toContain("外部利用");
   });
 
   it("shows 5h and weekly usage separately and plots reset markers at observation time", () => {

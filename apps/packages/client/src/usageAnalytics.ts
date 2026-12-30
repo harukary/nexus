@@ -168,6 +168,30 @@ export interface UsageQuotaObservedInterval {
   peakUsedPercent: number;
 }
 
+export interface UsageQuotaWork {
+  conversationId: string;
+  title: string | null;
+  bot: string | null;
+  model: string | null;
+  startedAt: string;
+}
+
+export interface UsageQuotaIncrease {
+  from: string;
+  to: string;
+  fromPercent: number;
+  toPercent: number;
+  longGap: boolean;
+  candidates: UsageQuotaWork[];
+}
+
+export interface UsageQuotaFailure {
+  failedAt: string;
+  reason: "usage_limit" | "five_hour_limit" | "weekly_limit" | "workspace_credits_depleted" | "model_quota";
+  evidence: "code" | "message" | "adapter";
+  work: UsageQuotaWork;
+}
+
 export interface UsageQuotaWindowHistory {
   windowKey: string;
   label: string;
@@ -186,18 +210,22 @@ export interface UsageQuotaWindowHistory {
   /** Number of observed runs at or above 99.5%. */
   capHitCount: number;
   capHitDates: string[];
+  /** Adjacent readings before chart downsampling. Absent on older Hosts. */
+  increases?: UsageQuotaIncrease[];
   points: UsageQuotaHistoryPoint[];
 }
 
 export interface UsageQuotaHistoryBackend {
   backend: BackendKind;
+  /** Provider-wide, including failures with no known quota window. */
+  failures?: UsageQuotaFailure[];
   windows: UsageQuotaWindowHistory[];
 }
 
 /** Providers may report quota even when the ledger contains no turns in range. */
 export function quotaOnlyProviders(summary: UsageAnalyticsSummaryResponse) {
   return (summary.quotaHistory ?? []).filter(entry =>
-    entry.windows.length > 0 && !summary.byBackend.some(row => row.backend === entry.backend)
+    (entry.windows.length > 0 || !!entry.failures?.length) && !summary.byBackend.some(row => row.backend === entry.backend)
   );
 }
 
@@ -228,6 +256,59 @@ export function quotaTrend(win: UsageQuotaWindowHistory) {
     to: quotaTime(last.observedAt).slice(0, 16),
     single: points.length === 1 ? 100 - first.usedPercent : null
   };
+}
+
+export function quotaActivityNote(locale: "ja" | "en") {
+  return locale === "ja"
+    ? "同じプロバイダーの稼働候補です。アカウントや対象枠の一致は未確認です。外部利用・反映遅延・観測の空白があり得るため、仕事別の消費量は算出していません。"
+    : "Candidates overlap in time on this provider. Account and quota group may differ. External use, reporting delays and gaps are possible. No usage is assigned to individual turns.";
+}
+
+export function quotaWorkLabel(work: UsageQuotaWork, locale: "ja" | "en") {
+  return [
+    work.bot && `Bot · ${work.bot}`, work.title || work.conversationId,
+    work.model ?? (locale === "ja" ? "モデル不明" : "Unknown model"), quotaTime(work.startedAt)
+  ].filter(Boolean).join(" · ");
+}
+
+export function quotaFailureCounts(failures: UsageQuotaFailure[], locale: "ja" | "en") {
+  const credits = failures.filter(f => f.reason === "workspace_credits_depleted").length;
+  const limits = failures.length - credits;
+  return locale === "ja"
+    ? `上限による失敗 ${limits}件 · 残高不足 ${credits}件`
+    : `Limit failures · ${limits} / Credit failures · ${credits}`;
+}
+
+export function quotaFailureLabel(failure: UsageQuotaFailure, locale: "ja" | "en") {
+  const ja = locale === "ja";
+  const reason = {
+    usage_limit: ja ? "利用上限（枠不明）" : "Usage limit (window unknown)",
+    five_hour_limit: ja ? "5時間上限" : "5h limit",
+    weekly_limit: ja ? "週間上限" : "Weekly limit",
+    workspace_credits_depleted: ja ? "ワークスペースのクレジット不足" : "Workspace out of credits",
+    model_quota: ja ? "モデル上限" : "Model quota"
+  }[failure.reason];
+  const evidence = {
+    code: ja ? "エラーコード" : "Provider code",
+    message: ja ? "文面から判定" : "Message match",
+    adapter: ja ? "アダプター判定" : "Adapter match"
+  }[failure.evidence];
+  return `${quotaTime(failure.failedAt)} · ${reason} · ${evidence}`;
+}
+
+export function quotaIncreaseLabel(interval: UsageQuotaIncrease, locale: "ja" | "en") {
+  const ja = locale === "ja";
+  const { from, to, fromPercent, toPercent, candidates, longGap } = interval;
+  const count = candidates.length;
+  const overlap = count === 0 ? (ja ? "候補なし" : "No matching turns")
+    : count === 1 ? (ja ? "単独候補" : "One candidate")
+    : (ja ? `候補 ${count} ターン` : `${count} candidate turns`);
+  const gain = Number((toPercent - fromPercent).toFixed(4)) || "<0.0001";
+  return [
+    `${quotaTime(from)} – ${quotaTime(to).slice(from.slice(0, 10) === to.slice(0, 10) ? 11 : 0)}`,
+    `${ja ? "アカウント使用率" : "Account usage"} ${fromPercent}% → ${toPercent}% (+${gain}pt)`,
+    overlap, longGap && (ja ? "観測間隔が30分超" : "Gap over 30 min")
+  ].filter(Boolean).join(" · ");
 }
 
 export function quotaHistoryLines(win: UsageQuotaWindowHistory, locale: "ja" | "en") {

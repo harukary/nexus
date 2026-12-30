@@ -1,6 +1,7 @@
 import { BACKEND_DISPLAY_ORDER, type BackendKind } from "@nexus/client/types";
 import {
   breakdownShareMetric, buildNeutralTelemetryJson, shareForItem,
+  quotaFailureCounts,
   formatEstimatedUsd,
   formatTokenCount,
   totalExactTokens,
@@ -94,6 +95,14 @@ export function formatQuotaLine(windows: UsageQuotaWindowHistory[], locale: "ja"
     return `${label} ${used}`;
   }).join(" · ");
   return sharedGroup ? `${group}\n${values}` : values;
+}
+
+export function providerQuotaLine(
+  history: readonly UsageQuotaHistoryBackend[] | undefined, backend: BackendKind, locale: "ja" | "en"
+): string {
+  const line = formatQuotaLine(summarizeBackendQuota(history, backend), locale);
+  const failures = history?.find(entry => entry.backend === backend)?.failures;
+  return failures?.length ? line + "\n" + quotaFailureCounts(failures, locale) : line;
 }
 
 function emptyTotals(): UsageMetricsTotals {

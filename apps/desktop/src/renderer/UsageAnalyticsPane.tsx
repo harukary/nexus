@@ -27,6 +27,7 @@ import {
 import { unwrap, type HostStatus } from "../shared/bridge";
 import { BackendIcon } from "./BackendIcon";
 import { hostKey } from "./Navigation";
+import { QuotaHistory } from "./AnalyticsView";
 import { SkillUsageView } from "./SkillUsageView";
 
 export type UsageAnalyticsSubView = "overview" | "bots" | "threads" | "skills";
@@ -356,7 +357,7 @@ function KpiStrip({ totals, pricingVersion }: { totals: UsageMetricsTotals; pric
   );
 }
 
-function OverviewView({ summary }: { summary: UsageAnalyticsSummaryResponse }) {
+function OverviewView({ summary, openThread }: { summary: UsageAnalyticsSummaryResponse; openThread: Props["openThread"] }) {
   const gapRows = orderCacheGapBuckets(summary.cacheGapBuckets);
   const daily = normalizeDailySeries(summary.daily);
   const attribution = summary.attribution ?? [];
@@ -400,7 +401,7 @@ function OverviewView({ summary }: { summary: UsageAnalyticsSummaryResponse }) {
   const labelStride =
     dailyStackedPoints.length > 14 ? Math.ceil(dailyStackedPoints.length / 7) : dailyStackedPoints.length > 7 ? 2 : 1;
 
-  if (summary.totals.turns === 0) {
+  if (summary.totals.turns === 0 && !summary.quotaHistory?.length) {
     return (
       <section className="ui-card">
         <div className="ui-empty">No usage turns recorded for this filter.</div>
@@ -451,6 +452,12 @@ function OverviewView({ summary }: { summary: UsageAnalyticsSummaryResponse }) {
               <div className="ui-empty">No provider data</div>
             )}
           </div>
+          {summary.quotaHistory?.map(history => (
+            <div className="ui-card-body" key={history.backend}>
+              <strong>{BACKEND_LABELS[history.backend].full}</strong>
+              <QuotaHistory history={history} openThread={openThread} />
+            </div>
+          ))}
         </section>
 
         {/* Daily stacked trend + reset & cap markers */}
@@ -1030,7 +1037,10 @@ export function UsageAnalyticsPane({
                       byModel: summary.data.byModel ?? [],
                       attribution: summary.data.attribution ?? [],
                       dailyByBackend: summary.data.dailyByBackend ?? [],
-                      quotaHistory: summary.data.quotaHistory ?? [],
+                      // Preserve the legacy clipboard format without adding Thread references.
+                      quotaHistory: summary.data.quotaHistory?.map(({ backend, windows }) => ({
+                        backend, windows: windows.map(({ increases: _activity, ...history }) => history)
+                      })) ?? [],
                       cacheGapBuckets: summary.data.cacheGapBuckets
                     },
                     null,
@@ -1093,7 +1103,7 @@ export function UsageAnalyticsPane({
 
           {subView === "skills" && <SkillUsageView host={host} range={range} backend={backend} />}
 
-          {subView === "overview" && summary.data && <OverviewView summary={summary.data} />}
+          {subView === "overview" && summary.data && <OverviewView summary={summary.data} openThread={openThread} />}
 
           {subView === "bots" && (
             <div className="usage-analytics-stack">

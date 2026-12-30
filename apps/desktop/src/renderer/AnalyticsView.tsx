@@ -50,7 +50,8 @@ import {
   quotaOnlyProviders,
   quotaHistoryLines,
   quotaTrend,
-  type UsageQuotaWindowHistory,
+  quotaActivityNote, quotaFailureCounts, quotaFailureLabel, quotaIncreaseLabel, quotaWorkLabel,
+  type UsageQuotaIncrease, type UsageQuotaFailure,
   type UsageQuotaHistoryBackend
 } from "@nexus/client/usageAnalytics";
 import { unwrap, type HostStatus } from "../shared/bridge";
@@ -732,14 +733,52 @@ function TokenMixMiniBar({ totals }: { totals: UsageMetricsTotals }) {
   );
 }
 
-function QuotaHistory({ windows }: { windows: UsageQuotaWindowHistory[] }) {
+function QuotaTimeline({ events, openThread }: {
+  events: UsageQuotaIncrease[] | UsageQuotaFailure[];
+  openThread: (id: string) => void;
+}) {
+  const [limit, setLimit] = useState(5);
+  return (
+    <div className="dashboard-quota-events">
+      {events.slice(0, limit).map((event, i) => (
+        <div className="dashboard-quota-event" key={i}>
+          <div>{"failedAt" in event ? quotaFailureLabel(event, "en") : quotaIncreaseLabel(event, "en")}</div>
+          {("work" in event ? [event.work] : event.candidates).map((work, index) => (
+            <button type="button" className="dashboard-quota-work" key={index}
+              onClick={() => openThread(work.conversationId)}>
+              {quotaWorkLabel(work, "en")} ↗
+            </button>
+          ))}
+        </div>
+      ))}
+      {limit < events.length && (
+        <button type="button" className="secondary" onClick={() => setLimit(limit + 10)}>
+          Show more ({events.length - limit} left)
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function QuotaHistory({ history: { windows, failures }, openThread }: {
+  history: UsageQuotaHistoryBackend;
+  openThread: (id: string) => void;
+}) {
   return (
     <details className="dashboard-quota-history">
-      <summary>Usage trends &amp; reset history</summary>
+      <summary>Usage trends &amp; reset history{failures?.length ? ` · ${quotaFailureCounts(failures, "en")}` : ""}</summary>
       <div className="dashboard-quota-meta">
         Observed usage (UTC). Execution failures are tracked separately.
         Horizontal line 90% · Vertical lines indicate inferred resets.
       </div>
+      {failures ? (
+        <>
+          <strong>{quotaFailureCounts(failures, "en")}</strong>
+          <div className="dashboard-quota-meta">Provider-wide · retained evidence only. Credits are separate from quota windows.</div>
+          <QuotaTimeline events={failures} openThread={openThread} />
+          <div className="dashboard-quota-meta">{quotaActivityNote("en")}</div>
+        </>
+      ) : <div className="dashboard-quota-meta">Failure and activity history unavailable on this Host.</div>}
       {windows.map(win => {
         const chart = quotaTrend(win);
         const label = [win.quotaGroupLabel, shortQuotaLabel(win.label, win.durationMinutes)].filter(Boolean).join(" · ");
@@ -764,6 +803,12 @@ function QuotaHistory({ windows }: { windows: UsageQuotaWindowHistory[] }) {
               </>
             )}
             <div className="dashboard-quota-meta">{quotaHistoryLines(win, "en").join("\n")}</div>
+            {win.increases && (
+              <details>
+                <summary>Account increases &amp; active work · {win.increases.length}</summary>
+                <QuotaTimeline events={win.increases} openThread={openThread} />
+              </details>
+            )}
           </div>
         );
       })}
@@ -772,11 +817,13 @@ function QuotaHistory({ windows }: { windows: UsageQuotaWindowHistory[] }) {
 }
 
 function ProviderCardsSection({
+  openThread,
   summary,
   unifiedUsage,
   now
 }: {
   summary: UsageAnalyticsSummaryResponse;
+  openThread: (id: string) => void;
   unifiedUsage?: UnifiedUsageResponse;
   now: number;
 }) {
@@ -905,7 +952,7 @@ function ProviderCardsSection({
                     })}
                   </div>
                 )}
-                {!!history?.windows.length && <QuotaHistory windows={history.windows} />}
+                {history && <QuotaHistory history={history} openThread={openThread} />}
               </div>
 
               {/* Zone C: Token-mix mini-bar */}
@@ -913,21 +960,21 @@ function ProviderCardsSection({
             </article>
           );
         })}
-        {quotaOnly.map(({ backend, windows }) => (
-          <article className="dashboard-provider-card" key={backend}>
+        {quotaOnly.map(history => (
+          <article className="dashboard-provider-card" key={history.backend}>
             <header className="dashboard-provider-head">
-              <h3>{BACKEND_LABELS[backend]?.full ?? backend}</h3>
-              <span className="ui-badge">0 turns</span>
+              <h3>{BACKEND_LABELS[history.backend]?.full ?? history.backend}</h3>
+              <span className="ui-badge">No ledger turns</span>
             </header>
             <div className="dashboard-provider-zone is-quota">
               <span className="dashboard-zone-label">Account quota (recorded)</span>
-              {windows.map(win => (
+              {history.windows.map(win => (
                 <div className="dashboard-quota-row" key={win.windowKey}>
                   <span className="dashboard-quota-name">{win.label}</span>
                   <span>{win.latestUsedPercent === null ? "—" : `${win.latestUsedPercent}% used`}</span>
                 </div>
               ))}
-              <QuotaHistory windows={windows} />
+              <QuotaHistory history={history} openThread={openThread} />
             </div>
           </article>
         ))}
@@ -1879,7 +1926,7 @@ function JsonDrawer({
   const title = detail?.title ?? "Telemetry JSON";
   const coverage = detail
     ? detail.coverage ?? "This export contains the data returned for the selected breakdown row."
-    : "This export contains the summary and available quota snapshots. Thread lists and turn details are excluded.";
+    : "This export contains the summary and available quota snapshots. Quota history includes Thread and Bot references when available.";
   const formatted = useMemo(() => {
     if (includeDetails) {
       const telemetry = detail?.details ?? { summary, accountQuotaSnapshot: unifiedUsage };
@@ -2218,7 +2265,7 @@ export function AnalyticsView({
                     />
 
                     {summary.data.totals.turns === 0 && (
-                      <ProviderCardsSection summary={summary.data} now={now} />
+                      <ProviderCardsSection openThread={id => openThread(host, id)} summary={summary.data} now={now} />
                     )}
                     {summary.data.totals.turns === 0 ? (
                       <section className="ui-card dashboard-empty-card">
@@ -2247,6 +2294,7 @@ export function AnalyticsView({
                           />
                         )}
                         <ProviderCardsSection
+                          openThread={id => openThread(host, id)}
                           summary={summary.data}
                           unifiedUsage={unifiedUsage.data}
                           now={now}

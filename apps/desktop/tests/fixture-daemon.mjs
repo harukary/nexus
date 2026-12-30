@@ -378,6 +378,15 @@ async function create(name) {
     recordQ("claude",3,9,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:14,resetsAt:nextWeekReset},{label:"5h",bucketId:"5h",durationMinutes:300,usedPercent:28,resetsAt:isoDaysAgo(3,14)}]);
     recordQ("claude",1,14,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:44,resetsAt:nextWeekReset},{label:"5h",bucketId:"5h",durationMinutes:300,usedPercent:100,resetsAt:isoDaysAgo(1,18)}]);
     recordQ("claude",0,3,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:56,resetsAt:nextWeekReset},{label:"5h",bucketId:"5h",durationMinutes:300,usedPercent:38,resetsAt:nextFiveHourReset}]);
+    // A terminal limit error inside the second 5h increase, without token telemetry.
+    ctx.store.db.prepare(`INSERT INTO conversation_turns
+      (workspace_id,conversation_id,generation,backend_kind,backend_session_id,turn_id,status,started_at,updated_at,requested_model)
+      VALUES ('default',?,0,'claude','quota-fixture','limit-turn','failed',?,?,'fixture-model')`)
+      .run(convCore,isoDaysAgo(1,12),isoDaysAgo(1,13));
+    ctx.store.addClaudeBackendEvent({
+      workspaceId:"default",conversationId:convCore,threadId:"quota-fixture",turnId:"limit-turn",
+      eventType:"backend.claude.turn_failed",payloadJson:JSON.stringify({message:"You've hit your 5-hour limit"})
+    });
     // Codex weekly quota history
     recordQ("codex",4,12,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:18,resetsAt:nextWeekReset}]);
     recordQ("codex",1,16,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:31,resetsAt:nextWeekReset}]);

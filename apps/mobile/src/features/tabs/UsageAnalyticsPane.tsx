@@ -10,7 +10,8 @@ import {
   quotaOnlyProviders,
   quotaHistoryLines,
   quotaTrend,
-  type UsageQuotaWindowHistory,
+  quotaActivityNote, quotaFailureCounts, quotaWorkLabel, quotaFailureLabel, quotaIncreaseLabel,
+  type UsageQuotaHistoryBackend, type UsageQuotaFailure, type UsageQuotaIncrease,
   contextPeakPercent,
   formatCacheHitRate,
   formatEstimatedUsd,
@@ -52,23 +53,63 @@ import {
   shareForItem,
   threadListCoverage,
   threadTurnCoverage,
-  formatQuotaLine,
+  providerQuotaLine,
   quotaLabel,
   formatTotalsAmount,
   formatUsageCoverageBadge,
   providerChartColor,
-  summarizeBackendQuota,
   type BreakdownRowItem,
   type DashboardBreakdownTab
 } from "./dashboardModel";
 
 type Localize = (ja: string, en: string) => string;
 
+function QuotaTimeline({ events, title, locale, onOpenThread }: {
+  events: UsageQuotaIncrease[] | UsageQuotaFailure[];
+  title: string;
+  locale: Locale;
+  onOpenThread: ((id: string) => void) | undefined;
+}) {
+  const [limit, setLimit] = useState(0);
+  const { theme: { colors } } = useTheme();
+  const action = { color: colors.accent.text, fontSize: 13, paddingVertical: 10 };
+  return (
+    <View>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: limit > 0 }}
+        disabled={!events.length} onPress={() => setLimit(limit ? 0 : 5)}>
+        <Text style={[action, !events.length && { color: colors.fg.muted }]}>
+          {title}{events.length ? (limit ? " ▴" : " ▾") : ""}
+        </Text>
+      </Pressable>
+      {events.slice(0, limit).map((event, index) => (
+        <View key={index} style={{ borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border.subtle, paddingVertical: 6 }}>
+          <Text style={{ fontSize: 12, lineHeight: 19, color: colors.fg.primary }}>
+            {"failedAt" in event ? quotaFailureLabel(event, locale) : quotaIncreaseLabel(event, locale)}
+          </Text>
+          {("work" in event ? [event.work] : event.candidates).map((work, i) => (
+            <Pressable key={i} accessibilityRole="button" disabled={!onOpenThread}
+              onPress={() => onOpenThread?.(work.conversationId)}>
+              <Text style={[action, !onOpenThread && { color: colors.fg.secondary }]}>
+                {quotaWorkLabel(work, locale)}{onOpenThread ? " ↗" : ""}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      ))}
+      {limit > 0 && limit < events.length && (
+        <Pressable accessibilityRole="button" onPress={() => setLimit(limit + 10)}>
+          <Text style={action}>{locale === "ja" ? "さらに表示" : "Show more"} ({events.length - limit})</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
 function QuotaHistory({
-  windows, backend, locale, L
+  history: { windows, backend, failures }, locale, L, onOpenThread
 }: {
-  windows: UsageQuotaWindowHistory[];
-  backend: BackendKind;
+  history: UsageQuotaHistoryBackend;
+  onOpenThread: ((id: string) => void) | undefined;
   locale: Locale;
   L: Localize;
 }) {
@@ -80,6 +121,15 @@ function QuotaHistory({
       <Text style={caption}>
         {L("使用率の観測履歴（UTC）。利用拒否の記録とは別です。", "Observed usage (UTC). Execution failures are tracked separately.")}
       </Text>
+      {failures ? (
+        <>
+          <Text style={caption}>{L("プロバイダー全体の保存済み記録です。クレジット不足は枠の上限と区別します。",
+            "Provider-wide · retained evidence only. Credits are separate from quota windows.")}</Text>
+          <QuotaTimeline events={failures} title={quotaFailureCounts(failures, locale)}
+            locale={locale} onOpenThread={onOpenThread} />
+          <Text style={caption}>{quotaActivityNote(locale)}</Text>
+        </>
+      ) : <Text style={caption}>{L("このホストは失敗・稼働履歴を未提供", "Failure and activity history unavailable on this Host.")}</Text>}
       {windows.map(win => {
         const chart = quotaTrend(win);
         const title = [win.quotaGroupLabel, quotaLabel(win, locale)].filter(Boolean).join(" · ");
@@ -107,6 +157,10 @@ function QuotaHistory({
               </>
             )}
             <Text style={[caption, { lineHeight: 19 }]}>{quotaHistoryLines(win, locale).join("\n")}</Text>
+            {win.increases && (
+              <QuotaTimeline events={win.increases} title={`${L("増加区間と稼働中の仕事", "Account increases & active work")} · ${win.increases.length}`}
+                locale={locale} onOpenThread={onOpenThread} />
+            )}
           </View>
         );
       })}
@@ -1037,7 +1091,6 @@ export function UsageAnalyticsPane({
                   summary.byBackend.map((entry, idx) => {
                     const amount = formatTotalsAmount(entry.totals);
                     const shares = tokenCompositionShares(entry.totals);
-                    const quota = summarizeBackendQuota(summary.quotaHistory, entry.backend);
                     const baseColor = providerChartColor(entry.backend, colorScheme);
                     const isContextOnly = entry.totals.exactTokenTurns === 0 && entry.totals.contextOnlyTurns > 0;
                     const peakPct = contextPeakPercent(entry.totals.peakContextUsed, entry.totals.contextWindow);
@@ -1081,7 +1134,7 @@ export function UsageAnalyticsPane({
                             {amount.text}
                           </Text>
                           <Text style={[styles.tabularSmall, { color: colors.fg.muted }]}>
-                            {formatQuotaLine(quota, locale)}
+                            {providerQuotaLine(summary.quotaHistory, entry.backend, locale)}
                           </Text>
                         </View>
                         <ChevronRight size={14} color={colors.fg.muted} />
@@ -1094,7 +1147,7 @@ export function UsageAnalyticsPane({
                     onPress={() => setDrilldown({ kind: "provider", backend })}>
                     <BackendName backend={backend} size={15} style={{ color: colors.fg.primary }} />
                     <Text style={[styles.tabularSmall, { flex: 1, textAlign: "right", color: colors.fg.muted }]}>
-                      {formatQuotaLine(summarizeBackendQuota(summary.quotaHistory, backend), locale)}
+                      {providerQuotaLine(summary.quotaHistory, backend, locale)}
                     </Text>
                     <ChevronRight size={14} color={colors.fg.muted} />
                   </Pressable>
@@ -1321,8 +1374,8 @@ export function UsageAnalyticsPane({
               <>
                 <Text style={{ fontSize: 12, color: colors.fg.secondary }}>
                   {detailedJson
-                    ? L("詳細には名前・タイトル・識別子が含まれます。共有先を確認してください。取得済みの一覧のみを含み、省略件数（不明の場合あり）を記録します。ターン明細は含みません。",
-                        "Details include names, titles and identifiers. Check who will receive them. The export includes loaded lists only and reports omitted counts where known. Turn details are excluded.")
+                    ? L("詳細には名前・タイトル・識別子が含まれます。共有先を確認してください。取得済みの一覧のみを含み、省略件数（不明の場合あり）を記録します。枠履歴にはスレッドと Bot の稼働情報も含まれます。",
+                        "Details include names, titles and identifiers. Check who will receive them. The export includes loaded lists only and reports omitted counts where known. Quota history may include Thread and Bot activity.")
                     : L("期間と数値集計のみをコピーします。", "Copy the period and numeric aggregates.")}
                 </Text>
                 {summaryState === "stale" ? <QueryWarning query={summaryQuery} L={L} /> : null}
@@ -1379,8 +1432,11 @@ export function UsageAnalyticsPane({
                 const history = drilldown.kind === "provider"
                   ? summary.quotaHistory?.find(entry => entry.backend === drilldown.backend)
                   : undefined;
-                const quotaDetail = history?.windows.length
-                  ? <QuotaHistory windows={history.windows} backend={history.backend} locale={locale} L={L} />
+                const quotaDetail = history
+                  ? <QuotaHistory history={history} locale={locale} L={L} onOpenThread={onOpenThread ? id => {
+                      setDrilldown(null);
+                      onOpenThread(id);
+                    } : undefined} />
                   : null;
                 if (!targetTotals) return quotaDetail;
                 const peakPct = contextPeakPercent(targetTotals.peakContextUsed, targetTotals.contextWindow);

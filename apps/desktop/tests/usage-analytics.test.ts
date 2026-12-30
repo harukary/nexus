@@ -446,6 +446,7 @@ describe("UsageAnalyticsPane rendering", () => {
       expect(html).not.toContain("4 unpriced");
       expect(html).toContain("10 exact · 4 context-only");
       expect(html).toContain("Wk +64% · 100% observed 1x");
+      expect(html).toContain("Failure and activity history unavailable on this Host");
       expect(html).toContain("Attribution (MECE)");
       expect(html).toContain("Bot · Home+Work");
       expect(html).toContain("By model");
@@ -782,6 +783,10 @@ describe("AnalyticsView (Neon 2-layer Dashboard)", () => {
       quotaHistory: [
         {
           backend: "claude",
+          failures: [{
+            failedAt: "2026-12-28T05:01:00Z", reason: "five_hour_limit", evidence: "message",
+            work: { conversationId: "failed-thread", title: "Job failed", bot: "Helper", model: null, startedAt: "2026-12-28T05:00:00Z" }
+          }],
           windows: [
             {
               windowKey: "shared::week",
@@ -815,6 +820,12 @@ describe("AnalyticsView (Neon 2-layer Dashboard)", () => {
               resetEvents: [],
               capHitCount: 1,
               capHitDates: ["2026-12-28"],
+              increases: [{
+                from: "2026-12-28T04:59:00Z", to: "2026-12-28T05:00:00Z",
+                fromPercent: 94, toPercent: 100, longGap: false, candidates: [
+                  { conversationId: "job", title: "Task", bot: null, model: "sample", startedAt: "2026-12-28T04:58:00Z" }
+                ]
+              }],
               observedIntervals: [{
                 thresholdPercent: 99.5,
                 firstObservedAt: "2026-12-28T05:00:00Z",
@@ -872,6 +883,10 @@ describe("AnalyticsView (Neon 2-layer Dashboard)", () => {
       expect(html).toContain("Weekly reset");
       expect(html).toContain("100% observed (≥99.5%)");
       expect(html).toContain("5h quota used, 0 to 100%");
+      expect(html.match(/5h limit · Message match/g)).toHaveLength(1);
+      expect(html).toContain("Bot · Helper · Job failed · Unknown model");
+      expect(html).toContain("Account usage 94% → 100% (+6pt) · One candidate");
+      expect(html).toContain("Task · sample");
       expect(html).toContain("Inferred resets · 1");
       expect(html).toContain("100% (≥99.5%) observed runs · 1");
       expect(html).toContain("Observation intervals unavailable on this Host");

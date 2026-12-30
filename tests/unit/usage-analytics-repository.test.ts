@@ -977,6 +977,82 @@ describe("UsageAnalyticsRepository", () => {
     return store.usageAnalytics.getQuotaHistory({ range: "all", from: null, to: null })[0]!.windows[0]!;
   }
 
+  it("counts only failed turns with terminal limit evidence, even without samples or ledger rows", () => {
+    const { store, db } = openStore();
+    const turn = db.prepare(`INSERT INTO conversation_turns
+      (workspace_id,conversation_id,generation,backend_kind,backend_session_id,turn_id,status,started_at,updated_at)
+      VALUES ('default','thread',0,?,?,?,?,?,?)`);
+    const codex = db.prepare(`INSERT INTO codex_backend_events
+      (workspace_id,conversation_id,thread_id,turn_id,event_method,payload_json,created_at)
+      VALUES ('default',?,?,?,?,?,?)`);
+    const error = { codexErrorInfo: "usageLimitExceeded", message: "private provider text" };
+    const failed = { turn: { status: "failed", error } };
+    for (const id of ["first", "second", "retry", "fetch", "credits", "code", "other", "success", "later"]) {
+      turn.run("codex", id, "same", id === "success" ? "completed" : "failed", minute(0), minute(id === "later" ? 6 : 2));
+    }
+    const emit = (id: string, method: string, data: unknown, conversation = "thread") =>
+      codex.run(conversation, id, "same", method, JSON.stringify(data), minute(2));
+    emit("first", "error", { error, willRetry: false });
+    emit("first", "turn/completed", failed);
+    emit("first", "turn/completed", failed);
+    emit("second", "error", { error, willRetry: false });
+    emit("retry", "error", { error, willRetry: true });
+    emit("fetch", "account/rateLimits/updated", { error });
+    emit("fetch", "turn/completed", failed, "different");
+    emit("credits", "turn/completed", { turn: { status: "failed", error: { ...error, message: "Your workspace is out of credits." } } });
+    emit("code", "error", { error: { ...error, code: "workspace_owner_credits_depleted" } });
+    emit("other", "error", { error });
+    emit("other", "turn/completed", { turn: { status: "failed", error: { message: "429 Too Many Requests" } } });
+    emit("orphan", "turn/completed", failed);
+    emit("success", "turn/completed", failed);
+    emit("later", "turn/completed", failed);
+    turn.run("claude", "session", "same", "failed", minute(1), minute(3));
+    store.addClaudeBackendEvent({
+      workspaceId: "default", conversationId: "thread", threadId: "session", turnId: "same",
+      eventType: "backend.claude.turn_failed", payloadJson: JSON.stringify({ message: "You've hit your 5-hour limit · resets 1pm" })
+    });
+    const range = { range: "all" as const, from: minute(1), to: minute(4) };
+    const history = store.usageAnalytics.getQuotaHistory(range);
+    expect(history.map(b => b.windows)).toEqual([[], []]);
+    expect(history[0]?.failures).toMatchObject([{ reason: "five_hour_limit", evidence: "message", failedAt: minute(3) }]);
+    expect(history[1]?.failures.map(f => [f.reason, f.evidence])).toEqual([
+      ["usage_limit", "code"], ["usage_limit", "code"], ["workspace_credits_depleted", "message"],
+      ["workspace_credits_depleted", "code"]
+    ]);
+    expect(JSON.stringify(history)).not.toContain("private provider text");
+    expect(store.usageAnalytics.getQuotaHistory(range, "codex", "other")).toEqual([]);
+    expect(store.usageAnalytics.getQuotaHistory({ ...range, from: minute(3) }, "codex")).toEqual([]);
+  });
+
+  it("matches raw positive intervals to overlapping turns without allocating tokens or crossing scopes", () => {
+    const { store, db } = openStore();
+    const bot = store.bots.createBot({ id: "bot-a", workspaceId: "default", slug: "helper", name: "Helper", status: "active" });
+    store.conversations.ensure("default", "bot-work");
+    store.conversations.assignBot("default", "bot-work", { id: bot.id, role: "work" });
+    const turn = db.prepare(`INSERT INTO conversation_turns
+      (workspace_id,conversation_id,generation,backend_kind,backend_session_id,turn_id,status,started_at,updated_at,requested_model)
+      VALUES ('default',?,0,?,'session',?,?,?,?, 'example-model')`);
+    turn.run("bot-work", "codex", "a", "completed", "2026-04-12 00:00:00", minute(3));
+    turn.run("edge", "codex", "b", "completed", minute(3), minute(3));
+    turn.run("active", "codex", "c", "running", minute(6), minute(6));
+    turn.run("other", "claude", "d", "running", minute(0), minute(0));
+    const sample = db.prepare(`INSERT INTO usage_quota_history
+      (backend_kind,account_scope_id,window_key,window_label,used_percent,observed_at)
+      VALUES ('codex',?,'5h','5h',?,?)`);
+    sample.run("older", 0, minute(0));
+    [10, 15, 18, 16, 17, 17].forEach((v, i) => sample.run("current", v, minute(i + 1)));
+    sample.run("current", 20, minute(40));
+    const win = store.usageAnalytics.getQuotaHistory({ range: "all", from: null, to: null })[0]!.windows[0]!;
+    expect(win.increases.map(i => [i.toPercent, i.longGap, i.candidates.map(c => c.conversationId)])).toEqual([
+      [20, true, ["active"]], [17, false, []], [18, false, ["bot-work", "edge"]], [15, false, ["bot-work"]]
+    ]);
+    expect(win.increases[3]?.candidates[0]).toEqual({
+      conversationId: "bot-work", title: null, bot: "Helper", model: "example-model", startedAt: minute(0)
+    });
+    expect(win.consumedDeltaPercent).toBe(10);
+    expect(quotaSeries(Array.from({ length: 160 }, (_, i) => i / 2)).increases).toHaveLength(159);
+  });
+
   it("ignores moving schedules and corrections, counting only gains within each inferred cycle", () => {
     const win = quotaSeries([0, 0, 30, 30, 35, 34, 35, 32, 17], [300, 320, 320, 340, 360, 360, 360, 380, 380]);
     expect(win.resetEvents).toEqual([minute(7), minute(8)]);

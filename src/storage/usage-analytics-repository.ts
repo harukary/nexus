@@ -171,6 +171,30 @@ export interface UsageQuotaObservedInterval {
   peakUsedPercent: number;
 }
 
+export interface UsageQuotaWork {
+  conversationId: string;
+  title: string | null;
+  bot: string | null;
+  model: string | null;
+  startedAt: string;
+}
+
+export interface UsageQuotaIncrease {
+  from: string;
+  to: string;
+  fromPercent: number;
+  toPercent: number;
+  longGap: boolean;
+  candidates: UsageQuotaWork[];
+}
+
+export interface UsageQuotaFailure {
+  failedAt: string;
+  reason: "usage_limit" | "five_hour_limit" | "weekly_limit" | "workspace_credits_depleted" | "model_quota";
+  evidence: "code" | "message" | "adapter";
+  work: UsageQuotaWork;
+}
+
 export interface UsageQuotaWindowHistory {
   windowKey: string;
   label: string;
@@ -189,11 +213,15 @@ export interface UsageQuotaWindowHistory {
   /** Number of observed runs at or above 99.5%. */
   capHitCount: number;
   capHitDates: string[];
+  /** Adjacent readings before chart downsampling. Absent on older Hosts. */
+  increases: UsageQuotaIncrease[];
   points: UsageQuotaHistoryPoint[];
 }
 
 export interface UsageQuotaHistoryBackend {
   backend: BackendKind;
+  /** Provider-wide, including failures with no known quota window. */
+  failures: UsageQuotaFailure[];
   windows: UsageQuotaWindowHistory[];
 }
 
@@ -787,6 +815,127 @@ interface QuotaHistoryRow {
   observed_at: string;
 }
 
+type FailureReason = Pick<UsageQuotaFailure, "reason" | "evidence">;
+
+function classifyFailure(backend: BackendKind, raw: string): FailureReason | null {
+  const event = parseJsonObject(raw);
+  const turn = getNestedRecord(event, "turn");
+  if (!event || event.willRetry === true || (turn?.status && turn.status !== "failed")) return null;
+  const error = getNestedRecord(turn, "error") ?? getNestedRecord(event, "error");
+  const message = pickString(error, ["message"]) ?? pickString(event, ["errorMessage", "message"]) ?? "";
+  if (backend === "codex") {
+    // Codex also uses usageLimitExceeded for exhausted workspace credits.
+    if ([error?.code, error?.reason, error?.codexErrorInfo, event.code, event.reason, error?.additionalDetails]
+      .includes("workspace_owner_credits_depleted")) {
+      return { reason: "workspace_credits_depleted", evidence: "code" };
+    }
+    if (/^(?:Your workspace is out of credits|workspace_owner_credits_depleted)\b/i.test(message)) {
+      return { reason: "workspace_credits_depleted", evidence: "message" };
+    }
+    if (error?.codexErrorInfo === "usageLimitExceeded") return { reason: "usage_limit", evidence: "code" };
+    if (/^You've hit your usage limit\b/i.test(message)) return { reason: "usage_limit", evidence: "message" };
+  }
+  if (backend === "claude") {
+    if (/^You['’]ve hit your 5-hour limit\b/i.test(message)) return { reason: "five_hour_limit", evidence: "message" };
+    if (/^You['’]ve hit your weekly limit\b/i.test(message)) return { reason: "weekly_limit", evidence: "message" };
+    if (/^(?:You['’]ve hit your (?:usage )?limit|Usage limit reached)\b/i.test(message)) {
+      return { reason: "usage_limit", evidence: "message" };
+    }
+  }
+  if (backend === "opencode" && event.quotaExceeded === true) return { reason: "usage_limit", evidence: "adapter" };
+  if (backend === "antigravity" &&
+      /^(?:Model (?:usage )?quota exceeded|You have exhausted your (?:capacity|quota) (?:on|for) this model)\b/i.test(message)) {
+    return { reason: "model_quota", evidence: "message" };
+  }
+  return null;
+}
+
+interface QuotaActivity {
+  turns: Array<{ start: number; end: number; work: UsageQuotaWork }>;
+  failures: UsageQuotaFailure[];
+}
+
+function quotaActivity(db: DatabaseSync, workspace: string, window: UsageAnalyticsWindow, backend?: BackendKind) {
+  const rows = db.prepare(`
+    SELECT t.backend_kind AS backend, t.backend_session_id AS sessionId, t.turn_id AS turnId,
+           t.conversation_id AS conversationId, t.status, t.started_at AS started, t.updated_at AS updated,
+           c.title, COALESCE(b.name, b.slug, c.bot_id, l.bot_id) AS bot,
+           l.model, t.requested_model AS requestedModel
+    FROM conversation_turns t
+    LEFT JOIN conversations c ON c.workspace_id=t.workspace_id AND c.conversation_id=t.conversation_id
+    LEFT JOIN usage_turn_ledger l ON l.workspace_id=t.workspace_id AND l.backend_kind=t.backend_kind
+      AND l.backend_session_id=t.backend_session_id AND l.turn_id=t.turn_id AND l.conversation_id=t.conversation_id
+    LEFT JOIN bots b ON b.workspace_id=t.workspace_id AND b.id=COALESCE(c.bot_id,l.bot_id)
+    WHERE t.workspace_id=? AND (? IS NULL OR t.backend_kind=?)
+      AND (? IS NULL OR julianday(t.started_at)<=julianday(?))
+      AND (? IS NULL OR t.status='running' OR julianday(t.updated_at)>=julianday(?))
+    ORDER BY julianday(t.started_at), t.rowid
+  `).all(workspace, backend ?? null, backend ?? null, window.to, window.to, window.from, window.from) as unknown as Array<
+    Pick<UsageQuotaWork, "conversationId" | "title" | "bot" | "model"> & {
+      backend: BackendKind; sessionId: string; turnId: string; status: string;
+      started: string; updated: string; requestedModel: string | null;
+    }
+  >;
+
+  // One indexed lookup per failed turn. A terminal event supersedes earlier stream errors.
+  const sources = {
+    codex: ["event_method", "'turn/completed','error'"],
+    claude: ["event_type", "'backend.claude.turn_failed'"],
+    opencode: ["event_type", "'backend.opencode.turn_failed'"],
+    antigravity: ["event_type", "'turn/failed'"]
+  } as const;
+  const statements = new Map<BackendKind, ReturnType<DatabaseSync["prepare"]>>();
+  const result = new Map<BackendKind, QuotaActivity>();
+  const until = parseTimestampMs(window.to) ?? Infinity;
+  for (const row of rows) {
+    const start = parseTimestampMs(row.started);
+    const end = row.status === "running" ? Infinity : parseTimestampMs(row.updated);
+    if (start === null || end === null || end < start) continue;
+    const work = {
+      conversationId: row.conversationId, title: row.title, bot: row.bot,
+      model: realModel(row.model) ?? realModel(row.requestedModel), startedAt: new Date(start).toISOString()
+    };
+    const activity: QuotaActivity = result.get(row.backend) ?? { turns: [], failures: [] };
+    result.set(row.backend, activity);
+    activity.turns.push({ start, end, work });
+    if (row.status !== "failed" || end > until || !Object.hasOwn(sources, row.backend)) continue;
+    let statement = statements.get(row.backend);
+    if (!statement) {
+      const [kind, types] = sources[row.backend];
+      statement = db.prepare(`SELECT payload_json FROM ${row.backend}_backend_events
+        WHERE workspace_id=? AND thread_id=? AND turn_id=? AND (conversation_id=? OR conversation_id IS NULL)
+          AND ${kind} IN (${types}) ORDER BY (${kind}='error'), id DESC LIMIT 1`);
+      statements.set(row.backend, statement);
+    }
+    const event = statement.get(workspace, row.sessionId, row.turnId, row.conversationId);
+    const failure = event && classifyFailure(row.backend, String(event.payload_json));
+    if (failure) activity.failures.push({ ...failure, failedAt: new Date(end).toISOString(), work });
+  }
+  return result;
+}
+
+// Sweep ordered turns once per window. Match (previous, current] even for a same-second turn.
+function quotaIncreases(rows: QuotaHistoryRow[], turns: QuotaActivity["turns"]): UsageQuotaIncrease[] {
+  const increases: UsageQuotaIncrease[] = [];
+  let cursor = 0;
+  let active: QuotaActivity["turns"] = [];
+  for (let i = 1; i < rows.length; i++) {
+    const prev = rows[i - 1]!;
+    const curr = rows[i]!;
+    if (curr.used_percent <= prev.used_percent) continue;
+    const from = parseTimestampMs(prev.observed_at);
+    const to = parseTimestampMs(curr.observed_at);
+    if (from === null || to === null || to <= from) continue;
+    while (cursor < turns.length && turns[cursor]!.start <= to) active.push(turns[cursor++]!);
+    active = active.filter(turn => turn.end > from);
+    increases.push({
+      from: prev.observed_at, to: curr.observed_at, fromPercent: prev.used_percent, toPercent: curr.used_percent,
+      longGap: to - from > QUOTA_HEARTBEAT_MS, candidates: active.map(turn => turn.work)
+    });
+  }
+  return increases.reverse();
+}
+
 function quotaWindowKey(window: {
   label: string;
   quotaGroupId: string | null;
@@ -984,7 +1133,7 @@ export class UsageAnalyticsRepository {
     }
   }
 
-  getQuotaHistory(window: UsageAnalyticsWindow, backend?: BackendKind): UsageQuotaHistoryBackend[] {
+  getQuotaHistory(window: UsageAnalyticsWindow, backend?: BackendKind, workspace = "default"): UsageQuotaHistoryBackend[] {
     if (!this.hasQuotaHistoryTable()) return [];
     const where: string[] = [];
     const params: Array<string> = [];
@@ -1009,7 +1158,7 @@ export class UsageAnalyticsRepository {
       ORDER BY observed_at ASC, id ASC
     `;
     const rows = this.db.prepare(sql).all(...params) as unknown as QuotaHistoryRow[];
-    if (rows.length === 0) return [];
+    const activity = quotaActivity(this.db, workspace, window, backend);
 
     // Group by (backend, account_scope_id, window_key), keeping latest account scope per (backend, window_key).
     const latestScopeByWindow = new Map<string, string>();
@@ -1031,6 +1180,9 @@ export class UsageAnalyticsRepository {
       byWin.set(row.window_key, list);
     }
 
+    for (const [bk, entry] of activity) {
+      if (entry.failures.length && !grouped.has(bk)) grouped.set(bk, new Map());
+    }
     const result: UsageQuotaHistoryBackend[] = [];
     for (const [bk, byWin] of grouped.entries()) {
       const windows: UsageQuotaWindowHistory[] = [];
@@ -1077,11 +1229,13 @@ export class UsageAnalyticsRepository {
           observedIntervals: [...high, ...capped].sort((a, b) => a.firstObservedAt.localeCompare(b.firstObservedAt)),
           capHitCount: capped.length,
           capHitDates: [...new Set(capped.map(run => run.firstObservedAt.slice(0, 10)))],
+          increases: quotaIncreases(wRows, activity.get(bk)?.turns ?? []),
           points
         });
       }
       windows.sort((a, b) => (a.durationMinutes ?? 999999) - (b.durationMinutes ?? 999999) || a.label.localeCompare(b.label));
-      result.push({ backend: bk, windows });
+      const failures = activity.get(bk)?.failures ?? [];
+      result.push({ backend: bk, windows, failures: failures.sort((a, b) => b.failedAt.localeCompare(a.failedAt)) });
     }
     return result.sort((a, b) => a.backend.localeCompare(b.backend));
   }
@@ -3431,7 +3585,7 @@ export class UsageAnalyticsRepository {
         };
       });
 
-    const quotaHistory = this.getQuotaHistory(window, query.backend);
+    const quotaHistory = this.getQuotaHistory(window, query.backend, query.workspaceId);
 
     return {
       generatedAt: new Date(nowMs).toISOString(),
