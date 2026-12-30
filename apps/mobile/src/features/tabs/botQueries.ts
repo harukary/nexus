@@ -3,8 +3,8 @@ import { botListBadge, botListRows } from "@nexus/client/bots";
 import { useAuth } from "../../state/authStore";
 import { botKey } from "./botQueryKeys";
 
-/** Share activity and decisions between the tab badge and the Bots screen. */
-export function useBotNeedsYou(enabled = true) {
+/** Decisions only. Tab badges also need the list for unread and mute state. */
+export function useBotNeedsYouCounts(enabled = true) {
   const { hosts } = useAuth();
   const queries = useQueries({
     queries: hosts.map(host => ({
@@ -16,6 +16,11 @@ export function useBotNeedsYou(enabled = true) {
       refetchInterval: enabled ? 30_000 : false as const
     }))
   });
+  return { hosts, queries, totalCount: queries.reduce((sum, query) => sum + (query.data?.totalCount ?? 0), 0) };
+}
+
+export function useBotNeedsYou(enabled = true) {
+  const { hosts, queries, totalCount } = useBotNeedsYouCounts(enabled);
   const lists = useQueries({
     queries: hosts.map(host => ({
       queryKey: [...botKey(host), "list"],
@@ -27,5 +32,5 @@ export function useBotNeedsYou(enabled = true) {
     }))
   });
   const rows = hosts.map((host, i) => host.client ? botListRows(lists[i]?.data?.bots ?? [], queries[i]?.data?.items) : []);
-  return { hosts, queries, lists, rows, badge: botListBadge(rows.flat()), totalCount: queries.reduce((sum, query) => sum + (query.data?.totalCount ?? 0), 0) };
+  return { hosts, queries, lists, rows, badge: botListBadge(rows.flat()), totalCount };
 }

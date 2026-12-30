@@ -1,37 +1,59 @@
 import {useQueryClient} from "@tanstack/react-query";
 import {unwrap,type HostStatus} from "../shared/bridge";
 import {hostKey} from "./Navigation";
-import {useEffect,useRef,useState} from "react";
-import type {BotUnreadFrom} from "@nexus/client/bots";
+import {useEffect,useMemo,useRef,useState} from "react";
+import type {BotSummary,BotUnreadFrom} from "@nexus/client/bots";
+import type {ConversationSnapshot} from "@nexus/client/types";
+import {clearBotUnread,replyBoundary,seenQueue} from "./botSeen";
 
-/** Tells the Host this Bot's Home is on screen, so its reports count as read. Opening it
- * or returning to the window shows the person is there; a new turn alone does not. */
-export function useBotHomeSeen(host:HostStatus,botId:string|null,revision:string):BotUnreadFrom|null{
+export function useBotHomeSeen(host:HostStatus,botId:string|null,snapshot?:ConversationSnapshot):BotUnreadFrom|null{
   const {serverId,deviceId}=host,qc=useQueryClient();
-  // Where the unread replies started when the person arrived, kept for the whole
-  // visit: marking them seen must not take the divider away while they read.
+  const home=snapshot?.conversation.conversationId;
+  const key=JSON.stringify([serverId,deviceId,botId,home]);
+  const boundary=useMemo(()=>botId?replyBoundary(snapshot?.turns??[]):0,[botId,snapshot?.turns]);
   const [unread,setUnread]=useState<{key:string;from:BotUnreadFrom}|null>(null);
-  const opened=useRef<string|null>(null);
-  // An older Host has no such endpoint; nothing depends on the answer.
-  const mark=(passive:boolean)=>{
-    if(botId&&document.visibilityState==="visible")void window.nexus.call(serverId,"markBotSeen",botId,passive)
-      .then(unwrap).then(result=>{
-        if(!passive&&result.unreadFrom)setUnread({key:serverId+":"+botId,from:result.unreadFrom});
-        return qc.invalidateQueries({queryKey:[...hostKey(host),"bots","list"]});
-      }).catch(()=>undefined);
-  };
+  const visit=useRef<ReturnType<typeof seenQueue>|null>(null);
+  const latest=useRef(0);
   useEffect(()=>{
-    if(!botId){opened.current=null;setUnread(null);return;}
-    const key=serverId+":"+botId;
-    mark(opened.current===key);
-    opened.current=key;
-  },[serverId,deviceId,botId,revision]);
-  useEffect(()=>{
-    if(!botId)return;
-    const returned=()=>mark(false);
+    setUnread(null);
+    if(!botId||!home)return;
+    const listKey=[...hostKey(host),"bots","list"];
+    const mark=seenQueue(async passive=>{
+      if(visit.current!==mark||document.visibilityState!=="visible")return;
+      const target=qc.getQueryData<{bots:BotSummary[]}>(listKey)?.bots.find(b=>b.id===botId&&b.homeConversationId===home);
+      const result=unwrap(await window.nexus.call(serverId,"markBotSeen",botId,passive));
+      if(visit.current!==mark)return;
+      // Preserve the arrival divider even after the badge clears.
+      const from=result.unreadFrom;
+      if(!passive&&from)setUnread(previous=>previous??{key,from});
+      // A newer list may include unread replies that arrived during the POST.
+      if(target)qc.setQueryData<{bots:BotSummary[]}>(listKey,list=>clearBotUnread(list,target));
+    });
+    visit.current=mark;
+    let away=document.visibilityState!=="visible"||!document.hasFocus();
+    const left=()=>{away=true;};
+    const returned=()=>{
+      if(document.visibilityState!=="visible"){left();return;}
+      if(away)void mark(latest.current,true);
+      away=false;
+    };
     document.addEventListener("visibilitychange",returned);
+    window.addEventListener("blur",left);
     window.addEventListener("focus",returned);
-    return()=>{document.removeEventListener("visibilitychange",returned);window.removeEventListener("focus",returned);};
-  },[serverId,deviceId,botId]);
-  return unread&&unread.key===serverId+":"+botId?unread.from:null;
+    return()=>{
+      visit.current=null;
+      document.removeEventListener("visibilitychange",returned);
+      window.removeEventListener("blur",left);
+      window.removeEventListener("focus",returned);
+    };
+  },[key,qc]);
+  useEffect(()=>{
+    latest.current=boundary;
+    const mark=visit.current;
+    // Let synchronous effect cleanup retire a replayed visit before posting.
+    queueMicrotask(()=>{
+      if(mark===visit.current&&document.visibilityState==="visible")void mark?.(boundary);
+    });
+  },[key,boundary,qc]);
+  return unread?.key===key?unread.from:null;
 }
