@@ -17,7 +17,7 @@ import {
   automationStatus,
   botAttention,
   creationDraft,
-  botHomeStatus,
+  botHomeStatus, botThreadGroups,
   isSetAside,
   lastPersonInputAt,
   nextAsk, parseBotView, restoredBot
@@ -178,12 +178,22 @@ describe("Bot presentation", () => {
     expect(automationStatus(item, false, false, now)).toEqual(botAutomationLiveness(item, false, now));
   });
 
-  it("keeps older completed assignments and their Projects in the Work sheet", () => {
+  it("keeps older completed assignments and their Projects in Recently finished", () => {
     const threads = Array.from({ length: 12 }, (_, i) => ({ conversationId: String(i), title: "Work", updatedAt: "2026-01-01" }));
     const summaries = threads.map(thread => ({ ...thread, project: { name: "Project " + thread.conversationId } } as ConversationSummary));
     const rows = assignedWorkRows(threads, summaries);
-    expect(rows).toHaveLength(12);
+    expect(botThreadGroups(rows).finished).toHaveLength(12);
     expect(rows[11]).toMatchObject({ projectName: "Project 11", state: "done" });
+  });
+
+  it("keeps failed and unconfirmed threads active, preserving Host order", () => {
+    const states = ["running", "done", "failed", "unknown", "attention", "done"] as const;
+    const rows = states.map((state, index) => ({
+      state, conversationId: String(index), updatedAt: "2026-01-01", title: null, projectName: null
+    }));
+    expect(botThreadGroups(rows)).toEqual({
+      active: [rows[0], rows[2], rows[3], rows[4]], finished: [rows[1], rows[5]]
+    });
   });
 
   it("does not report an unobserved work Thread as finished", () => {

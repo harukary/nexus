@@ -4,7 +4,7 @@ import { useRouter } from "expo-router";
 import { ActivityIndicator, Alert, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Bell, BellOff, Bot, Check, ChevronDown, MoreHorizontal, ChevronRight, ChevronUp, CircleAlert, Pause, Pin, PinOff, Play, Plus, X } from "lucide-react-native";
+import { ArrowLeft, BellOff, Bot, Check, ChevronDown, MoreHorizontal, ChevronRight, ChevronUp, CircleAlert, Pin, Plus, X } from "lucide-react-native";
 import {
   BOT_NEEDS_YOU_LABELS, botHomeToolControlLabel, botHomeToolProfilePreset, botNeedsYouText, botNoticeText, botListTime, currentBotSummary, type BotListRow,
   type BotDetail, type BotHomeToolBackend, type BotHomeToolProfilePreset, type BotNeedsYouItem, type BotPreferences, type BotSummary, type BotWorkRow
@@ -17,7 +17,7 @@ import type { SseConnectionState } from "@nexus/client/sse";
 import { useScreenActive } from "../../state/screenActivity";
 import {BOT_HOME_DETAIL_POLL_MS,BOT_OPEN_DETAIL_POLL_MS,BOT_WORK_FALLBACK_POLL_MS,BOT_WORK_THREADS_POLL_MS} from "../../utils/pollingPolicy";
 import { useTheme } from "../../theme";
-import { useKeyboardVisible } from "../../components/keyboard";
+import { KeyboardAvoidingScreen, useKeyboardVisible } from "../../components/keyboard";
 import { useI18n } from "../../i18n/I18nProvider";
 import { ScreenTabs } from "../../components/ScreenTabs";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
@@ -31,11 +31,14 @@ import { ConversationShell } from "../conversation/ConversationShell";
 import { scheduleLabel } from "@nexus/client/scheduledTasks";
 import { ScheduledTasksSheet } from "./ScheduledTasksSheet";
 import {
-  assignedWorkRows, automationStatus, botAttention, creationDraft, botHomeStatus, isSetAside, lastPersonInputAt, nextAsk, workTime,
+  assignedWorkRows, automationStatus, botAttention, botThreadGroups, creationDraft, botHomeStatus, isSetAside, lastPersonInputAt, nextAsk, workTime,
   parseBotView, restoredBot, type BotView, type BotAskItem
 } from "./botPresentation";
 
-type Segment = "work" | "setup";
+const detailTabs = [
+  { id: "threads", label: "Threads" }, { id: "automations", label: "Automations" }, { id: "setup", label: "Setup" }
+] as const;
+type Segment = typeof detailTabs[number]["id"];
 type Localize = (ja: string, en: string) => string;
 type Open = (target: ConversationTarget) => void;
 
@@ -168,19 +171,15 @@ function AskCard({ host, ask, homeId, title, onCollapse }: {
   </View>;
 }
 
-function NeedsGroup({ host, items, onOpen }: { host: HostConnection; items: BotNeedsYouItem[]; onOpen: Open }) {
+function NeedsGroup({ host, items, bots, onOpen }: {
+  host: HostConnection; items: BotNeedsYouItem[]; bots: Pick<BotSummary, "id" | "homeConversationId">[]; onOpen: Open;
+}) {
   const { theme: { colors } } = useTheme();
   const L = useL();
-  const list = useQuery({
-    queryKey: [...botKey(host), "list"],
-    enabled: !!host.client && items.some(item => item.kind === "bot_ask" || (item.kind === "uncertain" && !item.threadId)),
-    queryFn: ({ signal }) => host.client!.listBots(signal)
-  });
   return <>
-    <Text style={[styles.caption, { color: colors.fg.secondary }]}>{host.profile.displayName}</Text>
     {items.map(item => {
       const key = item.kind + ":" + item.botId + ":" + item.id;
-      const homeId = list.data?.bots.find(bot => bot.id === item.botId)?.homeConversationId;
+      const homeId = bots.find(bot => bot.id === item.botId)?.homeConversationId;
       if (item.kind === "bot_ask") return <AskCard key={key} host={host} ask={item} homeId={homeId} title={"Bot asks · " + item.botName} />;
       const threadId = item.threadId ?? homeId;
       return <View key={key} style={[styles.card, { borderColor: colors.border.default, backgroundColor: colors.bg.canvas }]}>
@@ -271,23 +270,13 @@ function ComposerNotices({ host, asks, detail, homeId, timeline }: {
   </View>;
 }
 
-function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: BotDetail; onOpen: Open }) {
+function ThreadsSegment({ host, detail, needs, onOpen }: {
+  host: HostConnection; detail: BotDetail; needs: BotNeedsYouItem[]; onOpen: Open;
+}) {
   const { theme: { colors } } = useTheme();
   const L = useL();
   const active = useScreenActive();
-  const [expanded, setExpanded] = useState(true);
-  const [automationSheet, setAutomationSheet] = useState<{ kind: "create" } | { kind: "edit"; id: string } | null>(null);
   const { locale } = useI18n();
-  const automations = detail.automations ?? [];
-  const hasSchedule = automations.some(item => item.trigger.kind === "schedule");
-  // Older Hosts omit `cronEnabled`; read it from Activity once, without polling.
-  const activity = useQuery({
-    queryKey: ["system-activity", host.profile.serverId, host.profile.deviceId],
-    enabled: Boolean(host.client && active && hasSchedule && detail.cronEnabled === undefined),
-    queryFn: ({ signal }) => host.client!.getSystemActivity(signal),
-    refetchOnWindowFocus: false
-  });
-  const cronEnabled = detail.cronEnabled ?? activity.data?.cronEnabled;
   // Under the Bots key, so every Bot action refreshes it at once.
   const work = useQuery({
     queryKey: [...botKey(host), "work-threads", detail.bot.id],
@@ -310,26 +299,52 @@ function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: B
   const line = (row: BotWorkRow) => <Line key={row.conversationId} title={row.title ?? L("無題", "Untitled")}
     sub={[states[row.state], row.projectName, workTime(row.updatedAt, locale === "ja")].filter(Boolean).join(" · ")}
     onPress={() => onOpen({ serverId: host.profile.serverId, conversationId: row.conversationId })} />;
+  const groups = botThreadGroups(rows);
+  return <ScrollView keyboardShouldPersistTaps="handled">
+    {needs.length > 0 ? <>
+      <Section title="Needs you" />
+      <View style={styles.body}>
+        <NeedsGroup host={host} items={needs} bots={[detail.bot]} onOpen={onOpen} />
+      </View>
+    </> : null}
+    <Section title="Active threads" />
+    {groups.active.length ? groups.active.map(line) :
+      <Text style={[styles.empty, { color: colors.fg.muted }]}>No active threads</Text>}
+    {groups.finished.length > 0 ? <>
+      <Section title="Recently finished" />
+      {groups.finished.map(line)}
+    </> : null}
+  </ScrollView>;
+}
+
+function AutomationsSegment({ host, detail }: { host: HostConnection; detail: BotDetail }) {
+  const { theme: { colors } } = useTheme();
+  const L = useL();
+  const active = useScreenActive();
+  const [automationSheet, setAutomationSheet] = useState<{ kind: "create" } | { kind: "edit"; id: string } | null>(null);
+  const { locale } = useI18n();
+  const automations = detail.automations ?? [];
+  const hasSchedule = automations.some(item => item.trigger.kind === "schedule");
+  // Older Hosts omit `cronEnabled`; read it from Activity once, without polling.
+  const activity = useQuery({
+    queryKey: ["system-activity", host.profile.serverId, host.profile.deviceId],
+    enabled: Boolean(host.client && active && hasSchedule && detail.cronEnabled === undefined),
+    queryFn: ({ signal }) => host.client!.getSystemActivity(signal),
+    refetchOnWindowFocus: false
+  });
+  const cronEnabled = detail.cronEnabled ?? activity.data?.cronEnabled;
   return <>
     <ScrollView>
-      <View style={[styles.line, { borderBottomColor: colors.border.subtle }]}>
-        <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
-          style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <Text style={{ flex: 1, fontWeight: "600", color: colors.fg.primary }}>
-            {L(`Automation（${automations.length}件）`, `Automations (${automations.length})`)}
-          </Text>
-          {expanded ? <ChevronDown size={18} color={colors.fg.secondary} /> : <ChevronRight size={18} color={colors.fg.secondary} />}
-        </Pressable>
-        {host.client ? <Pressable accessibilityRole="button" accessibilityLabel={L("Automationを追加", "New automation")}
-          onPress={() => setAutomationSheet({ kind: "create" })} style={{ paddingLeft: 12, paddingVertical: 4 }}>
-          <Plus size={18} color={colors.accent.text} />
-        </Pressable> : null}
-      </View>
+      <Pressable accessibilityRole="button" disabled={!host.client} onPress={() => setAutomationSheet({ kind: "create" })}
+        style={[styles.line, { borderBottomColor: colors.border.subtle }]}>
+        <Plus size={18} color={colors.accent.text} />
+        <Text style={{ color: colors.accent.text, fontWeight: "600" }}>New automation</Text>
+      </Pressable>
       {hasSchedule && cronEnabled === false ?
         <Text style={{ color: colors.status.attention, paddingVertical: 8 }}>
           {L("このホストでは定期実行がオフです。予定の時刻に実行されません。", "Automatic scheduling is off on this host. Scheduled automations will not run.")}
         </Text> : null}
-      {expanded ? automations.map(item => {
+      {automations.map(item => {
         const liveness = automationStatus(item, !!detail.bot.pausedAt, locale === "ja");
         const tone = liveness.tone === "error" ? colors.status.danger : liveness.tone === "paused" ? colors.status.attention : colors.fg.secondary;
         const timing = item.trigger.kind === "schedule" ? scheduleLabel(item.trigger.schedule) : `Event · ${item.trigger.event}`;
@@ -343,11 +358,8 @@ function WorkSegment({ host, detail, onOpen }: { host: HostConnection; detail: B
           </View>
           {editable ? <ChevronRight size={16} color={colors.fg.muted} /> : null}
         </Pressable>;
-      }) : null}
-      {expanded && !automations.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("Automationはありません", "No automations")}</Text> : null}
-      <Section title={L("担当スレッド", "Assigned threads")} />
-      {rows.map(line)}
-      {!rows.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("担当スレッドはありません", "No assigned threads")}</Text> : null}
+      })}
+      {!automations.length ? <Text style={[styles.empty, { color: colors.fg.muted }]}>{L("Automationはありません", "No automations")}</Text> : null}
     </ScrollView>
     {automationSheet && host.client ? <ScheduledTasksSheet
       client={host.client}
@@ -479,9 +491,9 @@ function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detai
     if (failed) Alert.alert(L("一部を完了できませんでした", "Partly completed"), L(`${failed}件を停止・整理できませんでした。もう一度実行してください。`, `${failed} items could not be stopped or archived. Run it again.`));
   };
   return <ScrollView keyboardShouldPersistTaps="handled">
-    <Section title={L("Botの名前", "Bot name")} />
+    <Section title={L("Botの名前", "Name")} />
     <View style={[styles.row, styles.body]}>
-      <TextInput accessibilityLabel={L("Botの名前", "Bot name")} maxLength={80} editable={!disabled}
+      <TextInput accessibilityLabel={L("Botの名前", "Name")} maxLength={80} editable={!disabled}
         value={name ?? bot.name} onChangeText={setName}
         style={[styles.input, { flex: 1, color: colors.fg.primary, borderColor: colors.border.default, borderRadius: radius.sm }]} />
       <Button solid label={L("保存", "Save")} disabled={disabled || !name?.trim() || name.trim() === bot.name}
@@ -515,7 +527,7 @@ function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detai
   </ScrollView>;
 }
 
-type SheetState = { view: "detail"; botId: string } | { view: "needs" };
+type SheetState = ({ view: "detail" } & BotView) | { view: "needs" };
 
 function BotHomeHeader({ bot, status, hostName, approval, onBack, onDetails }: {
   bot: BotSummary; status: string; hostName?: string; approval: boolean; onBack: () => void; onDetails: () => void;
@@ -549,6 +561,9 @@ function BotHomeHeader({ bot, status, hostName, approval, onBack, onDetails }: {
 function BotDetailView({
   host,
   baseBot,
+  needs,
+  sseState,
+  isRunning,
   active,
   onClose,
   onOpen,
@@ -556,14 +571,17 @@ function BotDetailView({
 }: {
   host: HostConnection;
   baseBot: BotSummary;
+  needs: BotNeedsYouItem[];
+  sseState?: SseConnectionState;
+  isRunning?: boolean;
   active: boolean;
   onClose: () => void;
   onOpen: Open;
-  onDeleted: (deletedId: string) => void;
+  onDeleted: () => void;
 }) {
   const { theme: { colors } } = useTheme();
   const L = useL();
-  const [segment, setSegment] = useState<Segment>("work");
+  const [segment, setSegment] = useState<Segment>("threads");
   const { busy, run } = useBotAction(host.profile.serverId);
   const detailQuery = useQuery({
     queryKey: [...botKey(host), "detail", baseBot.id],
@@ -574,60 +592,35 @@ function BotDetailView({
   const detail = detailQuery.data?.bot.id === baseBot.id ? detailQuery.data : undefined;
   const bot = currentBotSummary(baseBot, detail);
   const paused = !!bot.pausedAt;
-  const ToggleIcon = paused ? Play : Pause;
+  const status = botHomeStatus(bot, 0, sseState, isRunning);
+  const disabled = busy || !host.client;
   const setPreferences = (preferences: BotPreferences) => run(() => host.client!.setBotPreferences(bot.id, preferences));
   return <>
-    <View style={[styles.sheetHeader, { borderBottomColor: colors.border.subtle }]}>
-      <View style={styles.headerActions}>
-        {/* An older Host reports neither setting. */}
-        {bot.pinned !== undefined ? <>
-          <Pressable accessibilityRole="button" accessibilityLabel={bot.pinned ? L("ピン留めを外す", "Unpin Bot") : L("ピン留め", "Pin Bot")}
-            disabled={busy || !host.client} onPress={() => void setPreferences({ pinned: !bot.pinned })} style={styles.target}>
-            {bot.pinned ? <PinOff size={18} color={colors.fg.primary} /> : <Pin size={18} color={colors.fg.primary} />}
-          </Pressable>
-          <Pressable accessibilityRole="button" accessibilityLabel={bot.muted ? L("ミュートを解除", "Unmute Bot") : L("ミュート", "Mute Bot")}
-            disabled={busy || !host.client} onPress={() => void setPreferences({ muted: !bot.muted })} style={styles.target}>
-            {bot.muted ? <Bell size={18} color={colors.fg.primary} /> : <BellOff size={18} color={colors.fg.primary} />}
-          </Pressable>
-        </> : null}
-        <Pressable accessibilityRole="button" disabled={busy || !host.client}
-          onPress={() => void run(() => paused ? host.client!.resumeBot(bot.id) : host.client!.pauseBot(bot.id))}
-          style={[styles.target, { opacity: busy ? 0.5 : 1 }]}>
-          <View style={[styles.pill, { backgroundColor: colors.bg.subtle }]}>
-            <ToggleIcon size={14} color={colors.fg.primary} />
-            <Text style={{ color: colors.fg.primary, fontWeight: "600" }}>{paused ? L("再開", "Resume") : L("一時停止", "Pause")}</Text>
-          </View>
-        </Pressable>
-        <Pressable accessibilityRole="button" accessibilityLabel={L("閉じる", "Close")} style={styles.target} onPress={onClose}>
-          <X size={20} color={colors.fg.secondary} />
-        </Pressable>
-      </View>
-    </View>
-    <View style={[styles.row, { paddingHorizontal: 20, paddingVertical: 12, gap: 14 }]}>
-      <View style={[styles.avatar, { backgroundColor: colors.accent.soft }]}>
-        <Bot size={26} color={colors.accent.text} />
-      </View>
-      <View style={{ flex: 1, gap: 4 }}>
+    <View style={[styles.row, { paddingLeft: 16, paddingRight: 8, paddingVertical: 10 }]}>
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <Text accessibilityRole="header" numberOfLines={1} style={{ fontSize: 20, fontWeight: "600", color: colors.fg.primary }}>{bot.name}</Text>
         <View style={styles.row}>
-          <StatusDot bot={bot} />
-          <Text numberOfLines={1} style={{ flex: 1, color: colors.fg.secondary }}>{statusLabel(bot, L)} · {host.profile.displayName}</Text>
+          {status === "Running" ? <View style={[styles.dot, { backgroundColor: colors.status.running }]} /> : null}
+          <Text numberOfLines={1} style={{ flex: 1, color: colors.fg.secondary }}>{status} · {host.profile.displayName}</Text>
         </View>
       </View>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close" style={styles.target} onPress={onClose}>
+        <X size={20} color={colors.fg.secondary} />
+      </Pressable>
     </View>
-    <View style={[styles.segments, { backgroundColor: colors.bg.subtle }]}>
-      {(["work", "setup"] as const).map(id => (
-        <Pressable key={id} accessibilityRole="tab" accessibilityState={{ selected: segment === id }}
-          onPress={() => setSegment(id)} style={[styles.segment, segment === id && { backgroundColor: colors.bg.canvas }]}>
-          <Text style={{ fontWeight: "600", color: segment === id ? colors.fg.primary : colors.fg.secondary }}>
-            {id === "work" ? "Threads" : "Setup"}
-          </Text>
-        </Pressable>
-      ))}
+    <View style={[styles.wrap, { paddingHorizontal: 16, paddingBottom: 8 }]}>
+      {bot.pinned !== undefined ? <Button disabled={disabled} label={bot.pinned ? "Unpin" : "Pin"}
+        onPress={() => void setPreferences({ pinned: !bot.pinned })} /> : null}
+      {bot.muted !== undefined ? <Button disabled={disabled} label={bot.muted ? "Unmute" : "Mute"}
+        onPress={() => void setPreferences({ muted: !bot.muted })} /> : null}
+      <Button disabled={disabled} label={paused ? "Resume" : "Pause"}
+        onPress={() => void run(() => paused ? host.client!.resumeBot(bot.id) : host.client!.pauseBot(bot.id))} />
     </View>
+    <ScreenTabs tabs={detailTabs} value={segment} onChange={setSegment} />
     {detailQuery.isError ? <View style={styles.body}><Button label={L("最新の状態を取得できません · 再試行", "Unable to refresh · Retry")} onPress={() => void detailQuery.refetch()} /></View> : null}
-    {detail ? segment === "work" ? <WorkSegment host={host} detail={detail} onOpen={onOpen} />
-      : <SetupSegment host={host} detail={detail} onDeleted={() => onDeleted(bot.id)} />
+    {detail ? segment === "threads" ? <ThreadsSegment host={host} detail={detail} needs={needs} onOpen={onOpen} />
+      : segment === "automations" ? <AutomationsSegment host={host} detail={detail} />
+      : <SetupSegment host={host} detail={detail} onDeleted={onDeleted} />
       : !detailQuery.isError ? <ActivityIndicator style={styles.body} color={colors.accent.text} /> : null}
   </>;
 }
@@ -636,11 +629,12 @@ function BotSheet({ children, onClose }: { children: React.ReactNode; onClose: (
   const { theme: { colors, radius } } = useTheme();
   const insets = useSafeAreaInsets();
   const L = useL();
+  const keyboardVisible = useKeyboardVisible();
   return <Modal visible transparent animationType="slide" statusBarTranslucent onRequestClose={onClose}>
-    <View style={{ flex: 1, justifyContent: "flex-end", backgroundColor: colors.bg.scrim, paddingTop: insets.top }}>
+    <KeyboardAvoidingScreen style={{ justifyContent: "flex-end", backgroundColor: colors.bg.scrim, paddingTop: insets.top }}>
       <Pressable accessibilityLabel={L("閉じる", "Close")} style={StyleSheet.absoluteFill} onPress={onClose} />
       <View accessibilityViewIsModal style={{
-        height: "84%", paddingBottom: Math.max(12, insets.bottom), borderTopLeftRadius: radius.sheet,
+        height: keyboardVisible ? "100%" : "84%", paddingBottom: keyboardVisible ? 12 : Math.max(12, insets.bottom), borderTopLeftRadius: radius.sheet,
         borderTopRightRadius: radius.sheet, backgroundColor: colors.bg.raised
       }}>
         <View style={styles.grabberWrap}>
@@ -648,23 +642,13 @@ function BotSheet({ children, onClose }: { children: React.ReactNode; onClose: (
         </View>
         {children}
       </View>
-    </View>
+    </KeyboardAvoidingScreen>
   </Modal>;
-}
-
-function statusLabel(bot: BotSummary, L: Localize) {
-  return bot.pausedAt ? L("一時停止中", "Paused") : bot.status === "provisioning" ? L("準備中", "Preparing") : L("オンライン", "Online");
-}
-
-function StatusDot({ bot }: { bot: BotSummary }) {
-  const { theme: { colors } } = useTheme();
-  const color = bot.pausedAt ? colors.status.attention : bot.running ? colors.status.running : colors.fg.muted;
-  return <View style={[styles.dot, { backgroundColor: color }]} />;
 }
 
 const BOT_VIEW_KEY = "bots.lastView.v1";
 
-function BotConversation({ row, onPress }: { row: BotListRow; onPress: () => void }) {
+function BotConversation({ row, onPress, onDetails }: { row: BotListRow; onPress: () => void; onDetails: () => void }) {
   const { theme: { colors } } = useTheme();
   const { bot, asks, unread, paused, pinned, muted, tag, preview, at } = row;
   const L = useL();
@@ -672,7 +656,7 @@ function BotConversation({ row, onPress }: { row: BotListRow; onPress: () => voi
   // A muted or paused Bot shows its state without calling for attention.
   const quiet = paused || muted;
   const badgeColor = paused ? "transparent" : muted ? colors.bg.subtle : asks ? colors.status.attention : colors.accent.solid;
-  return <Pressable accessibilityRole="button" onPress={onPress}
+  return <Pressable accessibilityRole="button" accessibilityHint="Long press for Bot details" onPress={onPress} onLongPress={onDetails}
     style={({ pressed }) => [styles.conversation, { backgroundColor: pressed ? colors.bg.pressed : colors.bg.canvas }]}>
     <View style={[styles.avatar, { backgroundColor: colors.bg.subtle, opacity: muted ? 0.5 : 1 }]}>
       {bot.icon ? <Text numberOfLines={1} style={{ color: colors.fg.primary, fontSize: 22 }}>{bot.icon}</Text>
@@ -807,11 +791,26 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId, re
       Alert.alert(L("作成依頼を用意できませんでした", "Could not prepare the request"), failureText(error, L));
     }
   };
+  const showDetails = (botId: string) => {
+    Keyboard.dismiss();
+    setSheet({ view: "detail", serverId, deviceId: host.profile.deviceId, botId });
+  };
+  const inspected = sheet?.view === "detail" && (!bot || bot.id === sheet.botId)
+    ? restoredBot(bots, sheet, host.profile) : null;
+  const details = (sseState?: SseConnectionState, isRunning?: boolean) =>
+    inspected ? <BotSheet key={JSON.stringify([...botKey(host), inspected.id])} onClose={close}>
+      <BotDetailView host={host} baseBot={inspected} active={active} sseState={sseState} isRunning={isRunning}
+        needs={botAttention(needsFor(host)?.items ?? [], inspected.id).selected}
+        onClose={close} onOpen={openThread} onDeleted={bot ? backToList : close} />
+    </BotSheet> : null;
   const homeHeader = ({ sseState, isRunning }: { sseState?: SseConnectionState; isRunning?: boolean } = {}) =>
-    bot && <BotHomeHeader bot={bot} hostName={hosts.length > 1 ? host.profile.displayName : undefined}
-      status={botHomeStatus(bot, threadCount, sseState, isRunning)} approval={approval} onBack={backToList}
-      onDetails={() => { Keyboard.dismiss(); setSheet({ view: "detail", botId: bot.id }); }} />;
-  const total = needsYou.totalCount;
+    bot && <>
+      <BotHomeHeader bot={bot} hostName={hosts.length > 1 ? host.profile.displayName : undefined}
+        status={botHomeStatus(bot, threadCount, sseState, isRunning)} approval={approval} onBack={backToList}
+        onDetails={() => showDetails(bot.id)} />
+      {details(sseState, isRunning)}
+    </>;
+  const total = hosts.reduce((sum, item) => sum + (needsFor(item)?.totalCount ?? 0), 0);
   const unsupported = list.error instanceof NexusApiError && list.error.kind === "not_found";
   const unavailable = <View style={styles.body}>
     {list.isLoading ? <ActivityIndicator color={colors.accent.text} /> : <>
@@ -851,14 +850,13 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId, re
             <ChevronRight size={15} color={colors.status.attention} />
           </Pressable> : null}
           <ScrollView ref={listRef} contentContainerStyle={{ paddingBottom: 24 }}>
-            {rows.length ? rows.map(row => <BotConversation key={row.bot.id} row={row} onPress={() => select(row.bot.id)} />) : unavailable}
+            {rows.length ? rows.map(row => <BotConversation key={row.bot.id} row={row}
+              onPress={() => select(row.bot.id)} onDetails={() => showDetails(row.bot.id)} />) : unavailable}
           </ScrollView>
         </>}
       </View>
     </View>}
-    {sheet?.view === "detail" && bot?.id === sheet.botId ? <BotSheet onClose={close}>
-      <BotDetailView host={host} baseBot={bot} active={active} onClose={close} onOpen={openThread} onDeleted={backToList} />
-    </BotSheet> : null}
+    {!bot ? details(list.isError ? "offline" : undefined) : null}
     {sheet?.view === "needs" ? <BotSheet onClose={close}>
       <View style={[styles.sheetHeader, { borderBottomColor: colors.border.subtle }]}>
         <Text accessibilityRole="header" style={[styles.sheetTitle, { color: colors.fg.primary }]}>Needs you</Text>
@@ -866,10 +864,13 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId, re
           <X size={20} color={colors.fg.secondary} />
         </Pressable>
       </View>
-      <ScrollView contentContainerStyle={styles.sheetScroll}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetScroll}>
         {hosts.map(item => {
           const items = needsFor(item)?.items;
-          return items?.length ? <NeedsGroup key={item.profile.serverId} host={item} items={items} onOpen={openThread} /> : null;
+          return items?.length ? <React.Fragment key={item.profile.serverId}>
+            <Text style={[styles.caption, { color: colors.fg.secondary }]}>{item.profile.displayName}</Text>
+            <NeedsGroup host={item} items={items} bots={needsYou.lists[needsYou.hosts.indexOf(item)]?.data?.bots ?? []} onOpen={openThread} />
+          </React.Fragment> : null;
         })}
         {total === 0 ? <Text style={{ color: colors.fg.secondary }}>{L("要対応の項目はありません", "Nothing needs your attention")}</Text> : null}
       </ScrollView>
@@ -888,15 +889,11 @@ const styles = StyleSheet.create({
   grabber: { width: 36, height: 4, borderRadius: 2 },
   sheetHeader: { minHeight: 48, flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   sheetTitle: { fontSize: 17, fontWeight: "700" },
-  headerActions: { flexDirection: "row", alignItems: "center" },
   needsBanner: { marginHorizontal: 14, marginTop: 12, marginBottom: 4, minHeight: 44, borderRadius: 12, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", gap: 8 },
   hostTabsWrap: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 2 },
   sheetScroll: { padding: 16, gap: 12 },
   target: { minWidth: 44, minHeight: 44, maxWidth: "100%", alignItems: "center", justifyContent: "center" },
-  pill: { flexDirection: "row", gap: 6, borderRadius: 20, minHeight: 34, paddingHorizontal: 13, alignItems: "center", justifyContent: "center" },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  segments: { flexDirection: "row", marginHorizontal: 16, marginVertical: 8, padding: 3, borderRadius: 16 },
-  segment: { flex: 1, alignItems: "center", justifyContent: "center", minHeight: 44, borderRadius: 13 },
   avatar: { width: 52, height: 52, borderRadius: 26, alignItems: "center", justifyContent: "center" },
   row: { flexDirection: "row", alignItems: "center", gap: 8 },
   inline: { paddingHorizontal: 12, paddingTop: 6, gap: 4 },

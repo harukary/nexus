@@ -1,4 +1,4 @@
-import { botAgo, botAutomationLiveness, botCreationPrompt, botWorkRows, type BotSummary, type BotNeedsYouItem, type BotWorkThread } from "@nexus/client/bots";
+import { botAgo, botAutomationLiveness, botCreationPrompt, botWorkRows, type BotSummary, type BotNeedsYouItem, type BotWorkRow, type BotWorkThread } from "@nexus/client/bots";
 import type { SseConnectionState } from "@nexus/client/sse";
 import type { TimelineEntry } from "@nexus/client/timeline";
 import type { ConversationSummary } from "@nexus/client/types";
@@ -26,7 +26,7 @@ export function restoredBot<T extends { id: string }>(bots: T[] | undefined, vie
   return bots.find(bot => bot.id === view.botId) ?? null;
 }
 
-/** The shared summary caps recent completions at ten. The Work sheet lists every assignment. */
+/** The shared summary caps recent completions at ten. The Threads tab lists every assignment. */
 export function assignedWorkRows(threads: BotWorkThread[], summaries: ConversationSummary[]) {
   const byId = new Map(summaries.map(row => [row.conversationId, row]));
   return threads.map(thread => {
@@ -34,6 +34,14 @@ export function assignedWorkRows(threads: BotWorkThread[], summaries: Conversati
     const { active, completed } = botWorkRows([thread], summary ? [summary] : []);
     return active[0] ?? completed[0];
   });
+}
+
+/** Match Desktop's state categories without hiding older Mobile assignments. */
+export function botThreadGroups(rows: readonly BotWorkRow[]) {
+  return {
+    active: rows.filter(row => row.state !== "done"),
+    finished: rows.filter(row => row.state === "done")
+  };
 }
 
 export function botHomeStatus(
