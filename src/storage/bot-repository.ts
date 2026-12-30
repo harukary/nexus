@@ -112,14 +112,20 @@ export interface BotRunDelivery {
   noticeCount: number;
 }
 
-/** Bot state only. Thread creation, tagging and Home replacement stay with the conversation repository. */
-/** When the person last looked at or wrote to a Bot's Home, as a julian day. */
-const LAST_SEEN = `WITH seen AS (
-  SELECT max(julianday(COALESCE(b.seen_at,b.created_at)),
-    COALESCE((SELECT max(julianday(i.created_at)) FROM conversation_inputs i
-      JOIN conversations c ON c.workspace_id=i.workspace_id AND c.conversation_id=i.conversation_id
-      WHERE i.workspace_id=b.workspace_id AND c.bot_id=b.id AND c.bot_role='home' AND i.origin='human'),0)) AS at
-  FROM bots b WHERE b.id=@botId)`;
+/** Drive each history lookup from the Bot's Homes. CROSS JOIN keeps SQLite from
+ * scanning every message or input in the workspace before checking Home ownership. */
+const LAST_SEEN = `WITH homes AS MATERIALIZED (
+  SELECT h.workspace_id,h.conversation_id FROM bots b
+  JOIN conversations h ON h.workspace_id=b.workspace_id AND h.bot_id=b.id AND h.bot_role='home'
+  WHERE b.id=@botId
+), human AS (
+  SELECT max(julianday(i.created_at)) AS at,max(i.message_id) AS id FROM homes h
+  CROSS JOIN conversation_inputs i ON i.workspace_id=h.workspace_id AND i.conversation_id=h.conversation_id
+  WHERE i.origin='human'
+), seen AS MATERIALIZED (
+  SELECT max(julianday(COALESCE(b.seen_at,b.created_at)),COALESCE(human.at,0)) AS at,
+    CASE WHEN b.last_read_message_id IS NOT NULL THEN max(b.last_read_message_id,COALESCE(human.id,0)) END AS position
+  FROM bots b CROSS JOIN human WHERE b.id=@botId)`;
 const LAST_HUMAN_INPUT = `SELECT max(julianday(i.created_at)) FROM conversation_inputs i
   JOIN conversations c ON c.workspace_id=i.workspace_id AND c.conversation_id=i.conversation_id
   WHERE c.bot_id=@botId AND c.bot_role='home' AND i.origin='human'`;
@@ -131,21 +137,18 @@ const ENDED_REPLY = `m.direction='outbound' AND m.kind='assistant' AND m.phase='
 /** Home replies the person has not read, across replaced Homes: one per turn, because
  * commentary before the answer is not a message of its own. Without a read position
  * (no visit since it was introduced) the time of the last visit decides. */
-const UNREAD_REPLIES = `${LAST_SEEN}, position AS (
-  SELECT CASE WHEN b.last_read_message_id IS NOT NULL THEN max(b.last_read_message_id,COALESCE((SELECT max(i.message_id)
-    FROM conversation_inputs i JOIN conversations c ON c.workspace_id=i.workspace_id AND c.conversation_id=i.conversation_id
-    WHERE i.workspace_id=b.workspace_id AND c.bot_id=b.id AND c.bot_role='home' AND i.origin='human'),0)) END AS id
-  FROM bots b WHERE b.id=@botId
+const UNREAD_REPLIES = `${LAST_SEEN}, latest AS (
+  SELECT max(m.id) AS id FROM homes h
+  CROSS JOIN conversation_messages m ON m.workspace_id=h.workspace_id AND m.conversation_id=h.conversation_id
+  WHERE m.direction='outbound' AND m.kind='assistant' AND m.phase='final'
+  GROUP BY h.conversation_id,m.turn_id,CASE WHEN m.turn_id IS NULL THEN m.id END
 ), unread AS (
-  SELECT m.id,m.workspace_id,m.conversation_id,m.turn_id FROM bots b
-  JOIN conversations h ON h.workspace_id=b.workspace_id AND h.bot_id=b.id AND h.bot_role='home'
-  JOIN conversation_messages m ON m.workspace_id=h.workspace_id AND m.conversation_id=h.conversation_id
-  CROSS JOIN seen CROSS JOIN position
-  WHERE b.id=@botId AND ${ENDED_REPLY}
-    AND CASE WHEN position.id IS NULL THEN julianday(m.updated_at)>seen.at ELSE m.id>position.id END
-    AND (m.turn_id IS NULL OR NOT EXISTS(SELECT 1 FROM conversation_messages l WHERE l.workspace_id=m.workspace_id
-      AND l.conversation_id=m.conversation_id AND l.id>m.id AND l.turn_id=m.turn_id
-      AND l.direction='outbound' AND l.kind='assistant' AND l.phase='final'))
+  -- A silent final suppresses earlier commentary too. Check visibility only after grouping.
+  SELECT m.id,m.workspace_id,m.conversation_id,m.turn_id FROM latest
+  CROSS JOIN conversation_messages m ON m.id=latest.id
+  CROSS JOIN seen
+  WHERE ${ENDED_REPLY}
+    AND CASE WHEN seen.position IS NULL THEN julianday(m.updated_at)>seen.at ELSE m.id>seen.position END
 )`;
 
 /** Where the unread replies start and how many there are. */
@@ -410,15 +413,20 @@ export class BotRepository {
    * at a Bot must not invalidate a claimed wake or an open edit. */
   markSeen(workspaceId: string, botId: string, passive = false): void {
     const active = passive ? "COALESCE(active_seen_at,seen_at,created_at)" : NOW;
-    this.db.prepare(`UPDATE bots SET active_seen_at=${active},seen_at=${NOW},
-      last_read_message_id=max(COALESCE(last_read_message_id,0),COALESCE((SELECT max(m.id) FROM conversations h
-        JOIN conversation_messages m ON m.workspace_id=h.workspace_id AND m.conversation_id=h.conversation_id
-        WHERE h.workspace_id=bots.workspace_id AND h.bot_id=bots.id AND h.bot_role='home'
-          AND m.id<COALESCE((SELECT min(r.id) FROM conversation_messages r JOIN conversation_turns t
-            ON t.workspace_id=r.workspace_id AND t.conversation_id=r.conversation_id AND t.turn_id=r.turn_id
-            WHERE r.workspace_id=bots.workspace_id AND r.conversation_id=bots.home_conversation_id
-              AND r.direction='outbound' AND t.status='running'),9223372036854775807)),0))
-      WHERE workspace_id=? AND id=?`).run(workspaceId, botId);
+    // Compute the running boundary once, then seek the last eligible id in each Home.
+    this.db.prepare(`WITH cutoff AS MATERIALIZED (
+      SELECT COALESCE(min(r.id),9223372036854775807) AS id FROM bots b
+      CROSS JOIN conversation_messages r ON r.workspace_id=b.workspace_id AND r.conversation_id=b.home_conversation_id
+      JOIN conversation_turns t ON t.workspace_id=r.workspace_id AND t.conversation_id=r.conversation_id AND t.turn_id=r.turn_id
+      WHERE b.workspace_id=@workspaceId AND b.id=@botId AND r.direction='outbound' AND t.status='running'
+    )
+    UPDATE bots SET active_seen_at=${active},seen_at=${NOW},
+      last_read_message_id=max(COALESCE(last_read_message_id,0),COALESCE((
+        SELECT max((SELECT max(m.id) FROM conversation_messages m
+          WHERE m.workspace_id=h.workspace_id AND m.conversation_id=h.conversation_id AND m.id<(SELECT id FROM cutoff)))
+        FROM conversations h WHERE h.workspace_id=bots.workspace_id AND h.bot_id=bots.id AND h.bot_role='home'
+      ),0))
+    WHERE workspace_id=@workspaceId AND id=@botId`).run({ workspaceId, botId });
   }
 
   /** Reader preferences. Like a visit, they leave `revision` alone. */
