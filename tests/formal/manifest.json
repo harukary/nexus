@@ -167,7 +167,11 @@
         },
         {
           "path": "src/storage/migrations/048_bot_notifications.sql",
-          "contract": "turn capture skips routine Bot turns and keeps consent-gated snapshots"
+          "contract": "earlier Bot turn capture with consent-gated snapshots; its trigger is replaced by later migrations, currently 061"
+        },
+        {
+          "path": "src/storage/migrations/061_bot_reply_reports.sql",
+          "contract": "current turn and interruption capture: a wake reply is captured once against the Bot identity, silent turns and muted Homes are skipped, and all names stay consent-gated snapshots in the source event transaction"
         }
       ],
       "assumptions": [
@@ -211,8 +215,8 @@
           "property": "FirstAcceptedImmutable"
         }
       ],
-      "reviewedCommit": "ea79418ec0594af997bc7ffe5c60d9fe4c20d949",
-      "fingerprint": "c8c514faed770dc01b109aee58a599d3213c2f5d0bdb05557392f5ef59b82f56"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "6273c53438513d337c87aa38cab56af26a531aed2f0d5b27fcb1d5e8e920f3eb"
     },
     {
       "id": "thread-execution",
@@ -295,8 +299,8 @@
           "property": "AtMostOnce"
         }
       ],
-      "reviewedCommit": "44c4e9a9c054e26dfd67a71a3622c083a3169927",
-      "fingerprint": "8f9451dcdf10368ca57a9d83b19a1865f4f01009dda1e931a382e32eab477955"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "919192e69e7928c06e8f879c3e645ccb8ab7563dbcbfeb661288f79d58f3042e"
     },
     {
       "id": "task-goal",
@@ -362,8 +366,8 @@
           "property": "NoBlockedClaim"
         }
       ],
-      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
-      "fingerprint": "d27f7a9850a17b7716a8109f52614c978b5f608f3b9264955d75016ca0609b5c"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "8200712bc6988b37bbb36038b9572a9c89901e949c52d9fc6d51e354dbcd82b7"
     },
     {
       "id": "goal-continuation",
@@ -452,8 +456,8 @@
           "property": "NoRecoveryWork"
         }
       ],
-      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
-      "fingerprint": "2bfaaaeafafb7f188dd4db8c82dab0f103d11ece2e57f87542588f61ed6b3d34"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "69af03288a43e4e345215ffbe1fcd88ac2fd78bb290704bce9c63e5f1a7d38e9"
     },
     {
       "id": "goal-request-claim",
@@ -509,8 +513,8 @@
           "property": "RequestReceiptMatch"
         }
       ],
-      "reviewedCommit": "191218cb179c2ff186d9d18532f59286d51c6762",
-      "fingerprint": "ffb6f60808c0220a2294f82c21c4a43a756db3f85680be7f009b8057eae6d3ee"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "477fd94f0cdfc6edf937c5ef746d30b1a8498564a1bc4286bc2a3b6e5b81341f"
     },
     {
       "id": "goal-idle-admission",
@@ -594,8 +598,8 @@
           "property": "NoIdleWhileWaiting"
         }
       ],
-      "reviewedCommit": "60fd90b41f7f96af8c8261000122c7ea273b0760",
-      "fingerprint": "4d6fdc5bee6b076169297e464679481220e408a7f67724d966de850968918a6c"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "921bc1ceab1175d7f3e23a4554fdd0bd62ea038e621a025cbdf813caee602f5c"
     },
     {
       "id": "interactions",
@@ -667,8 +671,8 @@
           "property": "NoStaleRevision"
         }
       ],
-      "reviewedCommit": "047451648a4dcc067d09597209420f49469aa074",
-      "fingerprint": "3c4793903fa148ef5053545972340f94c59d710ff17f7589105c477012a4e014"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "13f845c8c5dbaefad548bc0b5bb656a4953ad1e383c9374bf5f74a08bed67749"
     },
     {
       "id": "automation",
@@ -752,8 +756,8 @@
           "property": "NoRecursiveDispatch"
         }
       ],
-      "reviewedCommit": "2880e5145970d539fd68f8f0555dd13635b4a65b",
-      "fingerprint": "da8e8b030a151d8933ea8dea920dfde7dc6114d9fcb1bfaa5755ca90ecef4f05"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "eb32efac7aa5c791a5052007fb31be1829af0281b0a976fd622141b32998aa28"
     },
     {
       "id": "host-lifecycle",
@@ -916,7 +920,8 @@
         "Thread execution identity is immutable. Historical context identifiers in SQLite are retained only for pre-existing ownership boundaries. Explicit closure is modeled after positive native idle (or a definitively missing known session) and no in-flight work; no external provider or filesystem guarantee is implied.",
         "The Thread cache uses canonical persistent events, independent of extracted navigation/Activity summaries and CLI naming. Navigation ordering, read markers and action-required presentation are outside this slice.",
         "The delayed reset basis is the Mobile HTTP sync request. Desktop SSE reset is scoped to the Thread query prefix; its cache eviction and reconnection ordering are outside this model.",
-        "An assistant artifact link can add a message.upserted event without changing the message revision. Caches order responses by latestSeq/cursor, not message revision, so the event is an ordinary Advance."
+        "An assistant artifact link can add a message.upserted event without changing the message revision. Caches order responses by latestSeq/cursor, not message revision, so the event is an ordinary Advance.",
+        "Closing a Bot Home wake turn with <no_reply/> marks its earlier replies silent without a message revision or message.upserted event. The turn.completed event of the same transaction is the Advance. A cached earlier reply can keep a stale silent flag until it is read again; clients consult the flag only on the <no_reply/> message, whose own upsert carries it."
       ],
       "cases": [
         {
@@ -940,8 +945,8 @@
           "property": "NoStaleCursorReset"
         }
       ],
-      "reviewedCommit": "fef3ab6cad5228826d9847a05a8c0d8e8f67deee",
-      "fingerprint": "6accb2ea498dfc809be9424400015a5904736e7be37c9799cb9dbde51271bd30"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "e4588b50cb1dbe0f3039ae422c9830325d22be57ee9cb297915edd2d63cf1a38"
     },
     {
       "id": "worktree",
@@ -1215,8 +1220,8 @@
           }
         }
       ],
-      "reviewedCommit": "44c4e9a9c054e26dfd67a71a3622c083a3169927",
-      "fingerprint": "c8fe67e37ccc126bfaf48f5700500b4489ed09c23022460f578e65599bee9fed"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "768997f5044baa71c45410c53dfd8593ab49130050ae98d2b9a78ff36ac78348"
     },
     {
       "id": "worker-composition",
@@ -1361,8 +1366,8 @@
           }
         }
       ],
-      "reviewedCommit": "44c4e9a9c054e26dfd67a71a3622c083a3169927",
-      "fingerprint": "8768384d0ce488554f31b7dd461dd30ba5b304475de69711ccb4846bfcc74644"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "666f3a342a846e1bef39fabc1b286a151e867b7a188fed0a18b328c496607ab7"
     },
     {
       "id": "legacy-context-migration",
@@ -1407,8 +1412,8 @@
           "property": "NoStrandedWait"
         }
       ],
-      "reviewedCommit": "2880e5145970d539fd68f8f0555dd13635b4a65b",
-      "fingerprint": "7048fd99b6149a3f32fddf9b25234d5ba32bda73f7d52b6636026fa6dc998524"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "8c8049a120a13456fb234fb889ead57a6b2b9b7869f6c43b7e4bee04cb33d47d"
     },
     {
       "id": "recovery-fork",
@@ -1484,8 +1489,8 @@
           "property": "NoClosedDispatch"
         }
       ],
-      "reviewedCommit": "dcbd1e653f152806bdce9def20cfd8c8228a0ccb",
-      "fingerprint": "ca28beea545573158f9177f4f1844e391b0c77ed3b08322eb3544555047a4899"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "fa522ab3bf3f9786d3d4f183d122c4477b945d69ff527f8422fb21e4fe8b5997"
     },
     {
       "id": "native-fork",
@@ -1566,8 +1571,8 @@
           "property": "ReplayKeepsRestoredSource"
         }
       ],
-      "reviewedCommit": "60fd90b41f7f96af8c8261000122c7ea273b0760",
-      "fingerprint": "ccc52cb2539aa49438395252a18b926aab2e17b5fa08c44c049445da0c0bdaa8"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "aa1a5b236e40ce2b1f900b22270ae12acdb74466fd9dad4db4aad2391b8b9bb8"
     },
     {
       "id": "fresh-thread",
@@ -1661,8 +1666,8 @@
           "property": "PinMovesOnlyWithArchive"
         }
       ],
-      "reviewedCommit": "fef3ab6cad5228826d9847a05a8c0d8e8f67deee",
-      "fingerprint": "ac4fbdf6fb754d0c106ae2121da43efda8767396456281914c28b1bbd92e9936"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "0e27d43017ecfb07517fd9795577bae11b83d489694598a0a1e046320401348c"
     },
     {
       "id": "listener-ownership",
@@ -1815,8 +1820,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "2880e5145970d539fd68f8f0555dd13635b4a65b",
-      "fingerprint": "75a41b79501aa5ea74621878fca22ff7f023204db76ae9dfc6edc9ec66f0ff48"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "e4a70f7c66d165129d4555a87d1105937960ffa59fdc1748a9466bec882c4de2"
     },
     {
       "id": "release-handoff",
@@ -2039,8 +2044,8 @@
           "property": "CurrentScrollOwner"
         }
       ],
-      "reviewedCommit": "0ea354ca96cf9edbda49b6773fd538f3c406be2e",
-      "fingerprint": "2520d5e57c03612f46ffa00f68d525283453e0c9b5cfa70212adbed69dbdcc88"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "af66959fed5f60e6dc7a026948c9446eb050623157fbc54d016bcada4583f814"
     },
     {
       "id": "task-runner",
@@ -2183,7 +2188,7 @@
         },
         {
           "path": "src/storage/bot-repository.ts",
-          "contract": "recordBotTurnWake deduplicates per (bot, turn); compare-and-set wake transitions; releaseBatch touches only in-flight wakes of the batch; send receipt lookup by stable actor and request id."
+          "contract": "recordBotTurnWake deduplicates per (bot, turn); compare-and-set wake transitions; releaseBatch touches only in-flight wakes of the batch; send receipt lookup by stable actor and request id; markSeen and setPreferences (pin, mute) change neither the Bot revision nor any wake, so they never invalidate a claimed batch."
         },
         {
           "path": "src/storage/bot-message-repository.ts",
@@ -2192,7 +2197,8 @@
       ],
       "assumptions": [
         "The canonical send path is the only native dispatch: it persists a reservation before beforeDispatch, removes it only when nothing reached the backend, and startup turns abandoned reservations into uncertain receipts before wake recovery.",
-        "At most one batch per Bot is in flight. Claim context is volatile; losing it returns the batch to pending. Daily limits, the turn coalescing window (a delayed claim only), Home busy and presence checks, Home size limits, prompt content and wake creation from turns are covered by implementation tests."
+        "At most one batch per Bot is in flight. Claim context is volatile; losing it returns the batch to pending. Daily limits, the turn coalescing window (a delayed claim only), Home busy and presence checks, Home size limits, prompt content and wake creation from turns are covered by implementation tests.",
+        "The Home reply report, <no_reply/> silencing, read position and mute run after acceptance or as reader state and add no wake transition. Unread reports only decide whether a quiet Bot receives another clock-only Automation wake, which is an arrival that may simply not happen here. Both are covered by implementation tests."
       ],
       "cases": [
         {
@@ -2223,8 +2229,8 @@
           "property": "NoCancelWithoutDelete"
         }
       ],
-      "reviewedCommit": "b94de40f073152e323dc21fed16bf30373bcebfe",
-      "fingerprint": "cf6a82425518e1835d6b075ac642e502c18ada3e303758aeb50d6881a4f4cabe"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "405afe04d33e0edd0e1a25d5a94723357e4f9260cc15cb4401d6955b47c38f2b"
     },
     {
       "id": "bot-message-protocol",
@@ -2257,7 +2263,7 @@
         },
         {
           "path": "src/storage/bot-repository.ts",
-          "contract": "recordBotTurnWake deduplicates per (bot, turn); compare-and-set wake transitions; releaseBatch touches only in-flight wakes of the batch; send receipt lookup by stable actor and request id; getBot and listBots scope strictly by workspace_id."
+          "contract": "recordBotTurnWake deduplicates per (bot, turn); compare-and-set wake transitions; releaseBatch touches only in-flight wakes of the batch; send receipt lookup by stable actor and request id; getBot and listBots scope strictly by workspace_id; markSeen and setPreferences (pin, mute) change neither the Bot revision nor any wake, so they never invalidate a claimed batch."
         },
         {
           "path": "docs/bot-messaging.md",
@@ -2266,7 +2272,8 @@
       ],
       "assumptions": [
         "Same-workspace active unpaused Bots are eligible by default. BecomeIneligible abstracts pause, deletion, expiry, self-addressing, or cross-workspace target. Resuming or recreating under the same slug cannot revive a cancelled message or hijack an older persistent target ID. Reply admission is modeled as a single slot whose transport follows the same protocol. Claim release covers pre-send crash. Uncertain covers loss of receipt after dispatch.",
-        "Assume canonical Host writes and immutable IDs. Timers, quotas, prompt bytes, Home and mixed batch mechanics are covered by tests and BotWakeAdmission. No liveness or provider deduplication assumption."
+        "Assume canonical Host writes and immutable IDs. Timers, quotas, prompt bytes, Home and mixed batch mechanics are covered by tests and BotWakeAdmission. No liveness or provider deduplication assumption.",
+        "The Home reply report, <no_reply/> silencing, read position and mute run after acceptance or as reader state and add no wake transition. Unread reports only decide whether a quiet Bot receives another clock-only Automation wake, which is an arrival that may simply not happen here. Both are covered by implementation tests."
       ],
       "cases": [
         {
@@ -2346,8 +2353,8 @@
           "property": "NoSlugHijack"
         }
       ],
-      "reviewedCommit": "b94de40f073152e323dc21fed16bf30373bcebfe",
-      "fingerprint": "64eabb2addb13602abf96a8f4b2aab71f1f546337204416cd83d29a66ec01895"
+      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
+      "fingerprint": "9f42da7601d33fc269a636bbbf03e0c9237c98dbb24dbcbf4acb3d2a20c5fa12"
     }
   ]
 }
