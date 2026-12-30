@@ -58,6 +58,41 @@ export function validateSwitchPaths({ home, candidate, expected }) {
   return { homeAbs, candidateAbs, expectedAbs, currentLink };
 }
 
+function readMigrationFiles(root) {
+  const dir = path.join(root, "src", "storage", "migrations");
+  if (!fs.existsSync(dir)) return null;
+  const entries = fs.readdirSync(dir).filter((name) => /^[0-9]{3}_.+\.sql$/.test(name)).sort();
+  return new Map(entries.map((name) => [name, fs.readFileSync(path.join(dir, name), "utf8")]));
+}
+
+export function inspectMigrationDiff(fromRoot, toRoot) {
+  const from = readMigrationFiles(fromRoot);
+  const to = readMigrationFiles(toRoot);
+  if (!from || !to) return null;
+  const added = [];
+  const removed = [];
+  const modified = [];
+  for (const [name, sql] of to.entries()) {
+    if (!from.has(name)) added.push(name);
+    else if (from.get(name) !== sql) modified.push(name);
+  }
+  for (const name of from.keys()) {
+    if (!to.has(name)) removed.push(name);
+  }
+  return { added, removed, modified, downgradeWarning: removed.length > 0 || modified.length > 0 };
+}
+
+function readBuildSummary(root) {
+  const file = path.join(root, "dist", "runtime-build.json");
+  if (!fs.existsSync(file)) return null;
+  try {
+    const data = JSON.parse(fs.readFileSync(file, "utf8"));
+    return { version: data.version ?? null, revision: data.revision ?? null };
+  } catch {
+    return null;
+  }
+}
+
 function writeStatus(statusFile, payload) {
   fs.mkdirSync(path.dirname(statusFile), { recursive: true });
   const tmp = `${statusFile}.tmp-${process.pid}`;
@@ -80,6 +115,8 @@ export function executeSwitchSequence(
   });
   const readCurrent = deps.readCurrent ?? (() => fs.realpathSync(currentLink));
   const now = deps.now ?? (() => new Date().toISOString());
+  const log = deps.log ?? ((msg) => console.log(msg));
+  const warn = deps.warn ?? ((msg) => console.error(msg));
 
   const startedAt = now();
   const baseStatus = {
@@ -96,6 +133,8 @@ export function executeSwitchSequence(
   }
 
   let step = "recheck";
+  let migrations = null;
+  let versionTransition = null;
   try {
     if (readCurrent() !== expectedAbs) {
       throw new Error("active_release_changed_before_stop");
@@ -110,12 +149,28 @@ export function executeSwitchSequence(
       { NEXUS_HOME: homeAbs }
     );
 
+    const fromBuild = readBuildSummary(expectedAbs);
+    const toBuild = readBuildSummary(candidateAbs);
+    if (fromBuild || toBuild) {
+      versionTransition = { from: fromBuild, to: toBuild };
+      log(JSON.stringify({ event: "release_transition", ...versionTransition }));
+    }
+    migrations = inspectMigrationDiff(expectedAbs, candidateAbs);
+    if (migrations) {
+      log(JSON.stringify({ event: "schema_migrations_diff", ...migrations }));
+      if (migrations.downgradeWarning) {
+        warn(
+          `WARNING: schema_migrations differ incompatibly (removed: ${migrations.removed.length}, modified: ${migrations.modified.length}). Verify database compatibility before continuing.`
+        );
+      }
+    }
+
     step = "stop";
-    writeStatus(statusFile, { ...baseStatus, status: "running", step });
+    writeStatus(statusFile, { ...baseStatus, status: "running", step, ...(versionTransition ? { versionTransition } : {}), ...(migrations ? { migrations } : {}) });
     exec(path.join(expectedAbs, "bin/nexusctl"), ["stop"], { NEXUS_HOME: homeAbs });
 
     step = "activate";
-    writeStatus(statusFile, { ...baseStatus, status: "running", step });
+    writeStatus(statusFile, { ...baseStatus, status: "running", step, ...(versionTransition ? { versionTransition } : {}), ...(migrations ? { migrations } : {}) });
     exec(
       process.execPath,
       [
@@ -130,10 +185,17 @@ export function executeSwitchSequence(
     );
 
     step = "ensure";
-    writeStatus(statusFile, { ...baseStatus, status: "running", step });
+    writeStatus(statusFile, { ...baseStatus, status: "running", step, ...(versionTransition ? { versionTransition } : {}), ...(migrations ? { migrations } : {}) });
     exec(path.join(candidateAbs, "bin/nexusctl"), ["ensure"], { NEXUS_HOME: homeAbs });
 
-    const done = { ...baseStatus, status: "succeeded", step: "done", finishedAt: now() };
+    const done = {
+      ...baseStatus,
+      status: "succeeded",
+      step: "done",
+      finishedAt: now(),
+      ...(versionTransition ? { versionTransition } : {}),
+      ...(migrations ? { migrations } : {})
+    };
     writeStatus(statusFile, done);
     return done;
   } catch (error) {

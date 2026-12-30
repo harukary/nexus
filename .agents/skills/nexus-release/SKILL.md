@@ -23,19 +23,42 @@ Public OSS release workflow for `harukary/nexus`. Keep store credentials, Bitwar
   pnpm package:host
   ```
   Outputs `nexus-host-darwin-arm64.tar.gz` and `nexus-host-darwin-arm64.json` (includes `nodeMajor` for legacy clients and `minNodeVersion` for `>=22.13.0` clients). Do not bundle `node_modules` into the tarball.
-- **Desktop DMG** (requires `NEXUS_MAC_SIGN_IDENTITY` and `NEXUS_MAC_NOTARY_PROFILE`):
+- **Desktop DMG** (`NEXUS_MAC_SIGN_IDENTITY` and `NEXUS_MAC_NOTARY_PROFILE` are non-secret identifier names; keys and notary credentials remain in the macOS Keychain):
   ```bash
+  # Pre-flight signing & notarization connectivity (run before a long build).
+  # Note: Data Protection Keychain entries do not appear in `security dump-keychain`;
+  # rely on the exit code of `notarytool history`.
+  security find-identity -v -p codesigning
+  xcrun notarytool history --keychain-profile "<profile>" --output-format json >/dev/null
+  bash apps/desktop/scripts/package-mac.sh --check
+
+  # Build, sign, notarize, and staple Desktop artifacts.
   pnpm --dir apps/desktop release:mac
   ```
   Verify the built `.app` passes `codesign --verify --deep --strict` and `spctl -a -vv` (`Notarized Developer ID`). Ensure the release includes both the versioned DMG and the fixed-name `Nexus-Desktop-mac-arm64.dmg` so `/download/` links stay stable.
 
 ## 3. GitHub Release (`vX.Y.Z`)
 
-- Create a draft release first, attach all release assets (including `scripts/runtime-package.mjs`, Host tarball + manifest JSON, versioned & fixed-name DMG, and updater manifest), verify every asset digest and count, and publish only after explicit confirmation.
-- Verify the published latest download links respond (`200 OK`):
-  - `https://github.com/harukary/nexus/releases/latest/download/Nexus-Desktop-mac-arm64.dmg`
-  - `https://github.com/harukary/nexus/releases/latest/download/nexus-host-darwin-arm64.json`
+- Create a draft release first, attach all 10 release assets (including `scripts/runtime-package.mjs`, Host tarball + manifest JSON, versioned & fixed-name DMG, ZIP, checksums, and updater manifest), verify every asset digest and count, and publish only after explicit confirmation.
+- Verify the published release, Latest API, both fixed `/releases/latest/download/` URLs (HTTP 200 + SHA-256), and local Homebrew cask alignment with the read-only check script:
+  ```bash
+  node scripts/verify-release.mjs vX.Y.Z
+  ```
 - Test fresh installation with `scripts/desktop-local-install.sh --check` (and `--yes` in an isolated test environment when changing installer behavior).
+
+### Running Host Update from Immutable Tarball
+
+Choose the path based on whether the target Host is fresh/stopped or currently running:
+
+- **Fresh or stopped installation**:
+  ```bash
+  node scripts/runtime-package.mjs install "<HOME>" --start true
+  ```
+- **Running installation** (stage and verify while the current Host continues serving, then switch explicitly):
+  1. Check for an update: `node scripts/runtime-package.mjs check <current-version>` (note: currently returns `null` when the release has the same semver even if the commit revision differs; inspect `nexus-host-darwin-arm64.json` when verifying a same-version revision change).
+  2. Stage the approved immutable release: `node scripts/runtime-package.mjs prepare-official "<HOME>" '<approval-json>' <operation-uuid>`
+  3. Verify the staged candidate: `node scripts/runtime-release.mjs check "<HOME>" "<candidate-dir>" <target-revision>`
+  4. Switch explicitly: `nexusctl host switch-release "<candidate-dir>" --revision <target-revision> --confirm true` (prints any `src/storage/migrations` diff and warns on removed/modified migrations before stopping).
 
 ## 4. Homebrew Tap (`harukary/homebrew-tap`)
 
@@ -43,7 +66,20 @@ Public OSS release workflow for `harukary/nexus`. Keep store credentials, Bitwar
 - Update `packaging/homebrew/Casks/nexus.rb` in `harukary/nexus` and mirror it to `Casks/nexus.rb` in `harukary/homebrew-tap` with matching `version` and `sha256`.
 - Verify Ruby syntax with `ruby -c packaging/homebrew/Casks/nexus.rb`.
 
-## 5. Mobile Build Targets (`apps/mobile/`)
+## 5. Distribution Surface Version Checklist
+
+Track each distribution surface separately; do not assume one published version implies the others match:
+
+| Surface | Source of truth | Verify |
+| --- | --- | --- |
+| App Store (iOS) | `production` target build / store record | Version + `ios.buildNumber` (separate from `internal`) |
+| Google Play (Android) | `production` target build / store record | Version + `android.versionCode` (separate from `internal`) |
+| GitHub Release | Tag `vX.Y.Z` (immutable, latest) | `node scripts/verify-release.mjs vX.Y.Z` (10 assets + digests) |
+| Homebrew tap | `Casks/nexus.rb` (`harukary/homebrew-tap`) | Matches `packaging/homebrew/Casks/nexus.rb` version & SHA-256 |
+| Installed Desktop | Signed `Nexus Desktop.app` | Installed app `Info.plist` version & signature check |
+| Host revision | Active `runtime/current` | `dist/runtime-build.json` (`version` + 40-char `revision`) |
+
+## 6. Mobile Build Targets (`apps/mobile/`)
 
 Always keep store candidates and internal builds separated by target:
 

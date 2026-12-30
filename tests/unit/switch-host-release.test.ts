@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   executeSwitchSequence,
+  inspectMigrationDiff,
   parseSwitchArgs,
   validateSwitchPaths
 // @ts-expect-error JS script module without declaration file
@@ -152,5 +153,52 @@ describe("switch-host-release", () => {
     expect(calls.map(call => call.action)).toEqual(expectedCalls);
     if (failing === "activate") expect(calls.at(-1)!.cmd).toContain("old-rel/bin/nexusctl");
     expect(JSON.parse(fs.readFileSync(statusFile, "utf8"))).toMatchObject({ status: "failed", step: failing });
+  });
+
+  it("reports schema migration additions, removals, and modifications with downgrade warning", () => {
+    const { home, oldRelease, newRelease, current } = makeRuntimeLayout();
+    const writeMig = (root: string, name: string, sql: string) => {
+      const dir = path.join(root, "src", "storage", "migrations");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, name), sql);
+    };
+    writeMig(oldRelease, "001_init.sql", "CREATE TABLE a(id INT);");
+    writeMig(oldRelease, "002_extra.sql", "CREATE TABLE b(id INT);");
+    writeMig(newRelease, "001_init.sql", "CREATE TABLE a(id INT, x INT);");
+    writeMig(newRelease, "003_new.sql", "CREATE TABLE c(id INT);");
+
+    const diff = inspectMigrationDiff(oldRelease, newRelease);
+    expect(diff).toEqual({
+      added: ["003_new.sql"],
+      removed: ["002_extra.sql"],
+      modified: ["001_init.sql"],
+      downgradeWarning: true,
+    });
+
+    const logs: string[] = [];
+    const warnings: string[] = [];
+    const statusFile = path.join(home, "logs", "switch-release-latest.json");
+    const done = executeSwitchSequence(
+      {
+        homeAbs: fs.realpathSync(home),
+        candidateAbs: fs.realpathSync(newRelease),
+        expectedAbs: fs.realpathSync(oldRelease),
+        currentLink: current,
+        revision: rev,
+        delaySeconds: 0,
+        statusFile,
+      },
+      {
+        sleep: () => undefined,
+        exec: () => undefined,
+        log: (msg: string) => logs.push(msg),
+        warn: (msg: string) => warnings.push(msg),
+      }
+    );
+    expect(done.migrations).toEqual(diff);
+    expect(logs.some((line) => line.includes("schema_migrations_diff"))).toBe(true);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("WARNING: schema_migrations differ incompatibly");
+    expect(JSON.parse(fs.readFileSync(statusFile, "utf8")).migrations).toEqual(diff);
   });
 });

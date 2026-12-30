@@ -5,26 +5,50 @@ cd "$(dirname "$0")/.."
 # Keep at least one argument for macOS's Bash 3.2 (nounset + empty arrays).
 args=( "--platform=darwin" )
 suffix=development
-case "${1:-}" in
-  "") ;;
-  --release)
-    : "${NEXUS_MAC_SIGN_IDENTITY:?Set a Developer ID Application signing identity.}"
-    : "${NEXUS_MAC_NOTARY_PROFILE:?Set a notarytool Keychain profile.}"
-    security find-identity -v -p codesigning | grep -F "$NEXUS_MAC_SIGN_IDENTITY" | grep -q 'Developer ID Application' || {
-      echo "Developer ID Application signing identity unavailable." >&2; exit 1;
-    }
-    version="$(node -p 'require("./package.json").version')"
-    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Stable Desktop version required." >&2; exit 1; }
-    # Host and Desktop ship in one vX.Y.Z release, so their versions must match.
-    [[ "$version" == "$(node -p 'require("../../package.json").version')" ]] || {
-      echo "Desktop and Host versions differ." >&2; exit 1;
-    }
-    args+=( "--osx-sign.identity=$NEXUS_MAC_SIGN_IDENTITY" "--osx-notarize.keychainProfile=$NEXUS_MAC_NOTARY_PROFILE" "--extra-resource=scripts/nexus-desktop-stable-release" )
-    suffix="$version"
-    ;;
-  *) echo "Usage: package-mac.sh [--release]" >&2; exit 2 ;;
-esac
-[[ $# -le 1 ]] || exit 2
+release=false
+check_only=false
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --release) release=true ;;
+    --check) check_only=true; release=true ;;
+    *) echo "Usage: package-mac.sh [--release [--check] | --check]" >&2; exit 2 ;;
+  esac
+  shift
+done
+if [[ "$release" == true ]]; then
+  # NEXUS_MAC_SIGN_IDENTITY and NEXUS_MAC_NOTARY_PROFILE are non-secret
+  # identifier names; signing keys and notary credentials stay in the Keychain.
+  if [[ -z "${NEXUS_MAC_SIGN_IDENTITY:-}" ]]; then
+    echo "NEXUS_MAC_SIGN_IDENTITY is unset. Set a Developer ID Application signing identity name (non-secret identifier; private key stays in Keychain)." >&2
+    echo "Check available identities with: security find-identity -v -p codesigning" >&2
+    exit 1
+  fi
+  if [[ -z "${NEXUS_MAC_NOTARY_PROFILE:-}" ]]; then
+    echo "NEXUS_MAC_NOTARY_PROFILE is unset. Set a notarytool Keychain profile name (non-secret identifier; credentials stay in Keychain)." >&2
+    echo "Verify a profile with: xcrun notarytool history --keychain-profile <profile> --output-format json" >&2
+    exit 1
+  fi
+  security find-identity -v -p codesigning | grep -F "$NEXUS_MAC_SIGN_IDENTITY" | grep -q 'Developer ID Application' || {
+    echo "Developer ID Application signing identity unavailable. Check with: security find-identity -v -p codesigning" >&2; exit 1;
+  }
+  version="$(node -p 'require("./package.json").version')"
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Stable Desktop version required." >&2; exit 1; }
+  # Host and Desktop ship in one vX.Y.Z release, so their versions must match.
+  [[ "$version" == "$(node -p 'require("../../package.json").version')" ]] || {
+    echo "Desktop and Host versions differ." >&2; exit 1;
+  }
+  # Fail fast before building. Data Protection Keychain items do not appear in
+  # `security dump-keychain`, so rely on the notarytool exit status.
+  xcrun notarytool history --keychain-profile "$NEXUS_MAC_NOTARY_PROFILE" --output-format json >/dev/null || {
+    echo "notarytool Keychain profile check failed. Verify with: xcrun notarytool history --keychain-profile <profile> --output-format json" >&2; exit 1;
+  }
+  if [[ "$check_only" == true ]]; then
+    echo "Release preflight OK (version $version)."
+    exit 0
+  fi
+  args+=( "--osx-sign.identity=$NEXUS_MAC_SIGN_IDENTITY" "--osx-notarize.keychainProfile=$NEXUS_MAC_NOTARY_PROFILE" "--extra-resource=scripts/nexus-desktop-stable-release" )
+  suffix="$version"
+fi
 pnpm build
 node scripts/write-licenses.mjs out/licenses
 # Keep the existing app bundle identity and name across builds. Only the built
