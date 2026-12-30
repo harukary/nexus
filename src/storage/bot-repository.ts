@@ -419,18 +419,29 @@ export class BotRepository {
     });
   }
 
+  /** Recent replaced Home Thread IDs, newest first, so clients still match notifications emitted before a reset. */
+  listPreviousHomeConversationIds(workspaceId: string, botId: string, currentHomeId: string | null, limit = 100): string[] {
+    return this.db.prepare(`SELECT conversation_id AS conversationId FROM conversations
+      WHERE workspace_id=? AND bot_id=? AND bot_role='home' AND archived_at IS NOT NULL
+        AND (? IS NULL OR conversation_id<>?)
+      ORDER BY updated_at DESC,rowid DESC LIMIT ?`)
+      .all(workspaceId, botId, currentHomeId, currentHomeId, limit)
+      .map(row => String(row.conversationId));
+  }
+
   /** Cloud Push accepts a fixed set of event types, so an explicit Bot notice is
-   * delivered as a completion of its Home Thread and an ask as a question on it.
-   * False when Push is not enrolled. */
-  enqueueNotification(identity: string, homeConversationId: string,
+   * delivered as a completion targeting the stable Bot ID (surviving Home resets)
+   * and an ask as a question targeting it. False when Push is not enrolled. */
+  enqueueNotification(identity: string, botId: string,
     eventType: "turn.completed" | "question.requested" = "turn.completed"): boolean {
     if (!this.db.prepare("SELECT 1 FROM cloud_notification_state").get()) return false;
-    this.db.prepare(`INSERT OR IGNORE INTO cloud_notification_outbox(event_identity,event_type,target_id,occurred_at,thread_name)
-      SELECT ?,?,c.conversation_id,CAST(unixepoch('subsec')*1000 AS INTEGER),
-        CASE WHEN s.include_context=1 THEN substr(c.title,1,512) END
-      FROM conversations c JOIN cloud_notification_state s ON s.singleton=1 WHERE c.conversation_id=?`)
-      .run(identity, eventType, homeConversationId);
-    return true;
+    const result = this.db.prepare(`INSERT OR IGNORE INTO cloud_notification_outbox(event_identity,event_type,target_id,occurred_at,thread_name)
+      SELECT ?,?,b.id,CAST(unixepoch('subsec')*1000 AS INTEGER),
+        CASE WHEN s.include_context=1 THEN substr(b.name,1,512) END
+      FROM bots b JOIN cloud_notification_state s ON s.singleton=1
+      WHERE b.id=? AND b.status<>'deleted' AND b.home_conversation_id IS NOT NULL`)
+      .run(identity, eventType, botId);
+    return Number(result.changes) === 1;
   }
 
   createBot(input: {
@@ -549,9 +560,8 @@ export class BotRepository {
       VALUES(?,?,?,?,?,?,?,?,?,${NOW},${NOW})`)
       .run(input.id, input.botId, input.kind, input.topicKey, input.threadId ?? null, input.text,
         input.optionsJson ?? null, input.scope ?? "once", input.turnId ?? null);
-    const home = this.db.prepare("SELECT home_conversation_id AS id FROM bots WHERE id=?").get(input.botId) as { id: string | null } | undefined;
-    const pushed = home?.id ? this.enqueueNotification(JSON.stringify(["bot-notice", input.id]), home.id,
-      input.kind === "ask" ? "question.requested" : "turn.completed") : false;
+    const pushed = this.enqueueNotification(JSON.stringify(["bot-notice", input.id]), input.botId,
+      input.kind === "ask" ? "question.requested" : "turn.completed");
     return { notice: this.getNotice(input.botId, input.id)!, pushed };
   }
 

@@ -336,6 +336,22 @@ export function App(){
    void qc.invalidateQueries({queryKey:threadKey(host,id),refetchType:"none"});
    openTarget({kind:"thread",...threadLocation(host,id)},"new-tab",{visit});
  };
+ const openBotFromNotifications=(host:HostStatus,botId:string)=>{
+   (document.activeElement as HTMLElement|null)?.blur();
+   setInbox(false);
+   setHostId(host.serverId);
+   setBotChoice(old=>{
+     const key=host.serverId+":"+botId;
+     return {
+       ...old,
+       bots:{...old.bots,[host.serverId]:botId},
+       segments:{...old.segments,[key]:"chat"},
+       expanded:{...old.expanded,[key]:true}
+     };
+   });
+   void qc.invalidateQueries({queryKey:[...hostKey(host),"bots"]});
+   showSection("bots");
+ };
 
  const openFromBots=(host:HostStatus,id:string,messageId?:number)=>{
    const beside=computeShellWidths(room,sidebar,wantsInspector,true,preferredWidths).splitActive;
@@ -518,6 +534,7 @@ export function App(){
          host={tabHost}
          threadId={currentTab.target.threadId}
          openDashboard={()=>{setHostId(tabHost.serverId);showSection("dashboard");}}
+         openBot={botsEnabled?botId=>openBotFromNotifications(tabHost,botId):undefined}
          requestedAction={currentTab.meta?.rowAction}
        focused={isFocused&&inProjects}
        jump={currentTab.meta?.jump}
@@ -620,7 +637,7 @@ export function App(){
          theme={theme} setTheme={setTheme} autoOpenMode={autoOpenMode} setAutoOpenMode={setAutoOpenMode} openThread={(host,id)=>openFrom(host,id)}/>}
      </main>}
      </div>
-     {inbox&&<NotificationsPanel close={()=>setInbox(false)} hosts={hostList} reads={reads} restore={activityVisit.current} initialTab={inboxTab} hostsConfirmed={hosts.isSuccess&&hosts.fetchStatus!=="paused"} markRepliesRead={markReads} openThread={openFromNotifications} botCount={botPending} unread={unread.data??0}/>}
+     {inbox&&<NotificationsPanel close={()=>setInbox(false)} hosts={hostList} reads={reads} restore={activityVisit.current} initialTab={inboxTab} hostsConfirmed={hosts.isSuccess&&hosts.fetchStatus!=="paused"} markRepliesRead={markReads} openThread={openFromNotifications} openBot={botsEnabled?openBotFromNotifications:undefined} botCount={botPending} unread={unread.data??0}/>}
    </div>
    {!welcome&&<StatusBar hosts={hostList} running={new Set(rowsIn("running")).size} waiting={pending} openHosts={openSettings}
      openRunning={()=>showNotifications("running")} openWaiting={()=>showNotifications("attention")} openQuota={host=>{setHostId(host.serverId);setProvidersTab("usage");showSection("providers");}}/>}

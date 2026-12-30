@@ -152,17 +152,21 @@ describe("resolveNotificationPresentation", () => {
     });
   });
 
-  it("resolves Bot notifications by homeConversationId or botId and uses Bot labels when provided", () => {
+  it("resolves Bot notifications by homeConversationId, archived previousHomeConversationIds, or botId and uses Bot labels when provided", () => {
     const botLabels: Partial<Record<CloudEventType, string>> = {
       "turn.completed": "Update from Bot",
       "question.requested": "Question from Bot"
+    };
+    const botWithHistory: BotSummary = {
+      ...sampleBot,
+      previousHomeConversationIds: ["conv_bot_home_old"]
     };
     const result = resolveNotificationPresentation({
       item: baseItem({ eventType: "question.requested", targetId: "conv_bot_home" }),
       hostName: "air",
       showHostLabel: false,
       projects: [sampleProject],
-      bots: [sampleBot],
+      bots: [botWithHistory],
       conversations: new Map(),
       labels,
       botLabels,
@@ -176,7 +180,7 @@ describe("resolveNotificationPresentation", () => {
     expect(result.severity).toBe("action");
     expect(result.source).toEqual({
       kind: "bot",
-      bot: sampleBot,
+      bot: botWithHistory,
       botName: "Nexus Ops"
     });
 
@@ -185,7 +189,7 @@ describe("resolveNotificationPresentation", () => {
       hostName: "air",
       showHostLabel: false,
       projects: [sampleProject],
-      bots: [sampleBot],
+      bots: [botWithHistory],
       conversations: new Map(),
       labels,
       botLabels,
@@ -196,12 +200,30 @@ describe("resolveNotificationPresentation", () => {
     expect(notice.statusLabel).toBe("Update from Bot");
     expect(notice.source.kind).toBe("bot");
 
+    const archivedHomeNotice = resolveNotificationPresentation({
+      item: baseItem({ eventType: "turn.completed", targetId: "conv_bot_home_old" }),
+      hostName: "air",
+      showHostLabel: false,
+      projects: [sampleProject],
+      bots: [botWithHistory],
+      conversations: new Map(),
+      labels,
+      botLabels,
+      unpairedHostLabel: "Unpaired Host",
+      backendLabels,
+      tagLabels
+    });
+    expect(archivedHomeNotice.title).toBe("Nexus Ops");
+    expect(archivedHomeNotice.statusLabel).toBe("Update from Bot");
+    expect(archivedHomeNotice.kindTag).toBe("Bot");
+    expect(archivedHomeNotice.source.kind).toBe("bot");
+
     const fallback = resolveNotificationPresentation({
       item: baseItem({ eventType: "turn.completed", targetId: "bot_1" }),
       hostName: "air",
       showHostLabel: false,
       projects: [sampleProject],
-      bots: [sampleBot],
+      bots: [botWithHistory],
       conversations: new Map(),
       labels,
       unpairedHostLabel: "Unpaired Host",

@@ -60,6 +60,8 @@ export interface Bot {
   isLeader: boolean;
   status: "provisioning" | "active" | "deleted";
   homeConversationId: string | null;
+  /** Recent archived Home Thread IDs (newest first). Absent on older Hosts. */
+  previousHomeConversationIds?: string[];
   /** Absent on older Hosts; defaults to `{ profile: "standard" }`. */
   homeToolProfile?: BotHomeToolProfile;
   /** `null` allows every Project. */
@@ -216,6 +218,18 @@ export const BOT_NEEDS_YOU_LABELS: Record<BotNeedsYouKind, string> = {
   bot_ask: "Bot asks",
   uncertain: "Unconfirmed"
 };
+
+/** Matches a Cloud notification target against a Bot's ID, current Home, or recent archived Homes. */
+export function botMatchesNotificationTarget(
+  bot: Pick<Bot, "id" | "homeConversationId" | "previousHomeConversationIds">,
+  targetId: string
+): boolean {
+  return (
+    bot.id === targetId ||
+    bot.homeConversationId === targetId ||
+    (bot.previousHomeConversationIds?.includes(targetId) ?? false)
+  );
+}
 
 /** The Leader comes first; the rest keep the Host order. */
 export function orderBots<T extends Pick<Bot, "isLeader">>(bots: readonly T[]): T[] {

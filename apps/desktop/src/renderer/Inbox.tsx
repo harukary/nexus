@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {useInfiniteQuery,useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
-import type {BotSummary} from "@nexus/client/bots";
+import {botMatchesNotificationTarget,type BotSummary} from "@nexus/client/bots";
 import {notificationContextLabel,notificationTargetKind,type CloudEventType,type CloudNotification} from "@nexus/client/cloudNotifications";
 import {formatListTime} from "@nexus/client/time";
 import {unwrap,type BridgeResult,type CloudResult,type HostStatus} from "../shared/bridge";
@@ -27,11 +27,18 @@ const botTitles:Partial<Record<CloudEventType,string>>={
   "turn.completed":"Update from Bot",
   "question.requested":"Question from Bot"
 };
+export function resolveInboxBotTarget<T extends Pick<BotSummary,"id"|"homeConversationId"|"previousHomeConversationIds">>(
+  item:Pick<CloudNotification,"eventType"|"targetId">,
+  bots:readonly T[]
+):T|null{
+  if(notificationTargetKind(item.eventType)!=="thread")return null;
+  return bots.find(b=>botMatchesNotificationTarget(b,item.targetId))??null;
+}
 export function inboxNotificationTitle(
   item:Pick<CloudNotification,"eventType"|"targetId">,
-  bots:readonly Pick<BotSummary,"id"|"homeConversationId">[]
+  bots:readonly Pick<BotSummary,"id"|"homeConversationId"|"previousHomeConversationIds">[]
 ):string{
-  if(notificationTargetKind(item.eventType)==="thread"&&bots.some(b=>b.homeConversationId===item.targetId||b.id===item.targetId)){
+  if(resolveInboxBotTarget(item,bots)){
     return botTitles[item.eventType]??titles[item.eventType];
   }
   return titles[item.eventType];
@@ -49,7 +56,7 @@ function BotRequests({hosts,serverId,openThread}:{hosts:HostStatus[];serverId:st
 type ActivityProps=Omit<Parameters<typeof ActivityView>[0],"botRequests"|"cloud">;
 
 /** Everything waiting on the user, in one panel over the workspace. */
-export function NotificationsPanel({close,botCount,unread,...activity}:ActivityProps&{close:()=>void;botCount:number;unread:number}){
+export function NotificationsPanel({close,botCount,unread,openBot,...activity}:ActivityProps&{close:()=>void;botCount:number;unread:number;openBot?:(host:HostStatus,botId:string)=>void}){
   const panel=useRef<HTMLElement>(null);
   const {hosts,openThread}=activity;
   useEffect(()=>{
@@ -65,13 +72,15 @@ export function NotificationsPanel({close,botCount,unread,...activity}:ActivityP
       <header className="notifications-header"><h2>Notifications</h2><button className="icon-button" aria-label="Close notifications" onClick={close}><X size={17}/></button></header>
       <ActivityView {...activity}
         botRequests={botsEnabled?{count:botCount,content:serverId=><BotRequests hosts={hosts} serverId={serverId} openThread={openThread}/>}:undefined}
-        cloud={{unread,content:<CloudInbox hosts={hosts} openThread={openThread}/>}}/>
+        cloud={{unread,content:<CloudInbox hosts={hosts} openThread={openThread} openBot={openBot}/>}}/>
     </aside>
   </>;
 }
 
-function CloudInbox({hosts,openThread}:{hosts:HostStatus[];openThread:(host:HostStatus,threadId:string)=>void}){
+function CloudInbox({hosts,openThread,openBot}:{hosts:HostStatus[];openThread:(host:HostStatus,threadId:string)=>void;openBot?:(host:HostStatus,botId:string)=>void}){
   const qc=useQueryClient();
+  const alive=useRef(true);
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   const [filter,setFilter]=useState<"all"|"unread">("all"),[busy,setBusy]=useState(false),[error,setError]=useState("");
   const status=useQuery({queryKey:["connect","status"],queryFn:()=>cloud(window.nexus.connectStatus()),staleTime:0});
   const inbox=useInfiniteQuery({queryKey:["connect","inbox",filter],enabled:status.data?.signedIn===true,retry:false,initialPageParam:null as number|null,
@@ -94,13 +103,34 @@ function CloudInbox({hosts,openThread}:{hosts:HostStatus[];openThread:(host:Host
   const hostFor=(item:CloudNotification)=>hosts.find(h=>h.serverId===item.serverId);
   const [detail,setDetail]=useState<{kind:"task"|"automation";serverId:string;id:string}|null>(null);
   const detailHost=detail&&hosts.find(h=>h.serverId===detail.serverId&&h.state==="connected");
-  const open=(item:CloudNotification)=>{
+  const open=async(item:CloudNotification)=>{
     const host=hostFor(item),target=notificationTargetKind(item.eventType);
     if(item.readAt===null)void act(()=>cloud(window.nexus.connectRead(item.id)));
     if(target==="inbox")return;
     if(host?.state!=="connected"){setError((host?.name??"This host")+" is not connected. The notification stays in your inbox.");return;}
-    if(target==="thread")openThread(host,item.targetId);
-    else setDetail({kind:target,serverId:host.serverId,id:item.targetId});
+    if(target==="thread"){
+      if(botsEnabled){
+        let bot=resolveInboxBotTarget(item,botsFor(item));
+        if(!bot){
+          try{
+            const fresh=await qc.fetchQuery({queryKey:[...botsKey(host),"list"],queryFn:()=>window.nexus.call(host.serverId,"listBots").then(unwrap),staleTime:0,retry:false});
+            bot=resolveInboxBotTarget(item,fresh.bots);
+            if(!bot&&fresh.bots.length&&fresh.bots.some(b=>b.previousHomeConversationIds===undefined||b.previousHomeConversationIds.length>=100)){
+              const snap=await window.nexus.call(host.serverId,"getSnapshot",item.targetId).then(unwrap).catch(()=>null);
+              if(snap?.conversation.botRole==="home"&&snap.conversation.botId){
+                bot=fresh.bots.find(b=>b.id===snap.conversation.botId)??null;
+              }
+            }
+          }catch{/* Older Hosts without Bots still open the Thread directly. */}
+        }
+        if(!alive.current)return;
+        if(bot){
+          if(openBot){openBot(host,bot.id);return;}
+          if(bot.homeConversationId){openThread(host,bot.homeConversationId);return;}
+        }
+      }
+      openThread(host,item.targetId);
+    }else setDetail({kind:target,serverId:host.serverId,id:item.targetId});
   };
   if(detail&&detailHost){
     const back=()=>setDetail(null),thread=(id:string)=>openThread(detailHost,id);
@@ -141,7 +171,7 @@ function CloudInbox({hosts,openThread}:{hosts:HostStatus[];openThread:(host:Host
       {inbox.isError&&<p role="alert" className="error">{inbox.error.message}</p>}
       {inbox.isLoading&&<p className="meta">Loading notifications…</p>}
       {inbox.isSuccess&&!rows.length&&<p className="meta">{filter==="unread"?"No unread notifications":"No notifications"}</p>}
-      <div className="inbox-list">{rows.map(item=><button key={item.id} className={"inbox-row"+(item.readAt===null?" unread":"")} onClick={()=>open(item)}>
+      <div className="inbox-list">{rows.map(item=><button key={item.id} className={"inbox-row"+(item.readAt===null?" unread":"")} onClick={()=>void open(item)}>
         <span className={"thread-dot "+(item.readAt===null?"unread":"")} aria-hidden="true"/>
         <span><strong>{inboxNotificationTitle(item,botsFor(item))}</strong><small className="meta">{[hostFor(item)?.name,notificationContextLabel(item.context)].filter(Boolean).join(" · ")}</small></span>
         <small className="meta">{formatListTime(new Date(item.occurredAt).toISOString())}</small>

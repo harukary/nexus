@@ -2039,8 +2039,8 @@
           "property": "CurrentScrollOwner"
         }
       ],
-      "reviewedCommit": "9173138ddbceaffb41716d26286a3c2c5c6604c5",
-      "fingerprint": "3bb79a93e151ff2dd680636611ac8251c4f90e4b6635fd396191be4b0f56edf9"
+      "reviewedCommit": "b94de40f073152e323dc21fed16bf30373bcebfe",
+      "fingerprint": "352ab93e021bfed45b12aadba8b08fa8833022bac68cfa6e8947a1c82e1a69a9"
     },
     {
       "id": "task-runner",
@@ -2223,8 +2223,8 @@
           "property": "NoCancelWithoutDelete"
         }
       ],
-      "reviewedCommit": "2880e5145970d539fd68f8f0555dd13635b4a65b",
-      "fingerprint": "1712572adaec7710835b436d6b9009991dab167b87b4afdd31c5f20093acf5ff"
+      "reviewedCommit": "b94de40f073152e323dc21fed16bf30373bcebfe",
+      "fingerprint": "cf6a82425518e1835d6b075ac642e502c18ada3e303758aeb50d6881a4f4cabe"
     },
     {
       "id": "bot-message-protocol",
@@ -2346,8 +2346,8 @@
           "property": "NoSlugHijack"
         }
       ],
-      "reviewedCommit": "2880e5145970d539fd68f8f0555dd13635b4a65b",
-      "fingerprint": "93189b27b93afda1470beee6d3c2470b119a2cd6639bbcc254292264360c0428"
+      "reviewedCommit": "b94de40f073152e323dc21fed16bf30373bcebfe",
+      "fingerprint": "64eabb2addb13602abf96a8f4b2aab71f1f546337204416cd83d29a66ec01895"
     }
   ]
 }

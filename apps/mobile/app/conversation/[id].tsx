@@ -4,6 +4,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { ConversationShell } from "../../src/features/conversation/ConversationShell";
 import { useKeyboardVisible } from "../../src/components/keyboard";
 import { MobileTabBar, useLastMainTab } from "../../src/features/tabs/MobileTabBar";
+import { botsEnabled } from "../../src/features/tabs/botsEnabled";
 import { MOBILE_TAB_ROUTES, shouldShowThreadTabBar } from "../../src/features/tabs/mobileTabState";
 import { HostScope, useAuth } from "../../src/state/authStore";
 import { useTheme } from "../../src/theme";
@@ -57,6 +58,7 @@ export default function ConversationRoute() {
             hideBottomInset={showTabBar}
             onBack={goBack}
             onOpenDashboard={() => router.navigate(MOBILE_TAB_ROUTES.activity)}
+            onOpenBot={botsEnabled ? (botId) => router.navigate({ pathname: "/(tabs)/bots", params: { serverId: target, botId } }) : undefined}
             onOpenConversation={(nextId, messageId, replace) =>
               router[replace ? "replace" : "push"]({
                 pathname: "/conversation/[id]",

@@ -85,13 +85,20 @@ describe("resolvePushRouteDecision", () => {
 
 describe("Bot notification routes for push and inbox", () => {
   const notification = { id: 42, eventType: "turn.completed" as const, serverId: "s", targetId: "home" };
-  const bot = { id: "bot_2", homeConversationId: "home" } as BotSummary;
+  const bot = { id: "bot_2", homeConversationId: "home", previousHomeConversationIds: ["archived-home"] } as BotSummary;
   const expected = { kind: "bot", serverId: "s", botId: "bot_2" };
-  function setup() {
+  function setup(options?: { bots?: BotSummary[]; snapshot?: { botId?: string | null; botRole?: "home" | "work" | null } }) {
     const cache = new QueryClient();
-    const listBots = vi.fn(async () => ({ bots: [bot] }));
-    const hosts = [{ profile: { serverId: "s", deviceId: "d" }, client: { listBots } }];
-    return { cache, listBots, hosts };
+    const listBots = vi.fn(async () => ({ bots: options?.bots ?? [bot] }));
+    const getSnapshot = vi.fn(async (id: string) => ({
+      conversation: {
+        conversationId: id,
+        botId: options?.snapshot?.botId ?? null,
+        botRole: options?.snapshot?.botRole ?? null
+      }
+    }));
+    const hosts = [{ profile: { serverId: "s", deviceId: "d" }, client: { listBots, getSnapshot: getSnapshot as never } }];
+    return { cache, listBots, getSnapshot, hosts };
   }
 
   it("loads the correct Home on cold start and reuses it for a direct Bot target", async () => {
@@ -114,22 +121,46 @@ describe("Bot notification routes for push and inbox", () => {
 
   it("refreshes a cached list after a Home reset", async () => {
     const { cache, hosts, listBots } = setup();
-    cache.setQueryData(["bots", "s", "d", "list"], { bots: [{ ...bot, homeConversationId: "old" }] });
+    cache.setQueryData(["bots", "s", "d", "list"], { bots: [{ ...bot, homeConversationId: "old", previousHomeConversationIds: [] }] });
     await expect(resolveNotificationRoute(cache, hosts, notification)).resolves.toEqual(expected);
     expect(listBots).toHaveBeenCalledOnce();
   });
 
-  it("keeps the original target after an archived Home has been replaced", async () => {
-    const { cache, hosts } = setup();
+  it("routes notifications pointing to an archived Home to the Bot tab via previousHomeConversationIds", async () => {
+    const { cache, hosts, getSnapshot } = setup();
     await expect(resolveNotificationRoute(cache, hosts, { ...notification, targetId: "archived-home" }))
-      .resolves.toEqual({kind: "thread", serverId: "s", conversationId: "archived-home"});
+      .resolves.toEqual(expected);
+    expect(getSnapshot).not.toHaveBeenCalled();
   });
 
-  it.each(["ordinary", "work"])("keeps %s Threads on the conversation route", async targetId => {
-    const { cache, hosts } = setup();
+  it("falls back to conversation snapshot on older Hosts without previousHomeConversationIds", async () => {
+    const legacyBot = { id: "bot_2", homeConversationId: "home" } as BotSummary;
+    const { cache, hosts, getSnapshot } = setup({
+      bots: [legacyBot],
+      snapshot: { botId: "bot_2", botRole: "home" }
+    });
+    await expect(resolveNotificationRoute(cache, hosts, { ...notification, targetId: "archived-home" }))
+      .resolves.toEqual(expected);
+    expect(getSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps deleted Bot archived Homes and Bot work Threads on the conversation route", async () => {
+    const legacyBot = { id: "bot_2", homeConversationId: "home" } as BotSummary;
+    const deleted = setup({ bots: [legacyBot], snapshot: { botId: "bot_deleted", botRole: "home" } });
+    await expect(resolveNotificationRoute(deleted.cache, deleted.hosts, { ...notification, targetId: "deleted-home" }))
+      .resolves.toEqual({ kind: "thread", serverId: "s", conversationId: "deleted-home" });
+
+    const work = setup({ bots: [legacyBot], snapshot: { botId: "bot_2", botRole: "work" } });
+    await expect(resolveNotificationRoute(work.cache, work.hosts, { ...notification, targetId: "work-thread" }))
+      .resolves.toEqual({ kind: "thread", serverId: "s", conversationId: "work-thread" });
+  });
+
+  it.each(["ordinary", "work"])("keeps %s Threads on the conversation route without extra snapshot reads on current Hosts", async targetId => {
+    const { cache, hosts, getSnapshot } = setup();
     await expect(resolveNotificationRoute(cache, hosts, { ...notification, targetId })).resolves.toEqual({
       kind: "thread", serverId: "s", conversationId: targetId
     });
+    expect(getSnapshot).not.toHaveBeenCalled();
   });
 
   it("does not block a normal Thread on a stalled Bot lookup", async () => {

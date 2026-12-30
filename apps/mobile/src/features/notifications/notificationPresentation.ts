@@ -4,7 +4,7 @@ import {
   type CloudNotification,
   type InboxFilter
 } from "@nexus/client/cloudNotifications";
-import type { BotSummary } from "@nexus/client/bots";
+import { botMatchesNotificationTarget, type BotSummary } from "@nexus/client/bots";
 import type { ProjectSummary } from "@nexus/client/types";
 
 export type NotificationSeverity = "action" | "attention" | "danger" | "normal";
@@ -158,7 +158,7 @@ export function resolveNotificationPresentation(input: {
 
   const targetKind = notificationTargetKind(item.eventType);
   if (targetKind === "thread" || item.eventType.startsWith("goal.")) {
-    const bot = bots.find((b) => b.homeConversationId === item.targetId || b.id === item.targetId) ?? null;
+    const bot = bots.find((b) => botMatchesNotificationTarget(b, item.targetId)) ?? null;
     if (bot) {
       const singleProjectId = bot.projectIds?.length === 1 ? bot.projectIds[0] : null;
       const project = resolveProject(singleProjectId, item.context?.projectName, projects);

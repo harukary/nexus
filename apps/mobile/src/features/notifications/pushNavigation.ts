@@ -1,3 +1,4 @@
+import { botMatchesNotificationTarget } from "@nexus/client/bots";
 import { notificationTargetKind, type CloudNotification, type CloudNotificationState } from "@nexus/client/cloudNotifications";
 import type { QueryClient } from "@tanstack/react-query";
 import type { NexusApiClient } from "@nexus/client/client";
@@ -11,11 +12,15 @@ export type PushRouteDecision =
   | { kind: "notifications"; notificationId: number };
 
 type NotificationTarget = Pick<CloudNotification, "id" | "eventType" | "serverId" | "targetId">;
+const PREVIOUS_HOME_CAP = 100;
 
 /** Resolve only authenticated inbox targets. Work Threads have their own conversation route. */
 export async function resolveNotificationRoute(
   cache: QueryClient,
-  hosts: readonly { profile: { serverId: string; deviceId: string }; client: Pick<NexusApiClient, "listBots"> | null }[],
+  hosts: readonly {
+    profile: { serverId: string; deviceId: string };
+    client: (Pick<NexusApiClient, "listBots"> & Partial<Pick<NexusApiClient, "getSnapshot">>) | null;
+  }[],
   notification: NotificationTarget,
   current?: { pathname: string; id?: string; serverId?: string }
 ): Promise<PushRouteDecision> {
@@ -24,20 +29,40 @@ export async function resolveNotificationRoute(
   if (botsEnabled && host && client && notificationTargetKind(notification.eventType) === "thread") {
     const queryKey = [...botKey(host), "list"];
     type BotList = Awaited<ReturnType<NexusApiClient["listBots"]>>;
-    const match = (list?: BotList) => list?.bots.find(bot =>
-      bot.homeConversationId === notification.targetId || bot.id === notification.targetId);
-    let bot = match(cache.getQueryData<BotList>(queryKey));
+    const match = (list?: BotList) => list?.bots.find(bot => botMatchesNotificationTarget(bot, notification.targetId));
+    let list = cache.getQueryData<BotList>(queryKey);
+    let bot = match(list);
     if (!bot) {
       // A new Bot or a reset Home may be missing even from a recent list.
       // Bound the wait without cancelling a shared query on the Bots screen.
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        bot = match(await Promise.race([
+        list = await Promise.race([
           cache.fetchQuery({ queryKey, queryFn: ({ signal }) => client.listBots(signal), retry: false, staleTime: 0 }),
           new Promise<undefined>(resolve => { timer = setTimeout(resolve, 2000); })
-        ]));
+        ]);
+        bot = match(list);
       } catch {
         // Older or unreachable Hosts still support normal Thread navigation.
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    if (!bot && list?.bots.length && client.getSnapshot &&
+      list.bots.some(item => item.previousHomeConversationIds === undefined || item.previousHomeConversationIds.length >= PREVIOUS_HOME_CAP)) {
+      // Older Hosts (or Bots past the previous-Home list cap) still report botRole/botId on the snapshot.
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const snapshot = await Promise.race([
+          client.getSnapshot(notification.targetId, controller.signal),
+          new Promise<undefined>(resolve => { timer = setTimeout(() => { controller.abort(); resolve(undefined); }, 2000); })
+        ]);
+        if (snapshot?.conversation.botRole === "home" && snapshot.conversation.botId) {
+          bot = list.bots.find(item => item.id === snapshot.conversation.botId);
+        }
+      } catch {
+        // Unreachable or missing Thread falls back to normal navigation.
       } finally {
         clearTimeout(timer);
       }

@@ -153,6 +153,7 @@ export function ConversationShell({
   embedded,
   hideBottomInset,
   onOpenDashboard,
+  onOpenBot,
   onOpenConversation
 }: {
   conversationId: string;
@@ -169,6 +170,7 @@ export function ConversationShell({
   /** Set when a footer tab bar below this screen owns the bottom safe area inset. */
   hideBottomInset?: boolean;
   onOpenDashboard?: () => void;
+  onOpenBot?: (botId: string) => void;
   onOpenConversation: (id: string, anchorMessageId?: number, replace?: boolean) => void;
 }) {
   const { apiClient, activeProfile } = useAuth();
@@ -289,7 +291,15 @@ export function ConversationShell({
   },[apiClient,screenActive,botHomeId,readBoundaryMs]);
   // A replaced Home is archived. Refetch the Bot so its chat moves to the new one.
   const replacedHome=snapshot?.conversation.botRole==="home"&&Boolean(snapshot.conversation.archivedAt);
-  useEffect(()=>{if(replacedHome)void queryClient.invalidateQueries({queryKey:["bots"]});},[replacedHome,conversationId,queryClient]);
+  useEffect(()=>{if(replacedHome&&screenActive)void queryClient.invalidateQueries({queryKey:["bots"]});},[replacedHome,screenActive,conversationId,queryClient]);
+  const replacedHomeBotsQuery=useQuery({
+    queryKey:["bots",serverId,activeProfile?.deviceId,"list"],
+    enabled:Boolean(apiClient&&screenActive&&replacedHome&&!embedded&&botHomeId),
+    staleTime:0,
+    retry:false,
+    queryFn:({signal})=>apiClient!.listBots(signal)
+  });
+  const replacedHomeBot=botHomeId?replacedHomeBotsQuery.data?.bots.find(bot=>bot.id===botHomeId)??null:null;
   const unreadQuery = useQuery({
     queryKey: [...cloudQueryScope, "unread"],
     enabled: Boolean(cloudClient && plusActive && screenActive),
@@ -305,10 +315,14 @@ export function ConversationShell({
   const markReadAndSyncCloud = useCallback((s: string, id: string, seq: number) => {
     markReadSeq(s, id, seq);
     if (!cloudClient || !plusActive || readBoundaryMs === null) return;
-    const key = `${s}:${id}:${seq}:${readBoundaryMs}:${seenKey}`;
+    const botReadTarget = botHomeId && !replacedHome && botHomeId !== id ? botHomeId : null;
+    const key = `${s}:${id}:${botReadTarget ?? ""}:${seq}:${readBoundaryMs}:${seenKey}`;
     if (ackedCloudReadKeyRef.current === key || inFlightCloudReadKeyRef.current) return;
     inFlightCloudReadKeyRef.current = key;
-    void cloudClient.markTargetRead(s, id, Math.min(Math.max(readBoundaryMs, seenAtMs), Date.now())).then((count) => {
+    const boundary = Math.min(Math.max(readBoundaryMs, seenAtMs), Date.now());
+    const targets = botReadTarget ? [id, botReadTarget] : [id];
+    void Promise.all(targets.map((targetId) => cloudClient.markTargetRead(s, targetId, boundary))).then((counts) => {
+      const count = counts.at(-1)!;
       ackedCloudReadKeyRef.current = key;
       queryClient.setQueryData([...cloudQueryScope, "unread"], count);
       void queryClient.invalidateQueries({ queryKey: [...cloudQueryScope, "inbox"] });
@@ -316,7 +330,7 @@ export function ConversationShell({
     }).catch(() => undefined).finally(() => {
       if (inFlightCloudReadKeyRef.current === key) inFlightCloudReadKeyRef.current = "";
     });
-  }, [cloudAccountId, cloudClient, cloudQueryScope, markReadSeq, plusActive, queryClient, readBoundaryMs, seenAtMs, seenKey]);
+  }, [botHomeId, cloudAccountId, cloudClient, cloudQueryScope, markReadSeq, plusActive, queryClient, readBoundaryMs, replacedHome, seenAtMs, seenKey]);
   const branchesQuery = useQuery({
     queryKey: ["branches", serverId, conversationId,activeProfile?.deviceId],
     enabled: Boolean(apiClient&&screenActive),
@@ -1312,6 +1326,32 @@ export function ConversationShell({
       {showChat&&aside?.threadId===conversationId?<SideQuestionCard item={aside} close={()=>setAside(null)}
         retry={()=>void askAside(aside.question)} fork={()=>forkAside(aside.question)}/>:null}
       {showChat && embedded?.aboveComposer?.(timeline)}
+      {showChat&&replacedHome?(()=>{
+        if(embedded){
+          return <View style={[styles.uncertainBar,{backgroundColor:colors.status.attentionBg,borderTopColor:colors.border.subtle}]}>
+            <Text style={{flex:1,color:colors.fg.primary,fontSize:13}}>{L("この Bot チャットはリセットされました。最新チャットへ切り替えています…","This Bot chat was reset. Switching to the current chat…")}</Text>
+            <Pressable accessibilityRole="button" onPress={()=>void queryClient.invalidateQueries({queryKey:["bots"]})} style={{minHeight:44,justifyContent:"center",paddingHorizontal:6}}>
+              <Text style={{color:colors.accent.text,fontSize:13,fontWeight:"600"}}>{L("再読み込み","Refresh")}</Text>
+            </Pressable>
+          </View>;
+        }
+        const botDeleted=replacedHomeBotsQuery.isSuccess&&!replacedHomeBot;
+        const openCurrent=!botDeleted&&botHomeId&&onOpenBot
+          ?()=>onOpenBot(botHomeId)
+          :!botDeleted&&replacedHomeBot?.homeConversationId&&replacedHomeBot.homeConversationId!==conversationId
+            ?()=>onOpenConversation(replacedHomeBot.homeConversationId!,undefined,true)
+            :null;
+        return <View style={[styles.uncertainBar,{backgroundColor:colors.status.attentionBg,borderTopColor:colors.border.subtle}]}>
+          <Text style={{flex:1,color:colors.fg.primary,fontSize:13}}>
+            {botDeleted
+              ?L("この Bot は削除済みのため読み取り専用です。","This Bot was deleted. This chat is read-only.")
+              :L("この Bot チャットはリセット済みのため読み取り専用です。","This Bot chat was reset and is read-only.")}
+          </Text>
+          {openCurrent?<Pressable accessibilityRole="button" onPress={openCurrent} style={{minHeight:44,justifyContent:"center",paddingHorizontal:6}}>
+            <Text style={{color:colors.accent.text,fontSize:13,fontWeight:"600"}}>{L("最新を開く","Open latest")}</Text>
+          </Pressable>:null}
+        </View>;
+      })():null}
       {showChat&&quotaStop?<QuotaStopNotice key={quotaStop.failureMessageId} stop={quotaStop}
         onReviewHistory={()=>void returnToLatest()} onOpenDashboard={onOpenDashboard}
         onChooseModel={!isHydrated||busyAction||pendingSend?undefined:()=>setAiSheetOpen(true)}/>:null}

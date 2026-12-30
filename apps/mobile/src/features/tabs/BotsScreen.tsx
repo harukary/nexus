@@ -820,6 +820,7 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
   const L = useL();
   const active = useScreenActive();
   const local = useLocalStore();
+  const queryClient = useQueryClient();
   const router = useRouter();
   const { activeProfile, selectProfile } = useAuth();
   const needsYou = useBotNeedsYou(active);
@@ -845,9 +846,11 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
     setHostId(serverId);
     setSelection(old => ({ ...old, [serverId]: routeBotId }));
     if (activeProfile?.serverId !== serverId) void selectProfile(serverId).catch(() => undefined);
+    // Refresh Bot state even when already on /bots, so a reset Home swaps immediately.
+    void queryClient.invalidateQueries({ queryKey: botKey(routeHost) });
     // Consume the tap so manual switching and a later tap on the same Bot both work.
     router.setParams({ serverId: undefined, botId: undefined });
-  }, [active, routeHost, routeBotId, serverId, activeProfile?.serverId, selectProfile, router]);
+  }, [active, routeHost, routeBotId, serverId, activeProfile?.serverId, selectProfile, queryClient, router]);
   const detail = useQuery({
     queryKey: host && selected ? [...botKey(host), "detail", selected.id] : ["bots", "none", "detail"],
     enabled: Boolean(host && selected && active),
@@ -856,7 +859,7 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId }: 
   });
   if (!host) return <Text style={[styles.empty, { color: colors.fg.secondary }]}>{L("ホストを追加してください。", "Add a host in Settings.")}</Text>;
   // A reset or pause may have reached one query before the other.
-  const bot = selected && detail.data && detail.data.bot.revision >= selected.revision
+  const bot = selected && detail.data?.bot.id === selected.id && detail.data.bot.revision >= selected.revision
     ? { ...detail.data.bot, counts: detail.data.counts } : selected;
   const leader = bot?.isLeader ? bot : bots.find(item => item.isLeader);
   const homeId = bot?.homeConversationId;

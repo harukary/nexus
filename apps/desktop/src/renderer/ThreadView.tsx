@@ -159,7 +159,7 @@ function InteractionCard({item,resolve,disabled}:{item:QuestionInteraction;disab
   return <div className="interaction" tabIndex={-1} data-request="question" role="group" aria-label="Question"><><strong>Question</strong>{item.prompts.map((p,i)=><fieldset key={p.id} disabled={busy||disabled}><legend>{p.question}</legend>{p.options.map(opt=><label className="option" key={opt.id}><input type={p.multiple?"checkbox":"radio"} name={item.id+"-"+i} checked={(answers[i]??[]).includes(opt.label)} onChange={e=>setAnswers(prev=>{const next=[...prev];next[i]=p.multiple?(e.target.checked?[...(prev[i]??[]),opt.label]:(prev[i]??[]).filter(x=>x!==opt.label)):[opt.label];return next;})}/><span>{opt.label}{opt.description&&<small className="meta"> — {opt.description}</small>}</span></label>)}{p.custom&&<input aria-label="Custom answer" placeholder="Your answer" value={custom[i]??""} onChange={e=>setCustom(prev=>({...prev,[i]:e.target.value}))}/>}</fieldset>)}<div className="inline-actions"><button className="secondary" disabled={busy||disabled} onClick={()=>void act({kind:"question",decision:"cancel",expectedRevision:item.revision})}>Cancel</button><button className="primary" disabled={busy||disabled||finalAnswers.some(row=>row.length===0)} onClick={()=>void act({kind:"question",decision:"answer",expectedRevision:item.revision,answers:finalAnswers})}>Answer</button></div></>{error&&<p role="alert" className="error">{error}</p>}</div>;
 }
 const pendingLabels:Record<PendingOperation["kind"],string>={send:"message",queue:"queued message",fork:"fork",project:"project change","project-creation":"new project","schedule-creation":"new schedule","fresh-thread":"new thread"};
-export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDraft,clearSubmittedDraft,removed,openBranch,artifactNames,nameArtifact,notice,clearNotice,markRead,requestedAction,consumeAction,focused,jump,consumeJump,openThreadLink,openDashboard,embedded=false}:{
+export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDraft,clearSubmittedDraft,removed,openBranch,artifactNames,nameArtifact,notice,clearNotice,markRead,requestedAction,consumeAction,focused,jump,consumeJump,openThreadLink,openDashboard,openBot,embedded=false}:{
   visit?:ActivityVisit;showChanges:()=>void;openFile:(rootId:string,path:string,line:number)=>void;
   host:HostStatus;threadId:string;draft:ConversationInput;setDraft:(value:ConversationInput|((current:ConversationInput)=>ConversationInput))=>void;
   clearSubmittedDraft:(original:ConversationInput)=>void;
@@ -169,6 +169,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
   focused:boolean;jump?:ThreadJump&{token:string};consumeJump:(token:string)=>void;
   openThreadLink:OpenThreadLink;
   openDashboard?:()=>void;
+  openBot?:(botId:string)=>void;
   /** Embedded inside Bots view where the parent header already displays the Bot name. */
   embedded?:boolean;
 }) {
@@ -214,10 +215,19 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
   const {snapshot,timeline,timelineKey,following:nearBottom,streamState,refresh,readSnapshot}=useThreadSync(host,threadId,jump?.messageId);
   const allowed=streamState!=="revoked"&&retainsData(snapshot.error)&&retainsData(timeline.error);
   const data=allowed?snapshot.data:undefined,page=allowed?timeline.data:undefined,activeTurn=currentRunningTurn(data),running=!!activeTurn;
-  useBotHomeSeen(serverId,data?.conversation.botRole==="home"?data.conversation.botId??null:null,data?.turns.at(-1)?.updatedAt??"");
+  const botHomeId=data?.conversation.botRole==="home"?data.conversation.botId??null:null;
+  useBotHomeSeen(serverId,botHomeId,data?.turns.at(-1)?.updatedAt??"");
   // A replaced Home is archived. Refetch the Bot so its chat moves to the new one.
   const replacedHome=data?.conversation.botRole==="home"&&!!data.conversation.archivedAt;
-  useEffect(()=>{if(replacedHome)void qc.invalidateQueries({queryKey:[...hostKey(host),"bots"]});},[replacedHome,serverId,threadId,qc]);
+  useEffect(()=>{if(replacedHome&&host.state==="connected")void qc.invalidateQueries({queryKey:[...hostKey(host),"bots"]});},[replacedHome,host.state,serverId,threadId,qc]);
+  const replacedHomeBots=useQuery({
+    queryKey:[...hostKey(host),"bots","list"],
+    enabled:replacedHome&&!embedded&&host.state==="connected"&&!!botHomeId,
+    staleTime:0,
+    retry:false,
+    queryFn:()=>window.nexus.call(serverId,"listBots").then(unwrap)
+  });
+  const replacedHomeBot=botHomeId?replacedHomeBots.data?.bots.find(bot=>bot.id===botHomeId)??null:null;
   const offlineFloor=useRef<number|null>(null);
   if(host.state!=="connected")offlineFloor.current=Math.max(offlineFloor.current??0,snapshot.dataUpdatedAt);
   const writeReady=host.state==="connected"&&allowed&&snapshot.isSuccess&&(offlineFloor.current===null||snapshot.dataUpdatedAt>offlineFloor.current);
@@ -693,6 +703,15 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
             {openDashboard&&<button className="secondary" onClick={openDashboard}>Other threads in Dashboard</button>}
           </div>
         </details>}
+        {replacedHome&&embedded&&<div className="operation-notice" role="status"><p>This Bot chat was reset. Switching to the current chat…</p><button className="secondary" disabled={host.state!=="connected"} onClick={()=>void qc.invalidateQueries({queryKey:[...hostKey(host),"bots"]})}>Refresh</button></div>}
+        {replacedHome&&!embedded&&<div className="operation-notice" role="status">
+          <p>{replacedHomeBots.isSuccess&&!replacedHomeBot?"This Bot was deleted. This conversation is read-only.":"This Bot chat was reset and is read-only. Continue in the current Bot chat."}</p>
+          {!(replacedHomeBots.isSuccess&&!replacedHomeBot)&&(botHomeId&&openBot
+            ?<button className="secondary" onClick={()=>openBot(botHomeId)}>Open current Bot chat</button>
+            :replacedHomeBot?.homeConversationId&&replacedHomeBot.homeConversationId!==threadId
+              ?<button className="secondary" onClick={()=>openBranch(replacedHomeBot.homeConversationId!,undefined,undefined,true)}>Open current chat</button>
+              :null)}
+        </div>}
         {data?.recoveryRequired&&<div className="operation-notice"><p className="error">Execution cannot continue here. Fork committed history into a new thread. Unconfirmed inputs are not resent.</p><button className="secondary" disabled={!eligibleFork} onClick={()=>prepareFork("fork")}>Fork history</button>{!data.conversation.executionClosedAt&&<button className="secondary" disabled={!writeReady||busy||running} onClick={()=>{setDetailsAction("archive");setDialog("details");}}>Archive unresolved work</button>}</div>}
         <InputReferences host={host} input={draft} names={artifactNames} change={changeDraft} disabled={!editable}/>
         <ComposerTextInput host={host} threadId={threadId} input={draft} change={changeDraft} hasFileScope={!!data?.workTarget?.rootId&&!!data.workTarget.workingDirectory} editable={editable} pasteFiles={canAttach?files=>void attachFiles(files):undefined} submit={()=>{if(canSend&&primary&&primary!=="steer")void send(primary);}}/>

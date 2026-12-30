@@ -182,4 +182,49 @@ describe("bot storage and Home", () => {
     expect(store.bots.getBot(ws, leader.id)?.homeConversationId).toBe(leader.homeConversationId);
     expect(store.conversations.list(ws, 10)).toHaveLength(1);
   });
+
+  it("targets the durable Bot ID in cloud notifications and exposes archived Home IDs in list()", async () => {
+    const { store, bots } = setup();
+    const leader = bots.ensureLeaderBot();
+    const firstHome = leader.homeConversationId!;
+
+    // Without Cloud enrollment, notice creation does not enqueue push notifications.
+    expect(store.bots.createNotice({ id: "notice_offline", botId: leader.id, kind: "notify", topicKey: "t:0", text: "offline" }).pushed).toBe(false);
+
+    // With Cloud enrollment + context opt-in, target_id is the stable Bot ID and thread_name is the Bot name.
+    store.cloudOutbox.configure("scope-1");
+    store.cloudOutbox.setContext("scope-1", true);
+    expect(store.bots.createNotice({ id: "notice_1", botId: leader.id, kind: "notify", topicKey: "t:1", text: "report" }).pushed).toBe(true);
+    expect(store.bots.createNotice({ id: "ask_1", botId: leader.id, kind: "ask", topicKey: "t:2", text: "confirm?" }).pushed).toBe(true);
+
+    const drained: Array<{ eventType: string; targetId: string; threadName: string | null }> = [];
+    for (let ev = store.cloudOutbox.next("scope-1", Date.now()); ev; ev = store.cloudOutbox.next("scope-1", Date.now())) {
+      drained.push({ eventType: ev.eventType, targetId: ev.targetId, threadName: ev.threadName });
+      store.cloudOutbox.remove("scope-1", ev.seq);
+    }
+    expect(drained).toEqual([
+      { eventType: "turn.completed", targetId: leader.id, threadName: leader.name },
+      { eventType: "question.requested", targetId: leader.id, threadName: leader.name }
+    ]);
+
+    // When context opt-in is off, thread_name is omitted.
+    store.cloudOutbox.setContext("scope-1", false);
+    store.bots.createNotice({ id: "notice_2", botId: leader.id, kind: "notify", topicKey: "t:3", text: "quiet" });
+    const noContext = store.cloudOutbox.next("scope-1", Date.now());
+    expect(noContext).toMatchObject({ eventType: "turn.completed", targetId: leader.id, threadName: null });
+
+    // Create a work thread and archive it; it must never appear in previousHomeConversationIds.
+    const work = store.conversations.createThread({
+      workspaceId: ws, conversationId: "conv_work_1", origin: "system", title: "Work",
+      bot: { id: leader.id, role: "work" }
+    });
+    store.conversations.patchAttributes({ workspaceId: ws, conversationId: work.conversationId, expectedRevision: work.attrRevision, archived: true });
+
+    expect(bots.list()[0]?.previousHomeConversationIds).toEqual([]);
+    const secondHome = (await bots.resetBotHome(leader.id)).conversationId;
+    const thirdHome = (await bots.resetBotHome(leader.id)).conversationId;
+    const listed = bots.list().find(item => item.id === leader.id)!;
+    expect(listed.homeConversationId).toBe(thirdHome);
+    expect(listed.previousHomeConversationIds).toEqual([secondHome, firstHome]);
+  });
 });
