@@ -116,7 +116,8 @@ import {resolveMobilePendingBubble} from "./pendingBubble";
 import {useThreadOperation} from "./useThreadOperation";
 import {useThreadActions} from "./useThreadActions";
 import {containsMessage,entryKey,isLiveReply,unreadStartKey,type TimelineEntry} from "@nexus/client/timeline";
-import {botSilentReply,botUnreadLabel,type BotUnreadFrom} from "@nexus/client/bots";
+import {replyBoundary,seenQueue,clearBotUnread} from "./botSeen";
+import {type BotSummary,botSilentReply,botUnreadLabel,type BotUnreadFrom} from "@nexus/client/bots";
 import {automatedInputLabel} from "@nexus/client/automatedInput";
 import {useThreadTimeline} from "./useThreadTimeline";
 import {parseCloudReadBoundaryMs} from "../../utils/timelineScroll";
@@ -281,24 +282,31 @@ export function ConversationShell({
   ]);
   // Looking at a Bot's Home marks its reports as read. An older Host rejects this, which changes nothing.
   const botHomeId=snapshot?.conversation.botRole==="home"?snapshot.conversation.botId??null:null;
-  // Opening or returning to the Home shows the person is there; a new turn on screen does not.
-  const openedBotHomeRef=useRef<string|null>(null);
-  // Where the unread replies started on arrival, kept for the visit so the divider does not vanish as they are marked read.
+  const boundary=replyBoundary(snapshot?.turns??[]);
+  const seenVisit=useRef<ReturnType<typeof seenQueue>|null>(null);
   const [unread,setUnread]=useState<{botId:string;from:BotUnreadFrom}|null>(null);
   useEffect(()=>{
-    if(!screenActive||!botHomeId){openedBotHomeRef.current=null;setUnread(null);return;}
-    if(!apiClient)return;
-    const passive=openedBotHomeRef.current===botHomeId;
-    openedBotHomeRef.current=botHomeId;
-    void apiClient.markBotSeen(botHomeId,passive)
-      .then(result=>{
-        if(!passive&&result.unreadFrom)setUnread({botId:botHomeId,from:result.unreadFrom});
-        return queryClient.invalidateQueries({queryKey:["bots",serverId,activeProfile?.deviceId,"list"]});
-      }).catch(()=>undefined);
-  },[apiClient,screenActive,botHomeId,readBoundaryMs,serverId,activeProfile?.deviceId,queryClient]);
+    setUnread(null);
+    if(!screenActive||!botHomeId||!apiClient)return;
+    const key=["bots",serverId,activeProfile?.deviceId,"list"];
+    const mark=seenQueue(async passive=>{
+      if(seenVisit.current!==mark)return;
+      const target=queryClient.getQueryData<{bots:BotSummary[]}>(key)?.bots.find(b=>b.id===botHomeId&&b.homeConversationId===conversationId);
+      const result=await apiClient.markBotSeen(botHomeId,passive);
+      if(seenVisit.current!==mark)return;
+      if(!passive&&result.unreadFrom)setUnread({botId:botHomeId,from:result.unreadFrom});
+      if(target)queryClient.setQueryData<{bots:BotSummary[]}>(key,list=>clearBotUnread(list,target));
+    });
+    seenVisit.current=mark;
+    return()=>{seenVisit.current=null;};
+  },[apiClient,screenActive,botHomeId,conversationId,serverId,activeProfile?.deviceId,queryClient]);
+  useEffect(()=>{
+    const mark=seenVisit.current;
+    queueMicrotask(()=>{if(mark===seenVisit.current)void mark?.(boundary);});
+  },[apiClient,screenActive,botHomeId,conversationId,serverId,activeProfile?.deviceId,queryClient,boundary]);
   // A replaced Home is archived. Refetch the Bot so its chat moves to the new one.
   const replacedHome=snapshot?.conversation.botRole==="home"&&Boolean(snapshot.conversation.archivedAt);
-  useEffect(()=>{if(replacedHome&&screenActive)void queryClient.invalidateQueries({queryKey:["bots"]});},[replacedHome,screenActive,conversationId,queryClient]);
+  useEffect(()=>{if(replacedHome&&screenActive)void queryClient.invalidateQueries({queryKey:["bots",serverId,activeProfile?.deviceId]});},[replacedHome,screenActive,conversationId,queryClient,serverId,activeProfile?.deviceId]);
   const replacedHomeBotsQuery=useQuery({
     queryKey:["bots",serverId,activeProfile?.deviceId,"list"],
     enabled:Boolean(apiClient&&screenActive&&replacedHome&&!embedded&&botHomeId),

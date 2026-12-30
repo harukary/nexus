@@ -1,3 +1,4 @@
+import { useScreenActive } from "../../state/screenActivity";
 import React, { useSyncExternalStore } from "react";
 import { Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -42,7 +43,8 @@ export function MobileTabBar({
   const { t } = useI18n();
   const insets = useSafeAreaInsets();
   const { colors } = theme;
-  const { total, asks } = useBotNeedsYou(botsEnabled).badge;
+  const focused = useScreenActive();
+  const { total, asks } = useBotNeedsYou(botsEnabled && focused).badge;
   const badge = formatTabBadge(total);
 
   const allItems: { id: MobileTabId; label: string; Icon: typeof LayoutDashboard }[] = [

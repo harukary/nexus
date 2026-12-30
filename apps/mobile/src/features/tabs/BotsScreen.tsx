@@ -738,7 +738,7 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId, re
     queryKey: host && selected ? [...botKey(host), "detail", selected.id] : ["bots", "none", "detail"],
     enabled: Boolean(host && selected && active),
     queryFn: ({ signal }) => host!.client!.getBot(selected!.id, signal),
-    refetchInterval: active ? BOT_HOME_DETAIL_POLL_MS : false
+    refetchInterval: active && !(sheet?.view === "detail" && sheet.botId === selected?.id) ? BOT_HOME_DETAIL_POLL_MS : false
   });
   // A reset or pause may have reached one query before the other.
   const bot = selected && currentBotSummary(selected, detail.data);

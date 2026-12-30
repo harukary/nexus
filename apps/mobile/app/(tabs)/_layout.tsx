@@ -1,3 +1,4 @@
+import { useScreenActive } from "../../src/state/screenActivity";
 import React, { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Tabs, useGlobalSearchParams, usePathname, useRouter } from "expo-router";
@@ -74,7 +75,9 @@ function TabletAdaptiveLayout({total,asks}:{total:number;asks:number}){
 export default function TabsLayout(){
   const {width}=useWindowDimensions();const {theme}=useTheme();const {t}=useI18n();const insets=useSafeAreaInsets();const {colors}=theme;
   const pathname=usePathname();
-  const {total,asks}=useBotNeedsYou(botsEnabled).badge;
+  const focused=useScreenActive();
+  // BotsScreen owns both polls on /bots. Disabled observers still receive cache changes.
+  const {total,asks}=useBotNeedsYou(botsEnabled&&focused&&resolveMainTabFromPathname(pathname)!=="bots").badge;
   useEffect(()=>{
     const active=resolveMainTabFromPathname(pathname);
     if(active)setLastMainTab(active);
