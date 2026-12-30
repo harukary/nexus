@@ -9,7 +9,7 @@ import { allowsToolResult, allowsToolTarget, makeToolPreview, type ToolPreview }
 import { BackendMessageNotSentError, BackendTurnConflictError, ApprovalContextMissingError } from "../send-error.js";
 import path from "node:path";
 
-import type { BackendSessionReference, TaskDelegationMode, AgentConversationClient, ListModelsResponse, SessionTurnOverrides, ThreadRunState, BackendTurnObservation } from "../contract.js";
+import type { BackendSessionReference, TaskDelegationMode, AgentConversationClient, ListModelsResponse, SessionMcpOverrides, SessionTurnOverrides, ThreadRunState, BackendTurnObservation } from "../contract.js";
 import type { ApprovalRequestEvent } from "../appserver/client.js";
 import type { ApprovalSubmission } from "../../approval/capabilities.js";
 import { claudeShellSandbox } from "./shell-sandbox.js";
@@ -156,6 +156,33 @@ export const readClaudeSupportedModels: ClaudeSupportedModelsReader = async (inp
   });
 };
 
+function normalizeClaudeMcpValues(values: readonly string[] | undefined, field: string): string[] | undefined {
+  if (!values?.length) return undefined;
+  return values.map((raw) => {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("-")) {
+      throw new BackendMessageNotSentError(`invalid claude MCP override ${field}: ${JSON.stringify(raw)}`);
+    }
+    return trimmed;
+  });
+}
+
+function validateClaudeMcpOverrides(mcp: SessionMcpOverrides | undefined): {
+  strictConfig?: boolean;
+  configPaths?: string[];
+  disallowedTools?: string[];
+} | undefined {
+  if (!mcp) return undefined;
+  const configPaths = normalizeClaudeMcpValues(mcp.configPaths, "configPaths");
+  const disallowedTools = normalizeClaudeMcpValues(mcp.disallowedTools, "disallowedTools");
+  if (!mcp.strictConfig && !configPaths && !disallowedTools) return undefined;
+  return {
+    ...(mcp.strictConfig ? { strictConfig: true } : {}),
+    ...(configPaths ? { configPaths } : {}),
+    ...(disallowedTools ? { disallowedTools } : {})
+  };
+}
+
 function asString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
@@ -258,6 +285,7 @@ export class ClaudeCliClient implements AgentConversationClient {
     if (input.overrides?.sandboxMode || input.overrides?.approvalPolicy) {
       throw new BackendMessageNotSentError("claude backend does not support per-turn overrides: sandboxMode/approvalPolicy; configure the backend permission mode explicitly");
     }
+    validateClaudeMcpOverrides(input.overrides?.mcp);
     const existing = this.options.resolveSessionBinding?.({
       workspaceId: input.workspaceId,
       conversationId: input.conversationId
@@ -288,7 +316,8 @@ export class ClaudeCliClient implements AgentConversationClient {
     if (effort && !["low", "medium", "high", "xhigh", "max"].includes(effort)) {
       throw new BackendMessageNotSentError(`unsupported claude reasoning effort: ${effort}`);
     }
-    const args = this.buildArgs({ model, threadId, resume, ...(effort ? { effort } : {}) });
+    const mcp = validateClaudeMcpOverrides(input.overrides?.mcp);
+    const args = this.buildArgs({ model, threadId, resume, ...(effort ? { effort } : {}), ...(mcp ? { mcp } : {}) });
     try { input.beforeDispatch?.(); }
     catch (error) {
       if (error instanceof BackendMessageNotSentError) throw error;
@@ -595,6 +624,7 @@ export class ClaudeCliClient implements AgentConversationClient {
     threadId: string;
     resume: boolean;
     effort?: string;
+    mcp?: { strictConfig?: boolean; configPaths?: string[]; disallowedTools?: string[] };
   }): string[] {
     const prompts = this.promptsForPermission();
     const args = [
@@ -616,6 +646,15 @@ export class ClaudeCliClient implements AgentConversationClient {
     if (input.effort) args.push("--effort", input.effort);
     for (const tool of this.options.allowedTools ?? []) {
       args.push("--allowedTools", tool);
+    }
+    if (input.mcp?.strictConfig) {
+      args.push("--strict-mcp-config");
+    }
+    for (const configPath of input.mcp?.configPaths ?? []) {
+      args.push("--mcp-config", configPath);
+    }
+    for (const tool of input.mcp?.disallowedTools ?? []) {
+      args.push("--disallowedTools", tool);
     }
     for (const dir of this.options.additionalDirectories ?? []) {
       args.push("--add-dir", dir);

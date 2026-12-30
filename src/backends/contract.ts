@@ -26,12 +26,20 @@ export interface BackendSessionReference extends BackendSessionScope {
   threadId: string;
 }
 
+export interface SessionMcpOverrides {
+  strictConfig?: boolean;
+  configPaths?: readonly string[];
+  disallowedTools?: readonly string[];
+  allowedServers?: readonly string[];
+}
+
 export interface SessionTurnOverrides {
   model?: string;
   approvalPolicy?: "untrusted" | "on-failure" | "on-request" | "never";
   reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
   cwd?: string;
   sandboxMode?: "read-only" | "workspace-write" | "danger-full-access";
+  mcp?: SessionMcpOverrides;
 }
 
 /** Supported Host Task delegation, not an OS isolation guarantee. */

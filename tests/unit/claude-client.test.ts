@@ -470,3 +470,79 @@ it("stops the active Claude process without starting a replacement turn", async 
     expect(events.filter(e => e === "backend.claude.turn_interrupted")).toHaveLength(1);
   } finally { await client.close(); }
 });
+
+it("passes opt-in MCP restriction flags on new and steered turns while keeping defaults unchanged", async () => {
+  let binding: string | null = null;
+  const client = new ClaudeCliClient({
+    command: process.execPath, cwd: process.cwd(), resolveSessionBinding: () => binding,
+    rememberSessionBinding: ({ threadId }) => { binding = threadId; }
+  });
+  const captured: string[][] = [];
+  const build = (client as any).buildArgs.bind(client);
+  (client as any).buildArgs = (input: unknown) => {
+    const args = [path.resolve("tests/fixtures/mock-claude-cli.mjs"), ...build(input)];
+    captured.push(args);
+    return args;
+  };
+  try {
+    const plain = await client.sendUserMessage({ workspaceId: "default", conversationId: "dm:default-mcp", message: "hello" });
+    await client.waitUntilThreadIdle({ threadId: plain.threadId });
+    expect(captured[0]).not.toContain("--strict-mcp-config");
+    expect(captured[0]).not.toContain("--mcp-config");
+    expect(captured[0]).not.toContain("--disallowedTools");
+
+    binding = null;
+    const restricted = await client.sendUserMessage({
+      workspaceId: "default", conversationId: "dm:restricted-mcp", message: "hello",
+      overrides: {
+        mcp: {
+          strictConfig: true,
+          configPaths: ["/tmp/bot-mcp.json"],
+          disallowedTools: ["mcp__claude_ai_*", "mcp__extra__*"]
+        }
+      }
+    });
+    await client.waitUntilThreadIdle({ threadId: restricted.threadId });
+    expect(captured[1]).toContain("--strict-mcp-config");
+    expect(captured[1]).toEqual(expect.arrayContaining([
+      "--mcp-config", "/tmp/bot-mcp.json",
+      "--disallowedTools", "mcp__claude_ai_*",
+      "--disallowedTools", "mcp__extra__*"
+    ]));
+  } finally { await client.close(); }
+});
+
+it("preserves opt-in MCP overrides across steering and rejects malformed entries before spawning", async () => {
+  let binding: string | null = null;
+  const client = new ClaudeCliClient({
+    command: process.execPath, cwd: process.cwd(), resolveSessionBinding: () => binding,
+    rememberSessionBinding: ({ threadId }) => { binding = threadId; }
+  });
+  const captured: string[][] = [];
+  const build = (client as any).buildArgs.bind(client);
+  (client as any).buildArgs = (input: unknown) => {
+    const args = [path.resolve("tests/fixtures/mock-claude-interrupt.mjs"), ...build(input)];
+    captured.push(args);
+    return args;
+  };
+  try {
+    await expect(client.sendUserMessage({
+      workspaceId: "default", conversationId: "dm:bad-mcp", message: "hello",
+      overrides: { mcp: { disallowedTools: ["--model"] } }
+    })).rejects.toThrow("invalid claude MCP override disallowedTools");
+    await expect(client.sendUserMessage({
+      workspaceId: "default", conversationId: "dm:bad-mcp", message: "hello",
+      overrides: { mcp: { configPaths: ["   "] } }
+    })).rejects.toThrow("invalid claude MCP override configPaths");
+    expect(captured).toHaveLength(0);
+
+    const first = await client.sendUserMessage({
+      workspaceId: "default", conversationId: "dm:steer-mcp", message: "wait",
+      overrides: { mcp: { strictConfig: true, disallowedTools: ["mcp__claude_ai_*"] } }
+    });
+    const next = await client.sendUserMessage({ workspaceId: "default", conversationId: "dm:steer-mcp", message: "replacement" });
+    await client.waitUntilThreadIdle({ threadId: next.threadId });
+    expect(next.threadId).toBe(first.threadId);
+    expect(captured[1]).toEqual(expect.arrayContaining(["--resume", first.threadId, "--strict-mcp-config", "--disallowedTools", "mcp__claude_ai_*"]));
+  } finally { await client.close(); }
+});

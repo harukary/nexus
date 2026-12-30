@@ -41,9 +41,9 @@ const EXCERPT_CHARS = 1000;
 export const MAX_ACTIVE_BOTS = 10;
 export const HOME_AUTO_RESET_PEAK_CONTEXT = 120_000;
 /** A Home the person opened or wrote to this recently is left in place. */
-export const HOME_AUTO_RESET_QUIET_MINUTES = 15;
+export const HOME_AUTO_RESET_QUIET_MINUTES = 5;
 /** Past this, only input the person just typed keeps the Home. */
-export const HOME_HARD_RESET_PEAK_CONTEXT = 240_000;
+export const HOME_HARD_RESET_PEAK_CONTEXT = 180_000;
 export const HOME_HARD_RESET_INPUT_MINUTES = 2;
 /** A Home turn this large is logged, to see how often Home does work a work Thread should. */
 export const HOME_HEAVY_TURN_STEPS = 15;

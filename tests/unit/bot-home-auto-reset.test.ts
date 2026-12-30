@@ -207,11 +207,25 @@ describe("Bot Home automatic reset", () => {
   it("past the hard limit keeps the Home only for input typed just now", async () => {
     const h = setup();
     const first = h.home();
-    await h.turn(240_000);
+    await h.turn(180_000);
     h.bots.markSeen(h.bot.id);
     expect(await h.bots.autoResetHome(h.bot.id)).toBeNull();
     h.store.migrate("UPDATE conversation_inputs SET created_at=datetime('now','-3 minutes')");
     expect(await h.bots.autoResetHome(h.bot.id)).toMatchObject({ previousConversationId: first, level: "hard" });
+  });
+
+  it("resets a soft-limit Home after 5 minutes of quiet, while still deferring when work is queued", async () => {
+    const h = setup();
+    const first = h.home();
+    await h.turn(150_000);
+    h.store.migrate("UPDATE bots SET seen_at=datetime('now','-4 minutes'),active_seen_at=datetime('now','-4 minutes'); UPDATE conversation_inputs SET created_at=datetime('now','-4 minutes')");
+    expect(await h.bots.autoResetHome(h.bot.id)).toBeNull();
+    h.store.migrate("UPDATE bots SET seen_at=datetime('now','-6 minutes'),active_seen_at=datetime('now','-6 minutes'); UPDATE conversation_inputs SET created_at=datetime('now','-6 minutes')");
+    h.store.migrate(`INSERT INTO conversation_queue_items(id,workspace_id,conversation_id,actor_id,request_id,request_hash,generation,position,status,input_json,settings_json)
+      VALUES ('q1','${ws}','${first}','u1','req1','hash1',0,1,'queued','{"message":"queued","artifactIds":[],"references":[]}','{"backend":"codex","model":"gpt-5","reasoningEffort":null}')`);
+    expect(await h.bots.autoResetHome(h.bot.id)).toBeNull();
+    h.store.migrate("DELETE FROM conversation_queue_items WHERE id='q1'");
+    expect(await h.bots.autoResetHome(h.bot.id)).toMatchObject({ previousConversationId: first, level: "soft" });
   });
 
   it("past the hard limit does not give a Host-created Home a second turn, but waits for its first", async () => {

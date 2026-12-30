@@ -104,7 +104,7 @@ type Dependencies = {
   env?: NodeJS.ProcessEnv;
   /** Only Nexus-owned session launches receive the shared Hook routing marker. */
   hookScopeHome?: string;
-  sharedMcpServers?: () => ReturnType<typeof readPublishedAntigravityAcpMcp>;
+  sharedMcpServers?: (scope: { workspaceId: string; conversationId: string }) => ReturnType<typeof readPublishedAntigravityAcpMcp>;
   settings: () => { approvalPolicy: string; terminalSandbox: boolean | undefined };
   sessions: BackendSessionStorePort;
   onEvent: (event: BackendEvent) => void;
@@ -137,6 +137,16 @@ async function initializeAcp(rpc: AcpStdioConnection) {
     protocolVersion: 1, clientInfo: { name: "nexus", title: "Nexus", version: "0.1.0" },
     clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
   }));
+}
+
+function filterSharedMcpServers(
+  servers: ReturnType<typeof readPublishedAntigravityAcpMcp>,
+  allowedServers: readonly string[] | undefined
+): ReturnType<typeof readPublishedAntigravityAcpMcp> {
+  if (allowedServers === undefined) return servers;
+  if (allowedServers.length === 0) return [];
+  const allowed = new Set(allowedServers);
+  return servers.filter((server) => allowed.has(server.name));
 }
 
 function classifyUnsent(error: unknown, fallback: "unavailable" | "resume"): AntigravityPolicyError {
@@ -383,7 +393,10 @@ export class AntigravityClient implements AgentBackendPort {
       let freshModels: ModelInfo[] | undefined;
       if (!session) {
         const mcpServers = connection.capabilities?.mcpCapabilities?.http
-          ? this.deps.sharedMcpServers?.() ?? []
+          ? filterSharedMcpServers(
+              this.deps.sharedMcpServers?.({ workspaceId: input.workspaceId, conversationId: input.conversationId }) ?? [],
+              input.overrides?.mcp?.allowedServers
+            )
           : [];
         const params = { cwd, mcpServers };
         let result: unknown;

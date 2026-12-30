@@ -77,6 +77,53 @@ describe("Antigravity ACP client with fake native agent", () => {
     expect(requests.at(-1)?.params).toMatchObject({ mcpServers: scenario === "normal" ? servers : [] });
   });
 
+  it("filters shared HTTP MCP servers per session via scope callback and overrides.mcp.allowedServers", async () => {
+    const stripe = {
+      type: "http" as const,
+      name: "stripe",
+      url: "http://127.0.0.1:18889/mcp/up/mcp_stripe",
+      headers: [{ name: "Authorization", value: "Bearer gateway-fixture" }],
+    };
+    const github = {
+      type: "http" as const,
+      name: "github",
+      url: "http://127.0.0.1:18889/mcp/up/mcp_github",
+      headers: [{ name: "Authorization", value: "Bearer gateway-fixture" }],
+    };
+    const scopes: Array<{ workspaceId: string; conversationId: string }> = [];
+    const { client, records } = setup("normal", "on-request", false, (scope) => {
+      scopes.push(scope);
+      return scope.conversationId === "bot-scope-filtered" ? [github] : [stripe, github];
+    });
+
+    const filteredByOverride = await client.sendUserMessage({
+      workspaceId: "default", conversationId: "bot-allow-one", message: "one", origin: "system",
+      overrides: { mcp: { allowedServers: ["stripe"] } }
+    });
+    await client.waitUntilThreadIdle(filteredByOverride);
+
+    const disabledByOverride = await client.sendUserMessage({
+      workspaceId: "default", conversationId: "bot-allow-none", message: "none", origin: "system",
+      overrides: { mcp: { allowedServers: [] } }
+    });
+    await client.waitUntilThreadIdle(disabledByOverride);
+
+    const filteredByScope = await client.sendUserMessage({
+      workspaceId: "default", conversationId: "bot-scope-filtered", message: "scoped", origin: "system"
+    });
+    await client.waitUntilThreadIdle(filteredByScope);
+
+    const sessionNewParams = records()
+      .filter(({ method }) => method === "session/new")
+      .map(({ params }) => (params as { mcpServers?: unknown[] }).mcpServers);
+    expect(sessionNewParams).toEqual([[stripe], [], [github]]);
+    expect(scopes).toEqual([
+      { workspaceId: "default", conversationId: "bot-allow-one" },
+      { workspaceId: "default", conversationId: "bot-allow-none" },
+      { workspaceId: "default", conversationId: "bot-scope-filtered" }
+    ]);
+  });
+
   it("reports only each turn's own transcript token counts before the turn completes", async () => {
     const { client, onEvent } = setup("transcript");
     const usage = () => onEvent.mock.calls.map(([event]) => event)

@@ -133,8 +133,8 @@
           "property": "PreserveOtherRegistrations"
         }
       ],
-      "reviewedCommit": "724f5b4d3d034af4d58eab18ae67f17d3d340f15",
-      "fingerprint": "b4e2e87789d08465e4e76c1ce71d9c2dc9c65afc31ea21a4ee03aaf1cc97299b"
+      "reviewedCommit": "82f7ab59d308caec8fa98cf24c7b105fd984b9e5",
+      "fingerprint": "03ea77fa53fdacadd9ccffb6ed85b8472000502ea796b15e7c608489695018cf"
     },
     {
       "id": "notification-context",
@@ -2346,8 +2346,8 @@
           "property": "NoSlugHijack"
         }
       ],
-      "reviewedCommit": "9173138ddbceaffb41716d26286a3c2c5c6604c5",
-      "fingerprint": "dbe25fd23b1d45c966f8ead72219a0b5276fa1cff953743a24d46ca6ec22f70b"
+      "reviewedCommit": "60581c5909f2468531f0291e300befcb94779f46",
+      "fingerprint": "4a0ff669776061e2a22b4c4e2dad0f6e57bb17044ec4929a41b477f42be7de55"
     }
   ]
 }
