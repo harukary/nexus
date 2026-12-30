@@ -3,14 +3,14 @@
     "name": "Nexus",
     "slug": "nexus-mobile",
     "scheme": "nexus",
-    "version": "0.2.2",
+    "version": "0.2.1",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.harukary.nexus",
-      "buildNumber": "47",
+      "buildNumber": "48",
       "config": {
         "usesNonExemptEncryption": false
       },
@@ -20,7 +20,7 @@
     },
     "android": {
       "package": "com.harukary.nexus",
-      "versionCode": 89,
+      "versionCode": 90,
       "blockedPermissions": ["android.permission.RECORD_AUDIO"],
       "adaptiveIcon": {
         "backgroundColor": "#181A1D",
