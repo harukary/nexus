@@ -31,6 +31,13 @@ export interface SessionMcpOverrides {
   configPaths?: readonly string[];
   disallowedTools?: readonly string[];
   allowedServers?: readonly string[];
+  disabledServers?: readonly string[];
+}
+
+export interface SessionOpencodePermissionRule {
+  action: string;
+  resource: string;
+  effect: "allow" | "deny" | "ask";
 }
 
 export interface SessionTurnOverrides {
@@ -40,6 +47,7 @@ export interface SessionTurnOverrides {
   cwd?: string;
   sandboxMode?: "read-only" | "workspace-write" | "danger-full-access";
   mcp?: SessionMcpOverrides;
+  opencodePermissions?: readonly SessionOpencodePermissionRule[];
 }
 
 /** Supported Host Task delegation, not an OS isolation guarantee. */

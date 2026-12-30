@@ -416,6 +416,7 @@ export class OpencodeClient implements AgentConversationClient {
       let sessionId = existingBinding?.threadId ?? null;
       let generation = sessionId ? this.sessionGenerations.get(sessionId) ?? 0 : 0;
 
+      const sessionPermissions = this.validateOpencodePermissions(input.overrides);
       if (sessionId) {
         const sessionDirectory = existingBinding?.directory ?? this.getKnownSessionDirectory(input.workspaceId, sessionId) ?? directory;
         const existing = await this.getSession(sessionId);
@@ -444,7 +445,8 @@ export class OpencodeClient implements AgentConversationClient {
           method: "POST",
           json: {
             location: { directory },
-            agent: this.defaultAgent
+            agent: this.defaultAgent,
+            ...(sessionPermissions?.length ? { permissions: sessionPermissions } : {})
           }
         });
         const parsed = parseSessionInfo(created);
@@ -2211,6 +2213,19 @@ export class OpencodeClient implements AgentConversationClient {
     return this.sessionDispatchRoots.get(sessionId) ?? sessionId;
   }
 
+  private validateOpencodePermissions(overrides?: SessionTurnOverrides): Array<{ action: string; resource: string; effect: "allow" | "deny" | "ask" }> | undefined {
+    const rules = overrides?.opencodePermissions;
+    if (!rules?.length) return undefined;
+    return rules.map((rule) => {
+      const action = rule.action.trim();
+      const resource = rule.resource.trim();
+      if (!action || !resource || (rule.effect !== "allow" && rule.effect !== "deny" && rule.effect !== "ask")) {
+        throw new BackendMessageNotSentError("invalid opencode session permission override");
+      }
+      return { action, resource, effect: rule.effect };
+    });
+  }
+
   private assertSupportedOverrides(overrides?: SessionTurnOverrides): void {
     if (!overrides) {
       return;
@@ -2225,6 +2240,7 @@ export class OpencodeClient implements AgentConversationClient {
     if (unsupported.length > 0) {
       throw new BackendMessageNotSentError(`opencode backend does not support per-turn overrides: ${unsupported.join(", ")}`);
     }
+    this.validateOpencodePermissions(overrides);
   }
 
   private async request(

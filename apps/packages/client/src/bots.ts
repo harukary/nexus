@@ -4,6 +4,53 @@ import type { AutomationDisabledBy, AutomationTrigger, ConversationSummary, Sche
 /** `active` lists ordinary Threads, `bots` lists Bot-owned Threads, `all` lists both. */
 export type BotFilter = "active" | "bots" | "all";
 
+export type BotHomeToolProfilePreset = "standard" | "orchestrator";
+
+export interface BotToolFilter {
+  allow?: string[];
+  deny?: string[];
+}
+
+export interface BotHomeToolProfile {
+  profile: BotHomeToolProfilePreset;
+  mcp?: BotToolFilter;
+  skills?: BotToolFilter;
+}
+
+export type BotHomeMcpControlLevel = "full" | "per_server" | "shared_only" | "unsupported";
+export type BotHomeSkillControlLevel = "full" | "disable_all" | "unsupported";
+export type BotHomeToolBackend = "codex" | "claude" | "opencode" | "antigravity";
+
+export interface BotHomeToolBackendCapability {
+  backend: BotHomeToolBackend;
+  mcpControl: BotHomeMcpControlLevel;
+  skillControl: BotHomeSkillControlLevel;
+  appliesOn: "next_turn" | "next_session";
+  note: string;
+}
+
+export interface BotHomeToolCapabilities {
+  homeBackend: BotHomeToolBackend | null;
+  backends: Record<BotHomeToolBackend, BotHomeToolBackendCapability>;
+}
+
+export function botHomeToolProfilePreset(bot: Pick<Bot, "homeToolProfile">): BotHomeToolProfilePreset {
+  return bot.homeToolProfile?.profile ?? "standard";
+}
+
+export function botHomeToolControlLabel(
+  level: BotHomeMcpControlLevel | BotHomeSkillControlLevel,
+  japanese = false
+): string {
+  switch (level) {
+    case "full": return japanese ? "完全制御" : "full";
+    case "per_server": return japanese ? "サーバー単位" : "per-server";
+    case "shared_only": return japanese ? "共有MCPのみ" : "shared MCP only";
+    case "disable_all": return japanese ? "全無効化のみ" : "disable all only";
+    case "unsupported": return japanese ? "未対応" : "unsupported";
+  }
+}
+
 export interface Bot {
   id: string;
   workspaceId: string;
@@ -13,6 +60,8 @@ export interface Bot {
   isLeader: boolean;
   status: "provisioning" | "active" | "deleted";
   homeConversationId: string | null;
+  /** Absent on older Hosts; defaults to `{ profile: "standard" }`. */
+  homeToolProfile?: BotHomeToolProfile;
   /** `null` allows every Project. */
   projectIds: string[] | null;
   dailyWakeLimit: number;
@@ -87,6 +136,8 @@ export interface BotWorkThread {
 
 export interface BotDetail {
   bot: Bot;
+  /** Honest backend capability report for Home tool profiles. Absent on older Hosts. */
+  homeToolCapabilities?: BotHomeToolCapabilities;
   agentsMd: string | null;
   memoryMd: string | null;
   /** The latest MEMORY.md edit by the Bot, while it can still be undone. Absent on older Hosts. */
@@ -107,6 +158,7 @@ export interface BotPatch {
   name?: string;
   icon?: string | null;
   projectIds?: string[] | null;
+  homeToolProfile?: BotHomeToolProfile | null;
   dailyWakeLimit?: number;
   paused?: boolean;
   agentsMd?: string;

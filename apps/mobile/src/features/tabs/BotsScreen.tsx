@@ -5,8 +5,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Pause, Play, Plus, X } from "lucide-react-native";
 import {
-  BOT_NEEDS_YOU_LABELS, botNeedsYouText, botNoticeText, orderBots, selectedBot,
-  type BotDetail, type BotNeedsYouItem, type BotSummary, type BotWorkRow
+  BOT_NEEDS_YOU_LABELS, botHomeToolControlLabel, botHomeToolProfilePreset, botNeedsYouText, botNoticeText, orderBots, selectedBot,
+  type BotDetail, type BotHomeToolBackend, type BotHomeToolProfilePreset, type BotNeedsYouItem, type BotSummary, type BotWorkRow
 } from "@nexus/client/bots";
 import { NexusApiError } from "@nexus/client/client";
 import { HostScope, useAuth, type HostConnection } from "../../state/authStore";
@@ -409,13 +409,61 @@ function LimitSheet({ host, detail, onClose }: { host: HostConnection; detail: B
   </BottomSheetModal>;
 }
 
+function HomeToolProfileSheet({ host, detail, onClose }: { host: HostConnection; detail: BotDetail; onClose: () => void }) {
+  const { theme: { colors } } = useTheme();
+  const { locale } = useI18n();
+  const japanese = locale === "ja";
+  const L = useL();
+  const { busy, run } = useBotAction(host.profile.serverId);
+  const current = botHomeToolProfilePreset(detail.bot);
+  const [selected, setSelected] = useState<BotHomeToolProfilePreset>(current);
+  const capabilities = detail.homeToolCapabilities;
+  const order: BotHomeToolBackend[] = ["claude", "codex", "antigravity", "opencode"];
+  const option = (preset: BotHomeToolProfilePreset, title: string, sub: string) => (
+    <Pressable key={preset} accessibilityRole="radio" accessibilityState={{ selected: selected === preset }} onPress={() => setSelected(preset)} style={styles.option}>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ color: colors.fg.primary, fontWeight: "600" }}>{title}</Text>
+        <Text style={{ color: colors.fg.secondary, fontSize: 12 }}>{sub}</Text>
+      </View>
+      {selected === preset ? <Check size={18} color={colors.accent.text} /> : null}
+    </Pressable>
+  );
+  return <BottomSheetModal visible tall title={L("Home ツールプロファイル", "Home tool profile")} onClose={onClose}
+    footer={<Button solid label={L("保存", "Save")} disabled={busy || !host.client || selected === current}
+      onPress={() => void run(() => host.client!.updateBot(detail.bot.id, { expectedRevision: detail.bot.revision, homeToolProfile: { profile: selected } })).then(saved => { if (saved) onClose(); })} />}>
+    {option("standard", L("Standard（標準）", "Standard"), L("Host の MCP・Skill をそのまま継承します。", "Inherit full Host MCP servers and Skills on Home."))}
+    {option("orchestrator", L("Orchestrator（軽量 Home）", "Orchestrator"), L("Bot Home のツールを絞ります（Work Thread には継承しません）。", "Lightweight Bot Home profile (Work Threads keep full tools)."))}
+    <Text style={{ color: colors.fg.secondary, fontSize: 12, marginTop: 10 }}>
+      {L(
+        "Bot Home にのみ適用され、Work Thread には継承されません。変更は次回新規セッションまたは Reset Home から反映されます（Claude の MCP 設定は次回ターンから）。",
+        "Applies to Bot Home only (Work Threads keep full tools). Takes effect on the next new session or after Reset Home (Claude applies MCP config on the next turn)."
+      )}
+    </Text>
+    {capabilities ? <View style={{ marginTop: 12, gap: 8 }}>
+      <Text style={{ color: colors.fg.secondary, fontSize: 12, fontWeight: "600" }}>{L("バックエンド別対応状況", "Backend capabilities")}</Text>
+      {order.map(kind => {
+        const cap = capabilities.backends[kind];
+        if (!cap) return null;
+        const active = capabilities.homeBackend === kind;
+        return <View key={kind} style={{ gap: 2 }}>
+          <Text style={{ color: colors.fg.primary, fontSize: 12, fontWeight: active ? "700" : "600" }}>
+            {kind}{active ? " (Home)" : ""} · MCP: {botHomeToolControlLabel(cap.mcpControl, japanese)} · Skills: {botHomeToolControlLabel(cap.skillControl, japanese)}
+          </Text>
+          <Text style={{ color: colors.fg.secondary, fontSize: 11 }}>{cap.note}</Text>
+        </View>;
+      })}
+    </View> : null}
+  </BottomSheetModal>;
+}
+
 function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detail: BotDetail; onDeleted: () => void }) {
   const L = useL();
   const { busy, run } = useBotAction(host.profile.serverId);
   const { theme: { colors, radius } } = useTheme();
   const [name, setName] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<FileField | "projects" | "limit" | null>(null);
+  const [sheet, setSheet] = useState<FileField | "projects" | "limit" | "toolProfile" | null>(null);
   const bot = detail.bot, client = host.client, disabled = busy || !client;
+  const toolPreset = botHomeToolProfilePreset(bot);
   const confirm = (title: string, message: string, label: string, action: () => void) => Alert.alert(title, message, [
     { text: L("キャンセル", "Cancel"), style: "cancel" }, { text: label, style: "destructive", onPress: action }
   ]);
@@ -439,6 +487,7 @@ function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detai
     <Section title={L("動作", "Behavior")} />
     <Line title={L("対象プロジェクト", "Target Projects")} sub={bot.projectIds === null ? L("すべて", "All") : L(`${bot.projectIds.length}件`, `${bot.projectIds.length} selected`)} onPress={() => setSheet("projects")} />
     <Line title={L("1日の起動上限", "Daily wake limit")} sub={String(bot.dailyWakeLimit)} onPress={() => setSheet("limit")} />
+    <Line title={L("Home ツールプロファイル", "Home tool profile")} sub={toolPreset === "orchestrator" ? L("Orchestrator（軽量 Home）", "Orchestrator") : L("Standard（標準）", "Standard")} onPress={() => setSheet("toolProfile")} />
     <View style={styles.body}>
       <Button danger label="Stop All" disabled={disabled} onPress={() => confirm("Stop All", L("Botを一時停止し、実行中の作業を中断します。", "Pause the Bot and interrupt its running work."), "Stop All",
         () => void run(async () => partial((await client!.stopAllBot(bot.id)).failed.length)))} />
@@ -454,6 +503,7 @@ function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detai
     {sheet === "agentsMd" || sheet === "memoryMd" ? <FileSheet key={sheet} host={host} detail={detail} field={sheet} onClose={() => setSheet(null)} /> : null}
     {sheet === "projects" ? <ProjectsSheet host={host} detail={detail} onClose={() => setSheet(null)} /> : null}
     {sheet === "limit" ? <LimitSheet host={host} detail={detail} onClose={() => setSheet(null)} /> : null}
+    {sheet === "toolProfile" ? <HomeToolProfileSheet host={host} detail={detail} onClose={() => setSheet(null)} /> : null}
   </ScrollView>;
 }
 

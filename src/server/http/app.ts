@@ -1,7 +1,7 @@
 import {createContextPublication} from "../../context/publication.js";
 import {createContextScope} from "../../context/scope.js";
 import type { ResolveAutomationBackend } from "../../backends/antigravity/policy.js";
-import { resolveAntigravityHome, resolveAntigravityPluginPath } from "../../context/antigravity-context.js";
+import { readPublishedAntigravityAcpMcp, resolveAntigravityHome, resolveAntigravityPluginPath } from "../../context/antigravity-context.js";
 import { localHostCliEnvironment } from "../../config/child-env.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { registerResponseCompression } from "./compression.js";
@@ -39,6 +39,7 @@ import { InvocationCatalog } from "../../context/invocation-catalog.js";
 import { registerConversationRoutes } from "./routes/conversation-routes.js";
 import { registerBotRoutes } from "./routes/bot-routes.js";
 import { BotService } from "../../bots/service.js";
+import { resolveBotHomeToolOverrides } from "../../bots/home-tool-profile.js";
 import { BotAgentService } from "../../bots/agent-service.js";
 import { BotWakeRuntime } from "../../bots/wake-runtime.js";
 import { resolveNexusContextHome } from "../../context/shared-context-policy.js";
@@ -336,6 +337,22 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
     getExistingBackendSessionForConversation,
     hasCompleteBackendSessionBinding,
     isRecoverableBackendSessionError,
+    resolveBotHomeToolOverrides: ({ botId, backend }) => {
+      const bot = deps.store.bots.getBot(WORKSPACE_ID, botId);
+      if (!bot || bot.status === "deleted") return undefined;
+      return resolveBotHomeToolOverrides({
+        bot,
+        backend,
+        nexusHome,
+        homes: {
+          codex: resolvedCodexHome,
+          claude: deps.env.CLAUDE_HOME,
+          opencode: deps.env.OPENCODE_HOME
+        },
+        antigravitySharedMcpServers: () =>
+          readPublishedAntigravityAcpMcp(sharedContextSync.userSourceRoot, nexusHome, antigravityHome)
+      });
+    },
     scheduleMonitoringTurnExecution,
     logSystemEvent
   });
@@ -409,6 +426,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
 
   const botService=new BotService({
     store:deps.store,workspaceId:WORKSPACE_ID,contextHome:botContextHome,conversations:conversationService,
+    resolveHomeBackend:id=>resolveBackendForConversation({conversationId:id}),
     work:{agent:deps.appServerClient,pauseQueue:id=>inputQueue.pauseForAbort(id),
       cancelTask:id=>{taskExecution.requestCancellation(id);}},
     log:logSystemEvent

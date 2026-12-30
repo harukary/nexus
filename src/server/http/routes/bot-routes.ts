@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { BotAgentService, BotAutomationInput } from "../../../bots/agent-service.js";
+import { botHomeToolProfileSchema, normalizeBotHomeToolProfile } from "../../../bots/home-tool-profile.js";
 import type { BotService } from "../../../bots/service.js";
 import type { BotRecord } from "../../../bots/types.js";
 import { WorkTargetError } from "../../../projects/worktrees.js";
@@ -13,6 +14,7 @@ const patchSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
   icon: z.string().trim().min(1).max(64).nullable().optional(),
   projectIds: z.array(z.string().min(1).max(128)).max(100).nullable().optional(),
+  homeToolProfile: botHomeToolProfileSchema.nullable().optional(),
   dailyWakeLimit: z.number().int().min(0).max(1000).optional(),
   paused: z.boolean().optional(),
   agentsMd: z.string().max(65_536).optional(),
@@ -268,13 +270,16 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
         ...(body.name !== undefined ? { name: body.name } : {}),
         ...(body.icon !== undefined ? { icon: body.icon } : {}),
         ...(body.projectIds !== undefined ? { projectIds: body.projectIds } : {}),
+        ...(body.homeToolProfile !== undefined
+          ? { homeToolProfile: body.homeToolProfile === null ? null : normalizeBotHomeToolProfile(body.homeToolProfile) }
+          : {}),
         ...(body.dailyWakeLimit !== undefined ? { dailyWakeLimit: body.dailyWakeLimit } : {}),
         ...(body.paused !== undefined ? { paused: body.paused } : {}),
         ...(body.agentsMd !== undefined ? { agentsMd: body.agentsMd } : {}),
         ...(body.memoryMd !== undefined ? { memoryMd: body.memoryMd } : {})
       });
       deps.notifyChanged();
-      return { bot: deps.service.publicBot(bot) };
+      return { bot: deps.service.publicBot(bot), homeToolCapabilities: deps.service.homeToolCapabilities(bot) };
     } catch (error) { return sendError(reply, error); }
   });
 }

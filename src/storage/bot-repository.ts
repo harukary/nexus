@@ -3,15 +3,16 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { BackendKind } from "../backends/port.js";
 import type {
-  BotAttention, BotNoticeKind, BotNoticeRecord, BotNoticeScope, BotRecord, BotStatus, BotWakeRecord, BotWakeState
+  BotAttention, BotHomeToolProfile, BotNoticeKind, BotNoticeRecord, BotNoticeScope, BotRecord, BotStatus, BotWakeRecord, BotWakeState
 } from "../bots/types.js";
+import { parseBotHomeToolProfileJson, serializeBotHomeToolProfile } from "../bots/home-tool-profile.js";
 import { botWakeActor, isAutonomousWake } from "../bots/types.js";
 import { hasPendingThreadWork, recoveryRequiredSql } from "./conversation-work.js";
 
 const BOT_COLUMNS = `id,workspace_id AS workspaceId,slug,name,icon,is_leader AS isLeader,status,
   create_request_id AS createRequestId,home_conversation_id AS homeConversationId,home_seed_json AS homeSeedJson,
-  project_ids_json AS projectIdsJson,daily_wake_limit AS dailyWakeLimit,paused_at AS pausedAt,revision,
-  created_at AS createdAt,updated_at AS updatedAt`;
+  home_tool_profile_json AS homeToolProfileJson,project_ids_json AS projectIdsJson,daily_wake_limit AS dailyWakeLimit,
+  paused_at AS pausedAt,revision,created_at AS createdAt,updated_at AS updatedAt`;
 const WAKE_COLUMNS = `id,bot_id AS botId,reason,source_key AS sourceKey,payload_json AS payloadJson,batch_id AS batchId,
   batch_prompt AS batchPrompt,state,send_request_id AS sendRequestId,created_at AS createdAt,updated_at AS updatedAt`;
 const NOTICE_COLUMNS = `id,bot_id AS botId,kind,topic_key AS topicKey,thread_id AS threadId,text,options_json AS optionsJson,scope,
@@ -26,11 +27,12 @@ export const QUIET_UNSEEN_NOTICES = 3;
 export const QUIET_IDLE_DAYS = 7;
 
 function mapBot(row: Record<string, unknown>): BotRecord {
-  const { homeSeedJson, projectIdsJson, isLeader, ...rest } = row;
+  const { homeSeedJson, homeToolProfileJson, projectIdsJson, isLeader, ...rest } = row;
   return {
-    ...(rest as unknown as Omit<BotRecord, "isLeader" | "homeSeed" | "projectIds">),
+    ...(rest as unknown as Omit<BotRecord, "isLeader" | "homeSeed" | "homeToolProfile" | "projectIds">),
     isLeader: Boolean(isLeader),
     homeSeed: typeof homeSeedJson === "string" ? JSON.parse(homeSeedJson) as BotRecord["homeSeed"] : null,
+    homeToolProfile: parseBotHomeToolProfileJson(homeToolProfileJson),
     projectIds: typeof projectIdsJson === "string" ? JSON.parse(projectIdsJson) as string[] : null
   };
 }
@@ -459,7 +461,7 @@ export class BotRepository {
 
   updateBot(input: {
     workspaceId: string; id: string; expectedRevision?: number; name?: string; icon?: string | null; status?: BotStatus;
-    homeConversationId?: string; projectIds?: string[] | null; dailyWakeLimit?: number; paused?: boolean;
+    homeConversationId?: string; homeToolProfile?: BotHomeToolProfile | null; projectIds?: string[] | null; dailyWakeLimit?: number; paused?: boolean;
   }): BotRecord {
     const sets = ["revision=revision+1", "updated_at=CURRENT_TIMESTAMP"];
     const values: Array<string | number | null> = [];
@@ -468,6 +470,7 @@ export class BotRepository {
     if (input.icon !== undefined) set("icon", input.icon);
     if (input.status !== undefined) set("status", input.status);
     if (input.homeConversationId !== undefined) set("home_conversation_id", input.homeConversationId);
+    if (input.homeToolProfile !== undefined) set("home_tool_profile_json", serializeBotHomeToolProfile(input.homeToolProfile));
     if (input.projectIds !== undefined) set("project_ids_json", input.projectIds === null ? null : JSON.stringify(input.projectIds));
     if (input.dailyWakeLimit !== undefined) set("daily_wake_limit", input.dailyWakeLimit);
     if (input.paused !== undefined) sets.push(input.paused ? "paused_at=COALESCE(paused_at,CURRENT_TIMESTAMP)" : "paused_at=NULL");

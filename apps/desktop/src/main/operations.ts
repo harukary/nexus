@@ -357,13 +357,28 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
     getBot: id => client.getBot(text(id,128)),
     updateBot: (id, raw) => {
       const value=object(raw);
-      keys(value,["expectedRevision","name","dailyWakeLimit","projectIds","agentsMd","memoryMd"]);
+      keys(value,["expectedRevision","name","dailyWakeLimit","projectIds","homeToolProfile","agentsMd","memoryMd"]);
       if(value.name!==undefined)text(value.name,80);
       number(value.expectedRevision);
       if(value.dailyWakeLimit!==undefined)number(value.dailyWakeLimit,1000);
       if(value.projectIds!==undefined&&value.projectIds!==null){
         if(!Array.isArray(value.projectIds)||value.projectIds.length>100)throw new Error("Invalid projects.");
         value.projectIds.forEach(project=>text(project,128));
+      }
+      if(value.homeToolProfile!==undefined&&value.homeToolProfile!==null){
+        const profile=object(value.homeToolProfile);
+        keys(profile,["profile","mcp","skills"]);
+        if(profile.profile!=="standard"&&profile.profile!=="orchestrator")throw new Error("Invalid home tool profile.");
+        for(const field of ["mcp","skills"] as const){
+          if(profile[field]===undefined)continue;
+          const filter=object(profile[field]);
+          keys(filter,["allow","deny"]);
+          for(const listKey of ["allow","deny"] as const){
+            if(filter[listKey]===undefined)continue;
+            if(!Array.isArray(filter[listKey])||filter[listKey].length>100)throw new Error("Invalid home tool profile filter.");
+            filter[listKey].forEach(entry=>text(entry,128));
+          }
+        }
       }
       // Empty files are allowed; the Host enforces the byte limits.
       for(const key of ["agentsMd","memoryMd"])if(value[key]!==undefined&&(typeof value[key]!=="string"||(value[key] as string).length>65_536))throw new Error("Invalid Bot file.");

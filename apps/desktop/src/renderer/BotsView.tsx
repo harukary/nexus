@@ -2,8 +2,8 @@ import {useEffect,useRef,useState,type ReactNode} from "react";
 import {useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
 import {ArrowUpRight,CalendarClock,ChevronDown,ChevronRight,CircleAlert,Layers,MessageSquare,Plus,SlidersHorizontal,X} from "lucide-react";
 import {
-  BOT_NEEDS_YOU_LABELS,botAgo,botAutomationLiveness,botCreationPrompt,botNeedsYouText,botNoticeText,botWorkRows,orderBots,selectedBot,
-  type BotAutomation,type BotDetail,type BotNeedsYouItem,type BotSummary,type BotWorkRow
+  BOT_NEEDS_YOU_LABELS,botAgo,botAutomationLiveness,botCreationPrompt,botHomeToolControlLabel,botHomeToolProfilePreset,botNeedsYouText,botNoticeText,botWorkRows,orderBots,selectedBot,
+  type BotAutomation,type BotDetail,type BotHomeToolBackend,type BotHomeToolProfile,type BotHomeToolProfilePreset,type BotNeedsYouItem,type BotSummary,type BotWorkRow
 } from "@nexus/client/bots";
 import { scheduleLabel } from "@nexus/client/scheduledTasks";
 import type { ScheduledTask } from "@nexus/client/types";
@@ -200,8 +200,11 @@ function Setup({host,detail,deleted}:{host:HostStatus;detail:BotDetail;deleted:(
   const [confirm,setConfirm]=useState<{title:string;message:string;run:()=>Promise<unknown>}|null>(null);
   const [notice,setNotice]=useState("");
   const partial=(failed:number)=>setNotice(failed?failed+" items could not be stopped or archived. Run it again.":"");
-  const update=(patch:{name?:string;projectIds?:string[]|null;dailyWakeLimit?:number})=>action.run(async()=>unwrap(await window.nexus.call(host.serverId,"updateBot",bot.id,{expectedRevision:bot.revision,...patch})));
+  const update=(patch:{name?:string;projectIds?:string[]|null;homeToolProfile?:BotHomeToolProfile|null;dailyWakeLimit?:number})=>action.run(async()=>unwrap(await window.nexus.call(host.serverId,"updateBot",bot.id,{expectedRevision:bot.revision,...patch})));
   const limitValue=limit!==null&&/^\d{1,4}$/.test(limit)&&Number(limit)<=1000?Number(limit):null;
+  const toolPreset=botHomeToolProfilePreset(bot);
+  const capabilities=detail.homeToolCapabilities;
+  const capabilityOrder:BotHomeToolBackend[]=["claude","codex","antigravity","opencode"];
   return <>
     <h2>Bot name</h2>
     <div className="inline-actions">
@@ -221,6 +224,25 @@ function Setup({host,detail,deleted}:{host:HostStatus;detail:BotDetail;deleted:(
     <h2>Daily wake limit</h2>
     <div className="inline-actions"><input type="number" min={0} max={1000} aria-label="Daily wake limit" value={limit??String(bot.dailyWakeLimit)} onChange={e=>setLimit(e.target.value)}/>
       <button className="secondary" disabled={action.busy||limitValue===null||limitValue===bot.dailyWakeLimit} onClick={()=>void update({dailyWakeLimit:limitValue!}).then(saved=>{if(saved)setLimit(null);})}>Save</button></div>
+    <h2>Home tool profile</h2>
+    <div className="ui-card bots-card">
+      {([
+        ["standard","Standard","Inherit full Host MCP servers and Skills on Home."],
+        ["orchestrator","Orchestrator","Lightweight Bot Home profile (Work Threads keep full tools)."]
+      ] as Array<[BotHomeToolProfilePreset,string,string]>).map(([preset,label,description])=><label key={preset}>
+        <input type="radio" name={"home-tool-profile-"+bot.id} value={preset} checked={toolPreset===preset} disabled={action.busy}
+          onChange={()=>void update({homeToolProfile:{profile:preset}})}/> {label} <span className="meta">— {description}</span>
+      </label>)}
+      <p className="meta">Applies to Bot Home only (Work Threads never inherit restrictions). Changes take effect on the next new session or after Reset Home (Claude applies MCP config on the next turn).</p>
+      {capabilities&&<div className="meta">
+        {capabilityOrder.map(kind=>{
+          const cap=capabilities.backends[kind];
+          if(!cap)return null;
+          const active=capabilities.homeBackend===kind;
+          return <p key={kind} title={cap.note}><strong>{kind}{active?" (Home)":""}</strong>: MCP {botHomeToolControlLabel(cap.mcpControl)} · Skills {botHomeToolControlLabel(cap.skillControl)} — {cap.note}</p>;
+        })}
+      </div>}
+    </div>
     <h2>Controls</h2>
     <div className="inline-actions">
       <button className="secondary" disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,bot.pausedAt?"resumeBot":"pauseBot",bot.id)))}>{bot.pausedAt?"Resume":"Pause"}</button>

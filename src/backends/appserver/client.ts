@@ -14,6 +14,7 @@ import type {
   AgentConversationClient,
   BackendKind,
   CodexSkillInput,
+  SessionMcpOverrides,
   SessionTurnOverrides,
   ThreadGoalStatus,
   ThreadRunState,
@@ -32,6 +33,27 @@ import {
 } from "../codex/openrouter-model.js";
 export type { ApprovalMethod } from "../../approval/types.js";
 import type { ApprovalMethod } from "../../approval/types.js";
+
+const CODEX_MCP_SERVER_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+const CODEX_RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function validateCodexDisabledMcpServers(mcp: SessionMcpOverrides | undefined): string[] {
+  const servers = mcp?.disabledServers;
+  if (!servers?.length) return [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const raw of servers) {
+    const name = raw.trim();
+    if (!CODEX_MCP_SERVER_KEY_RE.test(name) || CODEX_RESERVED_KEYS.has(name)) {
+      throw new BackendMessageNotSentError(`invalid codex MCP override disabledServers: ${JSON.stringify(raw)}`);
+    }
+    if (!seen.has(name)) {
+      seen.add(name);
+      normalized.push(name);
+    }
+  }
+  return normalized;
+}
 
 const jsonRpcResponseSchema = z.object({
   jsonrpc: z.literal("2.0").optional(),
@@ -399,8 +421,9 @@ export class StdioAppServerClient implements AppServerClient {
 
     let threadId: string;
     try {
+      const disabledMcpServers = validateCodexDisabledMcpServers(input.overrides?.mcp);
       model=input.overrides?.model ?? await this.options.resolveDefaultModel?.();
-      threadId = await this.getOrCreateThread(input.workspaceId,input.conversationId,model??null,input.overrides?.cwd);
+      threadId = await this.getOrCreateThread(input.workspaceId,input.conversationId,model??null,input.overrides?.cwd,disabledMcpServers);
       if (input.requireStart) {
         const state = await this.getThreadRunState({ threadId });
         if (state.running || state.compacting) throw new BackendTurnConflictError("busy");
@@ -1636,7 +1659,13 @@ export class StdioAppServerClient implements AppServerClient {
     }
   }
 
-  private async getOrCreateThread(workspaceId: string, conversationId: string, model: string | null,cwd?:string): Promise<string> {
+  private async getOrCreateThread(
+    workspaceId: string,
+    conversationId: string,
+    model: string | null,
+    cwd?: string,
+    disabledMcpServers: readonly string[] = []
+  ): Promise<string> {
     const wantsOpenRouter = isOpenRouterModel(model);
     if (wantsOpenRouter && !this.options.env?.[OPENROUTER_API_KEY_ENV]?.trim()) {
       throw new Error(`${OPENROUTER_API_KEY_ENV} is required for ${model}`);
@@ -1657,14 +1686,22 @@ export class StdioAppServerClient implements AppServerClient {
     }
 
     const developerInstructions = this.getDeveloperInstructions();
+    const config: Record<string, unknown> = {
+      ...(wantsOpenRouter ? openRouterCodexConfig() : {}),
+      ...(disabledMcpServers.length > 0
+        ? {
+            mcp_servers: Object.fromEntries(
+              disabledMcpServers.map((name) => [name, { enabled: false }])
+            )
+          }
+        : {})
+    };
     const threadStartParams = {
       ...(cwd?{cwd}:{}),
       ...(developerInstructions.length > 0 ? { developerInstructions } : {}),
       ...(model ? { model } : {}),
-      ...(wantsOpenRouter ? {
-        modelProvider: OPENROUTER_PROVIDER_ID,
-        config: openRouterCodexConfig()
-      } : {})
+      ...(wantsOpenRouter ? { modelProvider: OPENROUTER_PROVIDER_ID } : {}),
+      ...(Object.keys(config).length > 0 ? { config } : {})
     };
 
     const result = await this.request("thread/start", threadStartParams, this.threadStartTimeoutMs);

@@ -3,6 +3,34 @@ export type BotRole = "home" | "work";
 export type BotWakeState = "pending" | "claimed" | "dispatching" | "accepted" | "uncertain" | "cancelled";
 export type BotNoticeKind = "notify" | "ask";
 export type BotNoticeScope = "once" | "rule_candidate";
+export type BotHomeToolProfilePreset = "standard" | "orchestrator";
+
+export interface BotToolFilter {
+  allow?: string[];
+  deny?: string[];
+}
+
+export interface BotHomeToolProfile {
+  profile: BotHomeToolProfilePreset;
+  mcp?: BotToolFilter;
+  skills?: BotToolFilter;
+}
+
+export type BotHomeMcpControlLevel = "full" | "per_server" | "shared_only" | "unsupported";
+export type BotHomeSkillControlLevel = "full" | "disable_all" | "unsupported";
+
+export interface BotHomeToolBackendCapability {
+  backend: "codex" | "claude" | "opencode" | "antigravity";
+  mcpControl: BotHomeMcpControlLevel;
+  skillControl: BotHomeSkillControlLevel;
+  appliesOn: "next_turn" | "next_session";
+  note: string;
+}
+
+export interface BotHomeToolCapabilities {
+  homeBackend: "codex" | "claude" | "opencode" | "antigravity" | null;
+  backends: Record<"codex" | "claude" | "opencode" | "antigravity", BotHomeToolBackendCapability>;
+}
 
 /** When the person last looked, and whether clock-only scheduled work is resting. */
 export interface BotAttention {
@@ -31,6 +59,7 @@ export interface BotRecord {
   createRequestId: string | null;
   homeConversationId: string | null;
   homeSeed: BotHomeSeed | null;
+  homeToolProfile: BotHomeToolProfile;
   projectIds: string[] | null;
   dailyWakeLimit: number;
   pausedAt: string | null;

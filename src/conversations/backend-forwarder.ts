@@ -31,6 +31,11 @@ export function createBackendConversationForwarder(deps: {
     binding: SessionBinding | null;
   }) => boolean;
   isRecoverableBackendSessionError: (input: { backendKind: BackendKind; error: unknown }) => boolean;
+  resolveBotHomeToolOverrides?: (input: {
+    botId: string;
+    conversationId: string;
+    backend: BackendKind;
+  }) => Pick<SessionTurnOverrides, "mcp" | "opencodePermissions"> | undefined;
   scheduleMonitoringTurnExecution: (input: {
     conversationId: string;
     threadId: string;
@@ -122,6 +127,23 @@ export function createBackendConversationForwarder(deps: {
     let effectiveMessage = input.message;
     let transferredHandoff:TurnHandoff|undefined;
     const currentConversation = deps.store.conversations.get(WORKSPACE_ID, input.conversationId);
+    // Home tool profiles apply strictly to Bot Home turns; Work Threads and ordinary Threads never inherit them.
+    const botHomeOverrides = currentConversation?.botRole === "home" && currentConversation.botId
+      ? deps.resolveBotHomeToolOverrides?.({
+          botId: currentConversation.botId,
+          conversationId: input.conversationId,
+          backend: resolvedBackend
+        })
+      : undefined;
+    const effectiveOverrides: SessionTurnOverrides | undefined = botHomeOverrides
+      ? {
+          ...input.overrides,
+          ...(botHomeOverrides.mcp && !input.overrides?.mcp ? { mcp: botHomeOverrides.mcp } : {}),
+          ...(botHomeOverrides.opencodePermissions && !input.overrides?.opencodePermissions
+            ? { opencodePermissions: botHomeOverrides.opencodePermissions }
+            : {})
+        }
+      : input.overrides;
     const headMismatch =
       currentConversation !== null &&
       currentConversation.executionHeadBackend !== null &&
@@ -245,7 +267,7 @@ export function createBackendConversationForwarder(deps: {
             ...(resolvedBackend === "antigravity" ? {
               ...(input.origin ? { origin: input.origin } : {}),
               ...(input.localAttachments?.length ? { localAttachments: input.localAttachments } : {}),
-              ...(input.overrides ? { overrides: input.overrides } : {})
+              ...(effectiveOverrides ? { overrides: effectiveOverrides } : {})
             } : {})
           });
           recordStage("steer_turn", steerStartedAt);
@@ -255,7 +277,7 @@ export function createBackendConversationForwarder(deps: {
             turnId: steered.turnId,
             backend: resolvedBackend,
             ...(input.backend ? { requestedBackend: input.backend } : {}),
-            ...(input.overrides ? { overrides: input.overrides } : {})
+            ...(effectiveOverrides ? { overrides: effectiveOverrides } : {})
           });
           emitTimingLog({
             conversationId: input.conversationId,
@@ -314,7 +336,7 @@ export function createBackendConversationForwarder(deps: {
         ...(input.localAttachments && input.localAttachments.length > 0 ? { localAttachments: input.localAttachments } : {}),
         ...(input.codexSkill ? { codexSkill: input.codexSkill } : {}),
         ...(input.origin ? { origin: input.origin } : {}),
-        ...(input.overrides ? { overrides: input.overrides } : {}),
+        ...(effectiveOverrides ? { overrides: effectiveOverrides } : {}),
         backend: resolvedBackend,
         ...(input.requireStart ? { requireStart: true } : {}),
         ...(input.beforeDispatch ? { beforeDispatch: input.beforeDispatch } : {})
@@ -326,7 +348,7 @@ export function createBackendConversationForwarder(deps: {
         turnId: started.turnId,
         backend: resolvedBackend,
         ...(input.backend ? { requestedBackend: input.backend } : {}),
-        ...(input.overrides ? { overrides: input.overrides } : {})
+        ...(effectiveOverrides ? { overrides: effectiveOverrides } : {})
       });
       emitTimingLog({
         conversationId: input.conversationId,
@@ -365,7 +387,7 @@ export function createBackendConversationForwarder(deps: {
             ...(resolvedBackend === "antigravity" ? {
               ...(input.origin ? { origin: input.origin } : {}),
               ...(input.localAttachments?.length ? { localAttachments: input.localAttachments } : {}),
-              ...(input.overrides ? { overrides: input.overrides } : {})
+              ...(effectiveOverrides ? { overrides: effectiveOverrides } : {})
             } : {})
           });
           recordStage("steer_turn_after_start_conflict", conflictSteerStartedAt);
@@ -380,7 +402,7 @@ export function createBackendConversationForwarder(deps: {
             turnId: steered.turnId,
             backend: resolvedBackend,
             ...(input.backend ? { requestedBackend: input.backend } : {}),
-            ...(input.overrides ? { overrides: input.overrides } : {})
+            ...(effectiveOverrides ? { overrides: effectiveOverrides } : {})
           });
           emitTimingLog({
             conversationId: input.conversationId,

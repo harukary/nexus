@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
-import type { AgentBackendPort } from "../backends/port.js";
+import type { AgentBackendPort, BackendKind } from "../backends/port.js";
 import type { ConversationService } from "../conversations/service.js";
 import type { SqliteStore, ConversationRecord, CronJobEntry } from "../storage/sqlite.js";
 import { validateAutomationAgent } from "../runtime/automation-contract.js";
 import { cronJobConfigVersion } from "../runtime/automation-definition.js";
 import { assertBotFileSize, initializeBotFiles, readBotFile, writeBotFile } from "./files.js";
+import { getBotHomeToolCapabilities, normalizeBotHomeToolProfile } from "./home-tool-profile.js";
 import { settleMemoryTurn, undoableMemoryChange, undoMemoryChange } from "./memory-undo.js";
 import { botHomeDir, ensureBotHomeDir } from "./paths.js";
-import type { BotHomeSeed, BotNoticeRecord, BotNoticeScope, BotRecord } from "./types.js";
+import type { BotHomeSeed, BotHomeToolCapabilities, BotHomeToolProfile, BotNoticeRecord, BotNoticeScope, BotRecord } from "./types.js";
 import { botWorkState } from "./work-state.js";
 
 interface NeedsYouBase {
@@ -29,6 +30,7 @@ export interface BotPatch {
   name?: string;
   icon?: string | null;
   projectIds?: string[] | null;
+  homeToolProfile?: BotHomeToolProfile | null;
   dailyWakeLimit?: number;
   paused?: boolean;
   agentsMd?: string;
@@ -113,6 +115,7 @@ export class BotService {
     workspaceId: string;
     contextHome: string;
     conversations: ConversationService;
+    resolveHomeBackend?: (homeConversationId: string) => BackendKind;
     work?: BotWorkControl;
     log?: (eventType: string, action: string, payload: Record<string, unknown>) => void;
   }) {}
@@ -345,6 +348,13 @@ export class BotService {
     });
   }
 
+  homeToolCapabilities(bot: Pick<BotRecord, "homeConversationId">): BotHomeToolCapabilities {
+    const homeBackend = bot.homeConversationId && this.deps.resolveHomeBackend
+      ? this.deps.resolveHomeBackend(bot.homeConversationId)
+      : null;
+    return getBotHomeToolCapabilities(homeBackend);
+  }
+
   detail(botId: string) {
     const bot = this.require(botId);
     const { store, workspaceId, contextHome } = this.deps;
@@ -353,6 +363,7 @@ export class BotService {
     return {
       memoryUndo: change ? { changedAt: change.changedAt, afterHash: change.afterHash, canUndo: true as const } : null,
       bot: this.publicBot(bot),
+      homeToolCapabilities: this.homeToolCapabilities(bot),
       agentsMd: readBotFile(contextHome, bot.slug, "AGENTS.md"),
       memoryMd: readBotFile(contextHome, bot.slug, "MEMORY.md"),
       workThreads: this.listWorkThreads(bot.id),
@@ -400,11 +411,17 @@ export class BotService {
         if (patch.agentsMd !== undefined) writeBotFile(contextHome, current.slug, "AGENTS.md", patch.agentsMd);
         if (patch.memoryMd !== undefined) writeBotFile(contextHome, current.slug, "MEMORY.md", patch.memoryMd);
       }
+      const normalizedHomeToolProfile = patch.homeToolProfile === undefined
+        ? undefined
+        : patch.homeToolProfile === null
+          ? null
+          : normalizeBotHomeToolProfile(patch.homeToolProfile);
       return store.bots.updateBot({
         workspaceId, id: botId,
         ...(patch.name !== undefined ? { name: patch.name } : {}),
         ...(patch.icon !== undefined ? { icon: patch.icon } : {}),
         ...(patch.projectIds !== undefined ? { projectIds: patch.projectIds } : {}),
+        ...(normalizedHomeToolProfile !== undefined ? { homeToolProfile: normalizedHomeToolProfile } : {}),
         ...(patch.dailyWakeLimit !== undefined ? { dailyWakeLimit: patch.dailyWakeLimit } : {}),
         ...(patch.paused !== undefined ? { paused: patch.paused } : {})
       });

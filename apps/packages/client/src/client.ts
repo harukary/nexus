@@ -562,7 +562,7 @@ export class NexusApiClient {
       throw error;
     }
   }
-  updateBot(id: string, patch: import("./bots").BotPatch): Promise<{ bot: import("./bots").Bot }> {
+  updateBot(id: string, patch: import("./bots").BotPatch): Promise<{ bot: import("./bots").Bot; homeToolCapabilities?: import("./bots").BotHomeToolCapabilities }> {
     return this.request("PATCH", this.botEndpoint(id), { body: patch });
   }
   pauseBot(id: string): Promise<{ bot: import("./bots").Bot }> {

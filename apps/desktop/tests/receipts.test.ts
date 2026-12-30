@@ -21,6 +21,12 @@ describe("desktop trust and receipt boundaries", () => {
       expect(() => api.updateBot("bot", { ...patch, name })).toThrow("Invalid request argument");
     }
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await expect(
+      api.updateBot("bot", { expectedRevision: 2, homeToolProfile: { profile: "orchestrator", mcp: { allow: ["docs"] } } })
+    ).resolves.toMatchObject({ bot: { name: "Nova" } });
+    await expect(api.updateBot("bot", { expectedRevision: 2, homeToolProfile: null })).resolves.toMatchObject({ bot: { name: "Nova" } });
+    expect(() => api.updateBot("bot", { expectedRevision: 2, homeToolProfile: { profile: "invalid" } as never })).toThrow("Invalid home tool profile.");
+    expect(() => api.updateBot("bot", { expectedRevision: 2, homeToolProfile: { profile: "orchestrator", mcp: { allow: ["   "] } } })).toThrow("Invalid request argument");
   });
 
   it("permits HTTPS and loopback HTTP origins but rejects paths and credentials", () => {

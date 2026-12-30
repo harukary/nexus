@@ -3,6 +3,8 @@ import { buildTimeline } from "@nexus/client/timeline";
 import { NexusApiClient } from "@nexus/client/client";
 import {
   botAutomationLiveness,
+  botHomeToolControlLabel,
+  botHomeToolProfilePreset,
   botNeedsYouText,
   botWorkRows,
   orderBots,
@@ -66,6 +68,16 @@ describe("Bot client", () => {
     const result = await api.updateBot(bot.id, { name: "Nova", expectedRevision: bot.revision });
     expect(calls()).toEqual([["PATCH", "/api/bots/b", { name: "Nova", expectedRevision: 2 }]]);
     expect(result.bot).toMatchObject({ name: "Nova", isLeader: true, homeConversationId: "home" });
+  });
+
+  it("sends homeToolProfile updates and falls back to standard on older Hosts", async () => {
+    const { api, calls } = client({ bot: { id: "b", homeToolProfile: { profile: "orchestrator" } } });
+    await api.updateBot("b", { expectedRevision: 3, homeToolProfile: { profile: "orchestrator" } });
+    expect(calls()).toEqual([["PATCH", "/api/bots/b", { expectedRevision: 3, homeToolProfile: { profile: "orchestrator" } }]]);
+    expect(botHomeToolProfilePreset({})).toBe("standard");
+    expect(botHomeToolProfilePreset({ homeToolProfile: { profile: "orchestrator" } })).toBe("orchestrator");
+    expect(botHomeToolControlLabel("per_server")).toBe("per-server");
+    expect(botHomeToolControlLabel("shared_only", true)).toBe("共有MCPのみ");
   });
 
   it("asks the Host to narrow Needs you to one Bot", async () => {
