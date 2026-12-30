@@ -825,6 +825,8 @@ export interface AntigravityTurnWindow {
   startMs: number;
   endMs: number;
   contextOnly: boolean;
+  /** Existing exact token totals when already recorded; used only to guard against double-counting. */
+  recordedTotals?: { inputTokens: number; cacheReadTokens: number; outputTokens: number };
 }
 
 export interface AntigravityTokenUsage {
@@ -2292,11 +2294,22 @@ export class UsageAnalyticsRepository {
     const rows = this.db
       .prepare(
         `SELECT turn_id AS turnId, started_at AS startedAt, updated_at AS updatedAt,
-                token_metrics_kind AS kind
+                token_metrics_kind AS kind,
+                uncached_input_tokens AS inputTokens,
+                cache_read_tokens AS cacheReadTokens,
+                output_tokens AS outputTokens
          FROM usage_turn_ledger
          WHERE workspace_id = ? AND backend_kind = 'antigravity' AND backend_session_id = ?`
       )
-      .all(workspaceId, backendSessionId) as Array<{ turnId: string; startedAt: string; updatedAt: string; kind: string }>;
+      .all(workspaceId, backendSessionId) as Array<{
+      turnId: string;
+      startedAt: string;
+      updatedAt: string;
+      kind: string;
+      inputTokens: number | null;
+      cacheReadTokens: number | null;
+      outputTokens: number | null;
+    }>;
     const events = this.db.prepare(
       `SELECT created_at AS createdAt FROM antigravity_backend_events
        WHERE workspace_id = ? AND thread_id = ? AND turn_id = ? AND event_type IN ('turn/started','turn/completed')`
@@ -2307,9 +2320,26 @@ export class UsageAnalyticsRepository {
         row.updatedAt,
         ...(events.all(workspaceId, backendSessionId, row.turnId) as Array<{ createdAt: string }>).map((e) => e.createdAt)
       ].map((value) => parseTimestampMs(value)).filter((value): value is number => value !== null);
-      return times.length
-        ? [{ turnId: row.turnId, startMs: Math.min(...times), endMs: Math.max(...times), contextOnly: row.kind === "context_only" }]
-        : [];
+      if (!times.length) return [];
+      const contextOnly = row.kind === "context_only";
+      const recordedTotals =
+        !contextOnly &&
+        row.inputTokens !== null &&
+        row.cacheReadTokens !== null &&
+        row.outputTokens !== null
+          ? {
+              inputTokens: row.inputTokens,
+              cacheReadTokens: row.cacheReadTokens,
+              outputTokens: row.outputTokens
+            }
+          : undefined;
+      return [{
+        turnId: row.turnId,
+        startMs: Math.min(...times),
+        endMs: Math.max(...times),
+        contextOnly,
+        ...(recordedTotals ? { recordedTotals } : {})
+      }];
     });
   }
 

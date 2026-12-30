@@ -43,7 +43,7 @@ export function parseLiteLlmCatalog(json: unknown): Map<string, ModelApiRates> {
     const provider = entry.litellm_provider;
     if (typeof provider !== "string" || !PROVIDERS.has(provider)) continue;
     const base = catalogRates(entry, "");
-    // All-zero entries usually mean "price not published"; free variants are matched by name instead.
+    // All-zero entries usually mean "price not published" or promotional zero-tier listings.
     if (!base || (base.uncachedInput === 0 && base.output === 0)) continue;
     const key = (provider === "gemini" ? name.replace(/^gemini\//, "") : name).toLowerCase();
     const tier = Object.keys(entry)

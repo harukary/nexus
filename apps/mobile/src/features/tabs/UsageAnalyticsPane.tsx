@@ -50,6 +50,7 @@ import {
   threadTurnCoverage,
   formatQuotaLine,
   formatTotalsAmount,
+  formatUsageCoverageBadge,
   providerChartColor,
   summarizeBackendQuota,
   type BreakdownRowItem,
@@ -875,7 +876,6 @@ export function UsageAnalyticsPane({
         (() => {
           const { totals } = summary;
           const coverage = pricingCoveragePercent(totals);
-          const unpricedTotal = Math.max(0, totals.turns - (totals.pricedTurns ?? 0));
           const heroAmount = formatTotalsAmount(totals);
           const totalTok = totalExactTokens(totals);
           const pricedUsdTotal = summary.byBackend.reduce((acc, b) => acc + (b.totals.estimatedUsd ?? 0), 0);
@@ -931,11 +931,7 @@ export function UsageAnalyticsPane({
                   </Text>
                   <View style={[styles.covBadge, { backgroundColor: colors.bg.canvas, borderColor: colors.border.subtle, borderRadius: radius.pill }]}>
                     <Text style={[styles.tabularSmall, { color: colors.fg.secondary }]}>
-                      {coverage !== null
-                        ? unpricedTotal > 0
-                          ? L(`算出 ${coverage}% · 未算出 ${unpricedTotal}t`, `${coverage}% priced · ${unpricedTotal} unpriced`)
-                          : L(`算出 ${coverage}%`, `${coverage}% priced`)
-                        : L("単価算出なし", "Unpriced")}
+                      {formatUsageCoverageBadge(totals, coverage, locale)}
                     </Text>
                   </View>
                 </View>

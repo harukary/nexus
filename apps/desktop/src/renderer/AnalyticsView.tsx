@@ -151,7 +151,8 @@ export function summarizeMeasurementCoverage(totals: UsageMetricsTotals): {
 } {
   const coveragePercent = pricingCoveragePercent(totals);
   const pricedTurns = totals.pricedTurns ?? 0;
-  const unpricedModelTurns = Math.max(0, totals.turns - pricedTurns - totals.contextOnlyTurns);
+  const unpricedModelTurns =
+    totals.unpricedModelTurns ?? Math.max(0, totals.turns - pricedTurns - totals.contextOnlyTurns);
   const contextOnlyTurns = totals.contextOnlyTurns;
   const exactTokenTurns = totals.exactTokenTurns;
 
@@ -173,7 +174,7 @@ export function summarizeMeasurementCoverage(totals: UsageMetricsTotals): {
     parts.push(`${exactTokenTurns} exact`);
   }
   if (unpricedModelTurns > 0) {
-    parts.push(`${unpricedModelTurns} unpriced`);
+    parts.push(`${unpricedModelTurns} unpriced model`);
   }
   if (contextOnlyTurns > 0) {
     parts.push(`${contextOnlyTurns} context-only`);

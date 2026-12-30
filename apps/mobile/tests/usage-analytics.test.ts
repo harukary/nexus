@@ -136,6 +136,7 @@ import {
   buildModelRows,
   buildNeutralJsonSnapshot,
   formatQuotaLine,
+  formatUsageCoverageBadge,
   summarizeBackendQuota
 } from "../src/features/tabs/dashboardModel";
 import {
@@ -297,6 +298,11 @@ describe("Dashboard primary-data view model", () => {
     expect(modelRows[1]?.tag).toBe("unpriced");
     expect(formatEstimatedUsd(modelRows[1]?.totals.estimatedUsd)).toBe("—");
     expect(pricingCoveragePercent(summary.totals)).toBe(75);
+    expect(formatUsageCoverageBadge(summary.totals, 75, "en")).toBe("75% priced · 2 unpriced model · 2 no tokens");
+    expect(formatUsageCoverageBadge(summary.totals, 75, "ja")).toBe("算出 75% · 単価未登録 2t · トークン未取得 2t");
+    expect(formatUsageCoverageBadge(sampleTotals({ turns: 3, exactTokenTurns: 0, contextOnlyTurns: 3, pricedTurns: 0, unpricedModelTurns: 0 }), null, "en")).toBe("No tokens");
+    expect(formatUsageCoverageBadge(sampleTotals({ turns: 2, exactTokenTurns: 2, contextOnlyTurns: 0, pricedTurns: 0, unpricedModelTurns: 2 }), null, "en")).toBe("Unpriced model");
+    expect(formatUsageCoverageBadge(sampleTotals({ turns: 4, exactTokenTurns: 2, contextOnlyTurns: 2, pricedTurns: 0, unpricedModelTurns: 2 }), null, "ja")).toBe("単価未登録 2t · トークン未取得 2t");
 
     const chart = buildDailyChartModel(summary);
     expect(chart.metric).toBe("usd");

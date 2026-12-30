@@ -442,7 +442,8 @@ describe("UsageAnalyticsPane rendering", () => {
         )
       );
       expect(html).toContain("$18.50*");
-      expect(html).toContain("71.4% priced · 4 unpriced");
+      expect(html).toContain("71.4% priced · 4 no tokens");
+      expect(html).not.toContain("4 unpriced");
       expect(html).toContain("10 exact · 4 context-only");
       expect(html).toContain("Wk +64% · cap 1x");
       expect(html).toContain("Attribution (MECE)");
@@ -624,7 +625,7 @@ describe("AnalyticsView (Neon 2-layer Dashboard)", () => {
       estimatedUsd: 12.4
     });
     expect(formatDashboardAmount(mixed)).toBe("$12.40*");
-    expect(summarizeMeasurementCoverage(mixed).summaryText).toBe("70% priced · 2 unpriced · 4 context-only");
+    expect(summarizeMeasurementCoverage(mixed).summaryText).toBe("70% priced · 2 unpriced model · 4 context-only");
 
     // Live quota takes precedence over history; absent quota degrades cleanly to source "none".
     const liveQuota = resolveProviderQuota(

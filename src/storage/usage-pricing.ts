@@ -195,7 +195,13 @@ const PRICING_RULES: readonly PricingRule[] = [
   // Google Gemini (when exact token counts are recorded; Antigravity context_only turns stay unpriced)
   { pattern: /^gemini-2\.5-pro(?:-[a-z0-9-]+)?$/i, rates: geminiRates("gemini-2.5-pro", 1.25, 0.3125, 10.0) },
   { pattern: /^gemini-2\.5-flash(?:-[a-z0-9-]+)?$/i, rates: geminiRates("gemini-2.5-flash", 0.3, 0.075, 2.5) },
-  { pattern: /^gemini-2\.0-flash(?:-[a-z0-9-]+)?$/i, rates: geminiRates("gemini-2.0-flash", 0.1, 0.025, 0.4) }
+  { pattern: /^gemini-2\.0-flash(?:-[a-z0-9-]+)?$/i, rates: geminiRates("gemini-2.0-flash", 0.1, 0.025, 0.4) },
+
+  // DeepSeek V4.1 Flash (official API peak rates, matching LiteLLM's deepseek-flash; off-peak is 50% lower)
+  currentRule("deepseek-v4.1-flash", { input: 0.3, cacheRead: 0.006, cacheWrite5m: 0, cacheWrite1h: 0, output: 1.2 }),
+
+  // Z.ai GLM-5.3 (official docs.z.ai rates; cached input storage is free)
+  currentRule("glm-5.3", { input: 1.4, cacheRead: 0.26, cacheWrite5m: 0, cacheWrite1h: 0, output: 4.4 })
 ];
 
 export function normalizePricingModelName(model: string | null | undefined): string | null {
@@ -205,14 +211,10 @@ export function normalizePricingModelName(model: string | null | undefined): str
   // Strip provider prefix like "anthropic/claude-sonnet-4-6" or "openai/gpt-5.4"
   const slash = trimmed.lastIndexOf("/");
   const base = slash >= 0 ? trimmed.slice(slash + 1) : trimmed;
-  // Strip trailing effort/variant tag like ":high" or "@latest"
-  const cleaned = base.replace(/[:@].*$/, "").trim();
+  // Strip trailing effort/variant tag like ":high", ":free", or "@latest", and free-tier "-free" suffix
+  const cleaned = base.replace(/[:@].*$/, "").replace(/-free$/i, "").trim();
   return cleaned.length > 0 ? cleaned : null;
 }
-
-const FREE_RATES: ModelApiRates = tableRates("free", {
-  input: 0, cacheRead: 0, cacheWrite5m: 0, cacheWrite1h: 0, output: 0
-});
 
 /** Internal markers such as "<synthetic>" are not models and are neither priced nor reported as unpriced. */
 export function isPlaceholderModel(model: string | null | undefined): boolean {
@@ -225,7 +227,8 @@ function lookupTable(
   bare: string | null
 ): ModelApiRates | null {
   if (!table) return null;
-  const candidates = [full, bare, bare?.replace(/-\d{8}$/, "")];
+  const strippedFull = full.replace(/[:-]free$/, "");
+  const candidates = [full, strippedFull, bare, bare?.replace(/-\d{8}$/, "")];
   for (const key of candidates) {
     const rates = key ? table.get(key) : undefined;
     if (rates) return rates;
@@ -233,7 +236,7 @@ function lookupTable(
   return null;
 }
 
-/** Order: local override, explicit free variant, synced public catalog, built-in table. */
+/** Order: local override, synced public catalog, built-in table. */
 export function resolveModelPricing(
   model: string | null | undefined,
   tables: PricingTables = {}
@@ -243,7 +246,6 @@ export function resolveModelPricing(
   const normalized = normalizePricingModelName(full);
   const override = lookupTable(tables.override, full, normalized);
   if (override) return override;
-  if (/[:-]free$/.test(full)) return FREE_RATES;
   const remote = lookupTable(tables.remote, full, normalized);
   if (remote) return remote;
   if (!normalized) return null;

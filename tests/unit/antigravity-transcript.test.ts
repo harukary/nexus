@@ -131,6 +131,51 @@ describe("Antigravity context-only backfill", () => {
       { turn_id: "t", kind: "exact", input: 3, cached: 4, written: 0, output: 5, model: "gemini-helium" }
     ]);
   });
+
+  it("splits prompts resumed without USER_INPUT and avoids trailing tolerance bleed", async () => {
+    const { store, turn, rows } = setup();
+    // Case 1: trailing tolerance bleed between back-to-back turns (prev ended 1.87s before next prompt).
+    turn("bleed", "t1", "2026-12-28T13:34:21.465Z", "2026-12-28T13:34:37.127Z");
+    turn("bleed", "t2", "2026-12-28T13:34:45.000Z", "2026-12-28T13:34:46.344Z");
+    // Case 2: turn resumed without USER_INPUT after a gap.
+    turn("split", "u1", "2026-12-28T05:59:11.000Z", "2026-12-28T05:59:27.000Z");
+    turn("split", "u2", "2026-12-28T06:01:59.000Z", "2026-12-28T06:02:56.000Z");
+    // Case 3: double-count guard when an adjacent exact row already absorbed the missed turn's tokens.
+    turn("guard", "g1", "2026-12-28T07:28:32.000Z", "2026-12-28T07:29:20.000Z");
+    turn("guard", "g2", "2026-12-28T08:07:15.000Z", "2026-12-28T08:08:30.000Z");
+    store.usageAnalytics.applyAntigravityTokenUsage("default", "guard", "g1", {
+      inputTokens: 110, cacheReadTokens: 220, outputTokens: 33, model: "gemini-4-neon"
+    });
+
+    const dir = brain();
+    write(dir, "bleed", [
+      line(0, "2026-12-28T13:34:14Z", "USER_INPUT"),
+      line(1, "2026-12-28T13:34:22Z", "PLANNER_RESPONSE", [10, 20, 3]),
+      line(2, "2026-12-28T13:34:39Z", "USER_INPUT"),
+      line(3, "2026-12-28T13:34:39Z", "PLANNER_RESPONSE", [40, 50, 6])
+    ].join(""));
+    write(dir, "split", [
+      line(0, "2026-12-28T05:59:03Z", "USER_INPUT"),
+      line(1, "2026-12-28T05:59:26Z", "PLANNER_RESPONSE", [100, 10, 5]),
+      line(2, "2026-12-28T06:01:48Z", "PLANNER_RESPONSE", [200, 20, 15]),
+      line(3, "2026-12-28T06:02:09Z", "PLANNER_RESPONSE", [300, 30, 25])
+    ].join(""));
+    write(dir, "guard", [
+      line(0, "2026-12-28T07:28:22Z", "USER_INPUT"),
+      line(1, "2026-12-28T07:28:32Z", "PLANNER_RESPONSE", [100, 200, 30]),
+      line(2, "2026-12-28T08:07:15Z", "PLANNER_RESPONSE", [10, 20, 3])
+    ].join(""));
+
+    expect(await backfillAntigravityUsage(store.usageAnalytics, dir)).toEqual({ sessions: 2, turns: 4 });
+    expect(rows()).toEqual([
+      { turn_id: "g1", kind: "exact", input: 110, cached: 220, written: 0, output: 33, model: "gemini-4-neon" },
+      { turn_id: "g2", kind: "context_only", input: null, cached: null, written: null, output: null, model: null },
+      { turn_id: "t1", kind: "exact", input: 10, cached: 20, written: 0, output: 3, model: "gemini-helium" },
+      { turn_id: "t2", kind: "exact", input: 40, cached: 50, written: 0, output: 6, model: "gemini-helium" },
+      { turn_id: "u1", kind: "exact", input: 100, cached: 10, written: 0, output: 5, model: "gemini-helium" },
+      { turn_id: "u2", kind: "exact", input: 500, cached: 50, written: 0, output: 40, model: "gemini-helium" }
+    ]);
+  });
 });
 
 describe("placeholder models", () => {

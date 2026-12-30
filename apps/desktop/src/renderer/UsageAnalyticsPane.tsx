@@ -262,9 +262,29 @@ function loadScoreForBar(totals: UsageMetricsTotals): number {
 }
 
 function formatAmountWithCoverage(totals: UsageMetricsTotals): string {
-  const unpriced = (totals.unpricedModelTurns ?? 0) + totals.contextOnlyTurns;
+  const unpriced = (totals.unpricedModelTurns ?? Math.max(0, totals.turns - (totals.pricedTurns ?? 0) - totals.contextOnlyTurns)) + totals.contextOnlyTurns;
   const partial = unpriced > 0 && (totals.pricedTurns ?? 0) > 0;
   return formatEstimatedUsd(totals.estimatedUsd, { partial });
+}
+
+function formatCoverageSubtext(totals: UsageMetricsTotals): string {
+  const coverage = pricingCoveragePercent(totals);
+  const unpricedModelTurns =
+    totals.unpricedModelTurns ??
+    Math.max(0, totals.turns - (totals.pricedTurns ?? 0) - totals.contextOnlyTurns);
+  const contextOnlyTurns = totals.contextOnlyTurns;
+  if (coverage !== null) {
+    const parts = [`${coverage}% priced`];
+    if (unpricedModelTurns > 0) parts.push(`${unpricedModelTurns} unpriced model`);
+    if (contextOnlyTurns > 0) parts.push(`${contextOnlyTurns} no tokens`);
+    return parts.join(" · ");
+  }
+  if (unpricedModelTurns > 0 && contextOnlyTurns > 0) {
+    return `${unpricedModelTurns} unpriced model · ${contextOnlyTurns} no tokens`;
+  }
+  if (contextOnlyTurns > 0) return "No tokens (context-only)";
+  if (unpricedModelTurns > 0) return "Unpriced model";
+  return totals.turns === 0 ? "No turns in range" : "Unpriced";
 }
 
 function summarizeQuotaForBackend(
@@ -290,17 +310,8 @@ function summarizeQuotaForBackend(
 }
 
 function KpiStrip({ totals, pricingVersion }: { totals: UsageMetricsTotals; pricingVersion?: string }) {
-  const coverage = pricingCoveragePercent(totals);
-  const unpricedCount = (totals.unpricedModelTurns ?? 0) + totals.contextOnlyTurns;
   const amountText = formatAmountWithCoverage(totals);
-  const coverageSub =
-    coverage !== null
-      ? unpricedCount > 0
-        ? `${coverage}% priced · ${unpricedCount} unpriced`
-        : `${coverage}% priced`
-      : totals.contextOnlyTurns > 0
-        ? "Context-only (no tokens)"
-        : "Unpriced";
+  const coverageSub = formatCoverageSubtext(totals);
   const outputSub =
     totals.exactTokenTurns === 0
       ? "No exact token telemetry"

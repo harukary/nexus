@@ -8,19 +8,58 @@ const TOLERANCE_MS = 2_000;
 const MAX_LEAD_MS = 120_000;
 
 /**
- * Assigns each prompt's steps (from one USER_INPUT to the next) to the Nexus turn they overlap.
+ * Splits a USER_INPUT-bounded step group when it spans a gap between consecutive Nexus turns
+ * (for example, when Antigravity resumed on a new turn without emitting another USER_INPUT).
+ */
+function splitPromptAtTurnBoundaries(
+  prompt: TranscriptStep[],
+  ordered: readonly AntigravityTurnWindow[]
+): TranscriptStep[][] {
+  if (prompt.length < 2) return [prompt];
+  const segments: TranscriptStep[][] = [];
+  let start = 0;
+  for (let i = 1; i < prompt.length; i++) {
+    const prev = prompt[i - 1]!;
+    const curr = prompt[i]!;
+    const crossesBoundary = ordered.some((turnA, index) => {
+      if (prev.atMs > turnA.endMs + TOLERANCE_MS) return false;
+      if (curr.atMs <= turnA.endMs + TOLERANCE_MS) return false;
+      const before = prompt.slice(start, i);
+      if (!before.some((step) => step.atMs >= turnA.startMs - TOLERANCE_MS && step.atMs <= turnA.endMs + TOLERANCE_MS)) {
+        return false;
+      }
+      const turnB = ordered[index + 1];
+      if (!turnB || turnB.startMs <= turnA.endMs) return false;
+      if (curr.atMs > turnB.endMs + TOLERANCE_MS || turnB.startMs - curr.atMs > MAX_LEAD_MS) return false;
+      return prompt.slice(i).some(
+        (step) => step.atMs >= turnB.startMs - TOLERANCE_MS && step.atMs <= turnB.endMs + TOLERANCE_MS
+      );
+    });
+    if (crossesBoundary) {
+      segments.push(prompt.slice(start, i));
+      start = i;
+    }
+  }
+  segments.push(prompt.slice(start));
+  return segments;
+}
+
+/**
+ * Assigns each prompt's steps (from one USER_INPUT to the next, split at turn boundaries when a
+ * turn resumed without a USER_INPUT) to the Nexus turn they overlap.
  * Prompts outside every turn, such as direct CLI use of the same session, are left out.
  */
 export function assignStepsToTurns(
   steps: readonly TranscriptStep[],
   turns: readonly AntigravityTurnWindow[]
 ): Map<string, TranscriptStep[]> {
-  const prompts: TranscriptStep[][] = [];
+  const rawPrompts: TranscriptStep[][] = [];
   for (const step of steps) {
-    if (step.type === "USER_INPUT") prompts.push([step]);
-    else prompts.at(-1)?.push(step);
+    if (step.type === "USER_INPUT") rawPrompts.push([step]);
+    else rawPrompts.at(-1)?.push(step);
   }
   const ordered = [...turns].sort((a, b) => a.startMs - b.startMs);
+  const prompts = rawPrompts.flatMap((prompt) => splitPromptAtTurnBoundaries(prompt, ordered));
   const assigned = new Map<string, TranscriptStep[]>();
   const unmatched: TranscriptStep[][] = [];
   const add = (turnId: string, prompt: TranscriptStep[]) =>
@@ -28,10 +67,24 @@ export function assignStepsToTurns(
   for (const prompt of prompts) {
     const from = prompt[0]!.atMs;
     const to = Math.max(...prompt.map((step) => step.atMs));
-    let best: { turnId: string; overlap: number } | null = null;
-    for (const turn of ordered) {
-      const overlap = Math.min(to, turn.endMs + TOLERANCE_MS) - Math.max(from, turn.startMs - TOLERANCE_MS);
-      if (overlap >= 0 && (!best || overlap > best.overlap)) best = { turnId: turn.turnId, overlap };
+    let best: { turnId: string; rawOverlap: number; tolOverlap: number } | null = null;
+    for (let i = 0; i < ordered.length; i++) {
+      const turn = ordered[i]!;
+      const rawOverlap = Math.min(to, turn.endMs) - Math.max(from, turn.startMs);
+      const tolOverlap = Math.min(to, turn.endMs + TOLERANCE_MS) - Math.max(from, turn.startMs - TOLERANCE_MS);
+      if (tolOverlap < 0) continue;
+      // Do not let trailing tolerance bleed claim a prompt that started strictly after this turn ended
+      // when a following turn begins within the lead-in window.
+      if (rawOverlap < 0 && from > turn.endMs) {
+        const next = ordered[i + 1];
+        if (next && next.startMs >= from && next.startMs - from <= MAX_LEAD_MS) continue;
+      }
+      const better =
+        !best ||
+        (rawOverlap >= 0 && best.rawOverlap < 0) ||
+        (rawOverlap >= 0 && best.rawOverlap >= 0 && rawOverlap > best.rawOverlap) ||
+        (rawOverlap < 0 && best.rawOverlap < 0 && tolOverlap > best.tolOverlap);
+      if (better) best = { turnId: turn.turnId, rawOverlap, tolOverlap };
     }
     if (best) add(best.turnId, prompt);
     else unmatched.push(prompt);
@@ -50,6 +103,33 @@ export function assignStepsToTurns(
     if (prompt) add(turn.turnId, prompt);
   }
   return assigned;
+}
+
+function sameTotals(
+  a: { inputTokens: number; cacheReadTokens: number; outputTokens: number },
+  b: { inputTokens: number; cacheReadTokens: number; outputTokens: number }
+): boolean {
+  return a.inputTokens === b.inputTokens &&
+    a.cacheReadTokens === b.cacheReadTokens &&
+    a.outputTokens === b.outputTokens;
+}
+
+/**
+ * Prevents double-counting when an older backfill already absorbed this turn's tokens into an
+ * adjacent exact row (for example, before boundary splitting or trailing-bleed guards existed).
+ */
+function alreadyAbsorbedByExactNeighbor(
+  index: number,
+  ordered: readonly AntigravityTurnWindow[],
+  assigned: Map<string, TranscriptStep[]>,
+  targetSteps: readonly TranscriptStep[]
+): boolean {
+  for (const neighbor of [ordered[index - 1], ordered[index + 1]]) {
+    if (!neighbor || neighbor.contextOnly || !neighbor.recordedTotals) continue;
+    const combined = totalTranscriptTokens([...(assigned.get(neighbor.turnId) ?? []), ...targetSteps]);
+    if (combined && sameTotals(neighbor.recordedTotals, combined)) return true;
+  }
+  return false;
 }
 
 /**
@@ -71,12 +151,16 @@ export async function backfillAntigravityUsage(
       const steps = file ? readTranscript(file) : null;
       if (!steps) continue;
       const windows = repository.listAntigravityTurnWindows(workspaceId, backendSessionId);
-      const assigned = assignStepsToTurns(steps, windows);
+      const ordered = [...windows].sort((a, b) => a.startMs - b.startMs);
+      const assigned = assignStepsToTurns(steps, ordered);
       let updated = 0;
-      for (const window of windows) {
+      for (let i = 0; i < ordered.length; i++) {
+        const window = ordered[i]!;
         if (!window.contextOnly) continue;
-        const totals = totalTranscriptTokens(assigned.get(window.turnId) ?? []);
+        const targetSteps = assigned.get(window.turnId) ?? [];
+        const totals = totalTranscriptTokens(targetSteps);
         if (!totals) continue;
+        if (alreadyAbsorbedByExactNeighbor(i, ordered, assigned, targetSteps)) continue;
         repository.applyAntigravityTokenUsage(workspaceId, backendSessionId, window.turnId, totals);
         updated += 1;
       }

@@ -2,7 +2,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { estimateTurnApiCost, resolveModelPricing } from "../../src/storage/usage-pricing.js";
+import {
+  estimateTurnApiCost,
+  normalizePricingModelName,
+  resolveModelPricing
+} from "../../src/storage/usage-pricing.js";
 import { parseLiteLlmCatalog } from "../../src/storage/usage-pricing-catalog.js";
 import { PricingCatalogSync } from "../../src/runtime/pricing-catalog-sync.js";
 
@@ -56,12 +60,42 @@ describe("built-in usage pricing", () => {
     expect(estimateTurnApiCost({ model: "gpt-6.3-astra", ...usage })?.totalUsd).toBe(48.4);
   });
 
-  it("prices free variants at zero and leaves placeholders and unknown models unpriced", () => {
-    for (const model of ["opencode/deepseek-v4.1-flash-free", "openrouter/z-ai/glm-5.3:free"]) {
-      expect(estimateTurnApiCost({ model, ...million })).toMatchObject({ pricingId: "free", totalUsd: 0 });
-    }
+  it("resolves free variants to base API-equivalent rates and leaves unknown free models unpriced", () => {
+    expect(normalizePricingModelName("opencode/deepseek-v4.1-flash-free")).toBe("deepseek-v4.1-flash");
+    expect(normalizePricingModelName("openrouter/z-ai/glm-5.3:free")).toBe("glm-5.3");
+    const noCacheWrite = { ...million, cacheWrite5mTokens: 0, cacheWrite1hTokens: 0 };
+    expect(estimateTurnApiCost({ model: "opencode/deepseek-v4.1-flash-free", ...noCacheWrite }))
+      .toMatchObject({ pricingId: "deepseek-v4.1-flash", totalUsd: 1.506 });
+    expect(estimateTurnApiCost({
+      model: "opencode/deepseek-v4.1-flash-free", backend: "opencode", ...noCacheWrite, reasoningTokens: 1_000_000
+    })).toMatchObject({ pricingId: "deepseek-v4.1-flash", totalUsd: 2.706 });
+    expect(estimateTurnApiCost({ model: "openrouter/z-ai/glm-5.3:free", ...noCacheWrite }))
+      .toMatchObject({ pricingId: "glm-5.3", totalUsd: 6.06 });
+    expect(resolveModelPricing("opencode/seaglass-alpha-free")).toBeNull();
     expect(resolveModelPricing("<synthetic>")).toBeNull();
     expect(resolveModelPricing("gemini-helium")).toBeNull();
+  });
+
+  it("prefers remote catalog and local override for stripped free-variant model names", () => {
+    const remote = parseLiteLlmCatalog({
+      "openrouter/z-ai/glm-5.3": {
+        litellm_provider: "openrouter", input_cost_per_token: 2e-6, output_cost_per_token: 5e-6,
+        cache_read_input_token_cost: 5e-7
+      }
+    });
+    expect(resolveModelPricing("openrouter/z-ai/glm-5.3:free", { remote })).toMatchObject({
+      id: "openrouter/z-ai/glm-5.3", uncachedInput: 2, cacheRead: 0.5, output: 5
+    });
+    const override = new Map([[
+      "deepseek-v4.1-flash",
+      {
+        id: "override:deepseek-v4.1-flash",
+        uncachedInput: 0.5, cacheRead: 0.01, cacheWrite5m: 0.5, cacheWrite1h: 0.5, cacheWriteOther: 0.5,
+        output: 2, reasoning: 2, reasoningIncludedInOutput: true
+      }
+    ]]);
+    expect(resolveModelPricing("opencode/deepseek-v4.1-flash-free", { override, remote }))
+      .toMatchObject({ id: "override:deepseek-v4.1-flash", uncachedInput: 0.5, output: 2 });
   });
 });
 

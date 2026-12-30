@@ -496,6 +496,37 @@ export function formatTotalsAmount(totals: UsageMetricsTotals): { text: string; 
   };
 }
 
+export function formatUsageCoverageBadge(
+  totals: UsageMetricsTotals,
+  coveragePercent: number | null,
+  locale: "ja" | "en"
+): string {
+  const unpricedModelTurns =
+    totals.unpricedModelTurns ??
+    Math.max(0, totals.turns - (totals.pricedTurns ?? 0) - totals.contextOnlyTurns);
+  const contextOnlyTurns = totals.contextOnlyTurns;
+  const L = (ja: string, en: string) => (locale === "ja" ? ja : en);
+  if (coveragePercent !== null) {
+    const parts = [L(`算出 ${coveragePercent}%`, `${coveragePercent}% priced`)];
+    if (unpricedModelTurns > 0) {
+      parts.push(L(`単価未登録 ${unpricedModelTurns}t`, `${unpricedModelTurns} unpriced model`));
+    }
+    if (contextOnlyTurns > 0) {
+      parts.push(L(`トークン未取得 ${contextOnlyTurns}t`, `${contextOnlyTurns} no tokens`));
+    }
+    return parts.join(" · ");
+  }
+  if (unpricedModelTurns > 0 && contextOnlyTurns > 0) {
+    return L(
+      `単価未登録 ${unpricedModelTurns}t · トークン未取得 ${contextOnlyTurns}t`,
+      `${unpricedModelTurns} unpriced model · ${contextOnlyTurns} no tokens`
+    );
+  }
+  if (contextOnlyTurns > 0) return L("トークン未取得", "No tokens");
+  if (unpricedModelTurns > 0) return L("単価未登録", "Unpriced model");
+  return L("単価算出なし", "Unpriced");
+}
+
 export const DASHBOARD_THREAD_FETCH_LIMIT = 30;
 export const DASHBOARD_THREAD_DISPLAY_LIMIT = 12;
 export const DASHBOARD_TURN_DISPLAY_LIMIT = 20;
