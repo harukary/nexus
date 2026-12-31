@@ -53,6 +53,9 @@ type AcpProcess = { rpc: AcpStdioConnection; capabilities: z.infer<typeof initia
 type Session = {
   process: AcpProcess; threadId: string; workspaceId: string; conversationId: string;
   settings: ReturnType<typeof readSelections>;
+  /** A send is preparing this session, so it must not be released yet. */
+  preparing: boolean;
+  lastUsed: number;
 };
 type PromptOutcome = z.infer<typeof stopReasonSchema> | { error: Error };
 type PromptCall = {
@@ -113,6 +116,8 @@ type Dependencies = {
 };
 const BACKEND = "antigravity" as const;
 const catalogTtlMs = 60_000;
+// Each open session is its own agy worker process. Closed ones are resumed by the next send.
+const maxIdleSessions = 3;
 const loginTimeoutMs = 10 * 60_000;
 type LoginAttempt = { cancelled: boolean; rpc?: AcpStdioConnection };
 export type AntigravityLoginResult = "completed" | "cancelled" | "unsupported" | "failed";
@@ -167,6 +172,8 @@ export class AntigravityClient implements AgentBackendPort {
   private catalog: { process: AcpProcess; models: ModelInfo[]; expiresAt: number } | undefined;
   private catalogRequest: { process: AcpProcess; result: Promise<ModelInfo[]> } | undefined;
   private readonly sessions = new Map<string, Session>();
+  private readonly closing = new Map<string, Promise<void>>();
+  private useSequence = 0;
   private readonly starting = new Set<string>();
   private readonly turns = new Map<string, ActiveTurn>();
   private readonly permissions = new Map<string, PendingPermission>();
@@ -369,6 +376,21 @@ export class AntigravityClient implements AgentBackendPort {
     }
   }
 
+  /** Closing stops a session's background commands, so recently used sessions stay open. */
+  private releaseIdleSessions(): void {
+    const idle = [...this.sessions.values()]
+      .filter((session) => !session.preparing && !this.turns.has(session.threadId))
+      .filter(({ process: { capabilities } }) => capabilities?.sessionCapabilities?.close &&
+        (capabilities.sessionCapabilities.resume || capabilities.loadSession))
+      .sort((a, b) => b.lastUsed - a.lastUsed);
+    for (const session of idle.slice(maxIdleSessions)) {
+      this.sessions.delete(session.threadId);
+      const closed = this.closeSession(session.process, session.threadId)
+        .finally(() => this.closing.delete(session.threadId));
+      this.closing.set(session.threadId, closed);
+    }
+  }
+
   async sendUserMessage(input: BackendMessageInput): Promise<{ threadId: string; turnId: string }> {
     const verified = assertAntigravityInput(input);
     if (this.loginAttempt) throw new AntigravityPolicyError("login_in_progress");
@@ -383,13 +405,16 @@ export class AntigravityClient implements AgentBackendPort {
     let accepted: Promise<void>;
     let turn: ActiveTurn;
     let unbound: { process: AcpProcess; threadId: string } | undefined;
+    let session: Session | undefined;
     try {
       const connection = await this.connect();
       if (verified.attachments.length && !connection.capabilities?.promptCapabilities?.image) {
         throw new AntigravityPolicyError("image_unsupported");
       }
       const prompt = [...(verified.message === "/compact" ? [] : [sessionContext(verified)]), ...await buildAcpPrompt(verified.message, verified.attachments)];
-      let session = binding && this.sessions.get(binding.backendSessionId);
+      if (binding) await this.closing.get(binding.backendSessionId);
+      session = binding ? this.sessions.get(binding.backendSessionId) : undefined;
+      if (session) session.preparing = true;
       let freshModels: ModelInfo[] | undefined;
       if (!session) {
         const mcpServers = connection.capabilities?.mcpCapabilities?.http
@@ -420,7 +445,7 @@ export class AntigravityClient implements AgentBackendPort {
         }
         session = {
           process: connection, threadId, workspaceId: input.workspaceId, conversationId: input.conversationId,
-          settings: readSelections(result)
+          settings: readSelections(result), preparing: true, lastUsed: 0
         };
         this.sessions.set(threadId, session);
       }
@@ -462,6 +487,7 @@ export class AntigravityClient implements AgentBackendPort {
           backendSessionId: turn.threadId, backendSessionDirectory: cwd
         });
       }
+      session.lastUsed = ++this.useSequence;
       this.turns.set(turn.threadId, turn);
       const file = antigravityTranscriptPath(antigravityBrainDir(this.deps.env), turn.threadId);
       if (file) turn.transcript = { file, mark: markTranscript(file) };
@@ -474,6 +500,8 @@ export class AntigravityClient implements AgentBackendPort {
       throw classifyUnsent(error, "unavailable");
     } finally {
       this.starting.delete(key);
+      if (session) session.preparing = false;
+      this.releaseIdleSessions();
     }
     await accepted;
     return { threadId: turn.threadId, turnId: turn.turnId };
@@ -632,6 +660,7 @@ export class AntigravityClient implements AgentBackendPort {
       turn.thoughtCheckpoint.cancel();
       this.turns.delete(turn.threadId);
       this.cancelPermissions(turn);
+      this.releaseIdleSessions();
     }
   }
 

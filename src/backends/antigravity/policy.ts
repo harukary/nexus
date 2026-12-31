@@ -65,7 +65,8 @@ export function assertAntigravityInput(input: DirectInput & {
 export function antigravityLaunchArgs(approval: string, terminalSandbox: boolean | undefined): string[] {
   if (typeof terminalSandbox !== "boolean") throw new AntigravityPolicyError("sandbox");
   if (approval !== "never" && approval !== "on-request") throw new AntigravityPolicyError("approval_policy");
-  return ["acp", ...(terminalSandbox ? ["--sandbox"] : []),
+  // Without per-session workers, agy merges every open session's workspace Skills, rules and MCP servers.
+  return ["acp", "--process-per-session", ...(terminalSandbox ? ["--sandbox"] : []),
     ...(approval === "never" ? ["--dangerously-skip-permissions"] : [])];
 }
 

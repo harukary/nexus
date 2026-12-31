@@ -265,7 +265,7 @@ describe("Antigravity ACP client with fake native agent", () => {
     expect(catalog.data[1]?.supportedReasoningEfforts?.map((effort) => effort.reasoningEffort)).toEqual(["low", "medium", "high"]);
     await client.listModels({});
     expect(records().map((entry) => entry.method).filter(Boolean)).toEqual(["initialize", "session/new", "session/close"]);
-    expect(records()[0]?.launchArgs).toEqual(["acp"]);
+    expect(records()[0]?.launchArgs).toEqual(["acp", "--process-per-session"]);
     expect(records().find(({ method }) => method === "initialize")?.params).toMatchObject({
       protocolVersion: 1, clientInfo: { name: "nexus" },
       clientCapabilities: { terminal: false, fs: { readTextFile: false, writeTextFile: false } }
@@ -313,6 +313,27 @@ describe("Antigravity ACP client with fake native agent", () => {
     expect(records().filter(({ method }) => method === "session/prompt")).toHaveLength(2);
     expect(JSON.stringify(onEvent.mock.calls)).not.toContain("replayed history");
     expect(onEvent.mock.calls.some(([event]) => event.method === "backend.antigravity.usage_update")).toBe(false);
+  });
+
+  it("isolates every session in its own worker and releases only the least recently used idle ones", async () => {
+    const { client, records } = setup();
+    const send = async (conversationId: string) => {
+      const turn = await client.sendUserMessage({ ...direct(), conversationId });
+      await client.waitUntilThreadIdle(turn);
+      return turn.threadId;
+    };
+    const threads: string[] = [];
+    for (const name of ["a", "b", "c", "d"]) threads.push(await send(name));
+    const closed = () => records().filter(({ method }) => method === "session/close")
+      .map(({ params }) => (params as { sessionId: string }).sessionId);
+    expect(records()[0]?.launchArgs).toContain("--process-per-session");
+    await vi.waitFor(() => expect(closed()).toEqual([threads[0]]));
+    await send("b");
+    expect(records().filter(({ method }) => method === "session/resume")).toEqual([]);
+    expect(await send("a")).toBe(threads[0]);
+    expect(records().filter(({ method }) => method === "session/resume").map(({ params }) => params))
+      .toEqual([expect.objectContaining({ sessionId: threads[0] })]);
+    await vi.waitFor(() => expect(closed()).toEqual([threads[0], threads[2]]));
   });
 
   it("emits only valid active-turn usage snapshots after turn acceptance and before completion", async () => {
@@ -364,7 +385,7 @@ describe("Antigravity ACP client with fake native agent", () => {
       await client.submitApproval({ requestKey: approval.requestKey, decision });
       await vi.waitFor(() => expect(onEvent.mock.calls.some(([event]) => event.method === "turn/completed")).toBe(true));
       expect(client.getTaskDelegationMode(owner)).toBe("unverified");
-      expect(records()[0]?.launchArgs).toEqual(policy === "never" ? ["acp", "--dangerously-skip-permissions"] : ["acp"]);
+      expect(records()[0]?.launchArgs).toEqual(policy === "never" ? ["acp", "--process-per-session", "--dangerously-skip-permissions"] : ["acp", "--process-per-session"]);
       expect(records().find(({ id }) => id === "permission")?.result).toEqual({ outcome: { outcome: "selected", optionId: choice } });
     });
 
@@ -601,7 +622,7 @@ describe("Antigravity ACP client with fake native agent", () => {
     const {client,records,onEvent} = setup("normal",policy,true);
     await client.sendUserMessage(direct());
     await vi.waitFor(() => expect(onEvent.mock.calls.some(([event])=>event.method==="turn/completed")).toBe(true));
-    expect(records()[0]?.launchArgs).toEqual(["acp","--sandbox",...(policy==="never"?["--dangerously-skip-permissions"]:[])]);
+    expect(records()[0]?.launchArgs).toEqual(["acp","--process-per-session","--sandbox",...(policy==="never"?["--dangerously-skip-permissions"]:[])]);
   });
 
   it("rejects per-turn permissions before starting ACP", async () => {
