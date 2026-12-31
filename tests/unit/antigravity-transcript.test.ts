@@ -117,6 +117,25 @@ describe("Antigravity context-only backfill", () => {
     });
   });
 
+  it("restores two rapid replies in input order when the later reply shifted onto its neighbor", async () => {
+    const { store, turn, rows } = setup();
+    turn("fast", "a", "2026-01-01T00:00:05Z", "2026-01-01T00:00:06Z");
+    turn("fast", "b", "2026-01-01T00:00:12Z", "2026-01-01T00:00:12Z");
+    store.usageAnalytics.applyAntigravityTokenUsage("default", "fast", "a", {
+      inputTokens: 40, cacheReadTokens: 50, outputTokens: 6, model: "gemini-helium"
+    });
+    const dir = brain();
+    write(dir, "fast", [
+      line(0, "2026-01-01T00:00:00Z", "USER_INPUT"),
+      line(1, "2026-01-01T00:00:02Z", "PLANNER_RESPONSE", [10, 20, 3]),
+      line(2, "2026-01-01T00:00:06Z", "USER_INPUT"),
+      line(3, "2026-01-01T00:00:08Z", "PLANNER_RESPONSE", [40, 50, 6])
+    ].join(""));
+    expect(await backfillAntigravityUsage(store.usageAnalytics, dir)).toEqual({ sessions: 1, turns: 1 });
+    expect(rows()).toMatchObject([{ input: 10, cached: 20, output: 3 }, { input: 40, cached: 50, output: 6 }]);
+    expect(await backfillAntigravityUsage(store.usageAnalytics, dir)).toEqual({ sessions: 0, turns: 0 });
+  });
+
   it("records live token events idempotently and keeps them across later snapshots", () => {
     const { store, rows } = setup();
     const add = (eventType: string, payload: object) => store.addAntigravityBackendEvent({
@@ -166,10 +185,10 @@ describe("Antigravity context-only backfill", () => {
       line(2, "2026-12-28T08:07:15Z", "PLANNER_RESPONSE", [10, 20, 3])
     ].join(""));
 
-    expect(await backfillAntigravityUsage(store.usageAnalytics, dir)).toEqual({ sessions: 2, turns: 4 });
+    expect(await backfillAntigravityUsage(store.usageAnalytics, dir)).toEqual({ sessions: 3, turns: 5 });
     expect(rows()).toEqual([
-      { turn_id: "g1", kind: "exact", input: 110, cached: 220, written: 0, output: 33, model: "gemini-4-neon" },
-      { turn_id: "g2", kind: "context_only", input: null, cached: null, written: null, output: null, model: null },
+      { turn_id: "g1", kind: "exact", input: 100, cached: 200, written: 0, output: 30, model: "gemini-4-neon" },
+      { turn_id: "g2", kind: "exact", input: 10, cached: 20, written: 0, output: 3, model: "gemini-helium" },
       { turn_id: "t1", kind: "exact", input: 10, cached: 20, written: 0, output: 3, model: "gemini-helium" },
       { turn_id: "t2", kind: "exact", input: 40, cached: 50, written: 0, output: 6, model: "gemini-helium" },
       { turn_id: "u1", kind: "exact", input: 100, cached: 10, written: 0, output: 5, model: "gemini-helium" },

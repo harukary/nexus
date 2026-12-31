@@ -51,7 +51,8 @@ function splitPromptAtTurnBoundaries(
  */
 export function assignStepsToTurns(
   steps: readonly TranscriptStep[],
-  turns: readonly AntigravityTurnWindow[]
+  turns: readonly AntigravityTurnWindow[],
+  shifted = new Set<string>()
 ): Map<string, TranscriptStep[]> {
   const rawPrompts: TranscriptStep[][] = [];
   for (const step of steps) {
@@ -89,6 +90,25 @@ export function assignStepsToTurns(
     if (best) add(best.turnId, prompt);
     else unmatched.push(prompt);
   }
+  // Whole-second timestamps can put the next input on the previous turn's end.
+  // Preserve prompt order when both short replies precede their recorded starts.
+  for (let i = 1; i < ordered.length; i++) {
+    const prev = ordered[i - 1]!;
+    const next = ordered[i]!;
+    const late = assigned.get(prev.turnId);
+    if (assigned.has(next.turnId) || !late || late.filter(s => s.type === "USER_INPUT").length !== 1 ||
+        late[0]!.atMs < prev.endMs - TOLERANCE_MS || late[0]!.atMs > next.startMs ||
+        next.startMs - late[0]!.atMs > MAX_LEAD_MS || !totalTranscriptTokens(late)) continue;
+    const early = [...unmatched].reverse().find(candidate => candidate[0]!.atMs > (ordered[i - 2]?.endMs ?? -Infinity) &&
+      candidate[0]!.atMs <= prev.startMs && prev.startMs - candidate[0]!.atMs <= MAX_LEAD_MS &&
+      candidate.at(-1)!.stepIndex < late[0]!.stepIndex && totalTranscriptTokens(candidate));
+    if (early) {
+      unmatched.splice(unmatched.indexOf(early), 1);
+      assigned.set(prev.turnId, early);
+      assigned.set(next.turnId, late);
+      shifted.add(next.turnId);
+    }
+  }
   // A reply can begin before the turn was recorded, so its prompt may not overlap. A turn that lacks
   // its initiating prompt takes the latest unmatched one just before it.
   for (const turn of ordered) {
@@ -100,7 +120,10 @@ export function assignStepsToTurns(
       return from <= turn.startMs && turn.startMs - from <= MAX_LEAD_MS &&
         !ordered.some((other) => other !== turn && other.endMs >= from && other.startMs <= turn.startMs);
     }).at(-1);
-    if (prompt) add(turn.turnId, prompt);
+    if (prompt) {
+      unmatched.splice(unmatched.indexOf(prompt), 1);
+      assigned.set(turn.turnId, [...prompt, ...(assigned.get(turn.turnId) ?? [])]);
+    }
   }
   return assigned;
 }
@@ -112,24 +135,6 @@ function sameTotals(
   return a.inputTokens === b.inputTokens &&
     a.cacheReadTokens === b.cacheReadTokens &&
     a.outputTokens === b.outputTokens;
-}
-
-/**
- * Prevents double-counting when an older backfill already absorbed this turn's tokens into an
- * adjacent exact row (for example, before boundary splitting or trailing-bleed guards existed).
- */
-function alreadyAbsorbedByExactNeighbor(
-  index: number,
-  ordered: readonly AntigravityTurnWindow[],
-  assigned: Map<string, TranscriptStep[]>,
-  targetSteps: readonly TranscriptStep[]
-): boolean {
-  for (const neighbor of [ordered[index - 1], ordered[index + 1]]) {
-    if (!neighbor || neighbor.contextOnly || !neighbor.recordedTotals) continue;
-    const combined = totalTranscriptTokens([...(assigned.get(neighbor.turnId) ?? []), ...targetSteps]);
-    if (combined && sameTotals(neighbor.recordedTotals, combined)) return true;
-  }
-  return false;
 }
 
 /**
@@ -152,7 +157,8 @@ export async function backfillAntigravityUsage(
       if (!steps) continue;
       const windows = repository.listAntigravityTurnWindows(workspaceId, backendSessionId);
       const ordered = [...windows].sort((a, b) => a.startMs - b.startMs);
-      const assigned = assignStepsToTurns(steps, ordered);
+      const shifted = new Set<string>();
+      const assigned = assignStepsToTurns(steps, ordered, shifted);
       let updated = 0;
       for (let i = 0; i < ordered.length; i++) {
         const window = ordered[i]!;
@@ -160,8 +166,20 @@ export async function backfillAntigravityUsage(
         const targetSteps = assigned.get(window.turnId) ?? [];
         const totals = totalTranscriptTokens(targetSteps);
         if (!totals) continue;
-        if (alreadyAbsorbedByExactNeighbor(i, ordered, assigned, targetSteps)) continue;
-        repository.applyAntigravityTokenUsage(workspaceId, backendSessionId, window.turnId, totals);
+        // Only replace an exact neighbor with proof of a merge or a shifted reply.
+        const neighbor = [ordered[i - 1], ordered[i + 1]].find(n => {
+          if (!n?.recordedTotals) return false;
+          const combined = totalTranscriptTokens([...(assigned.get(n.turnId) ?? []), ...targetSteps]);
+          return (combined && sameTotals(n.recordedTotals, combined)) ||
+            (n === ordered[i - 1] && shifted.has(window.turnId) && sameTotals(n.recordedTotals, totals));
+        });
+        if (neighbor) {
+          const split = totalTranscriptTokens(assigned.get(neighbor.turnId) ?? []);
+          if (!split || !neighbor.recordedTotals || sameTotals(split, neighbor.recordedTotals)) continue;
+          repository.repairAntigravityPair(workspaceId, backendSessionId, neighbor.turnId, split, window.turnId, totals);
+        } else {
+          repository.applyAntigravityTokenUsage(workspaceId, backendSessionId, window.turnId, totals);
+        }
         updated += 1;
       }
       if (updated) sessions += 1;

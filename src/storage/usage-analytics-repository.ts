@@ -2470,6 +2470,23 @@ export class UsageAnalyticsRepository {
         workspaceId, backendSessionId, turnId), "applyAntigravityTokenUsage");
   }
 
+  repairAntigravityPair(
+    workspaceId: string, sessionId: string, neighborId: string, neighbor: AntigravityTokenUsage,
+    targetId: string, target: AntigravityTokenUsage
+  ): void {
+    this.executeWithRetry(() => {
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        this.applyAntigravityTokenUsage(workspaceId, sessionId, neighborId, neighbor);
+        this.applyAntigravityTokenUsage(workspaceId, sessionId, targetId, target);
+        this.db.exec("COMMIT");
+      } catch (error) {
+        this.db.exec("ROLLBACK");
+        throw error;
+      }
+    }, "repairAntigravityPair");
+  }
+
   listAntigravityContextOnlySessions(): Array<{ workspaceId: string; backendSessionId: string }> {
     if (!this.hasAnalyticsTables()) return [];
     return this.db
