@@ -4,7 +4,7 @@ import {useQuery} from "@tanstack/react-query";
 import {File,Folder,BookOpen,Sparkles,Bot,X} from "lucide-react-native";
 import {BACKEND_LABELS,type CompletionReference} from "@nexus/client/types";
 import {NexusApiError} from "@nexus/client/client";
-import {THREAD_COMMANDS} from "@nexus/client/queueUi";
+import {completionChoices} from "@nexus/client/composerCompletion";
 import {invocationKey} from "../../utils/invocationReference";
 import {useAuth} from "../../state/authStore";
 import {useTheme} from "../../theme";
@@ -41,23 +41,24 @@ export function ComposerCompletion({conversationId,scope,hasFileScope,text,selec
   const waiting=debounced!==identity||query.isFetching||query.isPending;
   const needsWorkTarget=token.kind==="subagent"&&query.error instanceof NexusApiError&&query.error.code==="subagent_work_target_required";
   // Thread commands apply only when the slash token is the whole input.
-  const commands=token.kind==="context"&&token.start===0&&token.end===text.length?THREAD_COMMANDS.filter(item=>item.name.startsWith(token.query)):[];
+  const choices=completionChoices(waiting||query.isError?[]:query.data?.items??[],token.kind,token.query,token.start===0&&token.end===text.length);
   return <View style={{marginHorizontal:2,marginBottom:6,borderWidth:1,borderColor:colors.border.subtle,borderRadius:radius.md,backgroundColor:colors.bg.raised,overflow:"hidden"}}>
     <View style={{minHeight:36,flexDirection:"row",alignItems:"center",paddingHorizontal:10}}>
       <Text style={{flex:1,fontSize:12,color:colors.fg.secondary}}>{token.kind==="file"?L("ファイル・フォルダ","Files & folders"):token.kind==="subagent"?L("Subagent・モデル","Subagents & models"):L("コマンド・Skill・Prompt","Commands, skills & prompts")}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel={L("補完を閉じる","Dismiss suggestions")} onPress={dismiss} style={{minWidth:40,minHeight:40,alignItems:"center",justifyContent:"center"}}><X size={16} color={colors.fg.secondary}/></Pressable>
     </View>
-    {commands.map(item=><Pressable key={item.name} accessibilityRole="button" accessibilityLabel={"/"+item.name}
-      onPress={()=>onCommand("/"+item.name+(item.name==="btw"?" ":""))}
-      style={({pressed})=>({minHeight:46,paddingHorizontal:10,paddingVertical:5,justifyContent:"center",backgroundColor:pressed?colors.bg.pressed:colors.bg.raised})}>
-      <Text style={{color:colors.fg.primary,fontSize:14,fontWeight:"500"}}>/{item.name}</Text>
-      <Text numberOfLines={1} style={{color:colors.fg.secondary,fontSize:11}}>{item.description}</Text>
-    </Pressable>)}
-    {waiting?<ActivityIndicator style={{paddingBottom:12}} color={colors.fg.secondary}/>:query.isError?
+    <ScrollView keyboardShouldPersistTaps="always" style={{maxHeight:180}}>
+      {waiting?<ActivityIndicator style={{paddingBottom:12}} color={colors.fg.secondary}/>:query.isError?
       needsWorkTarget?<Text style={{padding:12,color:colors.fg.secondary,fontSize:12}}>{L("Subagentには作業ディレクトリを指定したThreadが必要です。","Subagents require a Thread with a working directory.")}</Text>:
       <Pressable accessibilityRole="button" onPress={()=>void query.refetch()} style={{padding:12}}><Text style={{color:colors.status.attention}}>{L("読み込み失敗 · 再試行","Could not load · Retry")}</Text></Pressable>:
-      <ScrollView keyboardShouldPersistTaps="always" style={{maxHeight:180}}>
-        {(query.data?.items??[]).map(item=>{
+      null}
+      {choices.map(item=>{
+          if(item.kind==="command")return <Pressable key={item.label} accessibilityRole="button" accessibilityLabel={"/"+item.label}
+            onPress={()=>onCommand("/"+item.label+(item.label==="btw"?" ":""))}
+            style={({pressed})=>({minHeight:46,paddingHorizontal:10,paddingVertical:5,justifyContent:"center",backgroundColor:pressed?colors.bg.pressed:colors.bg.raised})}>
+            <Text style={{color:colors.fg.primary,fontSize:14,fontWeight:"500"}}>/{item.label}</Text>
+            <Text numberOfLines={1} style={{color:colors.fg.secondary,fontSize:11}}>{item.description}</Text>
+          </Pressable>;
           const ref=item.reference;
           const context=!("rootId" in ref);
           const unavailable=item.kind==="subagent"?item.unavailable:undefined;
@@ -94,9 +95,9 @@ export function ComposerCompletion({conversationId,scope,hasFileScope,text,selec
             </View>
           </Pressable>;
         })}
-        {query.data?.unavailableBackends?.length?<Text style={{padding:8,color:colors.status.attention,fontSize:11}}>{L("モデル取得失敗: ","Model discovery failed: ")+query.data.unavailableBackends.map(backend=>BACKEND_LABELS[backend].short).join(", ")}</Text>:null}
-        {!query.data?.items.length&&!commands.length?<Text style={{padding:12,color:colors.fg.secondary,fontSize:12}}>{L("候補なし","No matches")}</Text>:null}
-        {query.data?.truncated?<Text style={{padding:8,color:colors.fg.secondary,fontSize:11}}>{L("検索語を追加して絞り込む","Type more to narrow results")}</Text>:null}
-      </ScrollView>}
+        {!waiting&&!query.isError&&query.data?.unavailableBackends?.length?<Text style={{padding:8,color:colors.status.attention,fontSize:11}}>{L("モデル取得失敗: ","Model discovery failed: ")+query.data.unavailableBackends.map(backend=>BACKEND_LABELS[backend].short).join(", ")}</Text>:null}
+        {!waiting&&!query.isError&&!choices.length?<Text style={{padding:12,color:colors.fg.secondary,fontSize:12}}>{L("候補なし","No matches")}</Text>:null}
+        {!waiting&&!query.isError&&query.data?.truncated?<Text style={{padding:8,color:colors.fg.secondary,fontSize:11}}>{L("検索語を追加して絞り込む","Type more to narrow results")}</Text>:null}
+      </ScrollView>
   </View>;
 }

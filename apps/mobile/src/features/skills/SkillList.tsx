@@ -1,3 +1,4 @@
+import { nameRank } from "@nexus/client/composerCompletion";
 import { type BackendKind } from "@nexus/client/types";
 import { BackendIcon } from "../../components/BackendIcon";
 import React, { useRef, useState, type ReactNode } from "react";
@@ -40,12 +41,17 @@ export function DefinitionList<T extends {name:string;description?:string|null}>
   const refreshLock=useRef(false);
   async function refresh(){if(refreshLock.current||refreshDisabled)return;refreshLock.current=true;setRefreshing(true);try{await retry();}finally{refreshLock.current=false;setRefreshing(false);}}
   const needle = search.trim().toLowerCase();
-  const visibleSections = sections.map(section => ({
-    ...section,
-    data: section.data.filter(skill =>
-      !needle || searchTerms?.(skill).toLowerCase().includes(needle) || skill.name.toLowerCase().includes(needle) || skill.description?.toLowerCase().includes(needle)
-    ),
-  })).filter(section => section.data.length > 0);
+  // Keep source headers with their rows, even when a later scope has a better match.
+  const visibleSections = sections.flatMap(section => {
+    const tiers = new Map<number, T[]>();
+    for (const item of section.data) {
+      const rank = nameRank(item.name, needle);
+      if (rank === 4 && !item.description?.toLowerCase().includes(needle) && !searchTerms?.(item).toLowerCase().includes(needle)) continue;
+      if (!tiers.has(rank)) tiers.set(rank, []);
+      tiers.get(rank)!.push(item);
+    }
+    return Array.from(tiers, ([rank, data]) => ({ ...section, rank, data }));
+  }).sort((a, b) => a.rank - b.rank);
   const text=(item:T)=><View style={styles.itemText}>
     <Text numberOfLines={1} style={{ color: colors.fg.primary, fontSize: 15, fontWeight: "600" }}>{item.name}</Text>
     {renderMeta?.(item)}

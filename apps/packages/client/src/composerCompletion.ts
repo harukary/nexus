@@ -1,3 +1,6 @@
+import type {CompletionItem} from "./types";
+import {THREAD_COMMANDS} from "./queueUi";
+
 /** Token completion never interprets an ordinary email or a slash inside an existing word. */
 export type CompletionToken = { kind:"file"|"context"|"subagent"; start:number; end:number; query:string; raw:string };
 export function completionToken(text:string,selection:{start:number;end:number}):CompletionToken|null{
@@ -25,4 +28,32 @@ export function consumeCompletion(text:string,selection:{start:number;end:number
   if(!current||current.start!==token.start||current.end!==token.end||current.raw!==token.raw)return null;
   const left=text.slice(0,token.start),right=text.slice(token.end);
   return left+(left.endsWith(" ")&&right.startsWith(" ")?right.slice(1):right);
+}
+
+/** Rank a name against a trimmed, lowercase query. Stable ties retain catalog order. */
+export function nameRank(name:string,needle:string):number{
+  if(!needle)return 0;
+  const value=name.toLowerCase();
+  if(value===needle)return 0;
+  if(value.startsWith(needle))return 1;
+  if(!value.includes(needle))return 4;
+  return ["-","_","/",":"," "].some(separator=>value.includes(separator+needle))?2:3;
+}
+
+type Suggestion=CompletionItem|{kind:"command";label:string;description:string};
+
+/** Host results may match metadata omitted from the response. Keep all of them,
+ * and retain host order within each tier, including the native file ranking. */
+export function completionChoices(items:CompletionItem[],kind:CompletionToken["kind"],query:string,commands:false):CompletionItem[];
+export function completionChoices(items:CompletionItem[],kind:CompletionToken["kind"],query:string,commands:boolean):Suggestion[];
+export function completionChoices(items:CompletionItem[],kind:CompletionToken["kind"],query:string,commands:boolean):Suggestion[]{
+  if(kind==="file")return items;
+  const needle=query.trim().toLowerCase();
+  const choices:Suggestion[]=[];
+  if(kind==="context"&&commands){
+    for(const {name,description} of THREAD_COMMANDS){
+      if(name.includes(needle)||description.toLowerCase().includes(needle))choices.push({kind:"command",label:name,description});
+    }
+  }
+  return choices.concat(items).sort((a,b)=>nameRank(a.label,needle)-nameRank(b.label,needle));
 }

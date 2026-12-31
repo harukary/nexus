@@ -71,6 +71,26 @@ describe("canonical Composer invocations",()=>{
     return {ctx,send,request,create,complete,pick,skillFile,config,configPath,common,user,project,write,skill};
   }
 
+  it("ranks /ui by name before descriptions and before truncating the catalog",async()=>{
+    const {user,common,write,create,complete}=setup();
+    const add=(name:string)=>write(path.join(user,"skills",name,"SKILL.md"),
+      `---\nname: ${name}\ndescription: UI work\n---\nUse this tool.\n`);
+    const fallback=["browser","computer","contents-creation","mobile"];
+    [...fallback,"ui-ux-design"].forEach(add);
+    const thread=await create();
+    expect((await complete(thread,"ui")).map(item=>item.label)).toEqual(["ui-ux-design",...fallback]);
+    ["ui","suite","web-ui"].forEach(add);
+    write(path.join(common,"prompts","guide.md"),"# UI notes");
+    write(path.join(common,"prompts","notes.md"),"# UI notes");
+    expect((await complete(thread," Ui ")).map(item=>item.label)).toEqual([
+      "ui","ui-ux-design","web-ui","guide","suite","notes",...fallback
+    ]);
+    for(let i=0;i<35;i++)add("a-"+i);
+    const limited=await complete(thread,"UI");
+    expect(limited).toHaveLength(30);
+    expect(limited.slice(0,3).map(item=>item.label)).toEqual(["ui","ui-ux-design","web-ui"]);
+  });
+
   it.each(["codex","claude","antigravity","opencode"] as const)("dispatches the exact ordered definitions through %s and retains only source identity in logical history",async backend=>{
     const {ctx,send,request,create,complete,pick}=setup(backend);
     const thread=await create("repo");

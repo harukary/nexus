@@ -1,3 +1,6 @@
+import {completionChoices,completionToken} from "@nexus/client/composerCompletion";
+import type {CompletionItem} from "@nexus/client/types";
+
 import {describe,expect,it} from "vitest";
 import {threadCommand} from "../../packages/client/src/queueUi";
 
@@ -13,5 +16,33 @@ describe("threadCommand",()=>{
   });
   it("leaves input with references as ordinary input",()=>{
     expect(threadCommand(input("/fork",{artifactIds:["a"]}))).toBeNull();
+  });
+});
+
+describe("merged composer choices",()=>{
+  const items=(...names:string[]):CompletionItem[]=>names.map(label=>({
+    label,kind:"skill",detail:"user",description:"UI",reference:{kind:"skill",name:label,id:label,scope:"user",revision:"test"}
+  }));
+  it("orders /ui and preserves ties without mutating the response",()=>{
+    const rows=items("browser","computer","contents-creation","mobile","ui-ux-design");
+    const token=completionToken("/ui",{start:3,end:3})!;
+    expect(completionChoices(rows,token.kind,token.query,true).map(x=>x.label))
+      .toEqual(["ui-ux-design","browser","computer","contents-creation","mobile"]);
+    expect(rows[0]?.label).toBe("browser");
+  });
+  it("interleaves local commands only for standalone slash tokens",()=>{
+    expect(completionChoices(items("web-com","com"),"context"," COM ",true).map(x=>x.label))
+      .toEqual(["com","compact","web-com"]);
+    expect(completionChoices(items("thread-tools"),"context","thread",true).map(x=>x.label))
+      .toEqual(["thread-tools","new","fork","btw"]);
+    expect(completionChoices([],"context","new",false)).toEqual([]);
+  });
+  it("ranks returned subagents above detail-only matches",()=>{
+    const agents:CompletionItem[]=["helper","cli:review"].map(label=>({
+      kind:"subagent",label,detail:"review",description:null,
+      reference:{kind:"subagent",selection:{kind:"named",scope:"user",name:label,revision:"test"}}
+    }));
+    expect(completionChoices(agents,"subagent","review",true).map(x=>x.label))
+      .toEqual(["cli:review","helper"]);
   });
 });

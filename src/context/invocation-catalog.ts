@@ -36,6 +36,16 @@ type Definition={kind:"skill";scope:InvocationScope;id:string;name:string;skill:
 export const MAX_INVOCATIONS=20;
 const MAX_INVOCATION_BYTES=256*1024;
 
+/** Rank a name against a trimmed, lowercase query. Stable ties retain catalog order. */
+export function nameRank(name:string,needle:string):number{
+  if(!needle)return 0;
+  const value=name.toLowerCase();
+  if(value===needle)return 0;
+  if(value.startsWith(needle))return 1;
+  if(!value.includes(needle))return 4;
+  return ["-","_","/",":"," "].some(separator=>value.includes(separator+needle))?2:3;
+}
+
 /** Explicit invocations are source snapshots, not backend-specific slash commands.
  * Only the definition body is copied; associated files remain ordinary filesystem
  * access subject to the executing backend's permissions.
@@ -107,21 +117,26 @@ export class InvocationCatalog {
 
   complete(root:RegisteredProjectRoot|null,backend:BackendKind,query:string){
     const needle=query.trim().toLowerCase();
-    const definitions=this.definitions(root,backend).filter(d=>!d.problem&&
-      (d.name.toLowerCase().includes(needle)||(d.kind==="skill"&&d.skill.description?.toLowerCase().includes(needle))));
     const priority:Record<InvocationScope,number>={repository:0,user:1,common:2};
-    definitions.sort((a,b)=>a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name)||priority[a.scope]-priority[b.scope]);
+    // Prompt descriptions are available only after a validated read. Defer those
+    // reads until all name matches have had a chance to fill the result window.
+    const definitions=this.definitions(root,backend).filter(d=>!d.problem)
+      .map(d=>({definition:d,rank:nameRank(d.name,needle)}))
+      .filter(({definition:d,rank})=>rank<4||d.kind==="prompt"||d.skill.description?.toLowerCase().includes(needle));
+    definitions.sort(({definition:a,rank:x},{definition:b,rank:y})=>x-y||
+      a.kind.localeCompare(b.kind)||a.name.localeCompare(b.name)||priority[a.scope]-priority[b.scope]);
     const items=[];
-    for(const definition of definitions){
-      if(items.length===30)break;
+    for(const {definition,rank} of definitions){
       try{
         const {reference,content}=this.read(definition,root);
-        items.push({kind:reference.kind,label:reference.name,detail:reference.scope,
-          description:definition.kind==="skill"?definition.skill.description:
-            (/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content)?.[1]?.match(/^description:[ \t]*(.+)$/m)?.[1]?.trim()??content.match(/^#{1,3}[ \t]+(.+)$/m)?.[1]?.trim()??null)?.slice(0,500)??null,reference});
+        const description=definition.kind==="skill"?definition.skill.description:
+          (/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content)?.[1]?.match(/^description:[ \t]*(.+)$/m)?.[1]?.trim()??content.match(/^#{1,3}[ \t]+(.+)$/m)?.[1]?.trim()??null)?.slice(0,500)??null;
+        if(rank===4&&!description?.toLowerCase().includes(needle))continue;
+        if(items.length===30)return {items,truncated:true};
+        items.push({kind:reference.kind,label:reference.name,detail:reference.scope,description,reference});
       }catch{/* Ineligible source definitions remain visible in Context management, not completion. */}
     }
-    return {items,truncated:definitions.length>30};
+    return {items,truncated:false};
   }
 
   resolve(root:RegisteredProjectRoot|null,backend:BackendKind,refs:DefinitionInvocationRef[]):ResolvedInvocation[]{

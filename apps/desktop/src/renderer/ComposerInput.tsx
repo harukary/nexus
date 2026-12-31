@@ -6,8 +6,8 @@ import { unwrap, type HostStatus } from "../shared/bridge";
 import { threadKey } from "./useThreadSync";
 import { Modal } from "./Modal";
 import {AttachmentChip} from "./AttachmentChip";
-import {completionToken,consumeCompletion} from "@nexus/client/composerCompletion";
-import {threadCommand,THREAD_COMMANDS} from "@nexus/client/queueUi";
+import {completionChoices,completionToken,consumeCompletion} from "@nexus/client/composerCompletion";
+import {threadCommand} from "@nexus/client/queueUi";
 
 export {emptyInput} from "./composerDraft";
 export const hasInput=(input:ConversationInput)=>!!input.text.trim()||!!input.invocations?.length;
@@ -41,7 +41,7 @@ export function ReferencePicker({host,threadId,input,selected,close}:{host:HostS
     <div className="completion-list">
       {results.isLoading&&<p className="empty-small">Loading…</p>}
       {results.isError&&<p className="error">Could not load references. <button onClick={()=>void results.refetch()}>Retry</button></p>}
-      {results.data?.items.map((item,i)=>{
+      {results.data&&completionChoices(results.data.items,kind,query,false).map((item,i)=>{
         const isFile=item.kind==="file"||item.kind==="directory";
         const unavailable=item.kind==="subagent"&&!!item.unavailable;
         const ref=item.reference;
@@ -89,8 +89,8 @@ export function ComposerTextInput({host,threadId,input,change,hasFileScope,edita
  const ready=visible&&debounced===identity&&!!results.data&&!results.isError;
  const candidates=ready?results.data?.items.filter(item=>appendCompletion(input,item)!==null)??[]:[];
  // Thread commands apply only when the slash token is the whole input.
- const commands=token?.kind==="context"&&token.start===0&&token.end===input.text.length?THREAD_COMMANDS.filter(item=>item.name.startsWith(token.query)):[];
- const total=commands.length+candidates.length;
+ const choices=token?completionChoices(candidates,token.kind,token.query,token.start===0&&token.end===input.text.length):[];
+ const total=choices.length;
  const active=Math.min(index,Math.max(0,total-1));
  const selectCommand=(name:string)=>{
    const text="/"+name+(name==="btw"?" ":"");
@@ -111,8 +111,14 @@ export function ComposerTextInput({host,threadId,input,change,hasFileScope,edita
  return <div className="composer-text-anchor">
    {visible&&<div id={listId} className="inline-completion" role="listbox" aria-label="Reference suggestions">
      <div className="completion-heading">{token.kind==="file"?"Files & folders":token.kind==="context"?"Commands, skills & prompts":"Subagents"}</div>
-     {commands.map((item,i)=><button id={listId+"-"+i} role="option" aria-selected={i===active} className={"completion-row "+(i===active?"selected":"")} key={"command:"+item.name} onMouseDown={e=>e.preventDefault()} onClick={()=>selectCommand(item.name)}><span><strong>/{item.name}</strong><small>{item.description}</small></span></button>)}
-     {!ready&&!results.isError?<p className="meta">Searching…</p>:results.isError?<button onMouseDown={e=>e.preventDefault()} onClick={()=>void results.refetch()}>Could not load · Retry</button>:candidates.length?candidates.map((item,i)=><button id={listId+"-"+(commands.length+i)} role="option" aria-selected={commands.length+i===active} className={"completion-row "+(commands.length+i===active?"selected":"")} key={item.kind+":"+item.label+":"+i} onMouseDown={e=>e.preventDefault()} onClick={()=>select(item)}><span><strong>{item.label}</strong><small>{item.detail}</small>{"description" in item&&item.description&&<small>{item.description}</small>}</span></button>):commands.length?null:<p className="meta">No available matches</p>}
+     {choices.map((item,i)=><button id={listId+"-"+i} role="option" aria-selected={i===active}
+       className={"completion-row "+(i===active?"selected":"")} key={item.kind+":"+item.label+":"+i}
+       onMouseDown={e=>e.preventDefault()} onClick={()=>item.kind==="command"?selectCommand(item.label):select(item)}>
+       <span><strong>{item.kind==="command"?"/":""}{item.label}</strong>
+         {item.kind!=="command"&&<small>{item.detail}</small>}
+         {"description" in item&&item.description&&<small>{item.description}</small>}</span>
+     </button>)}
+     {!ready&&!results.isError?<p className="meta">Searching…</p>:results.isError?<button onMouseDown={e=>e.preventDefault()} onClick={()=>void results.refetch()}>Could not load · Retry</button>:!total&&<p className="meta">No available matches</p>}
    </div>}
    <textarea ref={ref} aria-label="Message" placeholder={host.state==="connected"?"Message Nexus…":host.name+" is not connected. Sending resumes after it reconnects."} value={input.text} rows={3} maxLength={200000} disabled={!editable} aria-expanded={visible} aria-controls={visible?listId:undefined} aria-activedescendant={visible&&total?listId+"-"+active:undefined} onFocus={e=>{setFocused(true);syncCaret(e.currentTarget);}} onBlur={()=>setFocused(false)} onSelect={e=>syncCaret(e.currentTarget)} onPaste={e=>{const files=Array.from(e.clipboardData.files);if(files.length&&pasteFiles){e.preventDefault();pasteFiles(files);}}} onCompositionStart={()=>setComposing(true)} onCompositionEnd={e=>{setComposing(false);syncCaret(e.currentTarget);}} onChange={e=>{change({...input,text:e.target.value});syncCaret(e.currentTarget);}} onKeyDown={e=>{
      if(e.nativeEvent.isComposing||composing||e.keyCode===229)return;
@@ -120,7 +126,7 @@ export function ComposerTextInput({host,threadId,input,change,hasFileScope,edita
      if(!visible)return;
      if(e.key==="Escape"){e.preventDefault();setDismissed(identity);}
      else if(total&&(e.key==="ArrowDown"||e.key==="ArrowUp")){e.preventDefault();setIndex((active+(e.key==="ArrowDown"?1:-1)+total)%total);}
-     else if(total&&e.key==="Enter"&&!e.shiftKey&&!e.altKey){e.preventDefault();if(active<commands.length)selectCommand(commands[active]!.name);else select(candidates[active-commands.length]!);}
+     else if(total&&e.key==="Enter"&&!e.shiftKey&&!e.altKey){e.preventDefault();const item=choices[active]!;if(item.kind==="command")selectCommand(item.label);else select(item);}
    }}/>
  </div>;
 }
