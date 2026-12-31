@@ -35,7 +35,7 @@ export function createBackendConversationForwarder(deps: {
     botId: string;
     conversationId: string;
     backend: BackendKind;
-  }) => Pick<SessionTurnOverrides, "mcp" | "skills" | "opencodePermissions"> | undefined;
+  }) => Pick<SessionTurnOverrides, "botHome" | "mcp" | "skills" | "opencodePermissions"> | undefined;
   scheduleMonitoringTurnExecution: (input: {
     conversationId: string;
     threadId: string;
@@ -144,6 +144,7 @@ export function createBackendConversationForwarder(deps: {
     const effectiveOverrides: SessionTurnOverrides | undefined = botHomeOverrides
       ? {
           ...input.overrides,
+          ...(botHomeOverrides.botHome ? { botHome: botHomeOverrides.botHome } : {}),
           ...(botHomeOverrides.mcp && !input.overrides?.mcp ? { mcp: botHomeOverrides.mcp } : {}),
           ...(botHomeOverrides.skills && !input.overrides?.skills ? { skills: botHomeOverrides.skills } : {}),
           ...(botHomeOverrides.opencodePermissions && !input.overrides?.opencodePermissions

@@ -41,7 +41,7 @@ import { registerConversationRoutes } from "./routes/conversation-routes.js";
 import { registerBotRoutes } from "./routes/bot-routes.js";
 import { BotService } from "../../bots/service.js";
 import { resolveBotHomeToolOverrides } from "../../bots/home-tool-profile.js";
-import { resolveBotHomeCwd } from "../../bots/paths.js";
+import { ensureClaudeBotSkillsLink, resolveBotHomeCwd } from "../../bots/paths.js";
 import { BotAgentService } from "../../bots/agent-service.js";
 import { BotWakeRuntime } from "../../bots/wake-runtime.js";
 import { resolveNexusContextHome } from "../../context/shared-context-policy.js";
@@ -342,7 +342,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
     resolveBotHomeToolOverrides: ({ botId, backend }) => {
       const bot = deps.store.bots.getBot(WORKSPACE_ID, botId);
       if (!bot || bot.status === "deleted") return undefined;
-      return resolveBotHomeToolOverrides({
+      const overrides = resolveBotHomeToolOverrides({
         bot,
         backend,
         nexusHome,
@@ -359,6 +359,10 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
         antigravitySharedMcpServers: () =>
           readPublishedAntigravityAcpMcp(sharedContextSync.userSourceRoot, nexusHome, antigravityHome)
       });
+      if (backend === "antigravity") return overrides;
+      const botHome = resolveBotHomeCwd(botContextHome, bot.slug);
+      if (backend === "claude") ensureClaudeBotSkillsLink(botHome);
+      return { ...overrides, botHome };
     },
     scheduleMonitoringTurnExecution,
     logSystemEvent

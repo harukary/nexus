@@ -1,6 +1,8 @@
 import { sideQuestionPrompt } from "../side-question.js";
 import type { ApprovalCapabilities, ApprovalSubmission } from "../../approval/capabilities.js";
 import path from "node:path";
+import fs from "node:fs";
+import os from "node:os";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -21,7 +23,9 @@ import type {
   ThreadRunState,
   BackendTurnObservation
 } from "../contract.js";
-import { allowsUnrestrictedExecution } from "./permission-rules.js";
+import { allowsUnrestrictedExecution, matchesPermissionPattern, type OpencodePermissionRule } from "./permission-rules.js";
+import { isWithinRoot } from "../../projects/workspace-reader.js";
+import { skillDirectoryNames } from "../skill-paths.js";
 import type {
   BackendProviderAuthMethod,
   BackendProviderCatalog,
@@ -58,26 +62,28 @@ const quotaFailureRe = /^(?:insufficient_quota|You exceeded your current quota|F
 const fatalRetryMessageRe =
   /(insufficient balance|no resource package|please recharge|free usage exceeded|free limit reached|subscribe to go)/i;
 
-type SessionInfo = { id: string; directory: string };
-
-const sessionInfoSchema = z.object({
+const permissionRulesSchema = z.array(z.object({ action: z.string(), resource: z.string(), effect: z.string() }));
+const sessionPermissionsSchema = z.object({ agent: z.string().nullish(), permissions: permissionRulesSchema.nullish() });
+const sessionInfoSchema = sessionPermissionsSchema.extend({
   id: z.string(),
   location: z.object({ directory: z.string() }).passthrough()
 });
-
-const permissionRulesSchema = z.array(z.object({ action: z.string(), resource: z.string(), effect: z.string() }));
-const sessionPermissionsSchema = z.object({ agent: z.string().nullish(), permissions: permissionRulesSchema.nullish() });
 const agentPermissionsSchema = z.array(z.object({ id: z.string(), permissions: permissionRulesSchema }));
+const skillCatalogSchema = z.array(z.object({ id: z.string(), path: z.string() }));
 const AGENT_LIST_ATTEMPTS = 5;
 const AGENT_LIST_RETRY_MS = 1_000;
 
-function parseSessionInfo(raw: unknown): SessionInfo {
+function parseSessionInfo(raw: unknown) {
   const parsed = sessionInfoSchema.parse(raw);
   return {
     id: parsed.id,
-    directory: parsed.location.directory
+    directory: parsed.location.directory,
+    agent: parsed.agent,
+    permissions: parsed.permissions
   };
 }
+
+type SessionInfo = ReturnType<typeof parseSessionInfo>;
 
 const sessionStatusSchema = z.record(
   z.string(),
@@ -349,6 +355,7 @@ export class OpencodeClient implements AgentConversationClient {
       args: string[];
       cwd: string;
       env: NodeJS.ProcessEnv;
+      isolatePersonalSkills?: boolean;
       resolveSessionBinding: (input: {
         workspaceId: string;
         conversationId: string;
@@ -416,10 +423,12 @@ export class OpencodeClient implements AgentConversationClient {
       let sessionId = existingBinding?.threadId ?? null;
       let generation = sessionId ? this.sessionGenerations.get(sessionId) ?? 0 : 0;
 
-      const sessionPermissions = this.validateOpencodePermissions(input.overrides);
+      const requestedPermissions = this.validateOpencodePermissions(input.overrides);
+      let existingSession: SessionInfo | undefined;
       if (sessionId) {
         const sessionDirectory = existingBinding?.directory ?? this.getKnownSessionDirectory(input.workspaceId, sessionId) ?? directory;
         const existing = await this.getSession(sessionId);
+        existingSession = existing;
         this.assertSessionGeneration(sessionId, generation);
         const resolvedDirectory = existing.directory ?? sessionDirectory;
         this.rememberSessionDirectory(sessionId, resolvedDirectory);
@@ -441,6 +450,9 @@ export class OpencodeClient implements AgentConversationClient {
           directory: resolvedDirectory
         };
       } else {
+        const sessionPermissions = this.opts.isolatePersonalSkills
+          ? await this.isolatedSkillPermissions(directory, this.defaultAgent, requestedPermissions ?? [], input.overrides?.botHome)
+          : requestedPermissions;
         const created = await this.request("/session", {
           method: "POST",
           json: {
@@ -490,6 +502,21 @@ export class OpencodeClient implements AgentConversationClient {
         this.assertSessionGeneration(sessionId, generation);
         if (!idle || this.sessionState.get(sessionId)?.activeTurnId || this.compactingSessions.has(sessionId)) {
           throw new BackendTurnConflictError("busy");
+        }
+        if (this.opts.isolatePersonalSkills && existingSession) {
+          const previous = existingSession.permissions ?? [];
+          const rules = [
+            ...previous.filter((rule) => rule.action !== "skill"),
+            ...(requestedPermissions?.filter((rule) => rule.action === "skill") ?? [])
+          ];
+          const permissions = await this.isolatedSkillPermissions(
+            promptDirectory, existingSession.agent ?? this.defaultAgent, rules, input.overrides?.botHome
+          );
+          this.assertSessionGeneration(sessionId, generation);
+          if (!isDeepStrictEqual(permissions, previous)) {
+            await this.request(`/session/${encodeURIComponent(sessionId)}`, { method: "PATCH", json: { permissions } });
+            this.assertSessionGeneration(sessionId, generation);
+          }
         }
       }
       return this.executePrompt({
@@ -1194,6 +1221,7 @@ export class OpencodeClient implements AgentConversationClient {
     this.serverPassword = serverPassword;
     const spawnEnv: NodeJS.ProcessEnv = {
       ...this.opts.env,
+      ...(this.opts.isolatePersonalSkills ? { OPENCODE_DISABLE_CLAUDE_CODE_PROMPT: "1" } : {}),
       OPENCODE_SERVER_PASSWORD: serverPassword
     };
     const child = spawn(this.opts.command, this.opts.args, {
@@ -2018,6 +2046,44 @@ export class OpencodeClient implements AgentConversationClient {
         throw new BackendSessionUnavailableError("OpenCode native session not found",{cause:error});
       throw error;
     }
+  }
+
+  private async isolatedSkillPermissions(
+    directory: string, agentId: string, rules: OpencodePermissionRule[], botHome?: string
+  ): Promise<OpencodePermissionRule[]> {
+    // The resident server can return empty catalogs while it initializes this cwd.
+    const own = botHome && path.join(botHome, ".agents", "skills");
+    const ownNames = own ? skillDirectoryNames(own) : [];
+    const home = path.resolve(this.opts.env.HOME || os.homedir());
+    const personal = [...new Set([home, fs.realpathSync.native(home)])].flatMap((root) => [
+      path.join(root, ".agents", "skills"),
+      path.join(root, ".claude", "skills"),
+      path.join(root, ".claude", "commands")
+    ]);
+    for (let attempt = 0; attempt < AGENT_LIST_ATTEMPTS; attempt += 1) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, AGENT_LIST_RETRY_MS));
+      const agents = agentPermissionsSchema.parse(await this.request("/agent", { method: "GET", directory }));
+      if (!agents.length) continue;
+      const agent = agents.find((item) => item.id === agentId);
+      if (!agent) break;
+      const skills = skillCatalogSchema.parse(await this.request("/skill", { method: "GET", directory }));
+      // Give the native watcher time to register a Skill written by the last Home turn.
+      if (attempt + 1 < AGENT_LIST_ATTEMPTS && ownNames.some((name) => !skills.some((skill) => skill.id === name))) continue;
+      const nativeRules = [...agent.permissions, ...rules.filter((rule) => rule.action !== "skill")].reverse();
+      const narrowedRules = [...agent.permissions, ...rules].reverse();
+      const skillRules: OpencodePermissionRule[] = [{ action: "skill", resource: "*", effect: "deny" }];
+      for (const skill of skills) {
+        const fileSkill = path.isAbsolute(skill.path);
+        if (/[*?]/.test(skill.id) || (fileSkill && personal.some((root) => isWithinRoot(root, skill.path)))) continue;
+        const ownSkill = own && fileSkill && isWithinRoot(own, skill.path);
+        const effective = (ownSkill ? nativeRules : narrowedRules).find((rule) =>
+          matchesPermissionPattern(rule.action, "skill") && matchesPermissionPattern(rule.resource, skill.id)
+        )?.effect ?? "ask";
+        if (effective !== "deny") skillRules.push({ action: "skill", resource: skill.id, effect: effective });
+      }
+      return [...rules.filter((rule) => rule.action !== "skill"), ...skillRules];
+    }
+    throw new BackendMessageNotSentError("opencode skill permissions unavailable");
   }
 
   private async dispatchMissedCompletedMessages(sessionId: string): Promise<void> {

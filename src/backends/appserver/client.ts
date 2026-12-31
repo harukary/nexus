@@ -2,6 +2,13 @@ import type { ApprovalCapabilities, ApprovalSubmission } from "../../approval/ca
 import { SIDE_QUESTION_TIMEOUT_MS, sideQuestionPrompt } from "../side-question.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { assertSyncPathWithinRoot } from "../../context/sync-tree.js";
+import { isWithinRoot } from "../../projects/workspace-reader.js";
+import { skillDirectoryNames } from "../skill-paths.js";
 import { CodexAssistantStream } from "../codex/assistant-stream.js";
 import { codexToolPreview, type ToolPreview } from "../work-preview.js";
 import { getNestedRecord, pickString } from "../../core/payload.js";
@@ -281,6 +288,7 @@ interface StdioClientOptions {
   args: string[];
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  isolatedHome?: string;
   /** Host-owned selection for sends without an explicit Thread model.
    * Standalone native callers can omit it and leave selection to Codex. */
   resolveDefaultModel?: () => Promise<string> | string;
@@ -422,9 +430,9 @@ export class StdioAppServerClient implements AppServerClient {
 
     let threadId: string;
     try {
-      const sessionConfig = await this.sessionToolConfig(input.overrides);
+      const { config: sessionConfig, hasPersonalSkills } = await this.sessionToolConfig(input.overrides);
       model=input.overrides?.model ?? await this.options.resolveDefaultModel?.();
-      threadId = await this.getOrCreateThread(input.workspaceId,input.conversationId,model??null,input.overrides?.cwd,sessionConfig);
+      threadId = await this.getOrCreateThread(input.workspaceId,input.conversationId,model??null,input.overrides?.cwd,sessionConfig,hasPersonalSkills);
       if (input.requireStart) {
         const state = await this.getThreadRunState({ threadId });
         if (state.running || state.compacting) throw new BackendTurnConflictError("busy");
@@ -498,14 +506,14 @@ export class StdioAppServerClient implements AppServerClient {
     return error;
   }
 
-  private async resumeThreadById(threadId: string, timeoutMs?: number): Promise<{ threadId: string }> {
+  private async resumeThreadById(threadId: string, timeoutMs?: number, toolConfig = this.toolConfigByThread.get(threadId)): Promise<{ threadId: string }> {
     const developerInstructions = this.getDeveloperInstructions();
     const provider = this.options.env?.[OPENROUTER_API_KEY_ENV]?.trim()
       ? this.modelProviderByThread.get(threadId) ?? await this.readThreadModelProvider(threadId)
       : null;
     const config = {
       ...(provider === OPENROUTER_PROVIDER_ID ? openRouterCodexConfig() : {}),
-      ...this.toolConfigByThread.get(threadId)
+      ...toolConfig
     };
     const threadResumeParams = {
       threadId,
@@ -547,7 +555,8 @@ export class StdioAppServerClient implements AppServerClient {
     if (!threadId) {
       throw new Error(`conversation thread not found for conversationId: ${input.conversationId}`);
     }
-    this.rememberToolConfig(threadId, await this.sessionToolConfig(input.overrides));
+    const { config } = await this.sessionToolConfig(input.overrides);
+    this.rememberToolConfig(threadId, config);
 
     let lastError: unknown = null;
     for (let attempt = 1; attempt <= this.threadRecoveryMaxAttempts; attempt += 1) {
@@ -1255,9 +1264,19 @@ export class StdioAppServerClient implements AppServerClient {
       return;
     }
 
-    const child = spawn(this.options.command, this.options.args, {
+    let args = this.options.args;
+    let env = this.options.env;
+    const isolatedHome = this.options.isolatedHome;
+    if (isolatedHome) {
+      assertSyncPathWithinRoot(path.dirname(path.dirname(isolatedHome)), isolatedHome);
+      fs.mkdirSync(isolatedHome, { recursive: true, mode: 0o700 });
+      const home = env?.HOME || os.homedir();
+      args = ["-c", `shell_environment_policy.set.HOME=${JSON.stringify(home)}`, ...args];
+      env = { ...(env ?? process.env), HOME: isolatedHome };
+    }
+    const child = spawn(this.options.command, args, {
       cwd: this.options.cwd,
-      env: this.options.env,
+      env,
       stdio: "pipe"
     });
 
@@ -1671,20 +1690,47 @@ export class StdioAppServerClient implements AppServerClient {
     else this.toolConfigByThread.delete(threadId);
   }
 
-  private async sessionToolConfig(overrides?: SessionTurnOverrides): Promise<Record<string, unknown>> {
+  private async sessionToolConfig(overrides?: SessionTurnOverrides): Promise<{ config: Record<string, unknown>; hasPersonalSkills: boolean }> {
     const servers = validateCodexDisabledMcpServers(overrides?.mcp);
     const config: Record<string, unknown> = servers.length > 0
       ? { mcp_servers: Object.fromEntries(servers.map((name) => [name, { enabled: false }])) }
       : {};
     const filter = overrides?.skills;
-    if (filter) {
-      const listed = (await this.listSkills(overrides?.cwd ? { cwd: overrides.cwd } : {})).flatMap((entry) => entry.skills);
+    const ownSkills = overrides?.botHome && path.join(overrides.botHome, ".agents", "skills");
+    const cwd = overrides?.cwd ?? this.options.cwd;
+    const personalSkills = this.personalProjectSkills(cwd);
+    const listed = (filter || ownSkills || personalSkills)
+      ? (await this.listSkills({
+        ...(cwd ? { cwd } : {}),
+        ...(ownSkills || personalSkills ? { forceReload: true } : {})
+      })).flatMap((entry) => entry.skills)
+      : [];
+    // Codex reports the resolved SKILL.md path for linked personal Skills.
+    const personalFiles = new Set(personalSkills ? skillDirectoryNames(personalSkills)
+      .map((name) => fs.realpathSync.native(path.join(personalSkills, name, "SKILL.md"))) : []);
+    const personal = new Set(listed.filter((skill) => personalSkills && (
+      isWithinRoot(personalSkills, skill.path) || personalFiles.has(skill.path)
+    )).map((skill) => skill.path));
+    if (filter || personal.size) {
       // This array replaces the configured one, so Skills already disabled there stay listed.
       config.skills = { config: listed
-        .filter((skill) => !skill.enabled || filter.deny?.includes(skill.name) || (filter.allow && !filter.allow.includes(skill.name)))
+        .filter((skill) => !skill.enabled || personal.has(skill.path) || (filter && (
+          !(ownSkills && skill.scope === "repo" && isWithinRoot(ownSkills, skill.path))
+          && (filter.deny?.includes(skill.name) || (filter.allow && !filter.allow.includes(skill.name)))
+        )))
         .map((skill) => ({ path: skill.path, enabled: false })) };
     }
-    return config;
+    return { config, hasPersonalSkills: personal.size > 0 };
+  }
+
+  /** HOME can also be the cwd or a repository root, in which case Codex sees its Skills as project Skills. */
+  private personalProjectSkills(cwd?: string): string | undefined {
+    if (!this.options.isolatedHome || !cwd) return;
+    const home = fs.realpathSync.native(this.options.env?.HOME || os.homedir());
+    const directory = fs.realpathSync.native(cwd);
+    if (directory === home || (isWithinRoot(home, directory) && fs.existsSync(path.join(home, ".git")))) {
+      return path.join(home, ".agents", "skills");
+    }
   }
 
   private async getOrCreateThread(
@@ -1692,7 +1738,8 @@ export class StdioAppServerClient implements AppServerClient {
     conversationId: string,
     model: string | null,
     cwd?: string,
-    toolConfig: Record<string, unknown> = {}
+    toolConfig: Record<string, unknown> = {},
+    hasPersonalSkills = false
   ): Promise<string> {
     const wantsOpenRouter = isOpenRouterModel(model);
     if (wantsOpenRouter && !this.options.env?.[OPENROUTER_API_KEY_ENV]?.trim()) {
@@ -1700,16 +1747,29 @@ export class StdioAppServerClient implements AppServerClient {
     }
     const existing = this.getExistingThreadId(workspaceId, conversationId);
     if (existing) {
-      this.rememberToolConfig(existing, toolConfig);
+      const reloadSkills = hasPersonalSkills && !isDeepStrictEqual(this.toolConfigByThread.get(existing), toolConfig);
+      if (reloadSkills) {
+        const state = await this.getThreadRunState({ threadId: existing });
+        if (state.running || state.compacting) throw new BackendTurnConflictError("busy");
+        await this.request("thread/unsubscribe", { threadId: existing });
+      }
+      if (!reloadSkills) this.rememberToolConfig(existing, toolConfig);
       if (wantsOpenRouter || this.options.env?.[OPENROUTER_API_KEY_ENV]?.trim()) {
         const provider = this.modelProviderByThread.get(existing) ?? await this.readThreadModelProvider(existing);
         this.modelProviderByThread.set(existing, provider);
         if ((provider === OPENROUTER_PROVIDER_ID) !== wantsOpenRouter) {
           throw new Error(`codex model provider changed for conversation ${conversationId}; start a new conversation`);
         }
-        if (provider === OPENROUTER_PROVIDER_ID && !this.providerConfigLoadedByThread.has(existing)) {
+        if (!reloadSkills && provider === OPENROUTER_PROVIDER_ID && !this.providerConfigLoadedByThread.has(existing)) {
           await this.resumeThreadById(existing, this.threadStartTimeoutMs);
         }
+      }
+      if (reloadSkills) {
+        const resumed = await this.resumeThreadById(existing, this.threadStartTimeoutMs, toolConfig);
+        if (resumed.threadId !== existing) {
+          throw new ExistingConversationThreadUnavailableError(conversationId, existing, "resume returned a different native thread");
+        }
+        this.rememberToolConfig(existing, toolConfig);
       }
       return existing;
     }

@@ -51,6 +51,8 @@ export interface SessionTurnOverrides {
   approvalPolicy?: "untrusted" | "on-failure" | "on-request" | "never";
   reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
   cwd?: string;
+  /** Canonical, authenticated Bot Home directory, supplied for Home turns only. */
+  botHome?: string;
   sandboxMode?: "read-only" | "workspace-write" | "danger-full-access";
   mcp?: SessionMcpOverrides;
   skills?: SessionSkillFilter;

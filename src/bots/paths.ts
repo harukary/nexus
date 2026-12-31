@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { assertSyncPathWithinRoot } from "../context/sync-tree.js";
 
 const BOT_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 
@@ -36,4 +37,22 @@ export function ensureBotHomeDir(contextHome: string, slug: string): string {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
   return resolveBotHomeCwd(contextHome, slug);
+}
+
+export function ensureClaudeBotSkillsLink(botHome: string): void {
+  const source = path.join(botHome, ".agents", "skills");
+  const claude = path.join(botHome, ".claude");
+  const link = path.join(claude, "skills");
+  assertSyncPathWithinRoot(botHome, source);
+  assertSyncPathWithinRoot(botHome, claude);
+  fs.mkdirSync(claude, { recursive: true, mode: 0o700 });
+  const target = "../.agents/skills";
+  try {
+    fs.symlinkSync(target, link, "dir");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (!fs.lstatSync(link).isSymbolicLink() || path.resolve(claude, fs.readlinkSync(link)) !== source) {
+      throw new Error("bot_home_claude_skills_link_conflict");
+    }
+  }
 }

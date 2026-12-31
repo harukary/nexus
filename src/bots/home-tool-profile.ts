@@ -141,7 +141,7 @@ const BACKEND_HOME_TOOL_CAPABILITIES: Record<BackendKind, BotHomeToolBackendCapa
     mcpControl: "per_server",
     skillControl: "full",
     appliesOn: "next_session",
-    note: "Applies per-session permission rules on new Home sessions. Skill rules remove denied skill guidance from prompt context; MCP rules deny excluded configured servers by tool prefix (MCP schema token reduction unverified)."
+    note: "Refreshes Skill permission rules before Home turns. When a Home session starts, MCP rules deny excluded configured servers by tool prefix (MCP schema token reduction unverified)."
   }
 };
 

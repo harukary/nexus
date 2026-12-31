@@ -490,6 +490,7 @@ async function bootstrap(): Promise<void> {
       args: env.CODEX_APP_SERVER_ARGS.split(/\s+/).filter((v) => v.length > 0),
       cwd: workspaceDir,
       env: codexEnv,
+      isolatedHome: path.join(env.NEXUS_HOME, "runtime", "codex-process-home"),
       resolveDefaultModel: async ():Promise<string> => {
         const configured=store.getSettings().model.trim();
         if(configured)return configured;
@@ -594,6 +595,7 @@ async function bootstrap(): Promise<void> {
         args: env.OPENCODE_SERVE_ARGS.split(/\s+/).filter((value) => value.length > 0),
         cwd: workspaceDir,
         env: opencodeEnv,
+        isolatePersonalSkills: true,
         resolveSessionBinding: ({ workspaceId, conversationId }) => {
           const binding = backendSessionStore.getBackendSession({ workspaceId, conversationId, backendKind: "opencode" });
           return binding
@@ -706,6 +708,7 @@ async function bootstrap(): Promise<void> {
         command: env.CLAUDE_COMMAND,
         cwd: workspaceDir,
         env: claudeEnv,
+        isolatePersonalSkills: true,
         defaultModel: () => loadNexusConfig({ nexusHome: env.NEXUS_HOME }).config?.backends.claude.model || env.CLAUDE_MODEL_PRIMARY,
         allowedTools: parseDelimitedList(env.CLAUDE_ALLOWED_TOOLS),
         additionalDirectories: parseDelimitedList(env.CLAUDE_ADDITIONAL_DIRECTORIES),

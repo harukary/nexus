@@ -8,6 +8,10 @@ import { CheckpointClock } from "../../stream/checkpoint.js";
 import { allowsToolResult, allowsToolTarget, makeToolPreview, type ToolPreview } from "../work-preview.js";
 import { BackendMessageNotSentError, BackendTurnConflictError, ApprovalContextMissingError } from "../send-error.js";
 import path from "node:path";
+import fs from "node:fs";
+import os from "node:os";
+import { claudeSkillNames, personalClaudeSkillNames } from "./skill-settings.js";
+import { skillDirectoryNames } from "../skill-paths.js";
 
 import type { BackendSessionReference, TaskDelegationMode, AgentConversationClient, ListModelsResponse, SessionMcpOverrides, SessionSkillFilter, SessionTurnOverrides, ThreadRunState, BackendTurnObservation } from "../contract.js";
 import type { ApprovalRequestEvent } from "../appserver/client.js";
@@ -34,6 +38,7 @@ type ClaudeClientOptions = {
   command: string;
   cwd: string;
   env?: NodeJS.ProcessEnv;
+  isolatePersonalSkills?: boolean;
   /** A function is read on every use, so a saved default applies without a restart. */
   defaultModel?: string | (() => string | undefined);
   allowedTools?: string[];
@@ -96,7 +101,7 @@ const SUPPORTED_SKILLS_SCRIPT = [
   "const q = query({ prompt: idle(), options: { pathToClaudeCodeExecutable: process.argv[2], cwd: process.cwd(), settingSources: ['user', 'project'] } });",
   "const commands = await q.supportedCommands();",
   "const skills = process.argv[3] === 'reload' ? (await q.reloadSkills()).skills : commands;",
-  "process.stdout.write(JSON.stringify(skills.map(({ name, description }) => ({ name, description }))));",
+  "process.stdout.write(JSON.stringify(skills.map(({ name, description, builtin }) => ({ name, description, builtin }))));",
   "process.exit(0);"
 ].join(" ");
 
@@ -108,12 +113,14 @@ const EFFORT_DESCRIPTIONS: Record<string, string> = {
   max: "Maximum reasoning effort"
 };
 
+type ClaudeRuntimeSkill = { name: string; description: string; builtin?: true };
+
 export async function readClaudeRuntimeSkills(input: {
   command: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
   forceReload: boolean;
-}): Promise<Array<{ name: string; description: string }>> {
+}): Promise<ClaudeRuntimeSkill[]> {
   const { stdout } = await promisify(execFile)(process.execPath,
     ["--input-type=module", "-e", SUPPORTED_SKILLS_SCRIPT, import.meta.resolve("@anthropic-ai/claude-agent-sdk"), input.command, input.forceReload ? "reload" : "list"],
     { cwd: input.cwd, env: input.env, timeout: SUPPORTED_SKILLS_TIMEOUT_MS, maxBuffer: 1024 * 1024 });
@@ -123,7 +130,11 @@ export async function readClaudeRuntimeSkills(input: {
     if (!row || typeof row !== "object" || typeof row.name !== "string") {
       throw new Error("Claude SDK skill list contained an invalid entry");
     }
-    return { name: row.name, description: typeof row.description === "string" ? row.description : "" };
+    return {
+      name: row.name,
+      description: typeof row.description === "string" ? row.description : "",
+      ...(row.builtin === true ? { builtin: true as const } : {})
+    };
   });
 }
 
@@ -259,7 +270,7 @@ export class ClaudeCliClient implements AgentConversationClient {
   private closed = false;
   private readonly permissions = new Map<string, {active: ActiveTurn; requestId: string} & Parameters<typeof claudePermissionResult>[1]>();
   private readonly activeByThreadId = new Map<string, ActiveTurn>();
-  private readonly skillRegistry = new Map<string, { skills: Array<{ name: string }>; expiresAt: number }>();
+  private readonly skillRegistry = new Map<string, { skills: ClaudeRuntimeSkill[]; expiresAt: number }>();
   private readonly steeringByThreadId = new Map<string, Promise<{ turnId: string }>>();
   private supportedModels: { rows: ClaudeSupportedModel[]; fetchedAt: number } | null = null;
   private supportedModelsRefresh: Promise<ClaudeSupportedModel[]> | null = null;
@@ -318,9 +329,12 @@ export class ClaudeCliClient implements AgentConversationClient {
       throw new BackendMessageNotSentError(`unsupported claude reasoning effort: ${effort}`);
     }
     const mcp = validateClaudeMcpOverrides(input.overrides?.mcp);
-    const disabledSkills = input.overrides?.skills ? await this.disabledSkills(input.overrides.skills, cwd) : [];
+    const disabledSkills = input.overrides?.skills
+      ? await this.disabledSkills(input.overrides.skills, cwd, input.overrides.botHome) : [];
+    const personal = this.personalSettings(cwd);
     const args = this.buildArgs({ model, threadId, resume, ...(effort ? { effort } : {}), ...(mcp ? { mcp } : {}),
-      ...(disabledSkills.length ? { disabledSkills } : {}) });
+      ...(personal ? { claudeMdExcludes: personal.claudeMdExcludes } : {}),
+      disabledSkills: [...new Set([...disabledSkills, ...(personal?.disabledSkills ?? [])])] });
     try { input.beforeDispatch?.(); }
     catch (error) {
       if (error instanceof BackendMessageNotSentError) throw error;
@@ -427,7 +441,7 @@ export class ClaudeCliClient implements AgentConversationClient {
     try { await active.done; } finally { clearTimeout(forceStop); }
   }
 
-  async listRuntimeSkills(input: { cwd: string; forceReload: boolean }): Promise<Array<{ name: string; description: string }>> {
+  async listRuntimeSkills(input: { cwd: string; forceReload: boolean }): Promise<ClaudeRuntimeSkill[]> {
     return readClaudeRuntimeSkills({
       ...input,
       command: this.options.command,
@@ -436,9 +450,9 @@ export class ClaudeCliClient implements AgentConversationClient {
   }
 
   /** An allowlist needs the CLI's Skill registry; the command list omits model-only bundled Skills. */
-  private async disabledSkills(filter: SessionSkillFilter, cwd: string): Promise<string[]> {
-    if (!filter.allow) return [...(filter.deny ?? [])].sort();
-    let available: Array<{ name: string }>;
+  private async disabledSkills(filter: SessionSkillFilter, cwd: string, botHome?: string): Promise<string[]> {
+    if (!filter.allow && !botHome) return [...(filter.deny ?? [])].sort();
+    let available: ClaudeRuntimeSkill[];
     try {
       const cached = this.skillRegistry.get(cwd);
       available = cached && cached.expiresAt > Date.now()
@@ -448,9 +462,23 @@ export class ClaudeCliClient implements AgentConversationClient {
       // Running with every Skill would silently ignore the Bot's setting.
       throw new BackendMessageNotSentError("claude skill list unavailable", { cause: error });
     }
-    const allowed = new Set(filter.allow.filter((name) => !filter.deny?.includes(name)));
-    return [...new Set([...available.map((skill) => skill.name), ...(filter.deny ?? [])])]
-      .filter((name) => !allowed.has(name)).sort();
+    const shared = botHome ? new Set(claudeSkillNames(this.childEnv().CLAUDE_CONFIG_DIR!)) : new Set<string>();
+    const own = new Set(botHome ? skillDirectoryNames(path.join(botHome, ".agents", "skills")) : []);
+    for (const skill of available) if (skill.builtin) shared.add(skill.name);
+    return [...new Set([...(filter.allow ? available.map((skill) => skill.name) : []), ...(filter.deny ?? [])])]
+      .filter((name) => !(own.has(name) && !shared.has(name)))
+      .filter((name) => filter.deny?.includes(name) || (filter.allow && !filter.allow.includes(name))).sort();
+  }
+
+  private personalSettings(cwd: string): { claudeMdExcludes: string[]; disabledSkills: string[] } | undefined {
+    if (!this.options.isolatePersonalSkills) return;
+    const env = this.childEnv();
+    const configuredHome = path.resolve(env.HOME || os.homedir());
+    const home = fs.realpathSync.native(configuredHome);
+    return {
+      claudeMdExcludes: [...new Set([configuredHome, home])].map((root) => path.join(root, ".claude", "CLAUDE.md")),
+      disabledSkills: personalClaudeSkillNames(home, env.CLAUDE_CONFIG_DIR!, [cwd, ...(this.options.additionalDirectories ?? [])])
+    };
   }
 
   private childEnv(): NodeJS.ProcessEnv {
@@ -462,10 +490,12 @@ export class ClaudeCliClient implements AgentConversationClient {
   async askSide(input: { threadId: string; workspaceId?: string; question: string; model?: string }): Promise<{ answer: string }> {
     const cwd = this.options.resolveSessionDirectory?.({ threadId: input.threadId, ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}) }) ?? this.options.cwd;
     const model = input.model ? normalizeClaudeModel(input.model) : this.configuredModel();
+    const personal = this.personalSettings(cwd);
     // A forked, unsaved session with no tools: the running turn and its transcript are untouched.
     const running = promisify(execFile)(this.options.command, [
       "-p", "--resume", input.threadId, "--fork-session", "--no-session-persistence",
-      "--tools", "", "--strict-mcp-config", "--output-format", "json", ...(model ? ["--model", model] : [])
+      "--tools", "", "--strict-mcp-config", "--output-format", "json",
+      ...(personal ? this.skillSettingsArgs(personal) : []), ...(model ? ["--model", model] : [])
     ], { cwd, env: this.childEnv(), timeout: SIDE_QUESTION_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 });
     running.child.stdin?.end(sideQuestionPrompt(input.question));
     const result = JSON.parse((await running).stdout) as { result?: unknown; is_error?: boolean };
@@ -647,6 +677,7 @@ export class ClaudeCliClient implements AgentConversationClient {
     effort?: string;
     mcp?: { strictConfig?: boolean; configPaths?: string[]; disallowedTools?: string[] };
     disabledSkills?: string[];
+    claudeMdExcludes?: string[];
   }): string[] {
     const prompts = this.promptsForPermission();
     const args = [
@@ -678,9 +709,7 @@ export class ClaudeCliClient implements AgentConversationClient {
     for (const tool of input.mcp?.disallowedTools ?? []) {
       args.push("--disallowedTools", tool);
     }
-    if (input.disabledSkills) {
-      args.push("--settings", JSON.stringify({ skillOverrides: Object.fromEntries(input.disabledSkills.map((name) => [name, "off"])) }));
-    }
+    args.push(...this.skillSettingsArgs(input));
     for (const dir of this.options.additionalDirectories ?? []) {
       args.push("--add-dir", dir);
     }
@@ -694,6 +723,16 @@ export class ClaudeCliClient implements AgentConversationClient {
       args.push("--dangerously-skip-permissions");
     }
     return args;
+  }
+
+  private skillSettingsArgs(input: { disabledSkills?: string[]; claudeMdExcludes?: string[] }): string[] {
+    if (!input.disabledSkills?.length && !input.claudeMdExcludes?.length) return [];
+    return ["--settings", JSON.stringify({
+      ...(input.claudeMdExcludes ? { claudeMdExcludes: input.claudeMdExcludes } : {}),
+      ...(input.disabledSkills?.length ? {
+        skillOverrides: Object.fromEntries(input.disabledSkills.map((name) => [name, "off"]))
+      } : {})
+    })];
   }
 
   private spawnTurn(input: {
