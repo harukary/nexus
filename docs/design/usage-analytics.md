@@ -34,7 +34,7 @@ Existing `monitoring-repository.ts` turn summaries only extract token updates fr
 
 ## Antigravity token counts
 
-ACP reports only context usage, so token counts come from the CLI's own transcript at `~/.gemini/antigravity-cli/brain/<session>/.system_generated/logs/transcript.jsonl` (`NEXUS_ANTIGRAVITY_BRAIN_DIR` overrides the `brain` directory).
+ACP reports only context usage, so token counts come from the CLI's own transcript at `<nexusHome>/.gemini/antigravity-cli/brain/<session>/.system_generated/logs/transcript.jsonl`.
 
 - Only `step_index`, `type`, `created_at`, `model`, and the token counts are taken. Conversation text, thinking, and tool output are never returned, logged, or stored.
 - `input_tokens` excludes cache reads. There is no cache-write or separate reasoning field, so both are `0`.

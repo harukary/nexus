@@ -505,7 +505,7 @@ export function listSharedMcp(input: { userRoot: string; homes: McpHomes; antigr
     } catch { return [backend, null]; }
   })) as Record<McpBackend, Observation | null>;
   try {
-    const plugin = input.antigravityHome && path.join(input.antigravityHome, ".gemini/config/plugins/nexus-interactive");
+    const plugin = input.antigravityHome && path.join(input.antigravityHome, "config/plugins/nexus-interactive");
     if(!plugin||!fs.existsSync(plugin))maps.antigravity={entries:{},conflicted:new Set()};
     else if(readText(path.join(plugin,".nexus-owner"))!==path.resolve(input.userRoot)+"\n")maps.antigravity=null;
     else maps.antigravity={entries:object(json(readText(path.join(plugin,"mcp_config.json"))??"{}","Antigravity").mcpServers,"Antigravity mcpServers"),conflicted:new Set()};

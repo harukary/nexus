@@ -29,6 +29,15 @@ export function defaultNexusHome(): string {
   return path.join(os.homedir(), ".nexus");
 }
 
+export function resolveAntigravityHome(nexusHome: string): string {
+  return path.join(nexusHome.trim() ? resolvePathLike(nexusHome) : defaultNexusHome(), ".gemini");
+}
+
+// The main CLI and ACP use different spellings. Never retry without the flag.
+export function antigravityCliArgs(nexusHome: string, args: string[]): string[] {
+  return ["--gemini_dir", resolveAntigravityHome(nexusHome), ...args];
+}
+
 export function defaultCodexHome(nexusHome: string): string {
   return path.join(nexusHome, ".codex");
 }

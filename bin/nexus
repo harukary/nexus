@@ -41,6 +41,7 @@ subagents_print_models() {
   CLAUDE_COMMAND="$(backend_command_value CLAUDE_COMMAND claude || true)" \
   OPENCODE_COMMAND="$(backend_command_value OPENCODE_COMMAND opencode || true)" \
   ANTIGRAVITY_COMMAND="$(backend_command_value ANTIGRAVITY_COMMAND agy || true)" \
+  NEXUS_HOME="${NEXUS_HOME}" \
   python3 - <<'PY'
 import json
 import os
@@ -83,7 +84,8 @@ for line in (output or "").splitlines():
     if re.fullmatch(r"[^/\s#]+/[^\s#]+", line.strip()):
         emit("opencode", line.strip())
 
-output = run("antigravity", "ANTIGRAVITY_COMMAND", ["models"])
+gemini_dir = os.path.join(os.path.abspath(os.path.expanduser(os.environ["NEXUS_HOME"])), ".gemini")
+output = run("antigravity", "ANTIGRAVITY_COMMAND", ["--gemini_dir", gemini_dir, "models"])
 for line in (output or "").splitlines():
     parts = line.strip().split(None, 1)
     if parts and re.fullmatch(r"[a-z0-9]+(?:[._-][a-z0-9]+)+", parts[0]):

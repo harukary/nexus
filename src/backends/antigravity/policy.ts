@@ -1,3 +1,4 @@
+import { resolveAntigravityHome } from "../../config/paths.js";
 import { BackendMessageNotSentError } from "../send-error.js";
 import type { BackendKind, BackendLocalAttachment, SessionTurnOverrides } from "../contract.js";
 
@@ -17,7 +18,7 @@ const messages = {
   image_unsupported: "The current Antigravity ACP does not support image input. Switch to a backend that does.",
   fork: "Conversations cannot be forked with Antigravity. Create a new conversation.",
   busy: "Antigravity is responding. Wait for it to finish, or stop it in the native screen before sending.",
-  auth: "Antigravity needs authentication. Start it from the Providers screen, or run agy acp --login on the execution host and sign in again.",
+  auth: "Antigravity needs authentication. Start it from the Providers screen, or see the Antigravity login command in the backend setup guide.",
   login_in_progress: "Antigravity sign-in is in progress. Wait for it to finish, or cancel it on the Providers screen.",
   permissions: "Per-turn approval and sandbox settings cannot be changed with Antigravity.",
   approval_policy: "Antigravity supports only the approval settings never and on-request.",
@@ -62,11 +63,15 @@ export function assertAntigravityInput(input: DirectInput & {
   return verified;
 }
 
-export function antigravityLaunchArgs(approval: string, terminalSandbox: boolean | undefined): string[] {
+export function antigravityAcpArgs(nexusHome: string): string[] {
+  return ["acp", "--gemini-dir", resolveAntigravityHome(nexusHome)];
+}
+
+export function antigravityLaunchArgs(nexusHome: string, approval: string, terminalSandbox: boolean | undefined): string[] {
   if (typeof terminalSandbox !== "boolean") throw new AntigravityPolicyError("sandbox");
   if (approval !== "never" && approval !== "on-request") throw new AntigravityPolicyError("approval_policy");
   // Without per-session workers, agy merges every open session's workspace Skills, rules and MCP servers.
-  return ["acp", "--process-per-session", ...(terminalSandbox ? ["--sandbox"] : []),
+  return [...antigravityAcpArgs(nexusHome), "--process-per-session", ...(terminalSandbox ? ["--sandbox"] : []),
     ...(approval === "never" ? ["--dangerously-skip-permissions"] : [])];
 }
 

@@ -29,10 +29,10 @@ describe("Provider CLI lifecycle",()=>{
     commands[backend]=selected;
     executable(path.join(home,"bin",names[backend]),"exit 93");
     for(const name of ["npm","volta","brew","pnpm"])executable(path.join(home,"bin",name),"exit 93");
-    executable(selected,'if [ "$1" = "--version" ]; then echo "2.1.0"; exit 0; fi\nprintf "%s\\n" "$@" > "'+trace+'"\nprintf "%s" "$CODEX_HOME" > "'+trace+'.home"\ntest -z "$GATEWAY_AUTH_TOKEN"');
+    executable(selected,'if [ "$1" = "--version" ] || [ "$3" = "--version" ]; then echo "2.1.0"; exit 0; fi\nprintf "%s\\n" "$@" > "'+trace+'"\nprintf "%s" "$CODEX_HOME" > "'+trace+'.home"\ntest -z "$GATEWAY_AUTH_TOKEN"');
     const cli=make();
     await cli.update(backend,backend==="opencode"?"2.2.0":undefined);
-    expect(fs.readFileSync(trace,"utf8").trim().split("\n")).toEqual(backend==="opencode"?[action,"2.2.0"]:[action]);
+    expect(fs.readFileSync(trace,"utf8").trim().split("\n")).toEqual(backend==="antigravity"?["--gemini_dir",path.join(root,"nexus",".gemini"),action]:backend==="opencode"?[action,"2.2.0"]:[action]);
     if(backend==="codex")expect(fs.readFileSync(trace+".home","utf8")).toBe(path.join(root,"nexus",".codex"));
   }));
   it("reports a broken existing executable as unknown, not missing",async()=>fixture(async({home,commands,make})=>{
@@ -63,7 +63,7 @@ describe("Provider CLI lifecycle",()=>{
     const saved=loadNexusConfig({nexusHome:path.dirname(configPath),configPath}).config!;
     expect(saved.backends.default).toBe("codex");
     expect(saved.backends[backend]).toMatchObject({enabled:true,command:target});
-    expect(await inspectProviderExecutable(backend,target,{HOME:home,PATH:"/usr/bin:/bin"})).toMatchObject({installation:"installed",version:"2.1.0"});
+    expect(await inspectProviderExecutable(backend,target,{HOME:home,PATH:"/usr/bin:/bin"},path.dirname(configPath))).toMatchObject({installation:"installed",version:"2.1.0"});
     await expect(cli.install(backend)).rejects.toThrow();
     expect(execute).toHaveBeenCalledTimes(2);
   }));

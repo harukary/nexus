@@ -28,7 +28,7 @@ function setup() {
   const user = path.join(runtime, "user");
   const home = path.join(root, "home");
   const codex = path.join(root, "codex");
-  const plugin = path.join(home, ".gemini", "config", "plugins", "nexus-interactive");
+  const plugin = path.join(home, "config", "plugins", "nexus-interactive");
   const otherPlugin = path.join(path.dirname(plugin), "unmanaged", "plugin.json");
   const configPath = path.join(runtime, "config.jsonc");
   const mcp = path.join(user, "config", "antigravity", "mcp_config.json");

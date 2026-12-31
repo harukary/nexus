@@ -1,7 +1,8 @@
 import {createContextPublication} from "../../context/publication.js";
 import {createContextScope} from "../../context/scope.js";
 import type { ResolveAutomationBackend } from "../../backends/antigravity/policy.js";
-import { readPublishedAntigravityAcpMcp, resolveAntigravityHome, resolveAntigravityPluginPath } from "../../context/antigravity-context.js";
+import { readPublishedAntigravityAcpMcp, resolveAntigravityPluginPath } from "../../context/antigravity-context.js";
+import { resolveAntigravityHome } from "../../config/paths.js";
 import { localHostCliEnvironment } from "../../config/child-env.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { registerResponseCompression } from "./compression.js";
@@ -178,7 +179,7 @@ async function authGuard(
 }
 
 export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRuntime} {
-  const antigravityHome = deps.antigravityHome ?? resolveAntigravityHome();
+  const antigravityHome = deps.antigravityHome ?? resolveAntigravityHome(deps.env.NEXUS_HOME);
   // A restart must not wait indefinitely for long-lived SSE sockets. The
   // restart controller drains native work before requesting normal shutdown.
   const app = Fastify({ logger: false, bodyLimit: 36 * 1024 * 1024, forceCloseConnections: true });
@@ -412,7 +413,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
     return sendRuntimeInput(send);
   });
   const goalContinuation=createGoalContinuation({
-    store:deps.store,agent:deps.appServerClient,antigravityCommand:deps.env.ANTIGRAVITY_COMMAND,
+    store:deps.store,agent:deps.appServerClient,antigravityCommand:deps.env.ANTIGRAVITY_COMMAND,nexusHome:deps.env.NEXUS_HOME,
     resolveBackendForConversation,getExistingBackendSessionForConversation,hasCompleteBackendSessionBinding,
     isRecoverableBackendSessionError,resolveSessionSendOverrides,resolveEffectiveTurnExecution,sendRuntimeInput,logSystemEvent
   });
@@ -698,7 +699,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
       runSharedContextSync,
       logSharedContextSyncFailed,
       resolveBackendKind: () => resolveBackendKind(),
-      backendHomes: { codex: resolvedCodexHome, opencode: deps.env.OPENCODE_HOME, claude: deps.env.CLAUDE_HOME, antigravity: resolveAntigravityPluginPath() },
+      backendHomes: { codex: resolvedCodexHome, opencode: deps.env.OPENCODE_HOME, claude: deps.env.CLAUDE_HOME, antigravity: resolveAntigravityPluginPath(antigravityHome) },
       ...(listClaudeRuntimeSkills ? { readClaudeRuntimeSkills: listClaudeRuntimeSkills } : {}),
       listConfiguredBackends: () => deps.appServerClient.listConfiguredBackends?.() ?? [resolveBackendKind()],
       isCapabilitySupported

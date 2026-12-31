@@ -1,3 +1,4 @@
+import { antigravityCliArgs } from "../config/paths.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -131,10 +132,10 @@ export function parseAntigravityUsage(output: string): AntigravityUsage {
   };
 }
 
-export async function readAntigravityUsage(input: { command: string }): Promise<AntigravityUsage> {
+export async function readAntigravityUsage(input: { command: string; nexusHome: string }): Promise<AntigravityUsage> {
   const { stdout } = await execFileAsync(
     input.command,
-    ["-p", "/usage", "--output-format", "json", "--print-timeout", "15s"],
+    antigravityCliArgs(input.nexusHome, ["-p", "/usage", "--output-format", "json", "--print-timeout", "15s"]),
     { env: safeChildEnvironment(), timeout: 25_000, maxBuffer: 128 * 1024 }
   );
   return parseAntigravityUsage(stdout);

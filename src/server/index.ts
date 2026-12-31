@@ -792,7 +792,7 @@ async function bootstrap(): Promise<void> {
       command: env.ANTIGRAVITY_COMMAND,
       cwd: workspaceDir,
       env: antigravityEnv,
-      hookScopeHome: env.NEXUS_HOME,
+      nexusHome: env.NEXUS_HOME,
       settings: () => antigravityPolicy,
       sharedMcpServers: () => readPublishedAntigravityAcpMcp(path.join(nexusContextHome, "user"), env.NEXUS_HOME),
       sessions: backendSessionStore,
@@ -1311,7 +1311,7 @@ async function bootstrap(): Promise<void> {
         void (async () => {
           store.ensureUsageAnalyticsBackfilled();
           store.usageAnalytics.repairPlaceholderModels();
-          await backfillAntigravityUsage(store.usageAnalytics, antigravityBrainDir(antigravityEnv), () => shuttingDown);
+          await backfillAntigravityUsage(store.usageAnalytics, antigravityBrainDir(env.NEXUS_HOME), () => shuttingDown);
         })().catch(() => console.warn(JSON.stringify({ tag: "nexus.usage_backfill_failed" })));
         runReleaseRetentionSweep();
         // A startup record confirms a particular operation only when the

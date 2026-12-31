@@ -400,7 +400,7 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, content);
     };
-    const published = path.join(home, ".gemini", "config", "plugins", "nexus-interactive");
+    const published = path.join(home, "config", "plugins", "nexus-interactive");
     write(path.join(published, ".nexus-owner"), userRoot + "\n");
     write(path.join(published, "plugin.json"), "{}");
     write(path.join(published, "rules", "AGENTS.md"), "rules");
@@ -415,6 +415,8 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
       });
     const plugin = path.join(botHome, ".agents", "plugins", "nexus-interactive");
     const skillsJson = path.join(botHome, ".agents", "skills.json");
+    const own = path.join(botHome, ".agents", "skills", "bot-procedure", "SKILL.md");
+    write(own, "---\nname: bot-procedure\n---\n");
 
     resolve({ profile: "orchestrator", mcp: { allow: ["kept"] } });
     expect(fs.readdirSync(path.join(plugin, "skills"))).toEqual(["nexus-bots"]);
@@ -430,6 +432,10 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
     expect(fs.existsSync(plugin)).toBe(false);
     expect(fs.existsSync(skillsJson)).toBe(false);
 
+    write(own, "---\nname: nexus-bots\n---\n");
+    expect(() => resolve({ profile: "orchestrator" })).toThrow("Rename Bot Skills");
+    expect(() => resolve({ profile: "standard" })).toThrow("Rename Bot Skills");
+    write(own, "---\nname: bot-procedure\n---\n");
     write(skillsJson, "{}");
     resolve({ profile: "standard" });
     expect(fs.readFileSync(skillsJson, "utf8")).toBe("{}");

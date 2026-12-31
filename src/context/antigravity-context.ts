@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import os from "node:os";
+import { resolveAntigravityHome } from "../config/paths.js";
 import path from "node:path";
 import { resolveSkillEnabled, type NexusConfig } from "../config/product-config.js";
 import { listFilesRecursively } from "./shared-context-policy.js";
@@ -30,12 +30,8 @@ type Input = {
   nexusHome?:string;
 };
 
-export function resolveAntigravityHome(env: NodeJS.ProcessEnv = process.env): string {
-  return path.resolve(env.HOME?.trim() || os.homedir());
-}
-
-export function resolveAntigravityPluginPath(home = resolveAntigravityHome()): string {
-  return path.join(home, ".gemini", "config", "plugins", pluginName);
+export function resolveAntigravityPluginPath(home: string): string {
+  return path.join(home, "config", "plugins", pluginName);
 }
 
 const publishedMcpSchema = z.object({
@@ -46,7 +42,7 @@ const publishedHttpServerSchema = z.object({
   headers: z.object({ Authorization: z.string() }),
 });
 
-export function readPublishedAntigravityAcpMcp(userRoot: string, nexusHome: string, home = resolveAntigravityHome()) {
+export function readPublishedAntigravityAcpMcp(userRoot: string, nexusHome: string, home = resolveAntigravityHome(nexusHome)) {
   const gateway = readMcpGatewayConfig(nexusHome);
   if (!gateway) return [];
   const plugin = resolveAntigravityPluginPath(home);
@@ -143,7 +139,7 @@ function preparePlugin(input: Input): { root: string; skills: string[]; mcpServe
   }
 }
 
-function pluginPaths(input: Input) {
+function pluginPaths(input: Pick<Input, "home" | "userRoot">) {
   const pluginPath = resolveAntigravityPluginPath(input.home);
   return {
     pluginPath, ownerPath: path.join(pluginPath, ownerFilename), manifestPath: path.join(pluginPath, manifestFilename),
@@ -151,7 +147,7 @@ function pluginPaths(input: Input) {
   };
 }
 
-function existingOwnership(input: Input, paths: ReturnType<typeof pluginPaths>, active: boolean): boolean {
+function existingOwnership(input: Pick<Input, "home" | "userRoot">, paths: ReturnType<typeof pluginPaths>, active: boolean): boolean {
   if (!fs.lstatSync(paths.pluginPath, { throwIfNoEntry: false })) return false;
   assertSyncPathWithinRoot(input.home, paths.pluginPath);
   assertSyncPathWithinRoot(input.home, paths.ownerPath);
@@ -214,4 +210,16 @@ export function checkAntigravityContext(input: Input): string | undefined {
   } finally {
     fs.rmSync(prepared.root, { recursive: true, force: true });
   }
+}
+
+/** Only the explicitly selected legacy directory is eligible for this offline cleanup. */
+export function removeLegacyAntigravityPlugin(home: string, userRoot: string): boolean {
+  const input = { home, userRoot };
+  const paths = pluginPaths(input);
+  if (!existingOwnership(input, paths, false)) return false;
+  if (!fs.lstatSync(paths.manifestPath, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error("Missing legacy Antigravity plugin manifest");
+  }
+  fs.rmSync(paths.pluginPath, { recursive: true });
+  return true;
 }

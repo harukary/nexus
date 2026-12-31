@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { resolveRuntimeEnv } from "../src/config/runtime-env.js";
 import { resolveSharedContextRoots } from "../src/context/shared-context-policy.js";
-import { resolveOpencodeConfigPath } from "../src/config/paths.js";
+import { antigravityCliArgs, resolveOpencodeConfigPath } from "../src/config/paths.js";
 import { isMcpEnabled, listSharedMcp, readSharedMcpRegistry, MCP_BACKENDS, type McpBackend } from "../src/context/shared-mcp.js";
 import { buildBackendEnvironment } from "../src/config/child-env.js";
 import { createSecretResolver } from "../src/config/secret-resolver.mjs";
@@ -52,7 +52,7 @@ const env = buildBackendEnvironment({
   resolver: createSecretResolver(envRaw),
   onUnavailable: (name, status) => console.error("MCP secret " + status + ": " + name)
 });
-const result = spawnSync(command, kind === "antigravity" ? [...args, "--json"] : args, { env, stdio: interactive ? "inherit" : ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: interactive ? undefined : 45000 });
+const result = spawnSync(command, kind === "antigravity" ? antigravityCliArgs(roots.nexusHome, [...args, "--json"]) : args, { env, stdio: interactive ? "inherit" : ["ignore", "pipe", "pipe"], encoding: "utf8", timeout: interactive ? undefined : 45000 });
 if (!interactive) {
   // Only emit the known inventory/status lines, never native debug logs or
   // rendered request headers. Native plugin list is a registration observation.

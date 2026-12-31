@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { resolveSharedContextRoots } from "../src/context/shared-context-policy.js";
 import { SharedContextSync } from "../src/context/shared-context-sync.js";
-import { resolveAntigravityHome } from "../src/context/antigravity-context.js";
+import { resolveAntigravityHome } from "../src/config/paths.js";
 
 function printResult(result: ReturnType<SharedContextSync["sync"]>, argv: string[]): void {
   const full = argv.includes("--full");
@@ -59,7 +59,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       codexHome: roots.codexHome,
       opencodeConfigHome: roots.opencodeHome,
       claudeHome: roots.claudeHome,
-      antigravityHome: resolveAntigravityHome(),
+      antigravityHome: resolveAntigravityHome(roots.nexusHome),
       enforceCleanCommon: true,
     });
     const result = sync.sync();

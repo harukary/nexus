@@ -81,8 +81,7 @@ function runnerCommand(home:string,file:string,backend:NativeHookBackend):string
     ...(backend==="antigravity"?[ANTIGRAVITY_HOOK_SCOPE_ENV+"="+path.resolve(home)]:[]),process.execPath,"--no-warnings"];
   if(entry.endsWith(".ts"))argv.push("--import",import.meta.resolve("tsx"));
   const command=[...argv,entry,home,file].map(quote).join(" ");
-  // The shared native file may be loaded by standalone CLI/IDE. Their hook
-  // command must stop before running any Nexus package or reading its payload.
+  // A copied registration or an unmarked invocation must not run a Nexus package.
   return backend==="antigravity"?
     'if [ "${'+ANTIGRAVITY_HOOK_SCOPE_ENV+'-}" = '+quote(path.resolve(home))+' ]; then exec '+command+"; else printf '%s\\n' '{}'; fi":command;
 }
@@ -96,7 +95,7 @@ function isInside(root:string,file:string):boolean {
 function nativePath(deps:HookPublicationDeps,backend:NativeHookBackend):string {
   if(backend==="antigravity"){
     if(!deps.antigravityHome)throw new Error("Antigravity home unavailable");
-    const home=path.resolve(deps.antigravityHome),file=path.join(home,".gemini","config","hooks.json");
+    const home=path.resolve(deps.antigravityHome),file=path.join(home,"config","hooks.json");
     assertSyncPathWithinRoot(home,file);
     return file;
   }
@@ -307,8 +306,7 @@ export class HookPublisher {
         if(!deps.configuredBackends().includes(backend)&&!fs.existsSync(manifestPath(deps,backend)))continue;
         let releaseShared:(()=>void)|undefined;
         try{
-          // Multiple Nexus homes can share one Antigravity native file.
-          // Serialize their writes without taking ownership of user entries.
+          // Keep the Antigravity native file lock compatible with offline migration.
           if(backend==="antigravity"&&(Object.values(registry.approvals).some(row=>row.activations.antigravity)||fs.existsSync(manifestPath(deps,backend)))){
             const file=nativePath(deps,backend)+".nexus.lock.sqlite";
             releaseShared=acquireHookLock(deps.antigravityHome!,file);
@@ -362,5 +360,60 @@ export class HookPublisher {
       }
       return outcomes;
     }finally{release();}
+  }
+}
+
+/** Transfer or remove just the Host-owned group, using the existing Hook ledger. */
+export function migrateLegacyAntigravityHooks(
+  nexusHome: string, legacyHome: string, targetHome: string, cleanup: boolean
+): boolean {
+  const relative = path.join("config", "hooks.json");
+  const legacyFile = path.join(legacyHome, relative);
+  const targetFile = path.join(targetHome, relative);
+  const ledgerFile = path.join(nexusHome, "hook-runtime", "antigravity.json");
+  assertSyncPathWithinRoot(nexusHome, ledgerFile);
+  assertSyncPathWithinRoot(nexusHome, targetFile);
+  assertSyncPathWithinRoot(path.dirname(legacyHome), legacyFile);
+  const release = acquireHookLock(nexusHome, path.join(nexusHome, "hook-runtime.lock.sqlite"));
+  try {
+    const ledger = readText(ledgerFile);
+    const manifest = ledger === undefined ? {entries: []} : manifestSchema.parse(JSON.parse(ledger));
+    if (manifest.pending) throw new Error("Finish pending Antigravity Hook publication before migrating");
+    if (manifest.entries.some(entry => entry.binding.backend !== "antigravity") ||
+        new Set(manifest.entries.map(entry => entry.binding.id)).size !== manifest.entries.length) {
+      throw new Error("Invalid Antigravity Hook ownership ledger");
+    }
+    // The scope marker identifies the Nexus Host, so the same command and
+    // committed ledger remain valid at the new location.
+    const key = antigravityKey(nexusHome);
+    const expected = antigravityDefinition(manifest.entries);
+    const releaseLegacy = cleanup && fs.existsSync(legacyFile)
+      ? acquireHookLock(legacyHome, legacyFile + ".nexus.lock.sqlite") : undefined;
+    try {
+      const legacyText = readText(legacyFile);
+      const targetText = readText(targetFile);
+      const legacyGroup = legacyText === undefined ? undefined : object(JSON.parse(legacyText))[key];
+      const targetGroup = targetText === undefined ? undefined : object(JSON.parse(targetText))[key];
+      if ((legacyGroup !== undefined && !isDeepStrictEqual(legacyGroup, expected)) ||
+          (targetGroup !== undefined && !isDeepStrictEqual(targetGroup, expected))) {
+        throw new Error("Antigravity Hook group differs from the ownership ledger");
+      }
+      if (isDeepStrictEqual(targetGroup, expected)) {
+        if (!cleanup || legacyText === undefined || legacyGroup === undefined) return false;
+        writeAtomic(legacyFile, legacyText, applyEdits(legacyText, modify(legacyText, [key], undefined, {})));
+        return true;
+      }
+      if (cleanup || legacyGroup === undefined) {
+        throw new Error("The Nexus Antigravity directory is missing the registered Hook group");
+      }
+      const target = targetText ?? "{}\n";
+      writeAtomic(targetFile, targetText, applyEdits(target, modify(target, [key], expected,
+        { formattingOptions: { insertSpaces: true, tabSize: 2 } })));
+      return true;
+    } finally {
+      releaseLegacy?.();
+    }
+  } finally {
+    release();
   }
 }

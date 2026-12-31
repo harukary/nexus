@@ -7,7 +7,7 @@ import { beforeEach, afterEach, describe, it, expect } from "vitest";
 import Fastify from "fastify";
 import { registerHookPackageRoutes } from "../../src/server/http/routes/hook-package-routes.js";
 import { setRequestActor } from "../../src/server/http/device-auth.js";
-import { HookPublisher } from "../../src/context/hook-publication.js";
+import { migrateLegacyAntigravityHooks, HookPublisher } from "../../src/context/hook-publication.js";
 import { HookApprovalStore, hookApprovalRevision } from "../../src/context/hook-approvals.js";
 import { readHookPackage, type HookScope } from "../../src/context/hook-packages.js";
 import { executePublishedHook, hookBindingRoot, translateHookResult, type HookBinding } from "../../src/context/hook-runtime.js";
@@ -217,7 +217,7 @@ fs.appendFileSync(${JSON.stringify(marker)},text+"\\n");`);
   });
 
   it("projects only the Host-owned Antigravity group and guards standalone and stale launches",()=>{
-    const nativeHome=path.join(tmp,"native-home"),file=path.join(nativeHome,".gemini","config","hooks.json");
+    const nativeHome=path.join(tmp,"native-home"),file=path.join(nativeHome,"config","hooks.json");
     fs.mkdirSync(path.dirname(file),{recursive:true});
     const unmanaged={unmanaged:{enabled:true,Stop:[{type:"command",command:"printf unrelated"}]}};
     fs.writeFileSync(file,JSON.stringify(unmanaged));
@@ -253,9 +253,19 @@ process.stdout.write(JSON.stringify({decision:"deny",reason:"fixture"}));`);
     expect(fs.existsSync(marker)).toBe(false);
     expect(invoke(home)).toEqual({decision:"deny",reason:"fixture"});
     expect(fs.readFileSync(marker,"utf8")).toBe("called\n");
+    const targetHome=path.join(home,".gemini"),targetFile=path.join(targetHome,"config","hooks.json");
+    expect(()=>migrateLegacyAntigravityHooks(home,nativeHome,targetHome,true)).toThrow("missing the registered Hook group");
+    expect(migrateLegacyAntigravityHooks(home,nativeHome,targetHome,false)).toBe(true);
+    expect(JSON.parse(fs.readFileSync(targetFile,"utf8"))).toEqual({[key]:document[key]});
+    expect(fs.readFileSync(file,"utf8")).toBe(published);
+    expect(migrateLegacyAntigravityHooks(home,nativeHome,targetHome,true)).toBe(true);
+    expect(migrateLegacyAntigravityHooks(home,nativeHome,targetHome,true)).toBe(false);
+    expect(JSON.parse(fs.readFileSync(file,"utf8"))).toEqual(unmanaged);
+    const isolated=new HookPublisher({...publisher.deps,antigravityHome:targetHome});
+    expect(isolated.check([scope],store.read()).ok).toBe(true);
     enable("antigravity",false);
     expect(invoke(home)).toEqual({});
-    expect(agy.publish([scope],revision()).antigravity?.ok).toBe(true);
+    expect(isolated.publish([scope],revision()).antigravity?.ok).toBe(true);
     expect(JSON.parse(fs.readFileSync(file,"utf8"))).toEqual(unmanaged);
     // A pre-existing group with our deterministic key must not be adopted.
     document[key]={enabled:false};

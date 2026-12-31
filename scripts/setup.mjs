@@ -187,7 +187,7 @@ if (creatingConfig) {
   const login = {
     codex: "CODEX_HOME=" + shellQuote(path.join(runtimeHome, ".codex")) + " codex login",
     claude: "CLAUDE_CONFIG_DIR=" + shellQuote(path.join(runtimeHome, ".claude")) + " claude auth login",
-    antigravity: "agy acp --login",
+    antigravity: "agy acp --gemini-dir " + shellQuote(path.join(runtimeHome, ".gemini")) + " --login",
     opencode: "OPENCODE_CONFIG=" + shellQuote(path.join(runtimeHome, ".config/opencode/opencode.jsonc")) + " opencode auth login"
   };
   console.log("Selected backend: " + chosenBackend);

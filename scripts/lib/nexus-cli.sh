@@ -289,7 +289,8 @@ backend_command_value() {
 
 backend_version() {
   local command_path="$1"
-  "$command_path" --version 2>/dev/null | head -n 1
+  shift
+  "$command_path" "$@" --version 2>/dev/null | head -n 1
 }
 
 require_config_feature() {

@@ -7,7 +7,7 @@ import { EventBus } from "../core/event-bus.js";
 import { ProjectContextSync } from "./project-context-sync.js";
 import { SharedContextSync, resolveNexusContextHome } from "./shared-context-sync.js";
 import { DirtyCommonContextError } from "./common-context-git.js";
-import { resolveAntigravityHome } from "./antigravity-context.js";
+import { resolveAntigravityHome } from "../config/paths.js";
 
 export function syncSharedContextOnStartup(input: {
   env: Env;
@@ -19,7 +19,7 @@ export function syncSharedContextOnStartup(input: {
     commonContextRoot: path.join(input.repoRoot, "global"),
     nexusContextHome: input.env.NEXUS_CONTEXT_HOME || resolveNexusContextHome(),
     configHome: input.env.NEXUS_HOME,
-    antigravityHome: resolveAntigravityHome(),
+    antigravityHome: resolveAntigravityHome(input.env.NEXUS_HOME),
     codexHome: input.env.CODEX_HOME,
     opencodeConfigHome: input.env.OPENCODE_HOME,
     claudeHome: input.env.CLAUDE_HOME,

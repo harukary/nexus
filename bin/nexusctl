@@ -275,6 +275,7 @@ Use --json true only for a trusted non-interactive consumer.'
     mobile) echo "Usage: nexusctl mobile pair --to <tailscale-device> --as <alias> (owner terminal only)" ;;
     context)
       printf '%s\n' 'Usage:
+  nexusctl context migrate-antigravity [--cleanup-legacy] --confirm-offline
   nexusctl context migrate [--dry-run] [--full] [--pretty]
   nexusctl context publish [--full] [--pretty]
   nexusctl context check [--full] [--pretty]
@@ -644,7 +645,13 @@ backends_check() {
       printf '%s\tstatus=missing\tconfigured=%s\n' "$backend" "${!env_name:-$fallback}"
       continue
     fi
-    version="$(backend_version "$command_path" || true)"
+    if [[ "$backend" == antigravity ]]; then
+      local agy_home="${NEXUS_HOME}"
+      if [[ "${agy_home}" != /* ]]; then agy_home="${PWD}/${agy_home}"; fi
+      version="$(backend_version "$command_path" --gemini_dir "${agy_home%/}/.gemini" || true)"
+    else
+      version="$(backend_version "$command_path" || true)"
+    fi
     printf '%s\tstatus=ready\tcommand=%s\tversion=%s\n' "$backend" "$command_path" "${version:-unknown}"
   done
 }
@@ -879,6 +886,9 @@ case "$cmd" in
     case "${subcmd}" in
       shared|prompts|prompt|prompt-save|prompt-delete)
         run_cli_node_tool "ops/context-tool.mjs" "${subcmd}" "$@"
+        ;;
+      migrate-antigravity)
+        run_repo_cmd env NEXUS_HOME="${NEXUS_HOME}" pnpm exec tsx scripts/migrate-antigravity-home.ts "$@"
         ;;
       migrate)
         for option in "$@"; do

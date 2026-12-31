@@ -86,7 +86,9 @@ build_subagent_worker_command() {
         workspace-write) antigravity_prompt=$'Nexus worker contract: the current project is the only writable workspace. Prefer native file/search/edit tools. Shell commands requiring approval may be unavailable.\n\nTask:\n'"${prompt}" ;;
         danger-full-access) antigravity_prompt="${prompt}" ;;
       esac
-      worker_cmd=("${antigravity_command}" "--new-project" "-p" "${antigravity_prompt}" "--model" "${cli_model}" "--output-format" "json" "--print-timeout" "15m")
+      local antigravity_home="${NEXUS_HOME:-${HOME}/.nexus}"
+      if [[ "${antigravity_home}" != /* ]]; then antigravity_home="${PWD}/${antigravity_home}"; fi
+      worker_cmd=("${antigravity_command}" "--gemini_dir" "${antigravity_home%/}/.gemini" "--new-project" "-p" "${antigravity_prompt}" "--model" "${cli_model}" "--output-format" "json" "--print-timeout" "15m")
       if [[ -n "${reasoning_effort}" ]]; then
         worker_cmd+=("--effort" "${reasoning_effort}")
       fi

@@ -52,7 +52,7 @@ liveIt.each(["codex", "antigravity"] as const)("real %s: lost permission respons
       onApprovalRequest:request=>{void register(request);},onStreamEvent:event});
     backend=createCodexBackendAdapter(client);
   }else{
-    client=new AntigravityClient({command:process.env.ANTIGRAVITY_COMMAND??"agy",cwd,env:safeChildEnvironment(),
+    client=new AntigravityClient({command:process.env.ANTIGRAVITY_COMMAND??"agy",cwd,nexusHome:path.join(cwd,"nexus"),env:safeChildEnvironment(),
       settings:()=>({approvalPolicy:"on-request",terminalSandbox:true}),sessions:ctx.store,onEvent:event,onApprovalRequest:register,
       onApprovalClosed:key=>{ctx.approvalManager.orphan(key);}});
     backend=client;

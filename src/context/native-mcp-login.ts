@@ -1,3 +1,4 @@
+import { antigravityCliArgs } from "../config/paths.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -518,7 +519,7 @@ export class NativeMcpLoginService {
         if (await gmail()) throw new NativeMcpLoginError("refresh_required");
         await new Promise<void>((resolve,reject)=>{
           const child=spawn(this.options.antigravityCommand ?? "agy",
-            ["plugin","install","gmail@antigravity-plugins-official"],
+            antigravityCliArgs(this.options.nexusHome, ["plugin","install","gmail@antigravity-plugins-official"]),
             {cwd:this.options.nexusHome,env:safeChildEnvironment(process.env),stdio:"ignore",timeout:60000});
           child.once("error",reject);
           child.once("close",code=>code===0?resolve():reject(new NativeMcpLoginError("plugin_install_failed")));

@@ -16,7 +16,7 @@ import { AcpRpcError, AcpStdioConnection, type AcpResponder } from "./stdio.js";
 import { ApprovalContextMissingError, BackendTurnConflictError } from "../send-error.js";
 import { readAcpCatalog, readSelections } from "./catalog.js";
 import { buildAcpPrompt, type AcpPromptBlock } from "./images.js";
-import { AntigravityPolicyError, AntigravityUncertainError, antigravityLaunchArgs, assertAntigravityInput } from "./policy.js";
+import { AntigravityPolicyError, AntigravityUncertainError, antigravityAcpArgs, antigravityLaunchArgs, assertAntigravityInput } from "./policy.js";
 import { antigravityBrainDir, antigravityTranscriptPath, markTranscript, readTranscriptSince, totalTranscriptTokens,
   type TranscriptMark } from "./transcript.js";
 import type { readPublishedAntigravityAcpMcp } from "../../context/antigravity-context.js";
@@ -106,7 +106,7 @@ type Dependencies = {
   cwd: string;
   env?: NodeJS.ProcessEnv;
   /** Only Nexus-owned session launches receive the shared Hook routing marker. */
-  hookScopeHome?: string;
+  nexusHome: string;
   sharedMcpServers?: (scope: { workspaceId: string; conversationId: string }) => ReturnType<typeof readPublishedAntigravityAcpMcp>;
   settings: () => { approvalPolicy: string; terminalSandbox: boolean | undefined };
   sessions: BackendSessionStorePort;
@@ -199,7 +199,7 @@ export class AntigravityClient implements AgentBackendPort {
     if (this.shuttingDown) throw new AntigravityPolicyError("unavailable");
     if (this.loginAttempt) throw new AntigravityPolicyError("login_in_progress");
     const { approvalPolicy, terminalSandbox } = this.deps.settings();
-    const args = antigravityLaunchArgs(approvalPolicy, terminalSandbox);
+    const args = antigravityLaunchArgs(this.deps.nexusHome, approvalPolicy, terminalSandbox);
     if (this.process) {
       const pending = this.process;
       const current = await pending;
@@ -213,7 +213,7 @@ export class AntigravityClient implements AgentBackendPort {
     this.launchArgs = args;
     const rpc: AcpStdioConnection = new AcpStdioConnection({
       command: this.deps.command, args, cwd: this.deps.cwd,
-      env: {...(this.deps.env ?? nativeEnvironment()),NEXUS_NATIVE_HOOK_SCOPE:this.deps.hookScopeHome?path.resolve(this.deps.hookScopeHome):undefined},
+      env: {...(this.deps.env ?? nativeEnvironment()),NEXUS_NATIVE_HOOK_SCOPE:path.resolve(this.deps.nexusHome)},
       onNotification: (method, params) => {
         if (method === "session/update") this.onUpdate(rpc, params);
       },
@@ -252,7 +252,7 @@ export class AntigravityClient implements AgentBackendPort {
 
   private async probeAuthStatus(): Promise<"authenticated" | "required" | "unknown"> {
     const rpc = new AcpStdioConnection({
-      command: this.deps.command, args: ["acp"], cwd: this.deps.cwd, env: this.deps.env ?? nativeEnvironment(),
+      command: this.deps.command, args: antigravityAcpArgs(this.deps.nexusHome), cwd: this.deps.cwd, env: this.deps.env ?? nativeEnvironment(),
       onNotification: () => {},
       onRequest: async () => { throw new Error("Unsupported authentication request"); }
     });
@@ -303,7 +303,7 @@ export class AntigravityClient implements AgentBackendPort {
   private async runLogin(attempt: LoginAttempt): Promise<AntigravityLoginResult> {
     const open = () => {
       const rpc = new AcpStdioConnection({
-        command: this.deps.command, args: ["acp"], cwd: this.deps.cwd, env: this.deps.env ?? nativeEnvironment(),
+        command: this.deps.command, args: antigravityAcpArgs(this.deps.nexusHome), cwd: this.deps.cwd, env: this.deps.env ?? nativeEnvironment(),
         onNotification: () => {},
         onRequest: async () => { throw new Error("Unsupported authentication request"); }
       });
@@ -477,7 +477,7 @@ export class AntigravityClient implements AgentBackendPort {
       };
       input.beforeDispatch?.();
       const currentPolicy = this.deps.settings();
-      if (antigravityLaunchArgs(currentPolicy.approvalPolicy, currentPolicy.terminalSandbox).join(" ") !== this.launchArgs?.join(" ") ||
+      if (antigravityLaunchArgs(this.deps.nexusHome, currentPolicy.approvalPolicy, currentPolicy.terminalSandbox).join(" ") !== this.launchArgs?.join(" ") ||
           connection.rpc.closed) throw new AntigravityPolicyError("unavailable");
       if (this.turns.has(turn.threadId)) throw new AntigravityPolicyError("busy");
       assertAntigravityInput(input);
@@ -489,7 +489,7 @@ export class AntigravityClient implements AgentBackendPort {
       }
       session.lastUsed = ++this.useSequence;
       this.turns.set(turn.threadId, turn);
-      const file = antigravityTranscriptPath(antigravityBrainDir(this.deps.env), turn.threadId);
+      const file = antigravityTranscriptPath(antigravityBrainDir(this.deps.nexusHome), turn.threadId);
       if (file) turn.transcript = { file, mark: markTranscript(file) };
       this.dispatchPrompt(turn, prompt);
     } catch (error) {
@@ -518,8 +518,8 @@ export class AntigravityClient implements AgentBackendPort {
     let answer = "";
     const rpc: AcpStdioConnection = new AcpStdioConnection({
       // Sandboxed and asking for every permission, whatever the Host policy; every request is declined.
-      command: this.deps.command, args: antigravityLaunchArgs("on-request", true), cwd,
-      env: {...(this.deps.env ?? nativeEnvironment()),NEXUS_NATIVE_HOOK_SCOPE:this.deps.hookScopeHome?path.resolve(this.deps.hookScopeHome):undefined},
+      command: this.deps.command, args: antigravityLaunchArgs(this.deps.nexusHome, "on-request", true), cwd,
+      env: {...(this.deps.env ?? nativeEnvironment()),NEXUS_NATIVE_HOOK_SCOPE:path.resolve(this.deps.nexusHome)},
       onNotification: (method, params) => {
         const result = method === "session/update" ? updateSchema.safeParse(params) : null;
         if (!result?.success || result.data.sessionId !== sessionId || result.data.update.sessionUpdate !== "agent_message_chunk") return;
@@ -572,7 +572,7 @@ export class AntigravityClient implements AgentBackendPort {
       throw new AntigravityPolicyError("busy");
     }
     const policy = this.deps.settings();
-    if (turn.process.rpc.closed || antigravityLaunchArgs(policy.approvalPolicy, policy.terminalSandbox).join(" ") !== this.launchArgs?.join(" ")) {
+    if (turn.process.rpc.closed || antigravityLaunchArgs(this.deps.nexusHome, policy.approvalPolicy, policy.terminalSandbox).join(" ") !== this.launchArgs?.join(" ")) {
       throw new AntigravityPolicyError("unavailable");
     }
     input.beforeDispatch?.();

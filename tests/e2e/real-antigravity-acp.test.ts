@@ -24,6 +24,7 @@ it.skipIf(process.env.REAL_ANTIGRAVITY_ACP_E2E !== "1")(
     const client = new AntigravityClient({
       command: process.env.ANTIGRAVITY_COMMAND ?? "agy",
       cwd,
+      nexusHome: path.join(cwd, "nexus"),
       env: safeChildEnvironment(),
       settings: () => ({ approvalPolicy: "on-request", terminalSandbox: true }),
       sessions: store,

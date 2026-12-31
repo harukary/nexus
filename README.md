@@ -117,7 +117,7 @@ Change the default with `./bin/nexusctl config set backends.default claude`. Ena
 
 On a running host, `nexusctl backends status` shows which CLIs are installed and enabled. Install a missing one with its official installer through `nexusctl backends install --backend claude --apply`, and enable it with `nexusctl backends enable --backend claude --apply`. Updates are delegated to each CLI's own update command.
 
-Antigravity is disabled by default. Review its ACP permissions (`./bin/nexusctl backends permissions --backend antigravity`), run `./bin/nexusctl config set backends.antigravity.enabled true`, then authenticate on the host with `agy acp --login`. MCP servers can be declared in `${NEXUS_CONTEXT_HOME}/user/config/antigravity/mcp_config.json`. Its terminal sandbox does not isolate file operations of every tool. See the [backend harness contract](docs/backend-harness-contract.md).
+Antigravity is disabled by default. Review its ACP permissions (`./bin/nexusctl backends permissions --backend antigravity`), run `./bin/nexusctl config set backends.antigravity.enabled true`, then authenticate on the host with `agy acp --gemini-dir "<nexusHome>/.gemini" --login`. MCP servers can be declared in `${NEXUS_CONTEXT_HOME}/user/config/antigravity/mcp_config.json`. Its terminal sandbox does not isolate file operations of every tool. See the [backend harness contract](docs/backend-harness-contract.md).
 
 ### 2. Start and connect a client
 

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import type { BackendKind } from "../backends/port.js";
+import { antigravityCliArgs } from "../config/paths.js";
 import { safeChildEnvironment } from "../config/child-env.js";
 import { loadNexusConfig, validateFeatureDependencies, writeNexusConfig, type LoadedNexusConfig } from "../config/product-config.js";
 import { parseInstalledVersion } from "./provider-versions.js";
@@ -40,11 +41,11 @@ export function resolveProviderExecutable(backend:BackendKind,command:string,env
   return candidates.find(exists)??null;
 }
 
-export async function inspectProviderExecutable(backend:BackendKind,command:string,env:NodeJS.ProcessEnv):Promise<ProviderInstallation>{
+export async function inspectProviderExecutable(backend:BackendKind,command:string,env:NodeJS.ProcessEnv,nexusHome:string):Promise<ProviderInstallation>{
   const selected=resolveProviderExecutable(backend,command,env);
   if(!selected)return {installation:"missing",command:null,version:null};
   try{
-    const {stdout,stderr}=await exec(selected,["--version"],{env,timeout:5000,maxBuffer:32768});
+    const {stdout,stderr}=await exec(selected,backend==="antigravity"?antigravityCliArgs(nexusHome,["--version"]):["--version"],{env,timeout:5000,maxBuffer:32768});
     const version=(stdout||stderr).trim().split(/\r?\n/)[0]??"";
     if(version.length<=128&&parseInstalledVersion(version))return {installation:"installed",command:selected,version};
   }catch{/* The executable exists but its version cannot be verified. */}
@@ -81,7 +82,7 @@ export class ProviderCli{
     if(backend==="opencode")result.OPENCODE_CONFIG_DIR=this.deps.opencodeHome;
     return result;
   }
-  inspect(backend:BackendKind){return inspectProviderExecutable(backend,this.deps.commands[backend],this.env(backend));}
+  inspect(backend:BackendKind){return inspectProviderExecutable(backend,this.deps.commands[backend],this.env(backend),this.deps.nexusHome);}
   private target(backend:BackendKind){return path.join(this.baseEnv.HOME!,installers[backend].relative);}
   configurationBlocker(backend:BackendKind):string|null{
     try{this.activationConfig(backend);return null;}
@@ -110,7 +111,7 @@ export class ProviderCli{
   }
 
   async activate(backend:BackendKind,command?:string):Promise<void>{
-    const observed=command?await inspectProviderExecutable(backend,command,this.env(backend)):await this.inspect(backend);
+    const observed=command?await inspectProviderExecutable(backend,command,this.env(backend),this.deps.nexusHome):await this.inspect(backend);
     if(observed.installation!=="installed"||!supportedProviderVersion(backend,observed.version)||!observed.command)throw new Error("provider_installation_unverified");
     const next=this.activationConfig(backend);
     next.config.backends[backend].command=observed.command;
@@ -144,6 +145,6 @@ export class ProviderCli{
     const observed=await this.inspect(backend);
     if(observed.installation!=="installed"||!supportedProviderVersion(backend,observed.version)||!observed.command)throw new Error("provider_installation_unverified");
     const args=backend==="opencode"?["upgrade",...(targetVersion?[targetVersion]:[])]:["update"];
-    await exec(observed.command,args,{env:this.env(backend),cwd:this.deps.nexusHome,timeout:300000,maxBuffer:128*1024});
+    await exec(observed.command,backend==="antigravity"?antigravityCliArgs(this.deps.nexusHome,args):args,{env:this.env(backend),cwd:this.deps.nexusHome,timeout:300000,maxBuffer:128*1024});
   }
 }

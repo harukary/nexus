@@ -117,7 +117,7 @@ CODEX_HOME="$HOME/.nexus/.codex" codex login
 
 稼働中のホストでは `nexusctl backends status` で各 CLI の導入・有効化状態を確認できます。未導入 CLI は `nexusctl backends install --backend claude --apply` で公式インストーラーから導入し、`nexusctl backends enable --backend claude --apply` で有効化します。更新は各 CLI 自身の更新コマンドに委譲されます。
 
-Antigravity は初期設定で無効です。ACP 権限（`./bin/nexusctl backends permissions --backend antigravity`）を確認したうえで `./bin/nexusctl config set backends.antigravity.enabled true` を実行し、ホスト上で `agy acp --login` により認証してください。MCP サーバーは `${NEXUS_CONTEXT_HOME}/user/config/antigravity/mcp_config.json` に定義できます。ターミナル Sandbox は全ツールのファイル操作を隔離するものではありません。詳細は[バックエンド運用契約](docs/backend-harness-contract.md)を参照してください。
+Antigravity は初期設定で無効です。ACP 権限（`./bin/nexusctl backends permissions --backend antigravity`）を確認したうえで `./bin/nexusctl config set backends.antigravity.enabled true` を実行し、ホスト上で `agy acp --gemini-dir "<nexusHome>/.gemini" --login` により認証してください。MCP サーバーは `${NEXUS_CONTEXT_HOME}/user/config/antigravity/mcp_config.json` に定義できます。ターミナル Sandbox は全ツールのファイル操作を隔離するものではありません。詳細は[バックエンド運用契約](docs/backend-harness-contract.md)を参照してください。
 
 ### 2. 起動とクライアント接続
 

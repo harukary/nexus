@@ -19,6 +19,7 @@ export function createGoalContinuation(deps:{
   store:SqliteStore;
   agent:AgentBackendPort;
   antigravityCommand:string;
+  nexusHome:string;
   resolveBackendForConversation:(input:{conversationId:string;requestedBackend?:BackendKind})=>BackendKind;
   getExistingBackendSessionForConversation:(input:{conversationId:string;backend:BackendKind})=>{threadId:string;directory?:string}|null;
   hasCompleteBackendSessionBinding:(input:{backend:BackendKind;binding:{threadId:string;directory?:string}|null})=>boolean;
@@ -183,7 +184,7 @@ export function createGoalContinuation(deps:{
           ? checkAntigravityGoalUsage({
               ...guard,
               model: checkedAntigravityModel,
-              usage: await readAntigravityUsage({ command: deps.antigravityCommand }),
+              usage: await readAntigravityUsage({ command: deps.antigravityCommand, nexusHome: deps.nexusHome }),
               nowSeconds: Date.now() / 1000
             })
           : checkGoalUsage({

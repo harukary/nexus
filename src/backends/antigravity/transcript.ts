@@ -7,7 +7,7 @@
  * It has no cache-write or reasoning field, so callers record those as 0.
  */
 import { closeSync, openSync, readSync, statSync } from "node:fs";
-import os from "node:os";
+import { resolveAntigravityHome } from "../../config/paths.js";
 import path from "node:path";
 
 export interface TranscriptStep {
@@ -31,10 +31,8 @@ export interface TranscriptMark { offset: number; atMs: number }
 const CHUNK_BYTES = 1024 * 1024;
 const MAX_LINE_BYTES = 16 * 1024 * 1024;
 
-export function antigravityBrainDir(env: NodeJS.ProcessEnv = process.env): string {
-  // The child environment drops Nexus variables, so the Host's own value is consulted too.
-  return (env.NEXUS_ANTIGRAVITY_BRAIN_DIR ?? process.env.NEXUS_ANTIGRAVITY_BRAIN_DIR)?.trim() ||
-    path.join(env.HOME || os.homedir(), ".gemini", "antigravity-cli", "brain");
+export function antigravityBrainDir(nexusHome: string): string {
+  return path.join(resolveAntigravityHome(nexusHome), "antigravity-cli", "brain");
 }
 
 export function antigravityTranscriptPath(brainDir: string, sessionId: string): string | null {

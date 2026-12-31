@@ -36,7 +36,7 @@ export function registerUsageRoutes(
     try {
       return {
         backend: "antigravity" as const,
-        usage: await readAntigravityUsage({ command: deps.env.ANTIGRAVITY_COMMAND })
+        usage: await readAntigravityUsage({ command: deps.env.ANTIGRAVITY_COMMAND, nexusHome: deps.env.NEXUS_HOME })
       };
     } catch {
       return reply.code(503).send({ error: "antigravity_usage_unavailable" });

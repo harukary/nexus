@@ -24,7 +24,7 @@ function fixture() {
   const forward=vi.fn(async()=>({threadId:"native-"+ ++seq,turnId:"turn-"+seq,mode:"start" as const,backend:"codex" as const}));
   const service=new ConversationService({store,workspaceId:ws,forward});
   const logs=vi.fn();
-  const g=createGoalContinuation({store,agent,antigravityCommand:"unused",resolveBackendForConversation:()=>"codex",
+  const g=createGoalContinuation({store,agent,nexusHome: "", antigravityCommand:"unused",resolveBackendForConversation:()=>"codex",
     getExistingBackendSessionForConversation:()=>null,hasCompleteBackendSessionBinding:()=>true,
     isRecoverableBackendSessionError:()=>false,resolveSessionSendOverrides:()=>undefined,
     resolveEffectiveTurnExecution:async()=>({model:null}),sendRuntimeInput:service.sendRuntimeInput.bind(service),logSystemEvent:logs});

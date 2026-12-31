@@ -171,7 +171,7 @@ export function createBackendUsageService(
           return { ...base, available: true, windows, fetchedAt: fetchedAt.toISOString(), error: null };
         }
         case "antigravity": {
-          const usage = await readAntigravityUsage({ command: deps.env.ANTIGRAVITY_COMMAND });
+          const usage = await readAntigravityUsage({ command: deps.env.ANTIGRAVITY_COMMAND, nexusHome: deps.env.NEXUS_HOME });
           const windows = usage.groups.flatMap((group) =>
             group.buckets
               .filter((bucket) => !bucket.disabled)

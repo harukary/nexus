@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { prepareContextComposition, resolveUserContextRoot } from "../src/context/context-composer.js";
 import { allowDirtyCommonContext, inspectCommonContextGitState } from "../src/context/common-context-git.js";
 import { loadNexusConfig } from "../src/config/product-config.js";
-import { checkAntigravityContext, resolveAntigravityHome } from "../src/context/antigravity-context.js";
+import { checkAntigravityContext } from "../src/context/antigravity-context.js";
+import { resolveAntigravityHome } from "../src/config/paths.js";
 import { checkNativeMcp } from "../src/context/shared-mcp.js";
 import {
   buildContextOriginManifest,
@@ -201,7 +202,7 @@ export function main(argv: string[] = process.argv.slice(2), env: NodeJS.Process
     compareOriginManifest("Codex origin manifest", roots.codexHome, expectedOrigins, failures, checks);
     compareOriginManifest("OpenCode origin manifest", roots.opencodeHome, expectedOrigins, failures, checks);
     compareOriginManifest("Claude origin manifest", roots.claudeHome, expectedOrigins, failures, checks);
-    const antigravityCheck = checkAntigravityContext({ home: resolveAntigravityHome(env), userRoot, skillsDir: prepared.skillsFor("antigravity"), agentsPath: prepared.agentsPath, promptsDir: prepared.promptsDir, config: loadedConfig.config,nexusHome:roots.nexusHome });
+    const antigravityCheck = checkAntigravityContext({ home: resolveAntigravityHome(roots.nexusHome), userRoot, skillsDir: prepared.skillsFor("antigravity"), agentsPath: prepared.agentsPath, promptsDir: prepared.promptsDir, config: loadedConfig.config,nexusHome:roots.nexusHome });
     if (antigravityCheck) checks.push(antigravityCheck);
     checks.push(...checkNativeMcp(userRoot, { codex: roots.codexHome, claude: roots.claudeHome, opencode: roots.opencodeHome },roots.nexusHome));
 

@@ -14,7 +14,7 @@ const enable=(before:ReturnType<typeof registry>)=>{
   const next=structuredClone(before);for(const connection of Object.values(next.connections))connection.enabled=true;return next;
 };
 const opencode=()=>path.join(roots.homes.opencode,"opencode.jsonc");
-const agy=()=>path.join(roots.antigravityHome!,".gemini/config/mcp_config.json");
+const agy=()=>path.join(roots.antigravityHome!,"config/mcp_config.json");
 beforeEach(()=>{
   root=fs.mkdtempSync(path.join(os.tmpdir(),"nexus-native-inventory-"));
   roots={userRoot:path.join(root,"context","user"),homes:{codex:path.join(root,"codex"),claude:path.join(root,"claude"),opencode:path.join(root,"opencode")},antigravityHome:path.join(root,"agy"),configuredBackends:["codex","claude","opencode","antigravity"]};
@@ -29,9 +29,9 @@ describe("minimal native MCP route inventory",()=>{
     write(path.join(roots.homes.claude,".claude.json"),JSON.stringify({oauthAccount:{emailAddress:"private-account@example.test",accountUuid:"private-account-id"},mcpServers:{"unusual-account@example.test":{type:"http",url:"https://stripe.example.test/mcp",headers:{Authorization:"claude-secret"}}}}));
     write(opencode(),JSON.stringify({mcp:{servers:{stripe:{type:"remote",url:"https://stripe.example.test/mcp",disabled:true,oauth:{clientSecret:"oc-secret"}}}}}));
     write(agy(),JSON.stringify({mcpServers:{stripe:{serverUrl:"https://stripe.example.test/mcp",headers:{Authorization:"agy-secret"}}}}));
-    write(path.join(roots.antigravityHome!,".gemini/config/plugins/native-plugin/mcp_config.json"),JSON.stringify({mcpServers:{other:{command:"private-command",args:["private-arg"]}}}));
-    write(path.join(roots.antigravityHome!,".gemini/config/plugins/nexus-interactive/.nexus-owner"),path.resolve(roots.userRoot)+"\n");
-    write(path.join(roots.antigravityHome!,".gemini/config/plugins/nexus-interactive/mcp_config.json"),JSON.stringify({mcpServers:{owned:{command:"owned-command"}}}));
+    write(path.join(roots.antigravityHome!,"config/plugins/native-plugin/mcp_config.json"),JSON.stringify({mcpServers:{other:{command:"private-command",args:["private-arg"]}}}));
+    write(path.join(roots.antigravityHome!,"config/plugins/nexus-interactive/.nexus-owner"),path.resolve(roots.userRoot)+"\n");
+    write(path.join(roots.antigravityHome!,"config/plugins/nexus-interactive/mcp_config.json"),JSON.stringify({mcpServers:{owned:{command:"owned-command"}}}));
     // Auth-store files are not inventory inputs.
     for(const home of Object.values(roots.homes))write(path.join(home,"auth.json"),"auth-store-secret");
     const reader=vi.spyOn(fs,"readFileSync");

@@ -17,7 +17,7 @@ function runtime(store: SqliteStore, agent: AgentBackendPort, forward: ForwardMe
   const conversations = new ConversationService({ store, workspaceId, forward });
   const backend = () => "codex" as const;
   const continuation = createGoalContinuation({
-    store, agent, antigravityCommand: "unused", resolveBackendForConversation: backend,
+    store, agent, nexusHome: "", antigravityCommand: "unused", resolveBackendForConversation: backend,
     getExistingBackendSessionForConversation: () => {
       const session = store.conversations.get(workspaceId, conversationId)?.executionHeadSessionId;
       return session ? { threadId: session } : null;

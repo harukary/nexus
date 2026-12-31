@@ -104,7 +104,7 @@ describe("backend usage routes", () => {
     const result = await ctx.app.inject({ method: "GET", url, headers: auth });
     expect(result.statusCode).toBe(200);
     expect(result.json()).toEqual({ backend: "antigravity", usage });
-    expect(readAntigravityUsage).toHaveBeenCalledWith({ command: "/opt/agy" });
+    expect(readAntigravityUsage).toHaveBeenCalledWith({ command: "/opt/agy", nexusHome: expect.any(String) });
     vi.mocked(readAntigravityUsage).mockRejectedValueOnce(new Error("sensitive"));
     const failed = await ctx.app.inject({ method: "GET", url, headers: auth });
     expect(failed.statusCode).toBe(503);

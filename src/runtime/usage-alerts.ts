@@ -70,7 +70,7 @@ export function createUsageAlerts(input:{outbox:CloudOutboxRepository;env:Env;ag
     return [usage.session,usage.week].filter(window=>window!==null);
   };
   if(input.enabled.antigravity)readers.antigravity=async()=>{
-    const usage=await readAntigravityUsage({command:env.ANTIGRAVITY_COMMAND});
+    const usage=await readAntigravityUsage({command:env.ANTIGRAVITY_COMMAND,nexusHome:env.NEXUS_HOME});
     return usage.groups.flatMap(group=>group.buckets).filter(bucket=>!bucket.disabled)
       .map(bucket=>({usedPercent:(1-bucket.remainingFraction)*100}));
   };

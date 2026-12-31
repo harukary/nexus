@@ -8,9 +8,8 @@ import type { BotToolFilter } from "./types.js";
 /**
  * agy has no per-session tool settings. A plugin in the session cwd replaces the
  * published `nexus-interactive` plugin, and `.agents/skills.json` excludes other
- * Skills, so both live in the Bot Home. `~/.gemini/skills`,
- * `~/.gemini/antigravity-cli/skills`, other plugins and the global
- * `mcp_config.json` cannot be excluded this way.
+ * Skills, so both live in the Bot Home. The dedicated agy directory keeps
+ * standalone agy configuration out of these sessions.
  */
 const PLUGIN_NAME = "nexus-interactive";
 const OWNER = "nexus-bot-home-tools\n";
@@ -105,13 +104,26 @@ export function clearAntigravityHomeTools(botHome: string): void {
 export function projectAntigravityHomeTools(input: AntigravityHomeToolsInput): void {
   const paths = preparePaths(input.botHome);
   const published = resolveAntigravityPluginPath(input.antigravityHome);
-  const outside = input.skills ? [
-    path.join(input.antigravityHome, ".gemini", "config", "skills"),
+  const filterable = [
+    path.join(input.antigravityHome, "config", "skills"),
     path.join(input.antigravityHome, ".agents", "skills"),
-    path.join(input.botHome, ".agents", "skills"),
     path.join(published, "skills")
-  ].flatMap(skillsIn) : [];
-  writeSkillsExclusion(paths, [...new Set(outside.map((skill) => skill.name).filter((name) => !input.isAllowedSkill(name)))].sort());
+  ].flatMap(skillsIn);
+  const additional = [
+    path.join(input.antigravityHome, "skills"),
+    path.join(input.antigravityHome, "antigravity-cli", "skills")
+  ].flatMap(skillsIn);
+  const sharedNames = new Set([...filterable, ...additional].map(({ name }) => name));
+  const collisions = skillsIn(path.join(input.botHome, ".agents", "skills"))
+    .map(({ name }) => name).filter((name) => sharedNames.has(name));
+  if (collisions.length) {
+    throw new Error("bot_home_tools_conflict: Rename Bot Skills that match shared Antigravity Skills: " + collisions.join(", "));
+  }
+  if (!input.skills && !input.isAllowedMcp) {
+    clearAntigravityHomeTools(input.botHome);
+    return;
+  }
+  writeSkillsExclusion(paths, [...new Set(filterable.map(({ name }) => name).filter((name) => !input.isAllowedSkill(name)))].sort());
 
   const owned = ownsPlugin(paths.plugin);
   if (read(path.join(published, ".nexus-owner")) !== path.resolve(input.userRoot) + "\n") {

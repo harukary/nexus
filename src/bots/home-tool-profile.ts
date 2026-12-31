@@ -6,7 +6,7 @@ import type { SessionOpencodePermissionRule, SessionTurnOverrides } from "../bac
 import type { BackendKind } from "../backends/port.js";
 import { nativeConfig, nativeServers } from "../context/shared-mcp.js";
 import { assertSyncPathWithinRoot } from "../context/sync-tree.js";
-import { clearAntigravityHomeTools, projectAntigravityHomeTools } from "./antigravity-home-tools.js";
+import { projectAntigravityHomeTools } from "./antigravity-home-tools.js";
 import type {
   BotHomeToolBackendCapability,
   BotHomeToolCapabilities,
@@ -134,7 +134,7 @@ const BACKEND_HOME_TOOL_CAPABILITIES: Record<BackendKind, BotHomeToolBackendCapa
     mcpControl: "partial",
     skillControl: "partial",
     appliesOn: "next_session",
-    note: "Filters shared and private Nexus MCP servers and Skills with files in the Bot Home. Skills in ~/.gemini/skills and ~/.gemini/antigravity-cli/skills, other plugins and global mcp_config.json servers cannot be excluded."
+    note: "Filters managed Nexus MCP servers and Skills with files in the Bot Home. Builtins and additional configuration installed in the Nexus Antigravity directory or the working directory can still be available."
   },
   opencode: {
     backend: "opencode",
@@ -252,8 +252,7 @@ export function resolveBotHomeToolOverrides(
   const { mcp: mcpFilter, skills: skillsFilter } = effectiveFilters(input.bot.homeToolProfile);
   if (input.backend === "antigravity" && input.antigravity) {
     const { botHome, home, userRoot } = input.antigravity;
-    if (!mcpFilter && !skillsFilter) clearAntigravityHomeTools(botHome);
-    else projectAntigravityHomeTools({
+    projectAntigravityHomeTools({
       botHome, antigravityHome: home, userRoot, nexusHome: input.nexusHome,
       ...(mcpFilter ? { isAllowedMcp: (name: string) => isAllowedByFilter(name, mcpFilter) } : {}),
       ...(skillsFilter ? { skills: skillsFilter } : {}),

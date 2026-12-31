@@ -174,7 +174,7 @@ function scan(input:NativeMcpRoots){
     if(!input.antigravityHome)coverage.antigravity="unavailable";
     else try{
       const home=input.antigravityHome;
-      const root=path.join(home,".gemini","config");
+      const root=path.join(home,"config");
       const file=path.join(root,"mcp_config.json");
       const before=readConfig(home,file);
       const global=jsonEntries(before,["mcpServers"]);

@@ -98,7 +98,12 @@ console.log(JSON.stringify({args:process.argv.slice(2),cwd:process.cwd(),gateway
     expect(prompt).toContain("Inspect fixture.");
     if(backend==="codex"){expect(output.args).toContain("-s");expect(output.args).toContain("read-only");expect(output.args).toContain('model_reasoning_effort="high"');}
     if(backend==="claude"){expect(output.args).toContain("Read,Glob,Grep");expect(output.args).toContain("--strict-mcp-config");expect(output.args).toContain("high");}
-    if(backend==="antigravity"){expect(output.args).toContain("plan");expect(output.args).toContain("--sandbox");expect(output.args).toContain("high");}
+    if(backend==="antigravity"){
+      expect(output.args.slice(0,2)).toEqual(["--gemini_dir",path.join(ctx.env.NEXUS_HOME,".gemini")]);
+      expect(output.args).toContain("plan");
+      expect(output.args).toContain("--sandbox");
+      expect(output.args).toContain("high");
+    }
     if(backend==="opencode"){expect(output.permissions).toContainEqual({action:"*",resource:"*",effect:"deny"});expect(output.permissions).not.toContainEqual({action:"edit",resource:"*",effect:"allow"});}
     fs.rmSync(roleFile);
     const replay=await request("POST",endpoint(id),input);

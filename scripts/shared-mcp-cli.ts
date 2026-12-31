@@ -2,7 +2,7 @@
 import { parseArgs } from "node:util";
 import { resolveSharedContextRoots } from "../src/context/shared-context-policy.js";
 import { resolveUserContextRoot } from "../src/context/context-composer.js";
-import { resolveAntigravityHome } from "../src/context/antigravity-context.js";
+import { resolveAntigravityHome } from "../src/config/paths.js";
 import { loadNexusConfig } from "../src/config/product-config.js";
 import {assertNativeMcpActivation, readNativeMcpInventory, updateNativeMcpRoute, NativeMcpError} from "../src/context/native-mcp.js";
 import { MCP_BACKENDS, listSharedMcp, newMcpConnectionId, setMcpBindingEnabled, readSharedMcpRegistry, sharedMcpRevision, shareMcpWithAllBackends, writeSharedMcpRegistry, removeDisabledMcpConnection, type McpBackend, type McpTarget } from "../src/context/shared-mcp.js";
@@ -46,7 +46,7 @@ function main(args: string[]): number {
   const before=structuredClone(registry);
   const expectedRevision = sharedMcpRevision(registry);
   const config=loadNexusConfig({nexusHome:roots.nexusHome}).config;
-  const nativeRoots={userRoot,homes,antigravityHome:resolveAntigravityHome(),configuredBackends:MCP_BACKENDS.filter(backend=>config?.backends[backend].enabled??true)};
+  const nativeRoots={userRoot,homes,antigravityHome:resolveAntigravityHome(roots.nexusHome),configuredBackends:MCP_BACKENDS.filter(backend=>config?.backends[backend].enabled??true)};
   function save(result:Record<string,unknown>,publicationRequired=true) {
     const used = new Set(Object.values(registry.connections).map(connection=>connection.serviceId));
     for (const id of Object.keys(registry.services)) if(!used.has(id)) delete registry.services[id];
@@ -58,7 +58,7 @@ function main(args: string[]): number {
   if (command === "list") {
     const {values,positionals} = parseArgs({args:rest,options:{pretty:{type:"boolean"}},allowPositionals:true});
     if(positionals.length)throw new Error("Unexpected argument to mcp list");
-    const connections=listSharedMcp({userRoot,homes,antigravityHome:resolveAntigravityHome(),antigravityEnabled:config?.backends.antigravity.enabled===true,registry,nexusHome:roots.nexusHome});
+    const connections=listSharedMcp({userRoot,homes,antigravityHome:resolveAntigravityHome(roots.nexusHome),antigravityEnabled:config?.backends.antigravity.enabled===true,registry,nexusHome:roots.nexusHome});
     console.log(JSON.stringify({connections,backendMcpEnabled:registry.backendMcpEnabled,revision:expectedRevision,statusScope:"configuration_only",native:readNativeMcpInventory(nativeRoots,registry)},null,values.pretty?2:0));
     return 0;
   }

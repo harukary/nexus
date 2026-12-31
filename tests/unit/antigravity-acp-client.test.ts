@@ -28,8 +28,9 @@ function setup(scenario = "normal", approvalPolicy = "on-request", terminalSandb
   const sessions = createTestStore();
   const onApprovalRequest = vi.fn<ConstructorParameters<typeof AntigravityClient>[0]["onApprovalRequest"]>(async () => {});
   const onEvent = vi.fn<ConstructorParameters<typeof AntigravityClient>[0]["onEvent"]>();
-  const env = scenario === "transcript" ? { ...process.env, NEXUS_ANTIGRAVITY_BRAIN_DIR: path.join(cwd, "brain") } : undefined;
-  const options = { cwd, command, sessions, ...(env ? { env } : {}), settings: () => ({ approvalPolicy, terminalSandbox: terminalSandbox ?? undefined }), onEvent,
+  const nexusHome = path.join(cwd, "nexus");
+  const acpArgs = ["acp", "--gemini-dir", path.join(nexusHome, ".gemini")];
+  const options = { cwd, command, sessions, nexusHome, env: { HOME: cwd }, settings: () => ({ approvalPolicy, terminalSandbox: terminalSandbox ?? undefined }), onEvent,
     onApprovalRequest, ...(sharedMcpServers ? { sharedMcpServers } : {}) };
   const newClient = () => {
     const client = new AntigravityClient(options);
@@ -45,7 +46,7 @@ function setup(scenario = "normal", approvalPolicy = "on-request", terminalSandb
   });
   const records = (): Array<{ method?: string; id?: string; params?: unknown; result?: unknown; launchArgs?: string[] }> =>
     fs.existsSync(trace) ? fs.readFileSync(trace, "utf8").trim().split("\n").map((line) => JSON.parse(line)) : [];
-  return { client, sessions, newClient, records, onApprovalRequest, onEvent, cwd };
+  return { client, sessions, newClient, records, onApprovalRequest, onEvent, cwd, acpArgs };
 }
 
 function direct(overrides?: BackendMessageInput["overrides"]): BackendMessageInput {
@@ -183,7 +184,7 @@ describe("Antigravity ACP client with fake native agent", () => {
   });
 
   it("uses native browser authentication, verifies a fresh session without prompting, and preserves conversation bindings", async () => {
-    const { client, records, onEvent, sessions } = setup();
+    const { acpArgs, client, records, onEvent, sessions } = setup();
     const raw = direct();
     const first = await client.sendUserMessage(raw);
     await client.waitUntilThreadIdle(first);
@@ -197,7 +198,7 @@ describe("Antigravity ACP client with fake native agent", () => {
       "initialize", "authenticate", "initialize", "session/new", "session/close"
     ]);
     expect(during.find(({ method }) => method === "authenticate")?.params).toEqual({ methodId: "oauth-personal" });
-    expect(during.filter(({ launchArgs }) => launchArgs).map(({ launchArgs }) => launchArgs)).toEqual([["acp"], ["acp"]]);
+    expect(during.filter(({ launchArgs }) => launchArgs).map(({ launchArgs }) => launchArgs)).toEqual([acpArgs, acpArgs]);
     expect(sessions.getBackendSession({ ...raw, backendKind: "antigravity" })?.backendSessionId).toBe(first.threadId);
     const second = await client.sendUserMessage(raw);
     expect(second.threadId).toBe(first.threadId);
@@ -258,14 +259,14 @@ describe("Antigravity ACP client with fake native agent", () => {
   });
 
   it("discovers and caches the Gemini catalog, closes the temporary session, and applies independent native selections", async () => {
-    const { client, records, onEvent, sessions, cwd } = setup();
+    const { acpArgs, client, records, onEvent, sessions, cwd } = setup();
     const catalog = await client.listModels({});
     expect(catalog.data.map(({ model }) => model)).toEqual(["gemini-4-neon", "gemini-4-carbon", "gemini-3.8-flash", "claude-4-sonnet", "gpt-5", "gemini-4-orchestrator"]);
     expect(catalog.data[0]).toMatchObject({ isDefault: true, defaultReasoningEffort: "high" });
     expect(catalog.data[1]?.supportedReasoningEfforts?.map((effort) => effort.reasoningEffort)).toEqual(["low", "medium", "high"]);
     await client.listModels({});
     expect(records().map((entry) => entry.method).filter(Boolean)).toEqual(["initialize", "session/new", "session/close"]);
-    expect(records()[0]?.launchArgs).toEqual(["acp", "--process-per-session"]);
+    expect(records()[0]?.launchArgs).toEqual([...acpArgs, "--process-per-session"]);
     expect(records().find(({ method }) => method === "initialize")?.params).toMatchObject({
       protocolVersion: 1, clientInfo: { name: "nexus" },
       clientCapabilities: { terminal: false, fs: { readTextFile: false, writeTextFile: false } }
@@ -352,7 +353,7 @@ describe("Antigravity ACP client with fake native agent", () => {
 
   it.each(["initialize-auth", "session-auth", "turn-auth", "usage-before-error"])("surfaces cached-auth failure from %s without recording a completed turn", async (scenario) => {
     const { client, onEvent, records } = setup(scenario);
-    await expect(client.sendUserMessage(direct())).rejects.toMatchObject({ reason: "auth", message: expect.stringContaining("agy acp --login") });
+    await expect(client.sendUserMessage(direct())).rejects.toMatchObject({ reason: "auth", message: expect.stringContaining("Providers screen") });
     expect(onEvent).not.toHaveBeenCalled();
     expect(records().filter(({ method }) => method === "session/prompt")).toHaveLength(["turn-auth", "usage-before-error"].includes(scenario) ? 1 : 0);
   });
@@ -370,7 +371,7 @@ describe("Antigravity ACP client with fake native agent", () => {
 
   it.each([["on-request", "accept", "allow-native"], ["never", "decline", "reject-native"]] as const)(
     "bridges permission requests under %s using native one-time options", async (policy, decision, choice) => {
-      const { client, records, onApprovalRequest, onEvent } = setup("permission", policy);
+      const { acpArgs, client, records, onApprovalRequest, onEvent } = setup("permission", policy);
       const turn = await client.sendUserMessage(direct());
       const owner = { ...turn, workspaceId: "default", backend: "antigravity" as const };
       if (policy !== "never") expect(client.getTaskDelegationMode(owner)).not.toBe("direct");
@@ -385,7 +386,7 @@ describe("Antigravity ACP client with fake native agent", () => {
       await client.submitApproval({ requestKey: approval.requestKey, decision });
       await vi.waitFor(() => expect(onEvent.mock.calls.some(([event]) => event.method === "turn/completed")).toBe(true));
       expect(client.getTaskDelegationMode(owner)).toBe("unverified");
-      expect(records()[0]?.launchArgs).toEqual(policy === "never" ? ["acp", "--process-per-session", "--dangerously-skip-permissions"] : ["acp", "--process-per-session"]);
+      expect(records()[0]?.launchArgs).toEqual(policy === "never" ? [...acpArgs, "--process-per-session", "--dangerously-skip-permissions"] : [...acpArgs, "--process-per-session"]);
       expect(records().find(({ id }) => id === "permission")?.result).toEqual({ outcome: { outcome: "selected", optionId: choice } });
     });
 
@@ -619,10 +620,10 @@ describe("Antigravity ACP client with fake native agent", () => {
   });
 
   it.each(["on-request", "never"])("passes the independent terminal sandbox flag with %s", async (policy) => {
-    const {client,records,onEvent} = setup("normal",policy,true);
+    const { acpArgs,client,records,onEvent} = setup("normal",policy,true);
     await client.sendUserMessage(direct());
     await vi.waitFor(() => expect(onEvent.mock.calls.some(([event])=>event.method==="turn/completed")).toBe(true));
-    expect(records()[0]?.launchArgs).toEqual(["acp","--process-per-session","--sandbox",...(policy==="never"?["--dangerously-skip-permissions"]:[])]);
+    expect(records()[0]?.launchArgs).toEqual([...acpArgs,"--process-per-session","--sandbox",...(policy==="never"?["--dangerously-skip-permissions"]:[])]);
   });
 
   it("rejects per-turn permissions before starting ACP", async () => {

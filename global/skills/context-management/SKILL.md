@@ -15,7 +15,7 @@ description: Design and verify ownership, publish, runtime reload, audit, and mi
   - Codex: `$CODEX_HOME/{AGENTS.md,skills,prompts}`, `<repo>/.codex/prompts`
   - OpenCode: `$OPENCODE_HOME/{AGENTS.md,skills}`, `<repo>/.opencode/commands`
   - Claude: `$CLAUDE_HOME/{CLAUDE.md,skills}`
-  - Antigravity: `~/.gemini/config/plugins/nexus-interactive/` (all enabled shared Skills + optional `${NEXUS_CONTEXT_HOME}/user/config/antigravity/mcp_config.json`)
+  - Antigravity: `<nexusHome>/.gemini/config/plugins/nexus-interactive/` (all enabled shared Skills + optional `${NEXUS_CONTEXT_HOME}/user/config/antigravity/mcp_config.json`)
 
 Codex runtime `scope:user` contains both `common` and `private_user` Skills. Always resolve ownership from `.nexus-context-origins.json` or the API `origin` field (`common | private_user | project | system | unmanaged`); report `unmanaged` entries without deleting them.
 

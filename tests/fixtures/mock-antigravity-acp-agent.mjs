@@ -86,7 +86,7 @@ export function start({ trace, scenario }) {
         }
         if (scenario === "turn-auth") return authRequired();
         if (scenario === "transcript") {
-          const logs = path.join(process.env.NEXUS_ANTIGRAVITY_BRAIN_DIR, sessionId, ".system_generated", "logs");
+          const logs = path.join(process.argv[process.argv.indexOf("--gemini-dir") + 1], "antigravity-cli", "brain", sessionId, ".system_generated", "logs");
           mkdirSync(logs, { recursive: true });
           const step = (value) => appendFileSync(path.join(logs, "transcript.jsonl"), JSON.stringify(
             { created_at: new Date().toISOString(), content: "mock-secret-transcript-body", ...value }) + "\n");

@@ -16,11 +16,11 @@ import {createTestStore} from "../helpers/createTestStore.js";
 const liveIt=process.env.REAL_ANTIGRAVITY_HOOK_E2E==="1"?it:it.skip;
 liveIt.each(["allow","deny","standalone","wrong-host","worker"] as const)("native Antigravity Hook routing: %s",async(mode)=>{
   const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),"nexus-agy-hook-")));
-  const config=path.join(root,".gemini","config"),cli=path.join(root,".gemini","antigravity-cli"),cwd=path.join(root,"workspace");
+  const home=path.join(root,"host"),geminiDir=path.join(home,".gemini");
+  const config=path.join(geminiDir,"config"),cli=path.join(geminiDir,"antigravity-cli"),cwd=path.join(root,"workspace");
   fs.mkdirSync(config,{recursive:true});fs.mkdirSync(cli,{recursive:true});fs.mkdirSync(cwd);
-  const marker=path.join(root,"events.jsonl"),target=path.join(cwd,"fixture.txt"),home=path.join(root,"host");
+  const marker=path.join(root,"events.jsonl"),target=path.join(cwd,"fixture.txt");
   fs.writeFileSync(target,"NEXUS_AGY_FIXTURE\n");
-  fs.mkdirSync(home);
   const scope:HookScope={origin:"user",root:path.join(root,"user")};
   const approvals=new HookApprovalStore(home),revision=()=>hookApprovalRevision(approvals.read());
   for(const event of ["PreToolUse","PostToolUse"] as const){
@@ -35,7 +35,7 @@ if(${event==="PreToolUse"&&mode==="deny"})process.stdout.write(JSON.stringify({d
     approvals.approve({expectedRevision:revision(),expectedDigest:pkg.summary.digest,backends:["antigravity"],confirm:true,readCurrentPackage:()=>pkg.summary});
     approvals.setEnabled({id:pkg.summary.id,expectedRevision:revision(),backend:"antigravity",enabled:true,readCurrentPackage:()=>pkg.summary});
   }
-  const publisher=new HookPublisher({nexusHome:home,sqlitePath:path.join(home,"state.sqlite"),homes:{codex:path.join(home,"codex"),claude:path.join(home,"claude"),opencode:path.join(home,"opencode")},antigravityHome:root,configuredBackends:()=>["antigravity"]});
+  const publisher=new HookPublisher({nexusHome:home,sqlitePath:path.join(home,"state.sqlite"),homes:{codex:path.join(home,"codex"),claude:path.join(home,"claude"),opencode:path.join(home,"opencode")},antigravityHome:geminiDir,configuredBackends:()=>["antigravity"]});
   expect(publisher.publish([scope],revision()).antigravity?.ok).toBe(true);
   expect(publisher.check([scope],approvals.read()).ok).toBe(true);
   fs.writeFileSync(path.join(cli,"settings.json"),JSON.stringify({modelProvider:"gemini",trustedWorkspaces:[cwd],permissions:{allow:["read_file("+target+")"]}}));
@@ -70,16 +70,16 @@ if(${event==="PreToolUse"&&mode==="deny"})process.stdout.write(JSON.stringify({d
     const env={PATH:process.env.PATH??"/usr/bin:/bin",HOME:root,USER:"fixture",GEMINI_API_KEY:"local-fixture-only",GOOGLE_GEMINI_BASE_URL:endpoint,
       HTTPS_PROXY:"http://127.0.0.1:1",HTTP_PROXY:"http://127.0.0.1:1",ALL_PROXY:"http://127.0.0.1:1",NO_PROXY:"127.0.0.1,localhost"};
     if(mode==="allow"||mode==="deny"){
-      client=new AntigravityClient({command:"agy",cwd,env,hookScopeHome:home,sessions,
+      client=new AntigravityClient({command:"agy",cwd,env,nexusHome:home,sessions,
         settings:()=>({approvalPolicy:"on-request",terminalSandbox:true}),
         onEvent:event=>updates.push(event),onApprovalRequest:async()=>{throw Error("Unexpected permission request");}});
       const accepted=await client.sendUserMessage({workspaceId:"default",conversationId:"fixture",origin:"human",message:"Read the fixture file.",overrides:{cwd}});
       await client.waitUntilThreadIdle({workspaceId:"default",threadId:accepted.threadId,timeoutMs:30000});
     }else if(mode==="worker"){
-      await promisify(execFile)("agy",["--new-project","-p","Read the fixture file.","--output-format","json","--print-timeout","25s","--mode","accept-edits"],{
+      await promisify(execFile)("agy",["--gemini_dir",geminiDir,"--new-project","-p","Read the fixture file.","--output-format","json","--print-timeout","25s","--mode","accept-edits"],{
         cwd,env:{...env,NEXUS_NATIVE_HOOK_SCOPE:home},timeout:30000,maxBuffer:2*1024*1024});
     }else{
-      rpc=new AcpStdioConnection({command:"agy",args:["acp"],cwd,
+      rpc=new AcpStdioConnection({command:"agy",args:["acp","--gemini-dir",geminiDir],cwd,
       env:{...env,...(mode==="wrong-host"?{NEXUS_NATIVE_HOOK_SCOPE:path.join(root,"other-host")}:{})},
       onNotification:(method,params)=>{if(method==="session/update")updates.push(params);},
       onRequest:async(method,params,respond)=>{
