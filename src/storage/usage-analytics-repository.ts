@@ -1,3 +1,5 @@
+import { antigravityBucketPool, antigravityQuotaGroupId, usagePool } from "../backends/quota-groups.js";
+import { buildDashboard, poolName, type DashboardTarget, type DashboardWindow } from "./usage-dashboard.js";
 import { usageRecovery, type UsageRecoveryItem } from "./usage-recovery.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { BackendKind } from "../backends/contract.js";
@@ -3334,6 +3336,73 @@ export class UsageAnalyticsRepository {
       totals: aggregateTotals(rows, this.pricingProvider().tables),
       lastActivityAt
     };
+  }
+
+  private dashboardWindows(now: number): DashboardWindow[] {
+    if (!this.hasQuotaHistoryTable()) return [];
+    // The last observation of each window in the provider's latest account scope.
+    const latest = this.db.prepare(`
+      WITH samples AS (
+        SELECT *, first_value(account_scope_id) OVER (
+          PARTITION BY backend_kind ORDER BY observed_at DESC, id DESC
+        ) AS active_scope,
+        row_number() OVER (
+          PARTITION BY backend_kind, account_scope_id, window_key ORDER BY observed_at DESC, id DESC
+        ) AS rank
+        FROM usage_quota_history WHERE observed_at <= ?
+      )
+      SELECT * FROM samples WHERE rank = 1 AND account_scope_id = active_scope
+    `).all(new Date(now).toISOString()) as unknown as QuotaHistoryRow[];
+    return latest.flatMap(row => {
+      if (row.resets_at && Date.parse(row.resets_at) <= now) return [];
+      if (!row.resets_at && now - Date.parse(row.observed_at) > (row.duration_minutes ?? 1440) * 60_000) return [];
+      const backend = row.backend_kind;
+      const bucket = antigravityBucketPool(row.bucket_id ?? "");
+      let pool: string = backend;
+      if (backend === "antigravity") {
+        pool = bucket ? antigravityQuotaGroupId(bucket) : row.quota_group_id ?? row.window_key;
+      } else if (backend === "codex" && row.quota_group_id && row.quota_group_id !== "codex") {
+        pool = "codex:" + row.quota_group_id;
+      }
+      const duration = row.duration_minutes;
+      const label = duration === 10080 ? (backend === "codex" ? "7d" : "Weekly")
+        : duration === 300 ? "5h" : row.window_label;
+      return [{
+        id: backend + "/" + row.window_key, pool, name: poolName(pool) + " · " + label,
+        durationMinutes: duration, resetsAt: row.resets_at, measuredUsedPercent: row.used_percent
+      }];
+    });
+  }
+
+  getDashboard(query: Pick<UsageAnalyticsQuery, "workspaceId" | "range"> = {}, target?: DashboardTarget) {
+    this.ensureBackfilled();
+    const now = Date.now();
+    const window = this.resolveWindow(query, now);
+    const windows = this.dashboardWindows(now);
+    const earliest = Math.min(...windows.map(w => w.resetsAt && w.durationMinutes
+      ? Date.parse(w.resetsAt) - w.durationMinutes * 60_000 : now));
+    const from = window.from && earliest < Date.parse(window.from) ? new Date(earliest).toISOString() : window.from;
+    const rows = this.queryJoinedLedgerRows(query, { ...window, from });
+    const { tables } = this.pricingProvider();
+    const facts = rows.filter(row => row.token_metrics_kind === "exact").map(row => {
+      const model = realModel(row.model) ?? "Unknown";
+      const bot = row.resolved_bot_id;
+      const project = row.resolved_project_id;
+      const thread = row.conversation_id;
+      return {
+        pool: usagePool(row.backend_kind, model), time: Date.parse(row.updated_at),
+        cost: estimateRowCost(row, tables)?.totalUsd ?? null,
+        tokens: (row.uncached_input_tokens ?? 0) + (row.cache_read_tokens ?? 0) +
+          (row.cache_write_5m_tokens ?? 0) + (row.cache_write_1h_tokens ?? 0) +
+          (row.cache_write_other_tokens ?? 0) + (row.output_tokens ?? 0) +
+          (row.backend_kind === "opencode" ? row.reasoning_tokens ?? 0 : 0),
+        model: { id: model, name: model },
+        bot: { id: bot ?? "direct", name: row.live_bot_name || row.live_bot_slug || bot || "Direct" },
+        project: { id: project ?? "unassigned", name: row.live_project_name || project || "Unassigned" },
+        thread: { id: thread ?? "unassigned", name: row.live_title || thread || "Unassigned" }
+      };
+    });
+    return buildDashboard(window, facts, windows, target);
   }
 
   getSummary(query: UsageAnalyticsQuery = {}): UsageAnalyticsSummaryResponse {

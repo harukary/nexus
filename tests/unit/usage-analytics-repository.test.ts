@@ -20,6 +20,47 @@ describe("UsageAnalyticsRepository", () => {
     }
   });
 
+  it("keeps current reset shares separate across simultaneous pools and selected range costs", () => {
+    const { store, db } = openStore();
+    const repo = store.usageAnalytics;
+    repo.ensureBackfilled();
+    const at = (hours: number) => new Date(Date.now() + hours * 3600000).toISOString();
+    const add = db.prepare(`INSERT INTO usage_turn_ledger
+      (workspace_id,backend_kind,backend_session_id,turn_id,conversation_id,bot_id,project_id,model,
+       started_at,updated_at,token_metrics_kind,uncached_input_tokens)
+      VALUES ('default',?,'s',?,?,?,'p',?,?,?,'exact',?)`);
+    add.run("antigravity", "one", "t1", "b", "gemini-2.5-pro", at(-1), at(-1), 100);
+    add.run("antigravity", "two", "t2", "c", "gemini-2.5-pro", at(-26), at(-26), 300);
+    add.run("antigravity", "three", "t1", "b", "claude-sonnet-5-6", at(-1), at(-1), 400);
+    add.run("claude", "four", "t1", "b", "claude-sonnet-5-6", at(-1), at(-1), 500);
+    add.run("codex", "five", "t1", "b", "gpt-6.3-astra", at(-1), at(-1), 200);
+    add.run("opencode", "six", "t1", "b", "glm-5.3:free", at(-1), at(-1), 1_000_000);
+    for (const backend of ["claude", "codex", "antigravity"] as const) {
+      const buckets = backend === "antigravity" ? ["3p-weekly", "gemini-weekly", "gemini-5h"] : ["week"];
+      repo.recordQuotaObservation({
+        backend, available: true, configured: true, fetchedAt: at(0), error: null,
+        windows: buckets.map(bucketId => ({
+          bucketId, label: bucketId, quotaGroupId: null, quotaGroupLabel: null,
+          usedPercent: bucketId === "gemini-weekly" ? 84.9 : 35,
+          resetsAt: at(bucketId.endsWith("5h") ? 1 : 24), durationMinutes: bucketId.endsWith("5h") ? 300 : 10080
+        }))
+      });
+    }
+    const data = repo.getDashboard({ range: "24h" }, { kind: "bot", id: "b" });
+    expect(data.quotas).toHaveLength(5);
+    expect(data.pools).toHaveLength(5);
+    const gemini = data.pools.find(p => p.name === "Gemini")!;
+    expect(gemini).toMatchObject({ tokens: 100, sharePercent: 25, quota: { measuredUsedPercent: 84.9 } });
+    expect(gemini.breakdown?.project[0]).toMatchObject({ id: "p", sharePercent: 25 });
+    expect(data.breakdown.model.find(m => m.id === "claude-sonnet-5-6")?.sharePercent).toBeNull();
+    expect(data.pools.find(p => p.name === "Other")).toMatchObject({ sharePercent: null, apiEquivalentCostUsd: 1.4 });
+    const quota = repo.getDashboard({ range: "24h" }, { kind: "quota", id: gemini.quota!.id });
+    expect(quota.breakdown.bot.map(b => b.sharePercent)).toEqual([75, 25]);
+    expect(quota.breakdown.model[0]).toMatchObject({ tokens: 400, sharePercent: 100 });
+    expect(data.quotas.find(q => q.name === "Gemini · 5h")?.tokens).toBe(100);
+    expect(data.quotas.find(q => q.name === "Claude/GPT · Weekly")?.tokens).toBe(400);
+  });
+
   it("normalizes Claude 5m vs 1h cache writes, reasoning tokens, assistant steps, and model windows", () => {
     const { store } = openStore();
     store.upsertBackendSession({

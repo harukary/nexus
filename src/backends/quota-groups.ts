@@ -17,3 +17,10 @@ export function antigravityBucketPool(bucketId: string): AntigravityQuotaPool | 
 export function antigravityQuotaGroupId(pool: AntigravityQuotaPool): string {
   return "antigravity:" + pool;
 }
+
+/** Distinct subscriptions stay distinct even when they serve the same model family. */
+export function usagePool(backend: string, model: string | null): string {
+  if (backend === "claude" || backend === "codex") return backend;
+  const pool = backend === "antigravity" && antigravityModelPool(model);
+  return pool ? antigravityQuotaGroupId(pool) : "other";
+}

@@ -43,12 +43,11 @@ ACP reports only context usage, so token counts come from the CLI's own transcri
 
 ## Pricing
 
-USD is computed when a query is read; the ledger stores no amounts, so a rate change applies to past turns without a migration. Rates are looked up in this order:
+Subscriptions and free-tier variants (`:free`, `-free`) use paid API-equivalent rates for the base model. Unknown prices remain null. USD is computed when a query is read; the ledger stores no amounts, so a rate change applies to past turns without a migration. Rates are looked up in this order:
 
 1. `$NEXUS_HOME/pricing.json` (local override, re-read when it changes; an invalid file is ignored as a whole).
-2. Models ending in `:free` or `-free` cost `$0` and count as priced.
-3. The public [LiteLLM price list](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json), fetched without authentication at most once a day (first check 10s after start, then every 6h), capped at 32MB with a 20s timeout, and cached in `$NEXUS_HOME/data/pricing-catalog.json`. A failed fetch keeps the previous tables. `NEXUS_PRICING_SYNC=off` disables automatic fetching; `POST /api/monitoring/analytics/pricing/refresh` fetches on demand.
-4. The built-in table in `src/storage/usage-pricing.ts`.
+2. The public [LiteLLM price list](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json), fetched without authentication at most once a day (first check 10s after start, then every 6h), capped at 32MB with a 20s timeout, and cached in `$NEXUS_HOME/data/pricing-catalog.json`. A failed fetch keeps the previous tables. `NEXUS_PRICING_SYNC=off` disables automatic fetching; `POST /api/monitoring/analytics/pricing/refresh` fetches on demand.
+3. The built-in table in `src/storage/usage-pricing.ts`.
 
 Override example (USD per 1M tokens; `cacheRead` and `cacheWrite5m` default to `input`, `cacheWrite1h` to `cacheWrite5m`):
 
@@ -105,9 +104,13 @@ Endpoints:
   - Adds `getUsageAnalyticsSummary`, `listBotUsageAnalytics`, `listThreadUsageAnalytics`, `getThreadUsageAnalytics`, and `listSkillUsageAnalytics` to `NexusApiClient`.
 - **CLI (`nexusctl usage`)**:
   - `nexusctl usage summary|bots|threads|thread <conversation-id>|skills` with `--range`, `--backend`, `--project`, `--bot`, `--origin`, `--scope`, `--mode`, `--unused-only`, `--sort`, `--limit`, and `--json` / `--pretty`.
-- **Desktop and Mobile** open Skill usage directly from Dashboard. Failed refreshes retain a stale warning, and errors on detail queries have independent retries. Mobile loads the summary first, Thread ranks when selected and Bot details on demand. Refresh refetches visible queries. The Thread list shows up to 50 on Desktop and 12 of up to 30 retrieved on Mobile. Missing totals from older Hosts are unknown.
-- Projects use `byProject`, including Bot work. Actor attribution separates Bot Home and Work combined, direct work on projects, and direct unassigned work. These are two views of the same turns. Shares use the filtered summary's priced USD, falling back to turns if the period has no positive price total. The displayed subset never supplies the denominator. Zero and missing estimates are distinct. The priced count may be smaller than the number of turns with tokens.
-- Clipboard JSON defaults to the UTC period, allowlisted numeric totals and known provider aggregates. Detail export requires opt-in and can include identifiers, Thread titles, models, quota information and provider errors. Check coverage and omissions before sharing. CLI `--json` is the full API response and can contain private data.
+## Dashboard v4
+
+Desktop and Mobile request `GET /api/monitoring/analytics/summary?view=dashboard&range=7d` via `getUsageDashboard`. Omitting the view retains the legacy response. The dashboard skips historical series, failures, daily charts and recovery scans. Home offers 24h, 7d and 30d. The hero counts each dollar once. Its Claude color includes Claude/GPT subscription dollars. Quotas always separate those accounts, including same-duration windows. Five-hour and unused windows expand together. Skill usage and clipboard JSON are in the overflow menu. Aggregate JSON excludes identifiers and names of entities. Detailed export requires opt-in and includes private metadata.
+
+Use `kind=bot|project|thread|model|quota` with the corresponding `id` from Home. Entity amounts and token counts cover the selected range. Model groups use the longest active window per pool. Single-pool filters also scope the related rankings. Quota detail covers exactly the chosen reset period. The latest observation for the active account supplies measured usage. Share divides recorded tokens for the same entity or model in that reset period by all recorded tokens in the pool over that period, independent of the selected range. It ignores provider weights and outside activity. The ledger has no account identifier, so account changes inside a period can affect attribution. A missing reset boundary or empty denominator yields no share. Untracked models appear in Other without a share. Only exact token records contribute. OpenCode reasoning is counted separately.
+
+Earlier merged Antigravity counts are split atomically with the missing turn when transcript totals agree. Rapid short replies retain input order. Missing transcripts are left for later retries.
 
 ## Result boundaries, windows and resumption
 
@@ -128,7 +131,7 @@ The summary groups observations by provider and window, using the latest account
 
 ### Execution failures and work during increases
 
-Open the provider history on Desktop or the provider sheet on Mobile. Times use UTC. The failure timeline appears once per provider, even when no percentage samples survive. Each window has a separate, newest-first list of account increases. Select a candidate or failed turn to open its Thread. Older Hosts omit these fields.
+The legacy summary retains provider history. Times use UTC. The failure timeline appears once per provider, even when no percentage samples survive. Each window has a separate, newest-first list of account increases. Older Hosts omit these fields.
 
 - `quotaHistory[].failures` uses the failed turn's update time within the requested range. The key is workspace, backend, native session and turn. A retained terminal event takes precedence over stream errors. Codex can also report a non-retrying error alone. Success, retries, orphan events, preventive Goal pauses, failed usage reads and generic 429s provide no evidence of a limit failure.
 - `reason` distinguishes an unspecified usage limit, a 5-hour or weekly limit, a model quota and exhausted workspace credits. `evidence` distinguishes a provider code, a recognized error message and an adapter marker. For example, Claude's 5-hour message identifies a window. Codex's `usageLimitExceeded` alone leaves it unknown. Explicit workspace credit exhaustion takes precedence and has its own count. A separate account status update cannot establish the cause of a turn failure. Raw errors are excluded. Event retention can leave gaps.
@@ -138,7 +141,7 @@ Open the provider history on Desktop or the provider sheet on Mobile. Times use 
 
 ## Quota recovery
 
-Dashboard shows currently running and quota-stopped regular Threads by provider, scoped to the selected window and filters. Bot, system, archived and superseded turns are excluded. The Host checks retained terminal provider errors on failed turns. It sends status and history pointers without raw error text. OpenCode marks known quota failures on the terminal lifecycle event. Older failures without that evidence can be missing from the list. A provider may have several independent accounts or quota groups. Check recent quota readings before parallel work. In a Thread the recovery panel requires matching terminal execution evidence in the loaded history. The latest completed turn and recent completed tool entry are checkpoints only. Check artifacts and unresolved external actions before continuing. A reset time requires an explicit dated provider indication. Model choice and resumption are manual.
+The legacy summary lists currently running and quota-stopped regular Threads by provider, scoped to the selected window and filters. Bot, system, archived and superseded turns are excluded. The Host checks retained terminal provider errors on failed turns. It sends status and history pointers without raw error text. OpenCode marks known quota failures on the terminal lifecycle event. Older failures without that evidence can be missing from the list. A provider may have several independent accounts or quota groups. Check recent quota readings before parallel work. In a Thread the recovery panel requires matching terminal execution evidence in the loaded history. The latest completed turn and recent completed tool entry are checkpoints only. Check artifacts and unresolved external actions before continuing. A reset time requires an explicit dated provider indication. Model choice and resumption are manual.
 
 ## Offline checks
 

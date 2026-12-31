@@ -226,6 +226,16 @@ describe("usage analytics HTTP routes", () => {
     expect(summary.totals.contextOnlyTurns).toBe(1);
     expect(summary.totals.estimatedUsd).toBeGreaterThan(0);
     expect(summary.insights).toEqual([]);
+    expect(summary).toHaveProperty("quotaHistory");
+    const dashboard = expectJsonOk(await ctx.app.inject({
+      method: "GET", headers: auth, url: "/api/monitoring/analytics/summary?view=dashboard&range=all"
+    }));
+    expect(dashboard).toMatchObject({ view: "dashboard", apiEquivalentCostUsd: summary.totals.estimatedUsd });
+    expect(dashboard).not.toHaveProperty("quotaHistory");
+    expect(dashboard).not.toHaveProperty("daily");
+    expect((await ctx.app.inject({
+      method: "GET", headers: auth, url: "/api/monitoring/analytics/summary?view=dashboard&kind=model"
+    })).statusCode).toBe(400);
 
     // 3b. Threads sorting by cost
     const byCost = expectJsonOk(

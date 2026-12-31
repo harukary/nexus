@@ -32,6 +32,7 @@
     "./threadLink": "./src/threadLink.ts",
     "./projectOrder": "./src/projectOrder.ts",
     "./usageCalendar": "./src/usageCalendar.ts",
+    "./dashboard": "./src/dashboard.ts",
     "./usageAnalytics": "./src/usageAnalytics.ts",
     "./time": "./src/time.ts",
     "./projectIcon": "./src/projectIcon.ts",

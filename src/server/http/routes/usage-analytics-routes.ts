@@ -25,6 +25,12 @@ const usageAnalyticsQuerySchema = z.object({
   origin: z.string().min(1).optional()
 });
 
+const dashboardQuerySchema = usageAnalyticsQuerySchema.pick({ range: true, workspaceId: true }).extend({
+  view: z.literal("dashboard"),
+  kind: z.enum(["bot", "project", "thread", "model", "quota"]).optional(),
+  id: z.string().min(1).max(512).optional()
+}).strict().refine(q => Boolean(q.kind) === Boolean(q.id));
+
 const threadUsageAnalyticsQuerySchema = usageAnalyticsQuerySchema.extend({
   sort: z.enum(["cost", "weighted", "cache_write", "cache_read", "context_load", "turns", "recent"]).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional()
@@ -110,6 +116,13 @@ export function registerUsageAnalyticsRoutes(
   });
 
   secured.get("/api/monitoring/analytics/summary", async (request) => {
+    if ((request.query as { view?: string }).view === "dashboard") {
+      const { range, workspaceId, kind, id } = dashboardQuerySchema.parse(request.query);
+      return deps.store.usageAnalytics.getDashboard(
+        { ...(range ? { range } : {}), ...(workspaceId ? { workspaceId } : {}) },
+        kind && id ? { kind, id } : undefined
+      );
+    }
     const q = usageAnalyticsQuerySchema.parse(request.query);
     return deps.store.getUsageAnalyticsSummary(toAnalyticsQuery(q));
   });
