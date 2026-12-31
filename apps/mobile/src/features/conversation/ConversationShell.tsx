@@ -406,6 +406,7 @@ export function ConversationShell({
   const goal: ConversationGoal | null = snapshot?.goal ?? null;
   const goalVisible = Boolean(goal && GOAL_VISIBLE_STATUSES.has(goal.status));
   const queue=snapshot?.queue;
+  const botHome=snapshot?.conversation.botRole==="home";
   const actions=inputActions(snapshot,draft);
   const {editable,canSubmit,canAttach,checkingPending,pendingBubble,clearPendingBubble,handleSend,handleCheckPendingDelivery,reconcilePendingSend,retryPendingQueue,retryFreshThread,
     handleQueueMutation,restorePendingToDraft,submitFork,forgetPendingFork,forgetPendingFreshThread,attachFile,attachImage,attachPastedImage,artifactNameMap,artifactPreviewMap}=useThreadComposer({
@@ -414,7 +415,7 @@ export function ConversationShell({
       operation,
       onFreshThread:(id,sourceArchived)=>{
         void queryClient.invalidateQueries({queryKey:["conversations",serverId]});
-        if(snapshot?.conversation.botRole==="home"){
+        if(botHome){
           void queryClient.invalidateQueries({queryKey:["bots"]});
           if(embedded)return;
         }
@@ -522,7 +523,7 @@ export function ConversationShell({
   const handleComposerAction=async(action:ComposerAction)=>{
     if(!canSubmit||operation.isBusy()||getPendingSend(serverId,conversationId))return;
     if(action!=="fork"&&action!=="compact"&&action!=="btw"){await handleSend(action);return;}
-    const current=readSnapshot(),command=threadCommand(draft);
+    const current=readSnapshot(),command=threadCommand(draft,botHome);
     // Once admitted, a side question does not hold the Thread lock.
     if(command?.name==="btw"){
       setDraft(serverId,conversationId,{text:""});void askAside(command.question);
@@ -1288,7 +1289,7 @@ export function ConversationShell({
                         : "running"
                   }
                   label={
-                    pendingSend.freshThreadRevision!==undefined?L("新規スレッド作成結果未確認","New thread creation unconfirmed"):
+                    pendingSend.freshThreadRevision!==undefined?(botHome?L("Home の更新結果未確認","Home refresh unconfirmed"):L("新規スレッド作成結果未確認","New thread creation unconfirmed")):
                     pendingSend.fork?L("分岐結果未確認","Fork result unconfirmed"):
                     pendingSend.status === "rejected"
                       ? pendingSend.queue?L("Queue登録失敗","Queue registration failed"):t("sendRejected")
@@ -1302,9 +1303,9 @@ export function ConversationShell({
                 </Text>
               </View>
               <View style={{ flexDirection: "row", gap: 12, alignItems: "center",flexWrap:"wrap",justifyContent:"flex-end" }}>
-                {pendingSend.freshThreadRevision!==undefined?<Pressable disabled={busyAction||pendingSend.deviceId!==activeProfile?.deviceId}
+                {pendingSend.freshThreadRevision!==undefined?<Pressable disabled={busyAction||!snapshot||snapshotQuery.isError||pendingSend.deviceId!==activeProfile?.deviceId}
                   onPress={()=>void retryFreshThread()} accessibilityRole="button" hitSlop={6}>
-                  <Text style={{color:colors.accent.text,fontSize:12,fontWeight:"600"}}>{L("同じ要求を再試行","Retry same new thread")}</Text>
+                  <Text style={{color:colors.accent.text,fontSize:12,fontWeight:"600"}}>{botHome?L("更新を再試行","Retry refresh"):L("同じ要求を再試行","Retry same new thread")}</Text>
                 </Pressable>:pendingSend.fork?<Pressable
                   disabled={busyAction||pendingSend.replayBlocked||pendingSend.deviceId!==activeProfile?.deviceId}
                   onPress={()=>void executeFork(pendingSend.fork!,true)}
@@ -1393,6 +1394,7 @@ export function ConversationShell({
           conversationId={conversationId}
           completionScope={snapshot?JSON.stringify([snapshot.workTarget??null,snapshot.aiSettings.effective.backend]):null}
           hasFileScope={hasFileScope}
+          botHome={botHome}
           onSelectReference={appendCompletion}
           invocations={draft.invocations}
           onRemoveInvocation={index=>setDraft(serverId,conversationId,{invocations:(draft.invocations??[]).filter((_,i)=>i!==index)})}

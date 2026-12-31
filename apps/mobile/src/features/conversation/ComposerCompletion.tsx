@@ -12,8 +12,8 @@ import {useI18n} from "../../i18n/I18nProvider";
 import {useAndroidBack} from "../../utils/useAndroidBack";
 import {completionToken,consumeCompletion} from "./completion";
 
-export function ComposerCompletion({conversationId,scope,hasFileScope,text,selection,focused,enabled,onSelect,onCommand}:{
-  conversationId:string;scope:string|null;hasFileScope:boolean;text:string;selection:{start:number;end:number};focused:boolean;enabled:boolean;
+export function ComposerCompletion({conversationId,scope,hasFileScope,botHome,text,selection,focused,enabled,onSelect,onCommand}:{
+  conversationId:string;scope:string|null;hasFileScope:boolean;botHome:boolean;text:string;selection:{start:number;end:number};focused:boolean;enabled:boolean;
   onSelect:(reference:CompletionReference,nextText:string)=>void;
   onCommand:(text:string)=>void;
 }){
@@ -41,7 +41,7 @@ export function ComposerCompletion({conversationId,scope,hasFileScope,text,selec
   const waiting=debounced!==identity||query.isFetching||query.isPending;
   const needsWorkTarget=token.kind==="subagent"&&query.error instanceof NexusApiError&&query.error.code==="subagent_work_target_required";
   // Thread commands apply only when the slash token is the whole input.
-  const choices=completionChoices(waiting||query.isError?[]:query.data?.items??[],token.kind,token.query,token.start===0&&token.end===text.length);
+  const choices=completionChoices(waiting||query.isError?[]:query.data?.items??[],token.kind,token.query,token.start===0&&token.end===text.length,botHome);
   return <View style={{marginHorizontal:2,marginBottom:6,borderWidth:1,borderColor:colors.border.subtle,borderRadius:radius.md,backgroundColor:colors.bg.raised,overflow:"hidden"}}>
     <View style={{minHeight:36,flexDirection:"row",alignItems:"center",paddingHorizontal:10}}>
       <Text style={{flex:1,fontSize:12,color:colors.fg.secondary}}>{token.kind==="file"?L("ファイル・フォルダ","Files & folders"):token.kind==="subagent"?L("Subagent・モデル","Subagents & models"):L("コマンド・Skill・Prompt","Commands, skills & prompts")}</Text>

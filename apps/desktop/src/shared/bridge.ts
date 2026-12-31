@@ -21,7 +21,7 @@ export type ConnectInbox = import("@nexus/client/cloudNotifications").CloudInbox
 export type CloudResult<T> = { value: T; error?: undefined } | { error: string };
 export const PROJECT_CREATION_SLOT = "project-creation";
 export const SCHEDULE_CREATION_SLOT = "schedule-creation";
-export type PendingOperation = { kind: "send" | "queue" | "fork" | "project" | "project-creation" | "schedule-creation" | "fresh-thread"; requestId: string; deviceId?: string; sourceRevision?:number };
+export type PendingOperation = { kind: "send" | "queue" | "fork" | "project" | "project-creation" | "schedule-creation" | "fresh-thread" | "home-refresh"; requestId: string; deviceId?: string; sourceRevision?:number };
 export type ForkRequest = {
   boundary?: ForkBoundary;
   intent: ForkIntent;
@@ -42,7 +42,7 @@ export type ApiMethods = {
   resumeBot: (id:string) => ClientMethod<"resumeBot">;
   stopAllBot: (id:string) => ClientMethod<"stopAllBot">;
   deleteBot: (id:string) => ClientMethod<"deleteBot">;
-  resetBotHome: (id:string) => ClientMethod<"resetBotHome">;
+  resetBotHome: (id:string,expectedHomeConversationId?:string) => ClientMethod<"resetBotHome">;
   markBotSeen: (id:string,passive?:boolean) => ClientMethod<"markBotSeen">;
   setBotPreferences: (id:string,preferences:{pinned?:boolean;muted?:boolean}) => ClientMethod<"setBotPreferences">;
   undoBotMemory: (id:string) => ClientMethod<"undoBotMemory">;
@@ -190,6 +190,7 @@ export type ApiMethods = {
   getInputTarget: (threadId: string, cursor: { before?: number; after?: number }) => ReturnType<NexusApiClient["getInputTarget"]>;
   getInteractionHistory: (threadId: string, kind: "approval" | "question", before?: string) => ReturnType<NexusApiClient["getInteractionHistory"]>;
   createConversation: (projectId?: string, rootId?: string, title?: string, cwd?: string) => ReturnType<NexusApiClient["createConversation"]>;
+  refreshBotHome: (botId:string,homeConversationId:string,requestId:string) => ClientMethod<"resetBotHome">;
   createFreshThread: (threadId:string,expectedRevision:number,requestId:string) => ClientMethod<"createFreshThread">;
   sendMessage: (threadId: string, requestId: string, input: ConversationInput, intent: "send" | "steer") => ReturnType<NexusApiClient["sendMessage"]>;
   getSendRequest: (threadId: string, requestId: string) => ReturnType<NexusApiClient["getSendRequest"]>;

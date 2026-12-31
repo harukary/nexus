@@ -66,6 +66,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
   const {busy,begin,end,isMounted,isBusy}=operation;
   const checkingPending=busy==="check";
   const pending=getPendingSend(serverId,conversationId);
+  const botHome=snapshot?.conversation.botRole==="home";
   const editable=Boolean(isHydrated&&snapshot&&!snapshot.conversation.archivedAt&&busy!=="action"&&
     !pending?.fork&&pending?.freshThreadRevision===undefined);
   const canSubmit=editable&&!busy&&!operation.uploading&&!pending;
@@ -284,12 +285,14 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
     }finally{invalidateConversation();}
   }
   async function submitFresh(record:PendingSendRecord,retry:boolean){
-    if(!apiClient||record.freshThreadRevision===undefined||!owns(record)||record.deviceId!==activeProfile?.deviceId)return;
+    if(!apiClient||!snapshot||record.freshThreadRevision===undefined||!owns(record)||record.deviceId!==activeProfile?.deviceId)return;
     if(!operation.isActive())return;
     try{
-      const botHomeId=snapshot?.conversation.botRole==="home"?snapshot.conversation.botId:null;
-      if(botHomeId){
-        const reset=await apiClient.resetBotHome(botHomeId);
+      if(botHome){
+        const botHomeId=snapshot.conversation.botId;
+        if(!botHomeId)throw new Error("Bot Home is unavailable");
+        // The pending record is scoped to this original Home, including legacy /new records.
+        const reset=await apiClient.resetBotHome(botHomeId,conversationId);
         if(!owns(record))return;
         await consumeOriginalDraft(record);
         await write(null,record.clientRequestId);
@@ -306,7 +309,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
         if(!retry&&isDefiniteSubmissionRejection(error))await persistPending(null,record.clientRequestId);
         else await persistPending(transitionPendingSend(record,"uncertain",error instanceof Error?error.message:String(error)),record.clientRequestId);
       }
-      showError(L("新しいスレッドを作成できませんでした","Could not create new thread"),error);
+      showError(botHome?L("Home を更新できませんでした","Could not refresh Home"):L("新しいスレッドを作成できませんでした","Could not create new thread"),error);
     }finally{invalidateConversation();}
   }
   async function retryFreshThread(){
@@ -327,7 +330,8 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
       Alert.alert(t("deliveryUncertain"),L("前の入力を確認または下書きに戻してから送信してください。","Check or restore the previous input before sending another."));
       return;
     }
-    if(!begin(action==="new"?"action":"send"))return;
+    const fresh=action==="new"||action==="refresh";
+    if(!begin(fresh?"action":"send"))return;
     try{
       const tail=action==="send"||action==="steer"?getTimelineTail?.()??null:null;
       const record:PendingSendRecord={...createPendingSend({
@@ -336,7 +340,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
         ...(draft.invocations?.length?{invocations:draft.invocations}:{}),
         ...(action==="queue"?{queue:{deviceId:activeProfile.deviceId,
           expectedSettings:{...snapshot.aiSettings.effective,revision:snapshot.aiSettings.revision},draftUpdatedAt:draft.updatedAt}}:{})
-      }),...(action==="new"?{freshThreadRevision:snapshot.conversation.attrRevision}:{})};
+      }),...(fresh?{freshThreadRevision:snapshot.conversation.attrRevision}:{})};
       if(action==="send"||action==="steer"){
         setPendingBubble({
           clientRequestId:record.clientRequestId,
@@ -352,7 +356,7 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
       }
       // Compare-and-set and persist before any network mutation.
       await write(record,null);
-      if(action==="new")await submitFresh(record,false);
+      if(fresh)await submitFresh(record,false);
       else await submit(record,action,false);
     }catch(error){clearPendingBubble();showError(L("送信を開始できませんでした","Could not start sending"),error);}
     finally{end();}
@@ -426,7 +430,10 @@ export function useThreadComposer({conversationId,snapshot,local,updateQueue,inv
   }
   function forgetPendingFreshThread(record:PendingSendRecord){
     if(record.freshThreadRevision===undefined)return;
-    Alert.alert(L("新規スレッド要求を解除","Clear new-thread receipt"),L(
+    Alert.alert(botHome?L("Home の更新要求を解除","Clear Home refresh receipt"):L("新規スレッド要求を解除","Clear new-thread receipt"),botHome?L(
+      "Home がすでに更新されている可能性があります。要求を解除しても更新は取り消されません。",
+      "Home may already have been refreshed. Clearing this receipt does not undo the refresh."
+    ):L(
       "新規スレッドが作成済みの可能性があります。先にスレッド一覧を確認してください。要求の解除は作成済みのスレッドや実行を取り消しません。",
       "The new thread may already exist. Check the thread list first. Clearing this receipt does not undo creation or execution."
     ),[{text:t("cancel"),style:"cancel"},{text:L("要求を解除","Clear receipt"),style:"destructive",onPress:()=>void (async()=>{

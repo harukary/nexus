@@ -440,8 +440,8 @@ function HomeToolProfileSheet({ host, detail, onClose }: { host: HostConnection;
     {option("orchestrator", L("Orchestrator（軽量 Home）", "Orchestrator"), L("Bot Home のツールを絞ります（Work Thread には継承しません）。", "Lightweight Bot Home profile (Work Threads keep full tools)."))}
     <Text style={{ color: colors.fg.secondary, fontSize: 12, marginTop: 10 }}>
       {L(
-        "Bot Home にのみ適用され、Work Thread には継承されません。変更は次回新規セッションまたは Reset Home から反映されます（Claude の MCP・Skill 設定は次回ターンから）。",
-        "Applies to Bot Home only (Work Threads keep full tools). Takes effect on the next new session or after Reset Home (Claude applies MCP and Skill settings on the next turn)."
+        "Bot Home にのみ適用され、Work Thread には継承されません。変更は次回新規セッションまたは Refresh から反映されます（Claude の MCP・Skill 設定は次回ターンから）。",
+        "Applies to Bot Home only (Work Threads keep full tools). Takes effect on the next new session or after Refresh (Claude applies MCP and Skill settings on the next turn)."
       )}
     </Text>
     {capabilities ? <View style={{ marginTop: 12, gap: 8 }}>
@@ -495,8 +495,8 @@ function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detai
     <View style={styles.body}>
       <Button danger label="Stop All" disabled={disabled} onPress={() => confirm("Stop All", L("Botを一時停止し、実行中の作業を中断します。", "Pause the Bot and interrupt its running work."), "Stop All",
         () => void run(async () => partial((await client!.stopAllBot(bot.id)).failed.length)))} />
-      <Button danger label="Reset Home" disabled={disabled} onPress={() => confirm("Reset Home", L("会話の文脈を新しくします。履歴・ファイル・チェック・スレッドは残ります。", "Start with fresh context. Chat history, files, checks and threads remain."), "Reset",
-        () => void run(() => client!.resetBotHome(bot.id)))} />
+      <Button danger label="Refresh" disabled={disabled || !bot.homeConversationId} onPress={() => confirm("Refresh", L("会話の文脈を新しくします。履歴・ファイル・チェック・スレッドは残ります。", "Start with fresh context. Chat history, files, checks and threads remain."), "Refresh",
+        () => void run(() => client!.resetBotHome(bot.id, bot.homeConversationId!)))} />
       {!bot.isLeader ? <Button danger label={L("Botを削除", "Delete Bot")} disabled={disabled} onPress={() => confirm(L("Botを削除", "Delete Bot"), L("作業を停止してBotを削除します。スレッドはアーカイブされ、履歴は残ります。元に戻せません。", "Stop its work and delete this Bot. Threads are archived and history is kept. This cannot be undone."), L("削除", "Delete"),
         () => void run(async () => {
           const result = await client!.deleteBot(bot.id);

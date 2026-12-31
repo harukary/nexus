@@ -1,7 +1,7 @@
 import type {ConversationInput,ConversationQueue,ConversationQueueItem,ConversationSnapshot} from "./types";
-export type ComposerAction="send"|"steer"|"queue"|"new"|"fork"|"compact"|"btw";
+export type ComposerAction="send"|"steer"|"queue"|"new"|"refresh"|"fork"|"compact"|"btw";
 
-/** Only standalone, reference-free /new is a local command, never native input. */
+/** Recognizes standalone, reference-free /new on an ordinary Thread. */
 export function isFreshThreadCommand(input:ConversationInput):boolean{
   return input.text.trim()==="/new"&&!input.fileRefs.length&&!input.artifactIds.length&&!input.invocations?.length;
 }
@@ -12,18 +12,22 @@ export const THREAD_COMMANDS=[
   {name:"compact",description:"Summarize history to free up context"},
   {name:"btw",description:"Ask a side question without adding it to the thread"}
 ] as const;
-export type ThreadCommand={name:"new"|"fork"|"compact"}|{name:"btw";question:string};
+export const BOT_HOME_COMMANDS=[
+  {name:"refresh",description:"Start Bot Home with fresh context"}
+] as const;
+export type ThreadCommand={name:"new"|"refresh"|"fork"|"compact"}|{name:"btw";question:string};
 
 /** Only reference-free, exact command input is local; anything else stays ordinary input. */
-export function threadCommand(input:ConversationInput):ThreadCommand|null{
+export function threadCommand(input:ConversationInput,botHome=false):ThreadCommand|null{
   if(input.fileRefs.length||input.artifactIds.length||input.invocations?.length)return null;
   const text=input.text.trim();
-  if(text==="/new"||text==="/fork"||text==="/compact")return {name:text.slice(1) as "new"|"fork"|"compact"};
+  if(text===(botHome?"/refresh":"/new"))return {name:botHome?"refresh":"new"};
+  if(text==="/fork"||text==="/compact")return {name:text==="/fork"?"fork":"compact"};
   const question=/^\/btw\s+(\S[\s\S]*)$/.exec(text)?.[1];
   return question?{name:"btw",question}:null;
 }
 export function inputActions(snapshot:ConversationSnapshot|undefined,input:ConversationInput):ComposerAction[]{
-  const command=threadCommand(input);
+  const command=threadCommand(input,snapshot?.conversation.botRole==="home");
   if(command){
     if(!snapshot||snapshot.conversation.archivedAt)return [];
     // Compaction needs an idle native session; the others do not touch the running turn.

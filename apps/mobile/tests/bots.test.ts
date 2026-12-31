@@ -45,6 +45,7 @@ describe("Bot client", () => {
     await api.stopAllBot("b");
     await api.deleteBot("b");
     await api.resetBotHome("b");
+    await api.resetBotHome("b", "original-home");
     await api.undoBotMemory("b");
     await api.answerBotAsk("b", "ask/1", "yes");
     await api.dismissBotAsk("b", "ask/1");
@@ -57,6 +58,7 @@ describe("Bot client", () => {
       ["POST", "/api/bots/b/stop-all", {}],
       ["DELETE", "/api/bots/b", undefined],
       ["POST", "/api/bots/b/reset-home", {}],
+      ["POST", "/api/bots/b/reset-home", { expectedHomeConversationId: "original-home" }],
       ["POST", "/api/bots/b/memory/undo", {}],
       ["POST", "/api/bots/b/asks/ask%2F1/answer", { answer: "yes" }],
       ["POST", "/api/bots/b/asks/ask%2F1/dismiss", {}]

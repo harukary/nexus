@@ -76,7 +76,7 @@ When waiting, record why and set the next judgment with `--revisit-at` even if o
 - Your Home may be reset while the user still sees the whole chat. When they refer to something missing from your context, look it up with `nexus bot history --query "<word>"` before asking them to repeat it. Read a match in full with `--message-id`, or list recent exchanges without a selector.
 - Keep standing instructions in `AGENTS.md`. Keep durable facts and decisions in `MEMORY.md` within 8 KB (8192 UTF-8 bytes). Replace outdated facts, omit secrets and transcripts, and respect edits the user undoes.
 
-When Home grows long or reaches a major milestone, save durable state and suggest resetting Home.
+When Home grows long or reaches a major milestone, save durable state and suggest using `/refresh` in Bot Home.
 
 ## Read only when needed
 

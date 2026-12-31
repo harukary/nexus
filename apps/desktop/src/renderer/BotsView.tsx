@@ -254,7 +254,7 @@ function Setup({host,detail,deleted}:{host:HostStatus;detail:BotDetail;deleted:(
         <input type="radio" name={"home-tool-profile-"+bot.id} value={preset} checked={toolPreset===preset} disabled={action.busy}
           onChange={()=>void update({homeToolProfile:{profile:preset}})}/> {label} <span className="meta">— {description}</span>
       </label>)}
-      <p className="meta">Applies to Bot Home only (Work Threads never inherit restrictions). Changes take effect on the next new session or after Reset Home (Claude applies MCP and Skill settings on the next turn).</p>
+      <p className="meta">Applies to Bot Home only (Work Threads never inherit restrictions). Changes take effect on the next new session or after Refresh (Claude applies MCP and Skill settings on the next turn).</p>
       {capabilities&&<div className="meta">
         {capabilityOrder.map(kind=>{
           const cap=capabilities.backends[kind];
@@ -268,7 +268,7 @@ function Setup({host,detail,deleted}:{host:HostStatus;detail:BotDetail;deleted:(
     <div className="inline-actions">
       <button className="secondary" disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,bot.pausedAt?"resumeBot":"pauseBot",bot.id)))}>{bot.pausedAt?"Resume":"Pause"}</button>
       <button className="danger-button" disabled={action.busy} onClick={()=>setConfirm({title:"Stop All",message:"Pause the Bot and interrupt its running work.",run:async()=>partial(unwrap(await window.nexus.call(host.serverId,"stopAllBot",bot.id)).failed.length)})}>Stop All</button>
-      <button className="danger-button" disabled={action.busy} onClick={()=>setConfirm({title:"Reset Home",message:"Start with fresh context. Chat history, files, checks and threads remain.",run:async()=>unwrap(await window.nexus.call(host.serverId,"resetBotHome",bot.id))})}>Reset Home</button>
+      <button className="danger-button" disabled={action.busy||!bot.homeConversationId} onClick={()=>setConfirm({title:"Refresh",message:"Start with fresh context. Chat history, files, checks and threads remain.",run:async()=>unwrap(await window.nexus.call(host.serverId,"resetBotHome",bot.id,bot.homeConversationId!))})}>Refresh</button>
       {!bot.isLeader&&<button className="danger-button" disabled={action.busy} onClick={()=>setConfirm({title:"Delete Bot",message:"Stop its work and delete this Bot. Threads are archived and history is kept. This cannot be undone.",run:async()=>{
         const result=unwrap(await window.nexus.call(host.serverId,"deleteBot",bot.id));
         partial(result.failed.length+result.archiveFailed.length);deleted();

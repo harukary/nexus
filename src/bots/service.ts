@@ -461,10 +461,21 @@ export class BotService {
   }
 
   /** Replaces the Home Thread. Bot files, checks, schedules and work threads stay. */
-  async resetBotHome(botId: string): Promise<ConversationRecord> {
+  async resetBotHome(botId: string, expectedHomeConversationId?: string): Promise<ConversationRecord> {
     const previousId = this.require(botId).homeConversationId;
     if (!previousId) throw new Error("bot_home_unavailable");
-    return this.deps.conversations.withThreadLock(previousId, () => this.replaceHome(botId, previousId));
+    return this.deps.conversations.withThreadLock(previousId, () => {
+      if (expectedHomeConversationId !== undefined) {
+        // Check again under the lock so a concurrent refresh of this Home can be replayed.
+        const currentId = this.require(botId).homeConversationId;
+        if (currentId !== expectedHomeConversationId || currentId !== previousId) {
+          const current = currentId && this.deps.store.conversations.get(this.deps.workspaceId, currentId);
+          if (!current) throw new Error("bot_home_unavailable");
+          return current;
+        }
+      }
+      return this.replaceHome(botId, previousId);
+    });
   }
 
   /** Null while the Home's measured context is below the limit. */

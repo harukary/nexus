@@ -55,6 +55,27 @@ describe("nexus bot routes", () => {
     expect(h.bots.detail(h.leader.id).agentsMd).toBe(instructions);
   });
 
+  it("refreshes a given Home once across concurrent requests and lost responses", async () => {
+    const h = setup();
+    const url = "/api/bots/" + h.leader.id + "/reset-home";
+    const payload = { expectedHomeConversationId: h.leader.homeConversationId };
+    expect((await h.call(url, { expectedHomeConversationId: "" })).status).toBe(400);
+    const [first, concurrent] = await Promise.all([h.call(url, payload), h.call(url, payload)]);
+    expect(first.status).toBe(200);
+    expect(first.body.homeConversationId).not.toBe(payload.expectedHomeConversationId);
+    expect(concurrent).toEqual(first);
+    expect(await h.call(url, payload)).toEqual(first);
+    expect(h.bots.detail(h.leader.id).bot.revision).toBe(h.leader.revision + 1);
+
+    // An older client can still refresh without an expected ID.
+    const legacy = await h.call(url, {});
+    expect(legacy.status).toBe(200);
+    expect(legacy.body.homeConversationId).not.toBe(first.body.homeConversationId);
+    expect(await h.call(url, payload)).toEqual(legacy);
+    expect(h.bots.detail(h.leader.id).bot.revision).toBe(h.leader.revision + 2);
+    expect((await h.call(url)).status).toBe(200);
+  });
+
   it("rejects unknown Bot patch keys without applying adjacent changes", async () => {
     const h = setup();
     const patch = { name: "Unapplied", obsoleteSetting: 0 };

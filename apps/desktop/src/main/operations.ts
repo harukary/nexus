@@ -388,7 +388,8 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
     resumeBot: id => client.resumeBot(text(id,128)),
     stopAllBot: id => client.stopAllBot(text(id,128)),
     deleteBot: id => client.deleteBot(text(id,128)),
-    resetBotHome: id => client.resetBotHome(text(id,128)),
+    resetBotHome: (id,expectedHomeConversationId) => client.resetBotHome(text(id,128),
+      expectedHomeConversationId===undefined?undefined:text(expectedHomeConversationId,128)),
     markBotSeen: (id,passive) => client.markBotSeen(text(id,128), passive===true),
     setBotPreferences: (id,input) => client.setBotPreferences(text(id,128), {
       ...(typeof input?.pinned==="boolean"?{pinned:input.pinned}:{}),...(typeof input?.muted==="boolean"?{muted:input.muted}:{})
@@ -853,6 +854,14 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
       ...(projectId === undefined ? {} : { projectId: text(projectId) }),
       ...(rootId === undefined ? {} : { target: { rootId: text(rootId) } })
     }),
+    refreshBotHome: (botId,homeConversationId,requestId)=>{
+      const bot=text(botId,128),home=text(homeConversationId,128),record=operation("home-refresh",requestId);
+      return runRequest(home,record,{bot},true,async()=>{
+        const result=await client.resetBotHome(bot,home);
+        await receipts.finish(serverId,home,record);
+        return result;
+      });
+    },
     createFreshThread: (id,expectedRevision,requestId)=>{
       const thread=text(id),sourceRevision=number(expectedRevision);
       const record={...operation("fresh-thread",requestId),sourceRevision};

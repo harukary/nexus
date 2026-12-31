@@ -1,5 +1,5 @@
 import type {CompletionItem} from "./types";
-import {THREAD_COMMANDS} from "./queueUi";
+import {BOT_HOME_COMMANDS,THREAD_COMMANDS} from "./queueUi";
 
 /** Token completion never interprets an ordinary email or a slash inside an existing word. */
 export type CompletionToken = { kind:"file"|"context"|"subagent"; start:number; end:number; query:string; raw:string };
@@ -45,13 +45,13 @@ type Suggestion=CompletionItem|{kind:"command";label:string;description:string};
 /** Host results may match metadata omitted from the response. Keep all of them,
  * and retain host order within each tier, including the native file ranking. */
 export function completionChoices(items:CompletionItem[],kind:CompletionToken["kind"],query:string,commands:false):CompletionItem[];
-export function completionChoices(items:CompletionItem[],kind:CompletionToken["kind"],query:string,commands:boolean):Suggestion[];
-export function completionChoices(items:CompletionItem[],kind:CompletionToken["kind"],query:string,commands:boolean):Suggestion[]{
+export function completionChoices(items:CompletionItem[],kind:CompletionToken["kind"],query:string,commands:boolean,botHome?:boolean):Suggestion[];
+export function completionChoices(items:CompletionItem[],kind:CompletionToken["kind"],query:string,commands:boolean,botHome=false):Suggestion[]{
   if(kind==="file")return items;
   const needle=query.trim().toLowerCase();
   const choices:Suggestion[]=[];
   if(kind==="context"&&commands){
-    for(const {name,description} of THREAD_COMMANDS){
+    for(const {name,description} of botHome?BOT_HOME_COMMANDS:THREAD_COMMANDS){
       if(name.includes(needle)||description.toLowerCase().includes(needle))choices.push({kind:"command",label:name,description});
     }
   }

@@ -30,7 +30,7 @@ export class SendReceipts {
       // The original desktop preview only persisted send IDs.
       const kind=raw.kind??"send";
       if(raw.serverId!==serverId||raw.threadId!==threadId||typeof raw.requestId!=="string"||
-         !["send","queue","fork","project","project-creation","schedule-creation","fresh-thread"].includes(kind)||
+         !["send","queue","fork","project","project-creation","schedule-creation","fresh-thread","home-refresh"].includes(kind)||
          (kind==="fresh-thread"&&(!Number.isSafeInteger(raw.sourceRevision)||raw.sourceRevision<0))||
          (raw.deviceId!==undefined&&typeof raw.deviceId!=="string")||
          (raw.fingerprint!==undefined&&!/^[a-f0-9]{64}$/.test(raw.fingerprint)))throw new Error("Invalid pending receipt.");

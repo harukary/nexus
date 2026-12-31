@@ -69,7 +69,7 @@ export function appendCompletion(input:ConversationInput,item:CompletionItem):Co
  if(invocations.length>=20||invocations.some(other=>JSON.stringify(other)===JSON.stringify(ref)))return null;
  return {...input,invocations:[...invocations,ref]};
 }
-export function ComposerTextInput({host,threadId,input,change,hasFileScope,editable,submit,pasteFiles}:{host:HostStatus;threadId:string;input:ConversationInput;change:(value:ConversationInput)=>void;hasFileScope:boolean;editable:boolean;submit:()=>void;pasteFiles?:(files:File[])=>void}){
+export function ComposerTextInput({host,threadId,input,change,hasFileScope,botHome,editable,submit,pasteFiles}:{host:HostStatus;threadId:string;input:ConversationInput;change:(value:ConversationInput)=>void;hasFileScope:boolean;botHome:boolean;editable:boolean;submit:()=>void;pasteFiles?:(files:File[])=>void}){
  const ref=useRef<HTMLTextAreaElement>(null);
  const listId=useId();
  const [caret,setCaret]=useState({start:0,end:0});
@@ -78,7 +78,7 @@ export function ComposerTextInput({host,threadId,input,change,hasFileScope,edita
  const [dismissed,setDismissed]=useState("");
  const [debounced,setDebounced]=useState("");
  const [index,setIndex]=useState(0);
- const command=threadCommand(input);
+ const command=threadCommand(input,botHome);
  const token=command&&command.name!=="btw"?null:completionToken(input.text,caret);
  const identity=token?JSON.stringify([threadId,token.start,token.raw]):"";
  const visible=!!token&&focused&&!composing&&editable&&dismissed!==identity&&(token.kind!=="file"||hasFileScope);
@@ -89,7 +89,7 @@ export function ComposerTextInput({host,threadId,input,change,hasFileScope,edita
  const ready=visible&&debounced===identity&&!!results.data&&!results.isError;
  const candidates=ready?results.data?.items.filter(item=>appendCompletion(input,item)!==null)??[]:[];
  // Thread commands apply only when the slash token is the whole input.
- const choices=token?completionChoices(candidates,token.kind,token.query,token.start===0&&token.end===input.text.length):[];
+ const choices=token?completionChoices(candidates,token.kind,token.query,token.start===0&&token.end===input.text.length,botHome):[];
  const total=choices.length;
  const active=Math.min(index,Math.max(0,total-1));
  const selectCommand=(name:string)=>{

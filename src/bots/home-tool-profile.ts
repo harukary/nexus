@@ -120,7 +120,7 @@ const BACKEND_HOME_TOOL_CAPABILITIES: Record<BackendKind, BotHomeToolBackendCapa
     mcpControl: "full",
     skillControl: "partial",
     appliesOn: "next_turn",
-    note: "MCP uses --strict-mcp-config with a Bot-isolated config; excluded Skills are turned off with skillOverrides. Plugin Skills cannot be turned off, and Skill lists already in a session's history remain until Reset Home."
+    note: "MCP uses --strict-mcp-config with a Bot-isolated config; excluded Skills are turned off with skillOverrides. Plugin Skills cannot be turned off, and Skill lists already in a session's history remain until you refresh Bot Home."
   },
   codex: {
     backend: "codex",

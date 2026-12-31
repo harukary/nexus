@@ -44,7 +44,7 @@ import {canForkMessage,canResolveInteraction,interactionViewKey} from "@nexus/cl
 import {FindBar,highlightMatches} from "./FindBar";
 import type {ThreadJump} from "./workspaceLayout";
 const retainsData=(error:unknown)=>!error||error instanceof Error&&"kind" in error&&error.kind==="network";
-const sendLabels:Record<ComposerAction,string>={new:"New thread",fork:"Fork thread",compact:"Compact",btw:"Ask aside",queue:"Queue for later",steer:"Steer current turn",send:"Send"};
+const sendLabels:Record<ComposerAction,string>={new:"New thread",refresh:"Refresh",fork:"Fork thread",compact:"Compact",btw:"Ask aside",queue:"Queue for later",steer:"Steer current turn",send:"Send"};
 
 function reveal(node:HTMLElement) {
   node.focus({preventScroll:true});
@@ -158,7 +158,7 @@ function InteractionCard({item,resolve,disabled}:{item:QuestionInteraction;disab
   });
   return <div className="interaction" tabIndex={-1} data-request="question" role="group" aria-label="Question"><><strong>Question</strong>{item.prompts.map((p,i)=><fieldset key={p.id} disabled={busy||disabled}><legend>{p.question}</legend>{p.options.map(opt=><label className="option" key={opt.id}><input type={p.multiple?"checkbox":"radio"} name={item.id+"-"+i} checked={(answers[i]??[]).includes(opt.label)} onChange={e=>setAnswers(prev=>{const next=[...prev];next[i]=p.multiple?(e.target.checked?[...(prev[i]??[]),opt.label]:(prev[i]??[]).filter(x=>x!==opt.label)):[opt.label];return next;})}/><span>{opt.label}{opt.description&&<small className="meta"> — {opt.description}</small>}</span></label>)}{p.custom&&<input aria-label="Custom answer" placeholder="Your answer" value={custom[i]??""} onChange={e=>setCustom(prev=>({...prev,[i]:e.target.value}))}/>}</fieldset>)}<div className="inline-actions"><button className="secondary" disabled={busy||disabled} onClick={()=>void act({kind:"question",decision:"cancel",expectedRevision:item.revision})}>Cancel</button><button className="primary" disabled={busy||disabled||finalAnswers.some(row=>row.length===0)} onClick={()=>void act({kind:"question",decision:"answer",expectedRevision:item.revision,answers:finalAnswers})}>Answer</button></div></>{error&&<p role="alert" className="error">{error}</p>}</div>;
 }
-const pendingLabels:Record<PendingOperation["kind"],string>={send:"message",queue:"queued message",fork:"fork",project:"project change","project-creation":"new project","schedule-creation":"new schedule","fresh-thread":"new thread"};
+const pendingLabels:Record<PendingOperation["kind"],string>={send:"message",queue:"queued message",fork:"fork",project:"project change","project-creation":"new project","schedule-creation":"new schedule","fresh-thread":"new thread","home-refresh":"Home refresh"};
 export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDraft,clearSubmittedDraft,removed,openBranch,artifactNames,nameArtifact,notice,clearNotice,markRead,requestedAction,consumeAction,focused,jump,consumeJump,openThreadLink,openDashboard,openBot,embedded=false}:{
   visit?:ActivityVisit;showChanges:()=>void;openFile:(rootId:string,path:string,line:number)=>void;
   host:HostStatus;threadId:string;draft:ConversationInput;setDraft:(value:ConversationInput|((current:ConversationInput)=>ConversationInput))=>void;
@@ -346,6 +346,23 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
       await readPending();setError((error as Error).message);void refresh();
     }
   };
+  const refreshHome=async(record:PendingOperation)=>{
+    if(!botHomeId)return;
+    setPending(record);
+    try{
+      const result=unwrap(await window.nexus.call(serverId,"refreshBotHome",botHomeId,threadId,record.requestId));
+      if(threadCommand(draft,true)?.name==="refresh")clearSubmittedDraft(draft);
+      setPending(null);clearNotice();void refresh();
+      void qc.invalidateQueries({queryKey:[...hostKey(host),"bots"]});
+      if(!embedded)openBranch(result.homeConversationId,undefined,undefined,true);
+    }catch(error){
+      await readPending();setError((error as Error).message);void refresh();
+    }
+  };
+  const retryHomeRefresh=async()=>{
+    if(pending?.kind!=="home-refresh"||pending.deviceId!==host.deviceId||!botHomeId||!begin())return;
+    try{await refreshHome(pending);}finally{end();}
+  };
   const retryFresh=async()=>{
     if(pending?.kind!=="fresh-thread"||pending.deviceId!==host.deviceId||!begin())return;
     try{await createFresh(pending);}finally{end();}
@@ -369,12 +386,17 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
     if(!canSend||!data||!actions.includes(action)||operationLock.current||uploadLock.current)return;
     // Once admitted, a side question does not hold the Thread lock.
     if(action==="btw"){
-      const command=threadCommand(draft);
+      const command=threadCommand(draft,!!botHomeId);
       if(command?.name==="btw"){clearSubmittedDraft(draft);void askAside(command.question);}
       return;
     }
     if(!begin())return;
     const requestId=crypto.randomUUID();
+    if(action==="refresh"){
+      try{await refreshHome({kind:"home-refresh",requestId,deviceId:host.deviceId});}
+      finally{end();}
+      return;
+    }
     if(action==="new"){
       try{await createFresh({kind:"fresh-thread",requestId,deviceId:host.deviceId,sourceRevision:data.conversation.attrRevision});}
       finally{end();}
@@ -422,7 +444,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
     }finally{end();}
   };
   const check=async()=>{
-    if(!pending||pending.kind==="fork"||pending.kind==="fresh-thread"||!begin())return;
+    if(!pending||pending.kind==="fork"||pending.kind==="fresh-thread"||pending.kind==="home-refresh"||!begin())return;
     try{
       if(pending.kind==="queue"){
         const receipt=unwrap(await window.nexus.call(serverId,"getQueueRequest",threadId,pending.requestId));
@@ -681,11 +703,11 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
         {error&&<p role="alert" className="error">{error}</p>}
         {!receiptReady&&!busy&&<button className="secondary" disabled={!writeReady} onClick={()=>void readPending()}>Check pending requests</button>}
         {pending&&!suppressPendingBanner&&<div className="pending-operation">
-          <CircleAlert size={15} aria-hidden="true"/><p><strong>Sending is paused: a {pendingLabels[pending.kind]} was not confirmed.</strong> {pending.deviceId&&pending.deviceId!==host.deviceId?"Reconnect with the original device connection to resolve it.":pending.kind==="fresh-thread"?"Retry it; the same new thread is reused if the host already created it.":pending.kind==="fork"?"The branch may or may not exist. Check branches; then dismiss this warning to send again.":"The host may already have it. Check its status before sending again, so it is not sent twice."}</p>
+          <CircleAlert size={15} aria-hidden="true"/><p><strong>Sending is paused: a {pendingLabels[pending.kind]} was not confirmed.</strong> {pending.deviceId&&pending.deviceId!==host.deviceId?"Reconnect with the original device connection to resolve it.":pending.kind==="home-refresh"?"Retry to continue in the current Home without replacing it again.":pending.kind==="fresh-thread"?"Retry it; the same new thread is reused if the host already created it.":pending.kind==="fork"?"The branch may or may not exist. Check branches; then dismiss this warning to send again.":"The host may already have it. Check its status before sending again, so it is not sent twice."}</p>
           <div className="inline-actions">
-            {pending.kind==="fresh-thread"?<button className="secondary" disabled={!writeReady||busy||pending.deviceId!==host.deviceId} onClick={()=>void retryFresh()}>Retry same new thread</button>:pending.kind==="fork"?<button className="secondary" disabled={!writeReady||busy} onClick={()=>setDialog("branches")}>Check branches</button>:<button className="secondary" disabled={!writeReady||busy||!!pending.deviceId&&pending.deviceId!==host.deviceId} onClick={()=>void check()}>Check {pending.kind==="queue"?"queue registration":"send status"}</button>}
+            {pending.kind==="home-refresh"?<button className="secondary" disabled={!writeReady||busy||!botHomeId||pending.deviceId!==host.deviceId} onClick={()=>void retryHomeRefresh()}>Retry refresh</button>:pending.kind==="fresh-thread"?<button className="secondary" disabled={!writeReady||busy||pending.deviceId!==host.deviceId} onClick={()=>void retryFresh()}>Retry same new thread</button>:pending.kind==="fork"?<button className="secondary" disabled={!writeReady||busy} onClick={()=>setDialog("branches")}>Check branches</button>:<button className="secondary" disabled={!writeReady||busy||!!pending.deviceId&&pending.deviceId!==host.deviceId} onClick={()=>void check()}>Check {pending.kind==="queue"?"queue registration":"send status"}</button>}
             {pending.kind==="queue"&&queueRetry?.clientRequestId===pending.requestId&&<button className="secondary" disabled={!writeReady||busy} onClick={()=>void retryQueue()}>Retry same registration</button>}
-            {pending.kind!=="fresh-thread"&&<button className="secondary" disabled={!writeReady||busy} onClick={()=>void forget()}>Dismiss warning…</button>}
+            {pending.kind!=="fresh-thread"&&pending.kind!=="home-refresh"&&<button className="secondary" disabled={!writeReady||busy} onClick={()=>void forget()}>Dismiss warning…</button>}
           </div>
         </div>}
         {quotaStop&&<details className="operation-notice" key={quotaStop.failureMessageId} onToggle={event=>setReviewingQuota(event.currentTarget.open?quotaStop.failureMessageId:null)}>
@@ -715,7 +737,7 @@ export function ThreadView({host,threadId,visit,showChanges,openFile,draft,setDr
         </div>}
         {data?.recoveryRequired&&<div className="operation-notice"><p className="error">Execution cannot continue here. Fork committed history into a new thread. Unconfirmed inputs are not resent.</p><button className="secondary" disabled={!eligibleFork} onClick={()=>prepareFork("fork")}>Fork history</button>{!data.conversation.executionClosedAt&&<button className="secondary" disabled={!writeReady||busy||running} onClick={()=>{setDetailsAction("archive");setDialog("details");}}>Archive unresolved work</button>}</div>}
         <InputReferences host={host} input={draft} names={artifactNames} change={changeDraft} disabled={!editable}/>
-        <ComposerTextInput host={host} threadId={threadId} input={draft} change={changeDraft} hasFileScope={!!data?.workTarget?.rootId&&!!data.workTarget.workingDirectory} editable={editable} pasteFiles={canAttach?files=>void attachFiles(files):undefined} submit={()=>{if(canSend&&primary&&primary!=="steer")void send(primary);}}/>
+        <ComposerTextInput host={host} threadId={threadId} botHome={data?.conversation.botRole==="home"} input={draft} change={changeDraft} hasFileScope={!!data?.workTarget?.rootId&&!!data.workTarget.workingDirectory} editable={editable} pasteFiles={canAttach?files=>void attachFiles(files):undefined} submit={()=>{if(canSend&&primary&&primary!=="steer")void send(primary);}}/>
         <div className="composer-bar">
           <div className="inline-actions composer-tools">
             <button className="icon-button" aria-label="Add reference" disabled={!writeReady||!editable} onClick={()=>setDialog("references")}><Plus size={18}/></button>

@@ -577,8 +577,8 @@ export class NexusApiClient {
   deleteBot(id: string): Promise<import("./bots").BotDeleteResult> {
     return this.request("DELETE", this.botEndpoint(id), { timeoutMs: 60_000 });
   }
-  resetBotHome(id: string): Promise<{ homeConversationId: string }> {
-    return this.request("POST", this.botEndpoint(id, "/reset-home"), { body: {}, timeoutMs: 60_000 });
+  resetBotHome(id: string, expectedHomeConversationId?: string): Promise<{ homeConversationId: string }> {
+    return this.request("POST", this.botEndpoint(id, "/reset-home"), { body: { expectedHomeConversationId }, timeoutMs: 60_000 });
   }
   /** This Bot's Home is on screen; its reports count as read. `passive` marks a refresh
    * of an already open Home, which does not show the person is still there. */

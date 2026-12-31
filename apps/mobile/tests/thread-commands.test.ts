@@ -14,6 +14,14 @@ describe("threadCommand",()=>{
     expect(threadCommand(input("/btw why is it\nslow?"))).toEqual({name:"btw",question:"why is it\nslow?"});
     for(const text of ["/btw","/btw   ","/compact now","/newer","explain /fork"])expect(threadCommand(input(text))).toBeNull();
   });
+  it("offers only refresh on Bot Home and treats /new as ordinary Home input",()=>{
+    expect(completionChoices([],"context","",true,true).map(choice=>choice.label)).toEqual(["refresh"]);
+    expect(completionChoices([],"context","refresh",true)).toEqual([]);
+    expect(threadCommand(input(" /refresh "),true)).toEqual({name:"refresh"});
+    expect(threadCommand(input("/refresh",{artifactIds:["a"]}),true)).toBeNull();
+    expect(threadCommand(input("/refresh"))).toBeNull();
+    expect(threadCommand(input(" /new "),true)).toBeNull();
+  });
   it("leaves input with references as ordinary input",()=>{
     expect(threadCommand(input("/fork",{artifactIds:["a"]}))).toBeNull();
   });

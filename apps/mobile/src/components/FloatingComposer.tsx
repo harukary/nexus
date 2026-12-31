@@ -16,6 +16,7 @@ export function FloatingComposer({
   conversationId,
   completionScope,
   hasFileScope,
+  botHome,
   onSelectReference,
   fileRefs,
   invocations=[],
@@ -45,6 +46,7 @@ export function FloatingComposer({
   conversationId:string;
   completionScope:string|null;
   hasFileScope:boolean;
+  botHome:boolean;
   onSelectReference:(reference:CompletionReference,nextText:string)=>void;
   fileRefs: FileRef[];
   invocations?:InvocationRef[];
@@ -96,7 +98,7 @@ export function FloatingComposer({
   const showInlineStop = isRunning && hasInput;
   const action=actions[0];
   const canSubmit=Boolean(action&&hasInput&&submissionAllowed);
-  const actionLabel=(mode:ComposerAction)=>mode==="new"?L("新規スレッド","New thread"):mode==="fork"?L("分岐する","Fork thread"):mode==="compact"?L("圧縮する","Compact"):mode==="btw"?L("横で質問","Ask aside"):mode==="queue"?L("順番に送る","Queue next"):mode==="steer"?L("今の作業に追記","Add to run"):t("composerSend");
+  const actionLabel=(mode:ComposerAction)=>mode==="new"?L("新規スレッド","New thread"):mode==="refresh"?L("更新","Refresh"):mode==="fork"?L("分岐する","Fork thread"):mode==="compact"?L("圧縮する","Compact"):mode==="btw"?L("横で質問","Ask aside"):mode==="queue"?L("順番に送る","Queue next"):mode==="steer"?L("今の作業に追記","Add to run"):t("composerSend");
   const stopLabel=runningBackend?`${L("今の実行を停止","Stop current run")} (${BACKEND_LABELS[runningBackend].full})`:L("今の実行を停止","Stop current run");
   const placeholder=action==="queue"?L("次の入力を準備","Prepare a follow-up"):action==="steer"?t("composerSteerPlaceholder"):t("composerPlaceholder");
   const multiline = text.includes("\n") || text.length > 42 || fileRefs.length > 0 || invocations.length>0 || artifactNames.length > 0;
@@ -142,7 +144,7 @@ export function FloatingComposer({
         </View>
       </View>
 
-      <ComposerCompletion conversationId={conversationId} scope={action==="new"||action==="fork"||action==="compact"?null:completionScope} hasFileScope={hasFileScope} text={text}
+      <ComposerCompletion conversationId={conversationId} scope={action==="new"||action==="refresh"||action==="fork"||action==="compact"?null:completionScope} hasFileScope={hasFileScope} botHome={botHome} text={text}
         selection={selection} focused={focused} enabled={editable} onSelect={onSelectReference} onCommand={onChangeText}/>
       <View
         style={[

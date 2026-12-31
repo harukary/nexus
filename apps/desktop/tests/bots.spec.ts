@@ -82,6 +82,30 @@ test("closes a Bot question without answering and keeps memory undo only in Setu
     if(shots)await page.screenshot({path:join(shots,"bots-closed.png")});
     await report.getByRole("link",{name:"Open report thread",exact:true}).click();
     await expect(page.getByRole("heading",{name:/report target/}).first()).toBeVisible();
+
+    await page.getByRole("button",{name:"Bots",exact:true}).click();
+    const homeId=()=>page.evaluate(async()=>{
+      const hosts=await window.nexus.listHosts();
+      if(!hosts.ok)throw new Error(hosts.message);
+      const bots=await window.nexus.call(hosts.value[0]!.serverId,"listBots");
+      if(!bots.ok)throw new Error(bots.message);
+      return bots.value.bots[0]!.homeConversationId;
+    });
+    const original=await homeId();
+    const message=view.getByLabel("Message",{exact:true});
+    await message.fill("/");
+    await expect(view.getByRole("option",{name:/^\/refresh/})).toBeVisible();
+    await expect(view.getByRole("option",{name:/^\/new/})).toHaveCount(0);
+    await message.fill("/new");
+    await expect(view.getByRole("button",{name:"Send",exact:true})).toBeEnabled();
+    await message.fill("/refresh");
+    await view.getByRole("button",{name:"Refresh",exact:true}).click();
+    await expect.poll(homeId).not.toBe(original);
+    await expect(message).toHaveValue("");
+    await view.getByRole("tab",{name:"Setup",exact:true}).click();
+    await view.getByRole("button",{name:"Refresh",exact:true}).click();
+    await expect(page.getByRole("dialog",{name:"Refresh"})).toBeVisible();
+    await page.getByRole("button",{name:"Cancel",exact:true}).click();
   }finally{
     await app?.close();
     fixture.kill();

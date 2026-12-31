@@ -197,6 +197,26 @@ describe("desktop trust and receipt boundaries", () => {
     }finally{await rm(dir,{recursive:true,force:true});}
   });
 
+  it("retries a Home refresh against the original Home after desktop restart",async()=>{
+    const dir=await mkdtemp(join(tmpdir(),"nexus-home-refresh-"));
+    try{
+      const fetchImpl=vi.fn(async(_url:RequestInfo|URL,_init?:RequestInit)=>Response.json({homeConversationId:"current"}));
+      fetchImpl.mockRejectedValueOnce(new Error("response lost"));
+      const client=new NexusApiClient({origin:"https://example.com",fetchImpl});
+      const api=operations(client,"host","device",new SendReceipts(dir));
+      await expect(api.refreshBotHome("bot","original","refresh")).rejects.toThrow();
+      const receipts=new SendReceipts(dir),restored=operations(client,"host","device",receipts);
+      expect(await receipts.pending("host","original")).toEqual({kind:"home-refresh",requestId:"refresh",deviceId:"device"});
+      await expect(restored.refreshBotHome("other","original","refresh")).rejects.toThrow("original request");
+      await expect(restored.refreshBotHome("bot","original","refresh")).resolves.toEqual({homeConversationId:"current"});
+      expect(fetchImpl.mock.calls.map(([url,init])=>[new URL(String(url)).pathname,JSON.parse(String(init?.body))])).toEqual([
+        ["/api/bots/bot/reset-home",{expectedHomeConversationId:"original"}],
+        ["/api/bots/bot/reset-home",{expectedHomeConversationId:"original"}]
+      ]);
+      expect(await receipts.pending("host","original")).toBeNull();
+    }finally{await rm(dir,{recursive:true,force:true});}
+  });
+
   it("does not expose arbitrary API operations or inherited object members", () => {
     const client = new NexusApiClient({ origin: "https://example.com" });
     const receipts = new SendReceipts("/unused");

@@ -262,8 +262,11 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
   });
   secured.post("/api/bots/:id/reset-home", async (request, reply) => {
     const { id } = params.parse(request.params);
+    const parsed = z.object({ expectedHomeConversationId: z.string().min(1).max(128).optional() })
+      .strict().safeParse(request.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_bot_request" });
     try {
-      const home = await deps.service.resetBotHome(id);
+      const home = await deps.service.resetBotHome(id, parsed.data.expectedHomeConversationId);
       deps.notifyChanged();
       return { homeConversationId: home.conversationId };
     } catch (error) { return sendError(reply, error); }
