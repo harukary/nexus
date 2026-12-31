@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Ellipsis, RefreshCw } from "lucide-react";
 import {
-  priceHint, quotaHint, quotaLabel, rangeLabel, shareHint, windowsLabel,
-  dashboardJson, detail, dimensions, equiv, legend, percent, quotaRows, ranges, resetTime, tabs, usd,
-  type Dashboard, type DashboardRange, type DashboardTarget, type Dimension, type Pool, type Quota
+  approx, count, cycleDate, dashboardJson, daySlots, detail, dimensions, equiv, formatDurationMinutes, heatmapGrid,
+  highWaste, legend, modelHighlights, modelLabel, originBars, percent, poolChips, poolShare, priceHint, rangeLabel,
+  ranges, shareHint, summaryView, usd, usdPerUnit, weekdays, workShare,
+  type Dashboard, type DashboardBot, type DashboardRange, type DashboardSubscription, type DashboardTarget,
+  type DashboardWeeklyCycle, type Pool, type Rank
 } from "@nexus/client/dashboard";
 import { formatTokenCount as tokens } from "@nexus/client/usageAnalytics";
 import { unwrap, type HostStatus } from "../shared/bridge";
@@ -12,6 +14,8 @@ import { hostKey } from "./Navigation";
 import { SkillUsageView } from "./SkillUsageView";
 
 type Destination = DashboardTarget & { name: string };
+type Drill = Destination | { kind: "subscription"; id: string; name: string };
+type Tab = "model" | "bot" | "thread";
 type Props = {
   hosts: HostStatus[];
   hostId: string;
@@ -20,47 +24,193 @@ type Props = {
   openThread: (host: HostStatus, id: string) => void;
 };
 
+const breakdownTabs: Tab[] = ["model", "bot", "thread"];
+
 function Bar({ width }: { width: number }) {
   return <span className="dv-track" aria-hidden><i style={{ width: Math.min(100, width) + "%" }}/></span>;
 }
 
-function Home({ data, tab, setTab, open }: {
-  data: Dashboard; tab: Dimension; setTab: (tab: Dimension) => void; open: (target: Destination) => void;
-}) {
-  const { active, collapsed } = quotaRows(data);
-  const parts = legend(data);
-  const rows = data.breakdown[tab];
-  const quota = (q: Quota) => <button className="dv-quota" key={q.id} data-high={q.measuredUsedPercent >= 80}
-    aria-label={quotaLabel(q)} title={quotaLabel(q)}
-    onClick={() => open({ kind: "quota", id: q.id, name: q.name })}>
-    <span><strong>{q.name}</strong><small>Resets {resetTime(q)}</small></span>
-    <Bar width={q.measuredUsedPercent}/><b>{percent(q.measuredUsedPercent)}</b>
-    <span>{usd(q.apiEquivalentCostUsd)}</span><ChevronRight size={16}/>
+function Stat({ label, value, tone }: { label: string; value: string; tone?: "attention" | "error" | undefined }) {
+  return <span className="dv-stat" data-tone={tone}><small>{label}</small><b>{value}</b></span>;
+}
+
+function Chips({ row }: { row: Rank }) {
+  return <span className="dv-chips">{poolChips(row).map(p =>
+    <span key={p.pool} data-pool={p.name}>{p.name} {percent(p.sharePercent)}</span>)}</span>;
+}
+
+function Subscription({ item, open }: { item: DashboardSubscription; open: () => void }) {
+  return <button className="dv-sub" data-pool={item.name} onClick={open}>
+    <span className="dv-sub-head">
+      <strong>{item.name}</strong>
+      <Stat label="Used" value={percent(item.currentUsedPercent)}/>
+      <Stat label="Wasted" value={approx(item.avgWastedPercent, item.approximate)}
+        tone={highWaste(item.avgWastedPercent) ? "attention" : undefined}/>
+      <Stat label="Stalled" value={formatDurationMinutes(item.stalledMinutes)} tone={item.stalledMinutes > 0 ? "error" : undefined}/>
+      <ChevronRight size={16}/>
+    </span>
+    <Bar width={item.currentUsedPercent ?? 0}/>
+    <span className="dv-stats">
+      <Stat label="API equivalent" value={usd(item.apiEquivalentCostUsd)}/>
+      <Stat label="$/1%" value={usd(item.usdPerPercent)}/>
+      <Stat label="Turns" value={count(item.turns)}/>
+      <Stat label="$/Turn" value={usd(item.usdPerTurn)}/>
+    </span>
   </button>;
+}
+
+function Models({ rows, data, open }: { rows: Rank[]; data: Dashboard; open: (target: Destination) => void }) {
+  const best = modelHighlights(rows);
+  const max = Math.max(0, ...rows.map(row => row.apiEquivalentCostUsd ?? 0));
+  return <>
+    <section className="dv-box">
+      <div className="dv-model dv-head"><span>Model</span><span title={shareHint}>Pool %</span><span>Turns</span>
+        <span title={priceHint}>API equivalent</span><span>$/Turn</span></div>
+      {rows.map(row => <button key={(row.pool ?? "") + row.id} className="dv-model"
+        onClick={() => open({ kind: "model", id: row.id, name: row.name })}>
+        <span><code>{row.name}</code>{equiv(row.name) && <span className="sr-only"> {priceHint}</span>}
+          <small>{modelLabel(row)}</small><Bar width={max ? 100 * (row.apiEquivalentCostUsd ?? 0) / max : 0}/></span>
+        <span>{percent(poolShare(row))}</span><span>{count(row.turns)}</span><b>{usd(row.apiEquivalentCostUsd)}</b>
+        <span>{usd(row.usdPerTurn ?? null)}</span>
+      </button>)}
+      <div className="dv-model dv-total"><span>Total</span><span/><span>{count(data.turns)}</span>
+        <b>{usd(data.apiEquivalentCostUsd)}</b><span>{usdPerUnit(data.apiEquivalentCostUsd, data.turns)}</span></div>
+    </section>
+    <div className="dv-tiles">
+      <section className="dv-box"><Stat label="Lowest $/Turn" value={usd(best.cheapest?.usdPerTurn ?? null)}/>
+        <small>{best.cheapest?.name}</small></section>
+      <section className="dv-box"><Stat label="Highest Cache" value={percent(best.cached?.cacheHitPercent ?? null)}/>
+        <small>{best.cached?.name}</small></section>
+    </div>
+  </>;
+}
+
+function Bot({ bot, open }: { bot: DashboardBot; open: (target: Destination) => void }) {
+  const work = workShare(bot);
+  return <button className="dv-box dv-bot" onClick={() => open({ kind: "bot", id: bot.id, name: bot.name })}>
+    <span className="dv-bot-head"><strong>{bot.name}</strong>
+      <Stat label="API equivalent" value={usd(bot.apiEquivalentCostUsd)}/>
+      <Stat label="Turns" value={count(bot.turns)}/>
+      <Stat label="$/Turn" value={usd(bot.usdPerTurn ?? null)}/>
+      <ChevronRight size={16}/></span>
+    <Chips row={bot}/>
+    <span className="dv-ratio" aria-hidden>{work !== null && <><i style={{ width: 100 - work + "%" }}/><i style={{ width: work + "%" }}/></>}</span>
+    <span className="dv-lanes">
+      {(["home", "work"] as const).map(name => {
+        const lane = bot[name];
+        return <span key={name}>
+          <strong>{name === "home" ? "Home" : "Work"}</strong>
+          {name === "home" ? <Stat label="cron" value={count(lane?.cronTurns)}/>
+            : <Stat label="of Bot $" value={percent(work === null ? null : Math.round(work))}/>}
+          <Stat label="API equivalent" value={usd(lane?.apiEquivalentCostUsd ?? null)}/>
+          <Stat label="Turns" value={count(lane?.turns)}/>
+          <Stat label="$/Turn" value={usd(lane?.usdPerTurn ?? null)}/>
+        </span>;
+      })}
+    </span>
+  </button>;
+}
+
+function Threads({ rows, open }: { rows: Rank[]; open: (target: Destination) => void }) {
+  return <section className="dv-box">
+    {!rows.length && <p className="meta">No direct Threads in this range</p>}
+    {rows.map(row => <button key={row.id} className="dv-thread" onClick={() => open({ kind: "thread", id: row.id, name: row.name })}>
+      <span><span>{row.name}</span><Chips row={row}/></span>
+      <Stat label="Ctx" value={percent(row.peakContextPercent ?? null)}/>
+      <Stat label="API equivalent" value={usd(row.apiEquivalentCostUsd)}/>
+      <Stat label="Turns" value={count(row.turns)}/>
+      <Stat label="$/Turn" value={usd(row.usdPerTurn ?? null)}/>
+      <ChevronRight size={16}/>
+    </button>)}
+  </section>;
+}
+
+function Home({ data, tab, setTab, open }: {
+  data: Dashboard; tab: Tab; setTab: (tab: Tab) => void; open: (target: Drill) => void;
+}) {
+  const view = summaryView(data);
+  const parts = legend(data);
+  const empty = <p className="meta">No activity in this range</p>;
   return <>
     <section className="dv-box dv-hero">
-      <div><h2 title={priceHint}>API equivalent</h2><strong>{usd(data.apiEquivalentCostUsd)}</strong></div>
+      <div className="dv-figures">
+        <div><h2 title={priceHint}>API equivalent</h2><strong>{usd(data.apiEquivalentCostUsd)}</strong></div>
+        <div><h2>Turns</h2><strong>{count(view.turns)}</strong></div>
+      </div>
       <div>
         <div className="dv-track">{parts.map(p => <i key={p.name} data-pool={p.name} style={{ width: p.width + "%" }}/>)}</div>
         <div className="dv-legend">{parts.map(p => <span key={p.name} data-pool={p.name}>{p.name} <b>{usd(p.amount)}</b></span>)}</div>
       </div>
     </section>
+    <div className="dv-tiles">
+      <section className="dv-box"><Stat label="Avg wasted" value={percent(view.avgWastedPercent)}
+        tone={highWaste(view.avgWastedPercent) ? "attention" : undefined}/></section>
+      <section className="dv-box"><Stat label="Limit stalled" value={formatDurationMinutes(view.totalStalledMinutes)}
+        tone={(view.totalStalledMinutes ?? 0) > 0 ? "error" : undefined}/></section>
+    </div>
     <section className="dv-box">
-      <h2>Quotas</h2>
-      {active.map(quota)}
-      {!data.quotas.length && <p className="meta">No current quotas</p>}
-      {!!collapsed.length && <details><summary aria-label={windowsLabel(collapsed.length)} title={windowsLabel(collapsed.length)}>5h &amp; unused ({collapsed.length})</summary>{collapsed.map(quota)}</details>}
+      <h2>Subscriptions (Weekly)</h2>
+      {!view.subscriptions.length && <p className="meta">—</p>}
+      {view.subscriptions.map(item => <Subscription key={item.pool} item={item}
+        open={() => open({ kind: "subscription", id: item.pool, name: item.name })}/>)}
     </section>
-    <section className="dv-box">
-      <div className="dv-line">
-        <div className="ui-segmented" role="group" aria-label="Breakdown dimension">{tabs.map(d =>
-          <button key={d} aria-pressed={d === tab} onClick={() => setTab(d)}>{dimensions[d]}</button>)}</div>
-      </div>
-      {!rows.length && <p className="meta">No activity in this range</p>}
-      {rows.map(row => <button key={row.id} className="dv-rank" onClick={() => open({ kind: tab, id: row.id, name: row.name })}>
-        <span>{row.name}</span><Bar width={100 * (row.apiEquivalentCostUsd ?? 0) / (data.apiEquivalentCostUsd || 1)}/>
-        <b>{usd(row.apiEquivalentCostUsd)}</b><ChevronRight size={16}/>
-      </button>)}
+    <div className="ui-segmented dv-tabs" role="group" aria-label="Breakdown dimension">{breakdownTabs.map(d =>
+      <button key={d} aria-pressed={d === tab} onClick={() => setTab(d)}>{dimensions[d]}</button>)}</div>
+    {tab === "model" ? view.models.length ? <Models rows={view.models} data={data} open={open}/> : empty
+      : tab === "bot" ? view.bots.length ? view.bots.map(bot => <Bot key={bot.id} bot={bot} open={open}/>) : empty
+      : <Threads rows={view.threads} open={open}/>}
+  </>;
+}
+
+function CycleChart({ cycles }: { cycles: DashboardWeeklyCycle[] }) {
+  if (!cycles.length) return <p className="meta">No Weekly cycle observed</p>;
+  return <svg className="dv-chart" viewBox="0 0 320 172" role="img" aria-label={cycles.map(cycle =>
+    `${cycleDate(cycle)}: used ${percent(cycle.usedPercent)}, wasted ${percent(cycle.wastedPercent)}, stalled ${formatDurationMinutes(cycle.stalledMinutes)}`).join(". ")}>
+    {cycles.map((cycle, i) => {
+      const x = i * 80 + 20;
+      const used = 110 * cycle.usedPercent / 100;
+      return <g key={cycle.startedAt}>
+        <text x={x + 20} y={12}>{approx(cycle.usedPercent, cycle.approximate)}</text>
+        <rect className="dv-rest" x={x} y={20} width={40} height={110} rx={3}/>
+        {cycle.wastedPercent !== null && <rect className="dv-waste" data-high={highWaste(cycle.wastedPercent)}
+          x={x} y={20} width={40} height={110 - used}/>}
+        <rect className="dv-used" x={x} y={130 - used} width={40} height={used}/>
+        <text x={x + 20} y={148}>{cycle.inProgress ? "Now" : cycleDate(cycle)}</text>
+        <text x={x + 20} y={165} className={cycle.stalledMinutes > 0 ? "dv-stalled" : undefined}>
+          {formatDurationMinutes(cycle.stalledMinutes)}</text>
+      </g>;
+    })}
+  </svg>;
+}
+
+function Heatmap({ cells }: { cells: DashboardSubscription["heatmap"] }) {
+  return <svg className="dv-heat" viewBox="0 0 336 172" role="img" aria-label="Activity by weekday and time of day">
+    {daySlots.map((slot, i) => <text key={slot} x={36 + i * 50 + 24} y={11}>{slot}</text>)}
+    {heatmapGrid(cells).map((row, day) => <g key={day}>
+      <text x={14} y={18 + day * 22 + 14}>{weekdays[day]}</text>
+      {row.map(cell => <rect key={cell.slot} x={36 + cell.slot * 50} y={18 + day * 22} width={48} height={20} rx={3}
+        data-level={cell.level}><title>{cell.label}</title></rect>)}
+    </g>)}
+  </svg>;
+}
+
+function SubscriptionDetail({ item }: { item: DashboardSubscription }) {
+  return <>
+    <section className="dv-box" data-pool={item.name}>
+      <h2>Weekly cycles</h2>
+      <CycleChart cycles={item.cycles}/>
+      <div className="dv-legend dv-key"><span data-key="used">Used</span><span data-key="waste">Wasted</span><span>Bottom: stalled</span></div>
+    </section>
+    <section className="dv-box" data-pool={item.name}>
+      <h2>Activity</h2>
+      <Heatmap cells={item.heatmap}/>
+    </section>
+    <section className="dv-box" data-pool={item.name}>
+      <h2>By origin</h2>
+      {originBars(item.origins).map(row => <div key={row.id} className="dv-origin">
+        <span>{row.name}</span><Bar width={row.sharePercent ?? 0}/>
+        <b>{usd(row.apiEquivalentCostUsd)}</b><span>{percent(row.sharePercent)}</span>
+      </div>)}
     </section>
   </>;
 }
@@ -69,10 +219,10 @@ function ModelName({ name }: { name: string }) {
   return equiv(name) ? <span title={priceHint}>{name}<span className="sr-only"> {priceHint}</span></span> : name;
 }
 
-function Models({ pool }: { pool: Pool }) {
+function PoolModels({ pool }: { pool: Pool }) {
   return <section className="dv-box" data-pool={pool.name}>
     <div className="dv-line">
-      <h2>{pool.quota?.name ?? pool.name} {pool.quota && <small title={quotaHint}>{percent(pool.quota.measuredUsedPercent)} used</small>}</h2>
+      <h2>{pool.name}</h2>
       <strong><span title={shareHint}><span className="sr-only">Token share </span>{percent(pool.sharePercent)}</span> · {usd(pool.apiEquivalentCostUsd)}</strong>
     </div>
     <div className="dv-grid dv-head"><span>Model</span><span title={shareHint}>Share<span className="sr-only">. {shareHint}</span></span><span title={priceHint}>$<span className="sr-only"> {priceHint}</span></span><span>Tokens</span></div>
@@ -86,35 +236,26 @@ function Models({ pool }: { pool: Pool }) {
 
 function Detail({ data, target }: { data: Dashboard; target: Destination }) {
   const [pool, setPool] = useState<string>();
-  const { quota, selected, groups, breakdown, cards } = detail(data, target, pool);
-  if (target.kind === "quota" && !quota) return <p>Quota window unavailable</p>;
+  const { selected, groups, breakdown, cards } = detail(data, target, pool);
   return <>
-    {quota ? <section className="dv-box dv-meter" data-high={quota.measuredUsedPercent >= 80}>
-      <div className="dv-line"><span>Resets {resetTime(quota)} · {usd(quota.apiEquivalentCostUsd)} · {tokens(quota.tokens)} tokens</span>
-        <strong title={quotaHint}>{percent(quota.measuredUsedPercent)} <small>used</small></strong></div>
-      <Bar width={quota.measuredUsedPercent}/>
-    </section> : <>
-      <div className="dv-line dv-summary">
-        <div title={rangeLabel(data)}>
-          <span className="meta" aria-hidden>{data.window.range}</span>
-          <span className="sr-only">{rangeLabel(data)}. API equivalent </span>
-          <strong title={priceHint}>{usd(data.apiEquivalentCostUsd)}</strong>
-        </div>
-        <div className="filter-chips" role="group" aria-label="Quota pool">
-          <button aria-pressed={!selected} onClick={() => setPool(undefined)}>All</button>
-          {data.pools.map(p => <button key={p.id} aria-pressed={p === selected} onClick={() => setPool(p.id)}>{p.name}</button>)}
-        </div>
+    <div className="dv-line dv-summary">
+      <div title={rangeLabel(data)}>
+        <span className="meta" aria-hidden>{data.window.range}</span>
+        <span className="sr-only">{rangeLabel(data)}. API equivalent </span>
+        <strong title={priceHint}>{usd(data.apiEquivalentCostUsd)}</strong>
       </div>
-      {groups.map(p => <Models pool={p} key={p.id}/>)}
-    </>}
-    {quota && <h2 className="dv-share" title={shareHint}>Token share<span className="sr-only">. {shareHint}</span></h2>}
+      <div className="filter-chips" role="group" aria-label="Quota pool">
+        <button aria-pressed={!selected} onClick={() => setPool(undefined)}>All</button>
+        {data.pools.map(p => <button key={p.id} aria-pressed={p === selected} onClick={() => setPool(p.id)}>{p.name}</button>)}
+      </div>
+    </div>
+    {groups.map(p => <PoolModels pool={p} key={p.id}/>)}
     <div className="dv-cards">{cards.map(d => <section key={d} className="dv-box">
       <h2>{d === "thread" && <span className="sr-only">Top </span>}{dimensions[d]}</h2>
       {!breakdown[d].length && <span className="meta">No activity</span>}
       {breakdown[d].slice(0, 6).map(row => <div key={row.id} className="dv-mini">
-        <span>{d === "model" ? <ModelName name={row.name}/> : row.name}
-          {!quota && <small>{row.models.join(" · ")}</small>}</span>
-        {(quota || selected) && <span title={shareHint}><span className="sr-only">Token share </span>{percent(row.sharePercent)}</span>}
+        <span>{d === "model" ? <ModelName name={row.name}/> : row.name}<small>{row.models.join(" · ")}</small></span>
+        {selected && <span title={shareHint}><span className="sr-only">Token share </span>{percent(row.sharePercent)}</span>}
         <b>{usd(row.apiEquivalentCostUsd)}</b>{selected && <small>{tokens(row.tokens)}</small>}
       </div>)}
     </section>)}</div>
@@ -146,15 +287,18 @@ export function AnalyticsView(props: Props) {
 function DashboardPage({ host, picker, setHostId, hosts, openThread }: Props & { host: HostStatus }) {
   const client = useQueryClient();
   const [range, setRange] = useState<DashboardRange>("7d");
-  const [tab, setTab] = useState<Dimension>("bot");
-  const [page, setPage] = useState<Destination | "Skill usage" | "JSON export" | null>(null);
+  const [tab, setTab] = useState<Tab>("model");
+  const [page, setPage] = useState<Drill | "Skill usage" | "JSON export" | null>(null);
   const [menu, setMenu] = useState(false);
-  const target = typeof page === "object" && page ? { kind: page.kind, id: page.id } : undefined;
+  // A subscription drilldown is already part of the overview response.
+  const target = typeof page === "object" && page && page.kind !== "subscription"
+    ? { kind: page.kind, id: page.id } : undefined;
   const prefix = [...hostKey(host), "usage-analytics"];
   const query = useQuery({
     queryKey: [...prefix, "dashboard", range, target],
     enabled: page !== "Skill usage", staleTime: 30_000, retry: false,
-    queryFn: () => window.nexus.call(host.serverId, "getUsageDashboard", { range, target }).then(unwrap)
+    queryFn: () => window.nexus.call(host.serverId, "getUsageDashboard",
+      { range, target, tzOffsetMinutes: -new Date().getTimezoneOffset() }).then(unwrap)
   });
   const [refreshing, setRefreshing] = useState(false);
   async function refresh() {
@@ -174,6 +318,8 @@ function DashboardPage({ host, picker, setHostId, hosts, openThread }: Props & {
     return () => window.removeEventListener("keydown", back);
   }, [menu]);
   const data = query.data;
+  const subscription = typeof page === "object" && page?.kind === "subscription"
+    ? data?.subscriptions?.find(s => s.pool === page.id) : undefined;
   return <div className="page-view dashboard-view">
     <header className="page-header">
       {page && <button aria-label="Back to overview" title="Back to overview" onClick={() => setPage(null)}><ChevronLeft size={18}/></button>}
@@ -193,12 +339,14 @@ function DashboardPage({ host, picker, setHostId, hosts, openThread }: Props & {
           <button key={action} onClick={() => { setMenu(false); setPage(action); }}>{action}</button>)}</div>}
       </div>}
     </header>
-    <div className="dv-body" key={target?.id ?? String(page)}>
+    <div className="dv-body" key={typeof page === "string" || !page ? String(page) : page.id}>
       {page === "Skill usage" ? <SkillUsageView host={host} range={range}/> : <>
         {query.isError && <p role="status">{data ? "Refresh failed. Showing saved data." : query.error.message}
           <button onClick={() => void query.refetch()}>Retry</button></p>}
         {!data && query.isLoading && <p>Loading…</p>}
-        {data && (page === "JSON export" ? <Export data={data}/> : page ? <Detail data={data} target={page}/>
+        {data && (page === "JSON export" ? <Export data={data}/>
+          : page?.kind === "subscription" ? subscription ? <SubscriptionDetail item={subscription}/> : <p className="meta">—</p>
+          : page ? <Detail data={data} target={page as Destination}/>
           : <Home data={data} tab={tab} setTab={setTab} open={setPage}/>)}
       </>}
     </div>

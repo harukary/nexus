@@ -1185,4 +1185,103 @@ describe("UsageAnalyticsRepository", () => {
     });
     expect(win.points).toHaveLength(5);
   });
+
+  const HOUR = 3_600_000;
+
+  function dashboardFixture() {
+    const { store, db } = openStore();
+    const repo = store.usageAnalytics;
+    repo.ensureBackfilled();
+    const now = Date.now();
+    const at = (hours: number) => new Date(now + hours * HOUR).toISOString();
+    const quota = db.prepare(`INSERT INTO usage_quota_history
+      (backend_kind,window_key,window_label,duration_minutes,used_percent,resets_at,observed_at)
+      VALUES (?,'week','week',10080,?,?,?)`);
+    const turn = db.prepare(`INSERT INTO usage_turn_ledger
+      (workspace_id,backend_kind,backend_session_id,turn_id,conversation_id,bot_id,bot_role,model,input_origin,
+       started_at,updated_at,token_metrics_kind,uncached_input_tokens,cache_read_tokens,peak_context_used,context_window)
+      VALUES ('default',?,'s',?,?,?,?,?,?,?,?,'exact',1000000,?,?,?)`);
+    const add = (backend: string, id: string, conversation: string, hours: number, origin: string,
+      { bot = null as string | null, role = null as string | null, read = 0, peak = null as number | null } = {}) =>
+      turn.run(backend, id, conversation, bot, role, backend === "codex" ? "gpt-5.4" : "claude-sonnet-4-6", origin,
+        at(hours), at(hours), read, peak, peak === null ? null : 200_000);
+    return { repo, quota, add, at };
+  }
+
+  it("separates completed Weekly cycles from the current one and never invents waste or downtime", () => {
+    const { repo, quota, at } = dashboardFixture();
+    // Resets at -240h (last seen 6h before), at -72h (seen 20m before) and in 96h.
+    quota.run("claude", 55, at(-240), at(-246));
+    quota.run("claude", 40, at(-72), at(-172));
+    quota.run("claude", 70, at(-72), at(-72 - 1 / 3));
+    quota.run("claude", 99.5, at(96), at(-30));
+    quota.run("claude", 100, at(96), at(-30 + 1 / 3));
+    quota.run("claude", 100, at(96), at(-1 / 12));
+
+    const data = repo.getDashboard({ range: "7d" });
+    const claude = data.subscriptions[0]!;
+    expect(claude.cycles.map(c => [c.usedPercent, c.wastedPercent, c.approximate, c.inProgress, c.stalledMinutes])).toEqual([
+      [55, 45, true, false, 0],
+      [70, 30, false, false, 0],
+      [100, null, false, true, 20]
+    ]);
+    expect(claude).toMatchObject({
+      name: "Claude", currentUsedPercent: 100, lastCompletedUsedPercent: 70, lastCompletedWastedPercent: 30,
+      avgUsedPercent: 62.5, avgWastedPercent: 37.5, stalledMinutes: 20, approximate: true, usdPerPercent: null
+    });
+    expect(data).toMatchObject({ avgWastedPercent: 37.5, totalStalledMinutes: 20 });
+    expect(repo.getDashboard({ range: "24h" }).totalStalledMinutes).toBe(0);
+  });
+
+  it("reconciles Bots with direct Threads and keeps shares per pool", () => {
+    const { repo, quota, add, at } = dashboardFixture();
+    quota.run("claude", 70, at(-72), at(-72 - 1 / 3));
+    quota.run("claude", 100, at(96), at(-1 / 12));
+    quota.run("codex", 50, at(24), at(-1 / 12));
+    add("claude", "t1", "home", -1, "cron", { bot: "b", role: "home" });
+    add("claude", "t2", "work", -2, "task", { bot: "b", role: "work", read: 1_000_000, peak: 50_000 });
+    add("claude", "t3", "d", -3, "human");
+    add("codex", "t4", "d", -3, "goal");
+    add("claude", "t5", "d", -102, "human");
+
+    const data = repo.getDashboard({ range: "7d" });
+    expect(data).toMatchObject({ turns: 5, apiEquivalentCostUsd: 14.8 });
+    const [bot] = data.bots;
+    const [thread] = data.directThreads;
+    expect(data.bots).toHaveLength(1);
+    expect(data.directThreads).toHaveLength(1);
+    expect(bot!.turns + thread!.turns).toBe(data.turns);
+    expect(bot!.apiEquivalentCostUsd! + thread!.apiEquivalentCostUsd!).toBeCloseTo(data.apiEquivalentCostUsd!, 6);
+    expect(bot).toMatchObject({
+      turns: 2, usdPerTurn: 3.15, cacheHitPercent: 33.3, peakContextPercent: 25,
+      home: { turns: 1, apiEquivalentCostUsd: 3, cronTurns: 1 },
+      work: { turns: 1, apiEquivalentCostUsd: 3.3, cacheHitPercent: 50, cronTurns: 0 }
+    });
+    expect(bot!.poolShares.map(p => p.pool)).toEqual(["claude"]);
+    expect(bot!.poolShares[0]!.sharePercent).toBeCloseTo(100 * 6.3 / 9.3, 6);
+    const shares = Object.fromEntries(thread!.poolShares.map(p => [p.pool, p.sharePercent]));
+    expect(shares.claude).toBeCloseTo(100 * 3 / 9.3, 6);
+    expect(shares.codex).toBe(100);
+    expect(data.subscriptions.map(s => s.name)).toEqual(["Claude", "Codex"]);
+    const cycles = data.subscriptions[0]!.cycles;
+    expect(cycles.map(c => [c.turns, c.usdPerPercent, c.usdPerTurn])).toEqual([[1, 0.042857, 3], [3, 0.093, 3.1]]);
+    expect(data.subscriptions[0]).toMatchObject({ turns: 4, usdPerPercent: 0.072353, usdPerTurn: 3.075 });
+    expect(data.origins.map(o => [o.id, o.turns])).toEqual([
+      ["human", 2], ["cron", 1], ["task", 1], ["goal", 1], ["other", 0]
+    ]);
+  });
+
+  it("shifts heatmap cells into the viewer's time zone", () => {
+    const { store, db } = openStore();
+    store.usageAnalytics.ensureBackfilled();
+    db.prepare(`INSERT INTO usage_turn_ledger
+      (workspace_id,backend_kind,backend_session_id,turn_id,conversation_id,model,started_at,updated_at,
+       token_metrics_kind,uncached_input_tokens)
+      VALUES ('default','claude','s','t','c','claude-sonnet-4-6',?,?,'exact',10)`)
+      .run("2026-04-12T22:00:00.000Z", "2026-04-12T22:00:00.000Z");
+    const cell = (tzOffsetMinutes: number) =>
+      store.usageAnalytics.getDashboard({ range: "all", tzOffsetMinutes }).heatmap.map(c => [c.weekday, c.slot, c.turns]);
+    expect(cell(0)).toEqual([[6, 5, 1]]);
+    expect(cell(540)).toEqual([[0, 1, 1]]);
+  });
 });

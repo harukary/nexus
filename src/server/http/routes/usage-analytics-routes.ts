@@ -28,7 +28,8 @@ const usageAnalyticsQuerySchema = z.object({
 const dashboardQuerySchema = usageAnalyticsQuerySchema.pick({ range: true, workspaceId: true }).extend({
   view: z.literal("dashboard"),
   kind: z.enum(["bot", "project", "thread", "model", "quota"]).optional(),
-  id: z.string().min(1).max(512).optional()
+  id: z.string().min(1).max(512).optional(),
+  tzOffsetMinutes: z.coerce.number().int().min(-840).max(840).optional()
 }).strict().refine(q => Boolean(q.kind) === Boolean(q.id));
 
 const threadUsageAnalyticsQuerySchema = usageAnalyticsQuerySchema.extend({
@@ -117,9 +118,9 @@ export function registerUsageAnalyticsRoutes(
 
   secured.get("/api/monitoring/analytics/summary", async (request) => {
     if ((request.query as { view?: string }).view === "dashboard") {
-      const { range, workspaceId, kind, id } = dashboardQuerySchema.parse(request.query);
+      const { range, workspaceId, kind, id, tzOffsetMinutes = 0 } = dashboardQuerySchema.parse(request.query);
       return deps.store.usageAnalytics.getDashboard(
-        { ...(range ? { range } : {}), ...(workspaceId ? { workspaceId } : {}) },
+        { ...(range ? { range } : {}), ...(workspaceId ? { workspaceId } : {}), tzOffsetMinutes },
         kind && id ? { kind, id } : undefined
       );
     }

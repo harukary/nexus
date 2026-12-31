@@ -465,13 +465,17 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
     deleteConversation: (threadId, revision) => client.deleteConversation(text(threadId), number(revision)),
     getUnifiedUsage: () => client.getUnifiedUsage(),
     getUsageDashboard: query => {
-      keys(object(query), ["range", "target"]);
-      const { range, target } = query;
+      keys(object(query), ["range", "target", "tzOffsetMinutes"]);
+      const { range, target, tzOffsetMinutes } = query;
       if (usageAnalyticsRange(range) === "all") throw new Error("Invalid dashboard range.");
-      if (!target) return getUsageDashboard(client, { range });
+      if (tzOffsetMinutes !== undefined && (!Number.isInteger(tzOffsetMinutes) || Math.abs(tzOffsetMinutes) > 840)) {
+        throw new Error("Invalid dashboard time zone.");
+      }
+      const base = { range, ...(tzOffsetMinutes === undefined ? {} : { tzOffsetMinutes }) };
+      if (!target) return getUsageDashboard(client, base);
       keys(object(target), ["kind", "id"]);
       if (!["bot", "project", "thread", "model", "quota"].includes(target.kind)) throw new Error("Invalid dashboard target.");
-      return getUsageDashboard(client, { range, target: { kind: target.kind, id: text(target.id) } });
+      return getUsageDashboard(client, { ...base, target: { kind: target.kind, id: text(target.id) } });
     },
     getUsageAnalyticsSummary: query => client.getUsageAnalyticsSummary(usageAnalyticsQuery(query)),
     listBotUsageAnalytics: query => client.listBotUsageAnalytics(usageAnalyticsQuery(query)),

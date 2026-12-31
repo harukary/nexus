@@ -1,5 +1,13 @@
 import { antigravityBucketPool, antigravityQuotaGroupId, usagePool } from "../backends/quota-groups.js";
-import { buildDashboard, poolName, type DashboardTarget, type DashboardWindow } from "./usage-dashboard.js";
+import {
+  buildDashboard,
+  poolName,
+  type DashboardOriginId,
+  type DashboardQuotaCycle,
+  type DashboardQuotaPool,
+  type DashboardTarget,
+  type DashboardWindow
+} from "./usage-dashboard.js";
 import { usageRecovery, type UsageRecoveryItem } from "./usage-recovery.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { BackendKind } from "../backends/contract.js";
@@ -1018,6 +1026,105 @@ function downsampleQuotaPoints(rows: readonly QuotaHistoryRow[], keep: Set<numbe
     points.push({ observedAt: row.observed_at, usedPercent: row.used_percent, resetsAt: row.resets_at });
   });
   return points;
+}
+
+const WEEKLY_WINDOW_MINUTES = 10_080;
+const WEEKLY_CYCLE_LOOKBACK_MS = 35 * 86_400_000;
+const WEEKLY_CYCLE_LIMIT = 4;
+/** A heartbeat plus polling slack. A longer silence is treated as unobserved. */
+const QUOTA_STALE_MS = 35 * 60_000;
+
+function quotaPool(row: QuotaHistoryRow): string {
+  const backend = row.backend_kind;
+  if (backend === "antigravity") {
+    const bucket = antigravityBucketPool(row.bucket_id ?? "");
+    return bucket ? antigravityQuotaGroupId(bucket) : row.quota_group_id ?? row.window_key;
+  }
+  if (backend === "codex" && row.quota_group_id && row.quota_group_id !== "codex") {
+    return "codex:" + row.quota_group_id;
+  }
+  return backend;
+}
+
+function isWeeklyWindow(row: QuotaHistoryRow): boolean {
+  return row.duration_minutes === WEEKLY_WINDOW_MINUTES ||
+    (row.duration_minutes === null && /week/i.test(`${row.window_label} ${row.window_key}`));
+}
+
+/** When a new cycle starts between two observations, the moment the old one ended. */
+function cycleBoundary(prev: QuotaHistoryRow, curr: QuotaHistoryRow): number | null {
+  const reset = parseTimestampMs(prev.resets_at);
+  const next = parseTimestampMs(curr.resets_at);
+  const at = Date.parse(curr.observed_at);
+  const expired = reset !== null && reset <= at && next !== null && next - reset > QUOTA_RESET_ADVANCE_MS;
+  if (!expired && !isObservedReset(prev, curr)) return null;
+  return reset !== null && reset > Date.parse(prev.observed_at) && reset <= at ? reset : at;
+}
+
+/** At-cap runs that never bridge an unobserved gap. A single sample lasts zero minutes. */
+function cappedIntervals(rows: readonly QuotaHistoryRow[]): Array<[number, number]> {
+  const result: Array<[number, number]> = [];
+  let start = 0;
+  for (let i = 1; i <= rows.length; i++) {
+    if (i < rows.length && Date.parse(rows[i]!.observed_at) - Date.parse(rows[i - 1]!.observed_at) <= QUOTA_STALE_MS) {
+      continue;
+    }
+    for (const run of observedRuns(rows.slice(start, i), QUOTA_CAP_HIT_THRESHOLD, new Set())) {
+      result.push([Date.parse(run.firstObservedAt), Date.parse(run.lastObservedAt)]);
+    }
+    start = i;
+  }
+  return result;
+}
+
+const minutesOf = (intervals: Array<[number, number]>) =>
+  Math.round(intervals.reduce((n, [start, end]) => n + end - start, 0) / 60_000);
+
+function weeklyCycles(rows: readonly QuotaHistoryRow[], now: number): DashboardQuotaCycle[] {
+  const segments: Array<{ rows: QuotaHistoryRow[]; boundary: number | null }> = [];
+  let segment: QuotaHistoryRow[] = [];
+  for (const row of rows) {
+    const previous = segment[segment.length - 1];
+    const boundary = previous ? cycleBoundary(previous, row) : null;
+    if (boundary !== null) {
+      segments.push({ rows: segment, boundary });
+      segment = [];
+    }
+    segment.push(row);
+  }
+  if (segment.length) segments.push({ rows: segment, boundary: null });
+
+  let previousEnd: number | null = null;
+  return segments.map(({ rows: items, boundary }) => {
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    const observed = Date.parse(last.observed_at);
+    const reset = parseTimestampMs(last.resets_at);
+    const duration = (last.duration_minutes ?? WEEKLY_WINDOW_MINUTES) * 60_000;
+    let end = boundary;
+    let expired = false;
+    if (end === null && reset !== null && reset <= now) end = reset;
+    if (end === null && reset === null && now - observed > duration) {
+      end = observed;
+      expired = true;
+    }
+    const inProgress = end === null;
+    const endedAt = end ?? reset ?? now;
+    const known = Math.max(previousEnd ?? -Infinity, reset === null ? -Infinity : reset - duration);
+    const startedAt = Number.isFinite(known) && known < endedAt ? known : Date.parse(first.observed_at);
+    previousEnd = endedAt;
+    const usedPercent = Math.round(Math.min(100, Math.max(0, last.used_percent)) * 10) / 10;
+    return {
+      startedAt: new Date(startedAt).toISOString(),
+      endedAt: new Date(endedAt).toISOString(),
+      usedPercent,
+      // Unelapsed quota is not waste.
+      wastedPercent: inProgress ? null : Math.round((100 - usedPercent) * 10) / 10,
+      stalledMinutes: minutesOf(cappedIntervals(items)),
+      approximate: expired || (inProgress ? now : endedAt) - observed > QUOTA_STALE_MS,
+      inProgress
+    };
+  });
 }
 
 /** The active rate tables and where they came from. */
@@ -3357,13 +3464,7 @@ export class UsageAnalyticsRepository {
       if (row.resets_at && Date.parse(row.resets_at) <= now) return [];
       if (!row.resets_at && now - Date.parse(row.observed_at) > (row.duration_minutes ?? 1440) * 60_000) return [];
       const backend = row.backend_kind;
-      const bucket = antigravityBucketPool(row.bucket_id ?? "");
-      let pool: string = backend;
-      if (backend === "antigravity") {
-        pool = bucket ? antigravityQuotaGroupId(bucket) : row.quota_group_id ?? row.window_key;
-      } else if (backend === "codex" && row.quota_group_id && row.quota_group_id !== "codex") {
-        pool = "codex:" + row.quota_group_id;
-      }
+      const pool = quotaPool(row);
       const duration = row.duration_minutes;
       const label = duration === 10080 ? (backend === "codex" ? "7d" : "Weekly")
         : duration === 300 ? "5h" : row.window_label;
@@ -3374,13 +3475,40 @@ export class UsageAnalyticsRepository {
     });
   }
 
-  getDashboard(query: Pick<UsageAnalyticsQuery, "workspaceId" | "range"> = {}, target?: DashboardTarget) {
+  /** Weekly reset cycles of each subscription pool in its backend's latest account scope. */
+  private dashboardQuotaPools(now: number): DashboardQuotaPool[] {
+    if (!this.hasQuotaHistoryTable()) return [];
+    const rows = this.db.prepare(`SELECT * FROM usage_quota_history
+      WHERE observed_at >= ? AND observed_at <= ? ORDER BY observed_at ASC, id ASC`)
+      .all(new Date(now - WEEKLY_CYCLE_LOOKBACK_MS).toISOString(), new Date(now).toISOString()) as unknown as QuotaHistoryRow[];
+    const scopes = new Map(rows.map(row => [row.backend_kind, row.account_scope_id]));
+    const pools = new Map<string, QuotaHistoryRow[]>();
+    for (const row of rows) {
+      if (row.account_scope_id !== scopes.get(row.backend_kind) || !isWeeklyWindow(row)) continue;
+      const pool = quotaPool(row);
+      const list = pools.get(pool);
+      if (list) list.push(row);
+      else pools.set(pool, [row]);
+    }
+    return Array.from(pools, ([pool, items]) => {
+      // A pool follows one window: the most recently observed.
+      const key = items[items.length - 1]!.window_key;
+      const series = items.filter(row => row.window_key === key);
+      return { pool, cycles: weeklyCycles(series, now).slice(-WEEKLY_CYCLE_LIMIT), capped: cappedIntervals(series) };
+    });
+  }
+
+  getDashboard(query: Pick<UsageAnalyticsQuery, "workspaceId" | "range"> & { tzOffsetMinutes?: number } = {},
+    target?: DashboardTarget) {
     this.ensureBackfilled();
     const now = Date.now();
     const window = this.resolveWindow(query, now);
     const windows = this.dashboardWindows(now);
-    const earliest = Math.min(...windows.map(w => w.resetsAt && w.durationMinutes
-      ? Date.parse(w.resetsAt) - w.durationMinutes * 60_000 : now));
+    const quotaPools = this.dashboardQuotaPools(now);
+    const earliest = Math.min(now,
+      ...windows.flatMap(w => w.resetsAt && w.durationMinutes
+        ? [Date.parse(w.resetsAt) - w.durationMinutes * 60_000] : []),
+      ...quotaPools.flatMap(q => q.cycles.map(cycle => Date.parse(cycle.startedAt))));
     const from = window.from && earliest < Date.parse(window.from) ? new Date(earliest).toISOString() : window.from;
     const rows = this.queryJoinedLedgerRows(query, { ...window, from });
     const { tables } = this.pricingProvider();
@@ -3389,20 +3517,31 @@ export class UsageAnalyticsRepository {
       const bot = row.resolved_bot_id;
       const project = row.resolved_project_id;
       const thread = row.conversation_id;
+      const inputTokens = (row.uncached_input_tokens ?? 0) + (row.cache_read_tokens ?? 0) +
+        (row.cache_write_5m_tokens ?? 0) + (row.cache_write_1h_tokens ?? 0) + (row.cache_write_other_tokens ?? 0);
+      const origin = row.input_origin;
+      const originId: DashboardOriginId = origin === "human" || origin === "cron" || origin === "task" || origin === "goal"
+        ? origin : "other";
       return {
         pool: usagePool(row.backend_kind, model), time: Date.parse(row.updated_at),
         cost: estimateRowCost(row, tables)?.totalUsd ?? null,
-        tokens: (row.uncached_input_tokens ?? 0) + (row.cache_read_tokens ?? 0) +
-          (row.cache_write_5m_tokens ?? 0) + (row.cache_write_1h_tokens ?? 0) +
-          (row.cache_write_other_tokens ?? 0) + (row.output_tokens ?? 0) +
+        tokens: inputTokens + (row.output_tokens ?? 0) +
           (row.backend_kind === "opencode" ? row.reasoning_tokens ?? 0 : 0),
+        // The ledger holds one row per turn.
+        turns: 1,
+        botRole: bot ? row.resolved_bot_role : null,
+        origin: originId,
+        cacheReadTokens: row.cache_read_tokens ?? 0,
+        inputTokens,
+        peakContextPercent: row.peak_context_used !== null && row.context_window
+          ? Math.round(Math.min(100, (row.peak_context_used / row.context_window) * 100) * 10) / 10 : null,
         model: { id: model, name: model },
-        bot: { id: bot ?? "direct", name: row.live_bot_name || row.live_bot_slug || bot || "Direct" },
+        bot: { id: bot ?? "direct", name: row.live_bot_name || row.live_bot_slug || bot || "Direct", isBot: Boolean(bot) },
         project: { id: project ?? "unassigned", name: row.live_project_name || project || "Unassigned" },
         thread: { id: thread ?? "unassigned", name: row.live_title || thread || "Unassigned" }
       };
     });
-    return buildDashboard(window, facts, windows, target);
+    return buildDashboard(window, facts, windows, { target, quotaPools, tzOffsetMinutes: query.tzOffsetMinutes ?? 0 });
   }
 
   getSummary(query: UsageAnalyticsQuery = {}): UsageAnalyticsSummaryResponse {

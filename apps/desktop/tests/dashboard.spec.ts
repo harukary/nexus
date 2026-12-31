@@ -23,7 +23,7 @@ async function setWindowSize(app: ElectronApplication, width: number, height: nu
   }, { width, height });
 }
 
-test("Dashboard v4 renders both themes, independent quotas, entity slices and private exports", async () => {
+test("Dashboard renders both themes, all subscriptions, breakdown slices and private exports", async () => {
   test.setTimeout(180000);
   const profile = await mkdtemp(join(tmpdir(), "nexus-desktop-dashboard-"));
   const root = resolve("../..");
@@ -81,17 +81,16 @@ test("Dashboard v4 renders both themes, independent quotas, entity slices and pr
     const dashboard = page.locator(".dashboard-view");
     const checkLayout = async () => {
       await expect(dashboard.locator(".dv-hero")).toContainText("$");
-      expect(await dashboard.evaluate(el => [el, ...el.querySelectorAll(".dv-body, .dv-box, .dv-grid, .dv-rank, .dv-quota")]
+      expect(await dashboard.evaluate(el => [el, ...el.querySelectorAll(".dv-body, .dv-box, .dv-grid, .dv-model, .dv-sub, .dv-thread")]
         .every(node => node.scrollWidth <= node.clientWidth + 1))).toBe(true);
     };
     await checkLayout();
-    await expect(dashboard).not.toContainText(/context-only|priced|no tokens|Daily/i);
-    await expect(dashboard.locator(".dv-quota", { hasText: "Gemini · Weekly" })).toContainText("84.9%");
-    await expect(dashboard.locator(".dv-quota", { hasText: "Claude/GPT · Weekly" })).toBeVisible();
+    await expect(dashboard).not.toContainText(/context-only|(?<!un)priced|no tokens|Daily/i);
+    await expect(dashboard.locator(".dv-sub", { hasText: "Gemini" })).toContainText("84.9%");
+    await expect(dashboard.locator(".dv-sub", { hasText: "Claude/GPT" })).toBeVisible();
     await expect(dashboard.locator(".dv-legend > span")).toHaveCount(4);
     await expect(dashboard.getByRole("group", { name: "Breakdown dimension" })).toBeVisible();
-    await expect(dashboard.getByRole("heading", { name: "Breakdown" })).toHaveCount(0);
-    await expect(dashboard.getByRole("button", { name: /Gemini · Weekly, Measured account usage 84.9%/ })).toBeVisible();
+    await expect(dashboard).not.toContainText("% left");
     await shot(page, "home-light.png");
     await setTheme("dark");
     await sections.getByRole("button", { name: "Dashboard", exact: true }).click();
@@ -99,17 +98,15 @@ test("Dashboard v4 renders both themes, independent quotas, entity slices and pr
     await checkLayout();
     await shot(page, "home-dark.png");
     const back = dashboard.getByRole("button", { name: "Back to overview" });
-    await dashboard.locator(".dv-quota", { hasText: "Claude · Weekly" }).click();
-    await expect(dashboard.locator(".dv-cards section")).toHaveCount(4);
-    await expect(dashboard.locator(".dv-meter")).toContainText("% used");
-    await expect(dashboard.getByRole("heading", { name: /Token share/ })).toBeVisible();
-    await expect(dashboard.locator(".dv-cards")).not.toContainText("Quota measures account use");
-    const measuredHeight = await dashboard.locator(".dv-meter .dv-track").evaluate(node => node.clientHeight);
-    await shot(page, "quota.png");
+    const measuredHeight = await dashboard.locator(".dv-sub .dv-track").first().evaluate(node => node.clientHeight);
+    await dashboard.locator(".dv-sub").first().click();
+    await expect(dashboard.getByRole("heading", { name: "Weekly cycles" }).last()).toBeVisible();
+    await expect(dashboard.locator(".dv-heat rect")).toHaveCount(42);
+    await shot(page, "subscription.png");
     await back.click();
-    for (const name of ["Bots", "Projects", "Threads", "Models"]) {
+    for (const [name, rowClass] of [["Bots", ".dv-bot"], ["Threads", ".dv-thread"], ["Models", "button.dv-model"]] as const) {
       await dashboard.getByRole("button", { name, exact: true }).click();
-      await dashboard.locator(".dv-rank").first().click();
+      await dashboard.locator(rowClass).first().click();
       await expect(dashboard.locator(".dv-head").first()).toBeVisible();
       if (name === "Bots") {
         await dashboard.getByRole("group", { name: "Quota pool" }).locator("button").nth(1).click();

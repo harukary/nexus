@@ -52,7 +52,7 @@ test("Dashboard refreshes visible queries and exports details only after opt-in"
       const row = { name: "Private thread", id: "private-id", apiEquivalentCostUsd: 42, tokens: 200, models: [] };
       const data = {
         view: "dashboard", window: { range: "7d" }, apiEquivalentCostUsd: 42,
-        pools: [], quotas: [], breakdown: { bot: [], project: [], thread: [row], model: [] }
+        pools: [], quotas: [], breakdown: { bot: [], project: [], thread: [row], model: [] }, directThreads: [row]
       };
       Object.defineProperty(window, "nexus", { value: {
         call: async (_host: string, method: string) => {

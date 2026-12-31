@@ -6,7 +6,7 @@ export const tabs = Object.keys(dimensions) as Dimension[];
 export const ranges = ["24h", "7d", "30d"] as const;
 export type DashboardRange = typeof ranges[number];
 export type DashboardTarget = { kind: Dimension | "quota"; id: string };
-export type DashboardQuery = { range: DashboardRange; target?: DashboardTarget };
+export type DashboardQuery = { range: DashboardRange; target?: DashboardTarget; tzOffsetMinutes?: number };
 type Amount = { tokens: number; apiEquivalentCostUsd: number | null };
 type Identity = { id: string; name: string };
 type Measurement = Identity & {
@@ -16,7 +16,72 @@ type Measurement = Identity & {
   resetsAt: string | null;
 };
 export type Quota = Measurement & Amount;
-export type Rank = Identity & Amount & { sharePercent: number | null; models: string[] };
+export type PoolShare = { pool: string; name: string; sharePercent: number | null };
+export type Rank = Identity & Amount & {
+  sharePercent: number | null;
+  models: string[];
+  // Absent on older Hosts.
+  turns?: number;
+  usdPerTurn?: number | null;
+  cacheHitPercent?: number | null;
+  peakContextPercent?: number | null;
+  isBot?: boolean;
+  poolShares?: PoolShare[];
+  pool?: string;
+};
+export type DashboardBotLane = {
+  turns: number;
+  apiEquivalentCostUsd: number | null;
+  usdPerTurn: number | null;
+  cacheHitPercent: number | null;
+  cronTurns: number;
+};
+export type DashboardBot = Rank & { home?: DashboardBotLane; work?: DashboardBotLane };
+export type DashboardOrigin = {
+  id: "human" | "cron" | "task" | "goal" | "other";
+  name: string;
+  turns: number;
+  apiEquivalentCostUsd: number | null;
+  sharePercent: number | null;
+};
+export type DashboardHeatmapCell = {
+  weekday: number;
+  slot: number;
+  tokens: number;
+  apiEquivalentCostUsd: number | null;
+  turns: number;
+};
+export type DashboardWeeklyCycle = {
+  startedAt: string;
+  endedAt: string;
+  usedPercent: number;
+  wastedPercent: number | null;
+  stalledMinutes: number;
+  approximate: boolean;
+  inProgress: boolean;
+  turns: number;
+  apiEquivalentCostUsd: number | null;
+  usdPerPercent: number | null;
+  usdPerTurn: number | null;
+};
+export type DashboardSubscription = {
+  pool: string;
+  name: string;
+  currentUsedPercent: number | null;
+  lastCompletedUsedPercent: number | null;
+  lastCompletedWastedPercent: number | null;
+  avgUsedPercent: number | null;
+  avgWastedPercent: number | null;
+  stalledMinutes: number;
+  apiEquivalentCostUsd: number | null;
+  turns: number;
+  usdPerPercent: number | null;
+  usdPerTurn: number | null;
+  approximate: boolean;
+  cycles: DashboardWeeklyCycle[];
+  origins: DashboardOrigin[];
+  heatmap: DashboardHeatmapCell[];
+};
 type Breakdown = Record<Dimension, Rank[]>;
 export type Pool = Identity & Amount & { sharePercent: number | null; quota: Measurement | null; breakdown?: Breakdown };
 export interface Dashboard {
@@ -26,16 +91,91 @@ export interface Dashboard {
   quotas: Quota[];
   pools: Pool[];
   breakdown: Breakdown;
+  // Absent on older Hosts.
+  turns?: number;
+  avgWastedPercent?: number | null;
+  totalStalledMinutes?: number;
+  subscriptions?: DashboardSubscription[];
+  models?: Rank[];
+  bots?: DashboardBot[];
+  directThreads?: Rank[];
+  origins?: DashboardOrigin[];
+  heatmap?: DashboardHeatmapCell[];
 }
+
+export const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+export const daySlots = ["00–04", "04–08", "08–12", "12–16", "16–20", "20–24"];
+export const highWaste = (percentValue: number | null | undefined) => (percentValue ?? 0) >= 20;
+
+export function formatDurationMinutes(minutes: number | null | undefined) {
+  if (minutes === null || minutes === undefined) return "—";
+  const total = Math.round(minutes);
+  const hours = Math.floor(total / 60);
+  return !hours ? `${total}m` : total % 60 ? `${hours}h ${total % 60}m` : `${hours}h`;
+}
+export const usdPerUnit = (amount: number | null | undefined, count: number | null | undefined) =>
+  amount === null || amount === undefined || !count ? "—" : usd(amount / count);
+export const count = (value: number | null | undefined) => value === null || value === undefined ? "—" : value.toLocaleString("en-US");
+export const approx = (value: number | null | undefined, approximate: boolean) =>
+  value === null || value === undefined ? "—" : (approximate ? "~" : "") + percent(value);
+export const cycleDate = (cycle: DashboardWeeklyCycle) =>
+  new Date(cycle.startedAt).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+/** Overview fields with empty fallbacks, so an older Host renders as unknown rather than zero. */
+export function summaryView(data: Dashboard) {
+  return {
+    turns: data.turns ?? null,
+    avgWastedPercent: data.avgWastedPercent ?? null,
+    totalStalledMinutes: data.totalStalledMinutes ?? null,
+    subscriptions: data.subscriptions ?? [],
+    models: data.models ?? data.breakdown.model,
+    bots: data.bots ?? data.breakdown.bot.filter(row => row.id !== "direct"),
+    threads: data.directThreads ?? []
+  };
+}
+
+export const poolShare = (row: Rank) => row.poolShares?.find(p => p.pool === row.pool)?.sharePercent ?? null;
+export const poolChips = (row: Rank) => (row.poolShares ?? []).filter(p => p.sharePercent !== null);
+export const modelLabel = (row: Rank) => [
+  row.poolShares?.find(p => p.pool === row.pool)?.name,
+  row.cacheHitPercent === null || row.cacheHitPercent === undefined ? undefined : `Cache ${Math.round(row.cacheHitPercent)}%`
+].filter(Boolean).join(" · ");
+
+export function modelHighlights(rows: Rank[]) {
+  const priced = rows.filter(row => row.usdPerTurn !== null && row.usdPerTurn !== undefined);
+  const cached = rows.filter(row => row.cacheHitPercent !== null && row.cacheHitPercent !== undefined);
+  return {
+    cheapest: priced.sort((a, b) => a.usdPerTurn! - b.usdPerTurn!)[0],
+    cached: cached.sort((a, b) => b.cacheHitPercent! - a.cacheHitPercent!)[0]
+  };
+}
+
+/** Work's part of a Bot's Home + Work cost. */
+export function workShare(bot: DashboardBot) {
+  const home = bot.home?.apiEquivalentCostUsd;
+  const work = bot.work?.apiEquivalentCostUsd;
+  if (home === null || home === undefined || work === null || work === undefined || !(home + work)) return null;
+  return 100 * work / (home + work);
+}
+
+/** Seven weekdays by six slots. Level 0 is idle and 4 is the busiest cell. */
+export function heatmapGrid(cells: DashboardHeatmapCell[]) {
+  const max = Math.max(0, ...cells.map(c => c.tokens));
+  return weekdays.map((day, weekday) => daySlots.map((time, slot) => {
+    const cell = cells.find(c => c.weekday === weekday && c.slot === slot);
+    return {
+      weekday, slot, level: cell && max ? Math.max(1, Math.ceil(4 * cell.tokens / max)) : 0,
+      label: `${day} ${time}: ${count(cell?.turns ?? 0)} turns, ${usd(cell ? cell.apiEquivalentCostUsd : 0)}`
+    };
+  }));
+}
+
+export const originBars = (rows: DashboardOrigin[]) => rows.filter(row => row.id !== "other" || row.turns > 0);
 
 export const shareHint = "Share of Nexus tokens this reset, excluding model weights and outside use.";
 export const priceHint = "API equivalent at paid rates, including free models.";
-export const quotaHint = "Measured account usage";
-export const windowsLabel = (count: number) => `5-hour and unused quota windows (${count})`;
 export const rangeLabel = (data: Dashboard) =>
   `${data.window.range} · ${data.pools.length} pools · ${data.breakdown.model.length} models`;
-export const quotaLabel = (q: Quota) =>
-  `${q.name}, ${quotaHint} ${percent(q.measuredUsedPercent)}, resets ${resetTime(q)}, API equivalent ${usd(q.apiEquivalentCostUsd)}`;
 export const usd = (amount: number | null) => amount === null ? "—"
   : amount > 0 && amount < 0.01 ? "<$0.01" : "$" + amount.toFixed(2);
 export const percent = (n: number | null) => n === null ? "—" : n > 0 && n < 0.1 ? "<0.1%" : Number(n.toFixed(1)) + "%";
@@ -68,25 +208,35 @@ export function detail(data: Dashboard, target: DashboardTarget, poolId?: string
 }
 
 export function dashboardJson(data: Dashboard, detailed: boolean) {
+  // Totals only: nothing that names or identifies a Bot, Thread or Project. Unknown fields stay omitted.
   return JSON.stringify(detailed ? data : {
     window: data.window, apiEquivalentCostUsd: data.apiEquivalentCostUsd,
-    pools: legend(data).map(({ name, amount }) => ({ name, apiEquivalentCostUsd: amount }))
+    pools: legend(data).map(({ name, amount }) => ({ name, apiEquivalentCostUsd: amount })),
+    turns: data.turns, avgWastedPercent: data.avgWastedPercent, totalStalledMinutes: data.totalStalledMinutes,
+    subscriptions: data.subscriptions, origins: data.origins, heatmap: data.heatmap
   }, null, 2);
 }
 
 /** Use the paired client's bounded same-origin transport for this opt-in JSON projection. */
 export async function getUsageDashboard(
   client: Pick<import("./client").NexusApiClient, "fetchAuthenticatedBinary">,
-  { range, target }: DashboardQuery,
+  { range, target, tzOffsetMinutes }: DashboardQuery,
   signal?: AbortSignal
 ): Promise<Dashboard> {
-  const params = new URLSearchParams({ range, view: "dashboard" });
-  if (target) {
-    params.set("kind", target.kind);
-    params.set("id", target.id);
-  }
-  const { bytes } = await client.fetchAuthenticatedBinary("/api/monitoring/analytics/summary?" + params,
-    signal ? { signal } : {});
+  const read = (offset: number | undefined) => {
+    const params = new URLSearchParams({ range, view: "dashboard" });
+    if (offset !== undefined) params.set("tzOffsetMinutes", String(offset));
+    if (target) {
+      params.set("kind", target.kind);
+      params.set("id", target.id);
+    }
+    return client.fetchAuthenticatedBinary("/api/monitoring/analytics/summary?" + params, signal ? { signal } : {});
+  };
+  // An older Host rejects the unknown offset parameter.
+  const { bytes } = await read(tzOffsetMinutes).catch((error: { statusCode?: number }) => {
+    if (tzOffsetMinutes === undefined || error.statusCode !== 400) throw error;
+    return read(undefined);
+  });
   const data = JSON.parse(new TextDecoder().decode(bytes)) as Dashboard;
   if (data?.view !== "dashboard") throw new Error("Update the Host to use this Dashboard.");
   return data;

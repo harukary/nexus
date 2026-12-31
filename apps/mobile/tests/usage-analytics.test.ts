@@ -11,7 +11,10 @@ import {
 } from "@nexus/client/usageAnalytics";
 
 import { dashboardKey, refreshUsageAnalytics, usageAnalyticsHostKey } from "../src/features/tabs/dashboardModel";
-import { dashboardJson, detail, getUsageDashboard, legend, percent, quotaRows, type Dashboard } from "@nexus/client/dashboard";
+import {
+  dashboardJson, detail, formatDurationMinutes, getUsageDashboard, heatmapGrid, legend, percent, quotaRows,
+  summaryView, usdPerUnit, type Dashboard
+} from "@nexus/client/dashboard";
 
 function createTestClient(body: unknown) {
   const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => Response.json(body));
@@ -92,6 +95,33 @@ describe("Dashboard v4", () => {
   it("keeps identifiers and entity names out of default clipboard exports", () => {
     expect(dashboardJson(data, false)).not.toMatch(/private|sample/i);
     expect(dashboardJson(data, true)).toContain("private-id");
+  });
+
+  it("formats unknown values as a dash and leaves older Host fields empty", () => {
+    expect([formatDurationMinutes(255), formatDurationMinutes(0), formatDurationMinutes(null)]).toEqual(["4h 15m", "0m", "—"]);
+    expect([usdPerUnit(1.4, 10), usdPerUnit(null, 10), usdPerUnit(1, 0)]).toEqual(["$0.14", "—", "—"]);
+    expect(summaryView(data)).toMatchObject({
+      turns: null, avgWastedPercent: null, totalStalledMinutes: null, subscriptions: [], threads: [], bots: []
+    });
+    expect(heatmapGrid([]).flat()).toHaveLength(42);
+  });
+
+  it("exports new totals without Bot or Thread names by default", () => {
+    const current: Dashboard = {
+      ...data, turns: 3, totalStalledMinutes: 20, bots: [rank], directThreads: [rank], models: [rank],
+      subscriptions: [], origins: [], heatmap: []
+    };
+    const json = dashboardJson(current, false);
+    expect(json).not.toMatch(/private|sample|bots|directThreads/i);
+    expect(JSON.parse(json)).toMatchObject({ turns: 3, totalStalledMinutes: 20, subscriptions: [] });
+  });
+
+  it("retries without the time zone offset when an older Host rejects it", async () => {
+    const fetchImpl = vi.fn(async (url: RequestInfo | URL) => String(url).includes("tzOffsetMinutes")
+      ? Response.json({ error: "invalid_request" }, { status: 400 }) : Response.json(data));
+    const api = new NexusApiClient({ origin: "https://host.example", token: "fixture", fetchImpl: fetchImpl as typeof fetch });
+    await expect(getUsageDashboard(api, { range: "7d", tzOffsetMinutes: 540 })).resolves.toMatchObject({ view: "dashboard" });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
   it("labels provider failures separately from candidate work in both locales", () => {

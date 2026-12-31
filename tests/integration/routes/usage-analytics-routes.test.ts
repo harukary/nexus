@@ -236,6 +236,20 @@ describe("usage analytics HTTP routes", () => {
     expect((await ctx.app.inject({
       method: "GET", headers: auth, url: "/api/monitoring/analytics/summary?view=dashboard&kind=model"
     })).statusCode).toBe(400);
+    expect(expectJsonOk(await ctx.app.inject({
+      method: "GET", headers: auth,
+      url: "/api/monitoring/analytics/summary?view=dashboard&range=7d&tzOffsetMinutes=540"
+    }))).toMatchObject({
+      view: "dashboard", turns: expect.any(Number), totalStalledMinutes: 0, avgWastedPercent: null,
+      subscriptions: [], bots: expect.any(Array), directThreads: expect.any(Array),
+      models: expect.any(Array), origins: expect.any(Array), heatmap: expect.any(Array)
+    });
+    for (const offset of ["841", "-841", "1.5", "abc"]) {
+      expect((await ctx.app.inject({
+        method: "GET", headers: auth,
+        url: "/api/monitoring/analytics/summary?view=dashboard&tzOffsetMinutes=" + offset
+      })).statusCode).toBe(400);
+    }
 
     // 3b. Threads sorting by cost
     const byCost = expectJsonOk(

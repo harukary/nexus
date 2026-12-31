@@ -31,6 +31,10 @@ describe("desktop IPC operations for usage analytics", () => {
     expect(client.fetchAuthenticatedBinary).toHaveBeenCalledWith(
       "/api/monitoring/analytics/summary?range=7d&view=dashboard&kind=quota&id=gemini-weekly", {});
     expect(() => ops.getUsageDashboard({ range: "all" as never })).toThrow();
+    await ops.getUsageDashboard({ range: "30d", tzOffsetMinutes: 540 });
+    expect(client.fetchAuthenticatedBinary).toHaveBeenLastCalledWith(
+      "/api/monitoring/analytics/summary?range=30d&view=dashboard&tzOffsetMinutes=540", {});
+    expect(() => ops.getUsageDashboard({ range: "7d", tzOffsetMinutes: 900 })).toThrow("time zone");
     await ops.getUsageAnalyticsSummary({ range: "7d", backend: "claude" });
     await ops.listBotUsageAnalytics({ range: "30d" });
     await ops.listThreadUsageAnalytics({ range: "24h", sort: "cost", limit: 25 });
@@ -56,21 +60,32 @@ describe("desktop IPC operations for usage analytics", () => {
 });
 
 describe("Dashboard v4", () => {
-  it("shows both weekly pools with the same duration and hides details on Home", () => {
+  const render = (data: object) => {
     const client = new QueryClient();
-    client.setQueryData(["host", HOST.serverId, HOST.deviceId, "usage-analytics", "dashboard", "7d", undefined], {
-      apiEquivalentCostUsd: 42, pools: [], breakdown: { bot: [] },
-      quotas: ["Claude/GPT", "Gemini"].map((name, i) => ({
-        id: name, name: name + " · Weekly", durationMinutes: 10080, measuredUsedPercent: i ? 84.9 : 49,
-        apiEquivalentCostUsd: 21
-      }))
-    });
+    client.setQueryData(["host", HOST.serverId, HOST.deviceId, "usage-analytics", "dashboard", "7d", undefined], data);
     const html = renderToStaticMarkup(createElement(QueryClientProvider, { client },
       createElement(AnalyticsView, { hosts: [HOST], hostId: HOST.serverId, setHostId: vi.fn(), picker: false, openThread: vi.fn() })));
-    expect(html).toContain("Gemini · Weekly");
-    expect(html).toContain("Claude/GPT · Weekly");
-    expect(html).toContain("84.9%");
-    expect(html).not.toMatch(/priced|tokens|Daily|Skill usage|JSON export/);
     client.clear();
+    return html;
+  };
+  const base = { apiEquivalentCostUsd: 42, pools: [], quotas: [], breakdown: { bot: [], model: [] } };
+
+  it("lists every subscription and hides details on Home", () => {
+    const html = render({ ...base, subscriptions: ["Claude", "Gemini"].map((name, i) => ({
+      pool: name, name, currentUsedPercent: i ? 84.9 : 49, avgWastedPercent: null, stalledMinutes: 255,
+      apiEquivalentCostUsd: 21, turns: 3, usdPerPercent: null, usdPerTurn: 7, approximate: false
+    })) });
+    expect(html).toContain("Claude");
+    expect(html).toContain("Gemini");
+    expect(html).toContain("84.9%");
+    expect(html).toContain("4h 15m");
+    expect(html).not.toMatch(/priced|tokens|Daily|Skill usage|JSON export|% left/);
+  });
+
+  it("renders an older Host response as unknown rather than zero", () => {
+    const html = render(base);
+    expect(html).toContain("$42.00");
+    expect(html).toContain("—");
+    expect(html).not.toContain("0m");
   });
 });
