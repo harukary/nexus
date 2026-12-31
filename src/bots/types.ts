@@ -16,8 +16,8 @@ export interface BotHomeToolProfile {
   skills?: BotToolFilter;
 }
 
-export type BotHomeMcpControlLevel = "full" | "per_server" | "shared_only" | "unsupported";
-export type BotHomeSkillControlLevel = "full" | "disable_all" | "unsupported";
+export type BotHomeMcpControlLevel = "full" | "per_server" | "shared_only" | "partial" | "unsupported";
+export type BotHomeSkillControlLevel = "full" | "partial" | "disable_all" | "unsupported";
 
 export interface BotHomeToolBackendCapability {
   backend: "codex" | "claude" | "opencode" | "antigravity";

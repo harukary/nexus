@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StdioAppServerClient } from "../../src/backends/appserver/client.js";
 import type { BackendMessageInput, SessionTurnOverrides } from "../../src/backends/contract.js";
+import { ClaudeCliClient } from "../../src/backends/claude/client.js";
 import { OpencodeClient } from "../../src/backends/opencode/client.js";
 import { allowsUnrestrictedExecution } from "../../src/backends/opencode/permission-rules.js";
 import type { AgentBackendPort } from "../../src/backends/port.js";
@@ -113,20 +114,20 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
     expect(capabilities.backends.claude).toMatchObject({
       backend: "claude",
       mcpControl: "full",
-      skillControl: "unsupported",
+      skillControl: "partial",
       appliesOn: "next_turn"
     });
     expect(capabilities.backends.codex).toMatchObject({
       backend: "codex",
       mcpControl: "per_server",
-      skillControl: "unsupported",
+      skillControl: "full",
       appliesOn: "next_session"
     });
     expect(capabilities.backends.codex.note).toContain("features.apps");
     expect(capabilities.backends.antigravity).toMatchObject({
       backend: "antigravity",
-      mcpControl: "shared_only",
-      skillControl: "unsupported",
+      mcpControl: "partial",
+      skillControl: "partial",
       appliesOn: "next_session"
     });
     expect(capabilities.backends.opencode).toMatchObject({
@@ -200,6 +201,7 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
     });
     const projectedFile = path.join(nexusHome, "runtime", "bot-profiles", "ops-bot", "claude-mcp.json");
     expect(claudeOrchestrator).toEqual({
+      skills: { allow: ["nexus-bots"] },
       mcp: {
         strictConfig: true,
         configPaths: [projectedFile],
@@ -250,7 +252,7 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
         nexusHome,
         homes
       })
-    ).toEqual({ mcp: { disabledServers: ["alpha", "beta"] } });
+    ).toEqual({ skills: { allow: ["nexus-bots"] }, mcp: { disabledServers: ["alpha", "beta"] } });
     expect(
       resolveBotHomeToolOverrides({
         bot: { slug: "ops-bot", homeToolProfile: { profile: "orchestrator", mcp: { allow: ["alpha"] } } },
@@ -258,7 +260,7 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
         nexusHome,
         homes
       })
-    ).toEqual({ mcp: { disabledServers: ["beta"] } });
+    ).toEqual({ skills: { allow: ["nexus-bots"] }, mcp: { disabledServers: ["beta"] } });
 
     // OpenCode: orchestrator denies skills except nexus-bots and denies excluded MCP tool prefixes without restricting shell/edit/external_directory.
     const opencodeOverrides = resolveBotHomeToolOverrides({
@@ -335,6 +337,103 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
     } finally {
       await client.close();
     }
+  });
+
+  it("sends Codex Skill exclusions on new sessions and again when a session is reloaded", async () => {
+    const client = new StdioAppServerClient({ command: "unused", args: [] });
+    const internals = client as unknown as {
+      ensureStarted: () => Promise<void>;
+      request: (method: string, params: unknown) => Promise<unknown>;
+    };
+    internals.ensureStarted = vi.fn(async () => {});
+    const rpcCalls: Array<{ method: string; params: any }> = [];
+    const skill = (name: string, enabled = true) =>
+      ({ name, description: "", path: `/skills/${name}/SKILL.md`, scope: "user", enabled });
+    internals.request = vi.fn(async (method: string, params: unknown) => {
+      rpcCalls.push({ method, params });
+      if (method === "skills/list") {
+        return { data: [{ cwd: "/bot", errors: [], skills: [skill("nexus-bots"), skill("other"), skill("user-off", false)] }] };
+      }
+      if (method === "thread/start" || method === "thread/resume") return { thread: { id: "codex-thread-1" } };
+      if (method === "turn/start") return { turn: { id: "codex-turn-1" } };
+      return {};
+    });
+    const overrides: SessionTurnOverrides = { cwd: "/bot", skills: { allow: ["nexus-bots", "user-off"] } };
+    const expected = { skills: { config: [
+      { path: "/skills/other/SKILL.md", enabled: false },
+      { path: "/skills/user-off/SKILL.md", enabled: false }
+    ] } };
+    try {
+      await client.sendUserMessage({ workspaceId: WS, conversationId: "conv-home", message: "hi", overrides });
+      await client.resumeConversation({ workspaceId: WS, conversationId: "conv-home", overrides });
+      expect(rpcCalls.find(({ method }) => method === "thread/start")?.params.config).toEqual(expected);
+      expect(rpcCalls.find(({ method }) => method === "thread/resume")?.params.config).toEqual(expected);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("turns excluded Claude Skills off through --settings", async () => {
+    const client = new ClaudeCliClient({ command: "unused", cwd: "/tmp" } as never);
+    const internals = client as unknown as {
+      disabledSkills: (filter: SessionTurnOverrides["skills"], cwd: string) => Promise<string[]>;
+      buildArgs: (input: { model: null; threadId: string; resume: boolean; disabledSkills: string[] }) => string[];
+    };
+    const list = vi.spyOn(client, "listRuntimeSkills").mockResolvedValue(
+      ["nexus-bots", "other", "update-config"].map((name) => ({ name, description: "" })));
+    await expect(internals.disabledSkills({ deny: ["other"] }, "/tmp")).resolves.toEqual(["other"]);
+    expect(list).not.toHaveBeenCalled();
+    const disabled = await internals.disabledSkills({ allow: ["nexus-bots"] }, "/tmp");
+    expect(disabled).toEqual(["other", "update-config"]);
+    const args = internals.buildArgs({ model: null, threadId: "t", resume: false, disabledSkills: disabled });
+    expect(JSON.parse(args[args.indexOf("--settings") + 1]!)).toEqual({ skillOverrides: { other: "off", "update-config": "off" } });
+    list.mockRejectedValue(new Error("probe failed"));
+    await expect(internals.disabledSkills({ allow: [] }, "/elsewhere")).rejects.toThrow("claude skill list unavailable");
+  });
+
+  it("narrows Antigravity Bot Home tools with a cwd plugin and skills.json, and removes only its own files", () => {
+    const nexusHome = tempDir();
+    const home = tempDir();
+    const botHome = tempDir();
+    const userRoot = path.join(nexusHome, "user");
+    const write = (file: string, content: string) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, content);
+    };
+    const published = path.join(home, ".gemini", "config", "plugins", "nexus-interactive");
+    write(path.join(published, ".nexus-owner"), userRoot + "\n");
+    write(path.join(published, "plugin.json"), "{}");
+    write(path.join(published, "rules", "AGENTS.md"), "rules");
+    for (const name of ["nexus-bots", "other"]) write(path.join(published, "skills", name, "SKILL.md"), `---\nname: ${name}\n---\n`);
+    write(path.join(published, "mcp_config.json"), JSON.stringify({ mcpServers: { kept: { command: "a" }, dropped: { command: "b" } } }));
+    write(path.join(home, ".agents", "skills", "personal", "SKILL.md"), "---\nname: personal\n---\n");
+    const resolve = (homeToolProfile: Parameters<typeof resolveBotHomeToolOverrides>[0]["bot"]["homeToolProfile"]) =>
+      resolveBotHomeToolOverrides({
+        bot: { slug: "ops-bot", homeToolProfile }, backend: "antigravity", nexusHome,
+        homes: { codex: "", claude: "", opencode: "" },
+        antigravity: { botHome, home, userRoot }
+      });
+    const plugin = path.join(botHome, ".agents", "plugins", "nexus-interactive");
+    const skillsJson = path.join(botHome, ".agents", "skills.json");
+
+    resolve({ profile: "orchestrator", mcp: { allow: ["kept"] } });
+    expect(fs.readdirSync(path.join(plugin, "skills"))).toEqual(["nexus-bots"]);
+    expect(fs.readFileSync(path.join(plugin, "rules", "AGENTS.md"), "utf8")).toBe("rules");
+    expect(JSON.parse(fs.readFileSync(path.join(plugin, "mcp_config.json"), "utf8"))).toEqual({ mcpServers: { kept: { command: "a" } } });
+    expect(JSON.parse(fs.readFileSync(skillsJson, "utf8"))).toEqual({ exclude: ["other", "personal"] });
+    expect(fs.readdirSync(path.join(botHome, ".agents")).filter((name) => name.startsWith(".nexus-plugin-"))).toEqual([]);
+
+    resolve({ profile: "orchestrator" });
+    expect(fs.existsSync(path.join(plugin, "mcp_config.json"))).toBe(false);
+
+    resolve({ profile: "standard" });
+    expect(fs.existsSync(plugin)).toBe(false);
+    expect(fs.existsSync(skillsJson)).toBe(false);
+
+    write(skillsJson, "{}");
+    resolve({ profile: "standard" });
+    expect(fs.readFileSync(skillsJson, "utf8")).toBe("{}");
+    expect(() => resolve({ profile: "orchestrator" })).toThrow("bot_home_tools_conflict");
   });
 
   it("wires OpenCode session creation permissions without affecting other sessions", async () => {
@@ -521,9 +620,9 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
         homeToolCapabilities: {
           homeBackend: "codex",
           backends: {
-            claude: { mcpControl: "full", skillControl: "unsupported" },
-            codex: { mcpControl: "per_server", skillControl: "unsupported" },
-            antigravity: { mcpControl: "shared_only", skillControl: "unsupported" },
+            claude: { mcpControl: "full", skillControl: "partial" },
+            codex: { mcpControl: "per_server", skillControl: "full" },
+            antigravity: { mcpControl: "partial", skillControl: "partial" },
             opencode: { mcpControl: "per_server", skillControl: "full" }
           }
         }
@@ -555,7 +654,7 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
       await forward({ conversationId: normalThread.conversationId, message: "ordinary", origin: "human", backend: "codex" });
 
       expect(dispatched).toEqual([
-        { conversationId: homeId, overrides: { mcp: { disabledServers: ["alpha"] } } },
+        { conversationId: homeId, overrides: { mcp: { disabledServers: ["alpha"] }, skills: { allow: ["nexus-bots"] } } },
         { conversationId: workThread.conversationId },
         { conversationId: normalThread.conversationId }
       ]);

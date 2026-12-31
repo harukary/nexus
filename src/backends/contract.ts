@@ -34,6 +34,12 @@ export interface SessionMcpOverrides {
   disabledServers?: readonly string[];
 }
 
+/** Skill names a session may use. Each backend applies it to the Skills it can control. */
+export interface SessionSkillFilter {
+  allow?: readonly string[];
+  deny?: readonly string[];
+}
+
 export interface SessionOpencodePermissionRule {
   action: string;
   resource: string;
@@ -47,6 +53,7 @@ export interface SessionTurnOverrides {
   cwd?: string;
   sandboxMode?: "read-only" | "workspace-write" | "danger-full-access";
   mcp?: SessionMcpOverrides;
+  skills?: SessionSkillFilter;
   opencodePermissions?: readonly SessionOpencodePermissionRule[];
 }
 
@@ -153,6 +160,8 @@ export interface BackendConversationPort {
     workspaceId: string;
     conversationId: string;
     backend?: BackendKind;
+    /** Session-scoped settings a backend must reapply when it reloads a session. */
+    overrides?: SessionTurnOverrides;
   }): Promise<{ threadId: string }>;
 
   waitUntilThreadIdle(input: {

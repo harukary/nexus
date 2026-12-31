@@ -299,8 +299,8 @@
           "property": "AtMostOnce"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "919192e69e7928c06e8f879c3e645ccb8ab7563dbcbfeb661288f79d58f3042e"
+      "reviewedCommit": "8312ce6bf768663a966b86e495b271ab4bb0e5b1",
+      "fingerprint": "f1c0d11a22afd1fa84ca851d23b70de4aab73a272d05145e2927f3bc9a3a8698"
     },
     {
       "id": "task-goal",
@@ -893,8 +893,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "9fa35470157ec3337cf4ac28b6a16fe2c83dcc73",
-      "fingerprint": "9bba0021af98b207f95a7c5f084b6680eeedd2e515a8547548c40bf03a9f42ad"
+      "reviewedCommit": "8312ce6bf768663a966b86e495b271ab4bb0e5b1",
+      "fingerprint": "7dbb6469ff0b3a11f52abb07fcdfbd83d44680dca921a7cca9b812935bb28ac9"
     },
     {
       "id": "client-sync",
@@ -1236,8 +1236,8 @@
           }
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "768997f5044baa71c45410c53dfd8593ab49130050ae98d2b9a78ff36ac78348"
+      "reviewedCommit": "8312ce6bf768663a966b86e495b271ab4bb0e5b1",
+      "fingerprint": "6d5a457adc34352ffd39fa690a41c08f76c731692a325bc2d1492c0573b6ec36"
     },
     {
       "id": "worker-composition",
@@ -1382,8 +1382,8 @@
           }
         }
       ],
-      "reviewedCommit": "5ae6d179f0ccd803a9bad18d0c425007e32477f7",
-      "fingerprint": "af0cedc0f8fb6183e42755d8a6202b1b5d427c3911b03ab775fe3f322332ae14"
+      "reviewedCommit": "8312ce6bf768663a966b86e495b271ab4bb0e5b1",
+      "fingerprint": "0561717796c3124c71f5c7c49cbed3fec8409dc935b38c1a547f0286a8242a21"
     },
     {
       "id": "legacy-context-migration",
@@ -1746,8 +1746,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "9fa35470157ec3337cf4ac28b6a16fe2c83dcc73",
-      "fingerprint": "15946f8ec4857c28a26a927b7340a78c61c6fdddc650ab8dd70ca66b9265c318"
+      "reviewedCommit": "8312ce6bf768663a966b86e495b271ab4bb0e5b1",
+      "fingerprint": "11b09f2a71310669d0bd08c70c16a93b4e9ee3d44a3cd8e6261f56f12350388c"
     },
     {
       "id": "automation-settlement",
@@ -1909,8 +1909,8 @@
           "property": "NoRollbackAfterLaunch"
         }
       ],
-      "reviewedCommit": "5ae6d179f0ccd803a9bad18d0c425007e32477f7",
-      "fingerprint": "88eefa1c2e6c97df202d9955eb124e0118013ad099fdbbb3ef96411bc00132e9"
+      "reviewedCommit": "8312ce6bf768663a966b86e495b271ab4bb0e5b1",
+      "fingerprint": "d4e6838938f1cfd0354ce9c66f8d8c18b11d2094aa70a12af5b9187aa5dd2edd"
     },
     {
       "id": "release-recovery-retention",

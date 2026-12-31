@@ -17,8 +17,8 @@ export interface BotHomeToolProfile {
   skills?: BotToolFilter;
 }
 
-export type BotHomeMcpControlLevel = "full" | "per_server" | "shared_only" | "unsupported";
-export type BotHomeSkillControlLevel = "full" | "disable_all" | "unsupported";
+export type BotHomeMcpControlLevel = "full" | "per_server" | "shared_only" | "partial" | "unsupported";
+export type BotHomeSkillControlLevel = "full" | "partial" | "disable_all" | "unsupported";
 export type BotHomeToolBackend = "codex" | "claude" | "opencode" | "antigravity";
 
 export interface BotHomeToolBackendCapability {
@@ -47,6 +47,7 @@ export function botHomeToolControlLabel(
     case "per_server": return japanese ? "サーバー単位" : "per-server";
     case "shared_only": return japanese ? "共有MCPのみ" : "shared MCP only";
     case "disable_all": return japanese ? "全無効化のみ" : "disable all only";
+    case "partial": return japanese ? "一部のみ" : "partial";
     case "unsupported": return japanese ? "未対応" : "unsupported";
   }
 }

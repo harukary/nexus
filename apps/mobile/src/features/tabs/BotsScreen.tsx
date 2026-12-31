@@ -440,8 +440,8 @@ function HomeToolProfileSheet({ host, detail, onClose }: { host: HostConnection;
     {option("orchestrator", L("Orchestrator（軽量 Home）", "Orchestrator"), L("Bot Home のツールを絞ります（Work Thread には継承しません）。", "Lightweight Bot Home profile (Work Threads keep full tools)."))}
     <Text style={{ color: colors.fg.secondary, fontSize: 12, marginTop: 10 }}>
       {L(
-        "Bot Home にのみ適用され、Work Thread には継承されません。変更は次回新規セッションまたは Reset Home から反映されます（Claude の MCP 設定は次回ターンから）。",
-        "Applies to Bot Home only (Work Threads keep full tools). Takes effect on the next new session or after Reset Home (Claude applies MCP config on the next turn)."
+        "Bot Home にのみ適用され、Work Thread には継承されません。変更は次回新規セッションまたは Reset Home から反映されます（Claude の MCP・Skill 設定は次回ターンから）。",
+        "Applies to Bot Home only (Work Threads keep full tools). Takes effect on the next new session or after Reset Home (Claude applies MCP and Skill settings on the next turn)."
       )}
     </Text>
     {capabilities ? <View style={{ marginTop: 12, gap: 8 }}>

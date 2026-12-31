@@ -35,7 +35,7 @@ export function createBackendConversationForwarder(deps: {
     botId: string;
     conversationId: string;
     backend: BackendKind;
-  }) => Pick<SessionTurnOverrides, "mcp" | "opencodePermissions"> | undefined;
+  }) => Pick<SessionTurnOverrides, "mcp" | "skills" | "opencodePermissions"> | undefined;
   scheduleMonitoringTurnExecution: (input: {
     conversationId: string;
     threadId: string;
@@ -128,17 +128,24 @@ export function createBackendConversationForwarder(deps: {
     let transferredHandoff:TurnHandoff|undefined;
     const currentConversation = deps.store.conversations.get(WORKSPACE_ID, input.conversationId);
     // Home tool profiles apply strictly to Bot Home turns; Work Threads and ordinary Threads never inherit them.
-    const botHomeOverrides = currentConversation?.botRole === "home" && currentConversation.botId
-      ? deps.resolveBotHomeToolOverrides?.({
-          botId: currentConversation.botId,
-          conversationId: input.conversationId,
-          backend: resolvedBackend
-        })
-      : undefined;
+    let botHomeOverrides: ReturnType<NonNullable<typeof deps.resolveBotHomeToolOverrides>>;
+    try {
+      botHomeOverrides = currentConversation?.botRole === "home" && currentConversation.botId
+        ? deps.resolveBotHomeToolOverrides?.({
+            botId: currentConversation.botId,
+            conversationId: input.conversationId,
+            backend: resolvedBackend
+          })
+        : undefined;
+    } catch (error) {
+      // Sending without the Bot's restrictions would silently widen its tools.
+      throw new BackendMessageNotSentError(error instanceof Error ? error.message : String(error), {cause:error});
+    }
     const effectiveOverrides: SessionTurnOverrides | undefined = botHomeOverrides
       ? {
           ...input.overrides,
           ...(botHomeOverrides.mcp && !input.overrides?.mcp ? { mcp: botHomeOverrides.mcp } : {}),
+          ...(botHomeOverrides.skills && !input.overrides?.skills ? { skills: botHomeOverrides.skills } : {}),
           ...(botHomeOverrides.opencodePermissions && !input.overrides?.opencodePermissions
             ? { opencodePermissions: botHomeOverrides.opencodePermissions }
             : {})
@@ -316,7 +323,8 @@ export function createBackendConversationForwarder(deps: {
         await deps.appServerClient.resumeConversation({
           workspaceId: WORKSPACE_ID,
           conversationId: input.conversationId,
-          backend: resolvedBackend
+          backend: resolvedBackend,
+          ...(effectiveOverrides ? { overrides: effectiveOverrides } : {})
         });
         recordStage("resume_conversation", resumeStartedAt);
       } catch(error) {

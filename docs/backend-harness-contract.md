@@ -120,3 +120,16 @@ An approval waits for a user decision; no timer declines or expires it. Each ada
 | Antigravity | the one-time options the agent offers | unknown | Request content is shown when the agent supplies it, and is stored with the approval. |
 
 An `uncertain` approval requires recovery only while its turn has not reached a terminal state.
+
+## Bot Home tool profile
+
+A Bot's tool profile narrows MCP servers and Skills on its Home turns only; Work Threads and ordinary Threads are never changed. Backends keep their shared authentication and history homes.
+
+| Backend | MCP | Skills | Not covered |
+|---|---|---|---|
+| Claude | Bot-specific `--strict-mcp-config` | `--settings` `skillOverrides` | Plugin Skills; Skill lists already in session history |
+| Codex | `mcp_servers.<name>.enabled` | `skills.config` | Codex Apps |
+| OpenCode | permission rules | permission rules | MCP schemas may stay in context |
+| Antigravity | Bot Home plugin override and `session/new` | Bot Home plugin override and `.agents/skills.json` | `~/.gemini/skills`, `~/.gemini/antigravity-cli/skills`, other plugins, global `mcp_config.json` |
+
+Codex does not persist session config, so Nexus sends it again when it reloads a Home session. For Antigravity, Nexus writes only into the Bot Home's `.agents/`, refuses to replace a `skills.json` or plugin it did not write, and removes its files when the profile no longer narrows anything.

@@ -6,6 +6,7 @@ import type { SessionOpencodePermissionRule, SessionTurnOverrides } from "../bac
 import type { BackendKind } from "../backends/port.js";
 import { nativeConfig, nativeServers } from "../context/shared-mcp.js";
 import { assertSyncPathWithinRoot } from "../context/sync-tree.js";
+import { clearAntigravityHomeTools, projectAntigravityHomeTools } from "./antigravity-home-tools.js";
 import type {
   BotHomeToolBackendCapability,
   BotHomeToolCapabilities,
@@ -117,23 +118,23 @@ const BACKEND_HOME_TOOL_CAPABILITIES: Record<BackendKind, BotHomeToolBackendCapa
   claude: {
     backend: "claude",
     mcpControl: "full",
-    skillControl: "unsupported",
+    skillControl: "partial",
     appliesOn: "next_turn",
-    note: "Applies --strict-mcp-config with a Bot-isolated MCP config under runtime/bot-profiles on Home turns. Skill filtering is not yet supported."
+    note: "MCP uses --strict-mcp-config with a Bot-isolated config; excluded Skills are turned off with skillOverrides. Plugin Skills cannot be turned off, and Skill lists already in a session's history remain until Reset Home."
   },
   codex: {
     backend: "codex",
     mcpControl: "per_server",
-    skillControl: "unsupported",
+    skillControl: "full",
     appliesOn: "next_session",
-    note: "Disables excluded configured MCP servers via thread/start config (mcp_servers.<name>.enabled = false) on new Home sessions. Codex Apps (features.apps) and Skill filtering are not controlled here."
+    note: "Disables excluded MCP servers and Skills through the Home session config, on new sessions and when a session is reloaded after a Host restart. Codex Apps (features.apps) is not controlled here."
   },
   antigravity: {
     backend: "antigravity",
-    mcpControl: "shared_only",
-    skillControl: "unsupported",
+    mcpControl: "partial",
+    skillControl: "partial",
     appliesOn: "next_session",
-    note: "Filters Nexus-managed shared MCP servers on new ACP Home sessions. Unmanaged native plugins and Skill filtering are not controlled here."
+    note: "Filters shared and private Nexus MCP servers and Skills with files in the Bot Home. Skills in ~/.gemini/skills and ~/.gemini/antigravity-cli/skills, other plugins and global mcp_config.json servers cannot be excluded."
   },
   opencode: {
     backend: "opencode",
@@ -237,6 +238,7 @@ export interface ResolveBotHomeToolOverridesInput {
   backend: BackendKind;
   nexusHome: string;
   homes: { codex: string; claude: string; opencode: string };
+  antigravity?: { botHome: string; home: string; userRoot: string };
   antigravitySharedMcpServers?: () => ReadonlyArray<{ name: string }>;
 }
 
@@ -246,12 +248,24 @@ export interface ResolveBotHomeToolOverridesInput {
  */
 export function resolveBotHomeToolOverrides(
   input: ResolveBotHomeToolOverridesInput
-): Pick<SessionTurnOverrides, "mcp" | "opencodePermissions"> | undefined {
+): Pick<SessionTurnOverrides, "mcp" | "skills" | "opencodePermissions"> | undefined {
   const { mcp: mcpFilter, skills: skillsFilter } = effectiveFilters(input.bot.homeToolProfile);
+  if (input.backend === "antigravity" && input.antigravity) {
+    const { botHome, home, userRoot } = input.antigravity;
+    if (!mcpFilter && !skillsFilter) clearAntigravityHomeTools(botHome);
+    else projectAntigravityHomeTools({
+      botHome, antigravityHome: home, userRoot, nexusHome: input.nexusHome,
+      ...(mcpFilter ? { isAllowedMcp: (name: string) => isAllowedByFilter(name, mcpFilter) } : {}),
+      ...(skillsFilter ? { skills: skillsFilter } : {}),
+      isAllowedSkill: (name) => !skillsFilter || isAllowedByFilter(name, skillsFilter)
+    });
+  }
   if (!mcpFilter && !skillsFilter) return undefined;
 
+  const skills = skillsFilter ? { skills: skillsFilter } : {};
+
   if (input.backend === "claude") {
-    if (!mcpFilter) return undefined;
+    if (!mcpFilter) return { ...skills };
     const entries = readNativeMcpEntriesSafe("claude", input.homes.claude);
     const filtered: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(entries)) {
@@ -267,6 +281,7 @@ export function resolveBotHomeToolOverrides(
     }
     const disallowedTools = dedupe(disallowed);
     return {
+      ...skills,
       mcp: {
         strictConfig: true,
         configPaths: [configPath],
@@ -276,6 +291,7 @@ export function resolveBotHomeToolOverrides(
   }
 
   if (input.backend === "antigravity") {
+    // Skills are narrowed by the Bot Home files written above.
     if (!mcpFilter) return undefined;
     const denySet = new Set(mcpFilter.deny ?? []);
     const allowedServers =
@@ -288,7 +304,7 @@ export function resolveBotHomeToolOverrides(
   }
 
   if (input.backend === "codex") {
-    if (!mcpFilter) return undefined;
+    if (!mcpFilter) return { ...skills };
     const entries = readNativeMcpEntriesSafe("codex", input.homes.codex);
     const disabled = new Set<string>();
     for (const name of Object.keys(entries)) {
@@ -300,7 +316,8 @@ export function resolveBotHomeToolOverrides(
     const disabledServers = [...disabled]
       .filter((name) => CODEX_SERVER_KEY_RE.test(name) && !RESERVED_KEYS.has(name))
       .sort((a, b) => a.localeCompare(b));
-    return disabledServers.length > 0 ? { mcp: { disabledServers } } : undefined;
+    const overrides = { ...skills, ...(disabledServers.length > 0 ? { mcp: { disabledServers } } : {}) };
+    return Object.keys(overrides).length > 0 ? overrides : undefined;
   }
 
   if (input.backend === "opencode") {

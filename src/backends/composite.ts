@@ -8,7 +8,7 @@ import type {
 import type { BackendSessionStorePort } from "./session-store-port.js";
 import { BACKEND_KINDS } from "./contract.js";
 import { BackendMessageNotSentError } from "./send-error.js";
-import type { BackendSessionReference, BackendSessionScope, BackendMessageInput, BackendSteerInput, ListModelsResponse, ThreadRunState, BackendTurnObservation } from "./contract.js";
+import type { BackendSessionReference, BackendSessionScope, BackendMessageInput, BackendSteerInput, ListModelsResponse, ThreadRunState, BackendTurnObservation, SessionTurnOverrides } from "./contract.js";
 
 import { AntigravityPolicyError, assertAntigravityInput } from "./antigravity/policy.js";
 
@@ -150,6 +150,7 @@ export class CompositeBackendClient implements AgentBackendPort {
     workspaceId: string;
     conversationId: string;
     backend?: BackendKind;
+    overrides?: SessionTurnOverrides;
   }): Promise<{ threadId: string }> {
     const client = this.getClientForConversation({
       workspaceId: input.workspaceId,

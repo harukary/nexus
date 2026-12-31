@@ -318,6 +318,7 @@ export class StdioAppServerClient implements AppServerClient {
   }>();
   private readonly conversationThreadMap = new Map<string, string>();
   private readonly modelProviderByThread = new Map<string, string>();
+  private readonly toolConfigByThread = new Map<string, Record<string, unknown>>();
   private readonly providerConfigLoadedByThread = new Set<string>();
   private readonly activeTurnByThread = new Map<string, string>();
   private readonly taskPolicyByThread = new Map<string,NativeTaskPolicy>();
@@ -421,9 +422,9 @@ export class StdioAppServerClient implements AppServerClient {
 
     let threadId: string;
     try {
-      const disabledMcpServers = validateCodexDisabledMcpServers(input.overrides?.mcp);
+      const sessionConfig = await this.sessionToolConfig(input.overrides);
       model=input.overrides?.model ?? await this.options.resolveDefaultModel?.();
-      threadId = await this.getOrCreateThread(input.workspaceId,input.conversationId,model??null,input.overrides?.cwd,disabledMcpServers);
+      threadId = await this.getOrCreateThread(input.workspaceId,input.conversationId,model??null,input.overrides?.cwd,sessionConfig);
       if (input.requireStart) {
         const state = await this.getThreadRunState({ threadId });
         if (state.running || state.compacting) throw new BackendTurnConflictError("busy");
@@ -502,12 +503,15 @@ export class StdioAppServerClient implements AppServerClient {
     const provider = this.options.env?.[OPENROUTER_API_KEY_ENV]?.trim()
       ? this.modelProviderByThread.get(threadId) ?? await this.readThreadModelProvider(threadId)
       : null;
+    const config = {
+      ...(provider === OPENROUTER_PROVIDER_ID ? openRouterCodexConfig() : {}),
+      ...this.toolConfigByThread.get(threadId)
+    };
     const threadResumeParams = {
       threadId,
       ...(developerInstructions.length > 0 ? { developerInstructions } : {}),
-      ...(provider === OPENROUTER_PROVIDER_ID
-        ? { modelProvider: OPENROUTER_PROVIDER_ID, config: openRouterCodexConfig() }
-        : {})
+      ...(provider === OPENROUTER_PROVIDER_ID ? { modelProvider: OPENROUTER_PROVIDER_ID } : {}),
+      ...(Object.keys(config).length > 0 ? { config } : {})
     };
 
     const result = await this.request("thread/resume", threadResumeParams, timeoutMs ?? this.threadStartTimeoutMs);
@@ -535,6 +539,7 @@ export class StdioAppServerClient implements AppServerClient {
   async resumeConversation(input: {
     workspaceId: string;
     conversationId: string;
+    overrides?: SessionTurnOverrides;
   }): Promise<{ threadId: string }> {
     await this.ensureStarted();
 
@@ -542,6 +547,7 @@ export class StdioAppServerClient implements AppServerClient {
     if (!threadId) {
       throw new Error(`conversation thread not found for conversationId: ${input.conversationId}`);
     }
+    this.rememberToolConfig(threadId, await this.sessionToolConfig(input.overrides));
 
     let lastError: unknown = null;
     for (let attempt = 1; attempt <= this.threadRecoveryMaxAttempts; attempt += 1) {
@@ -1659,12 +1665,34 @@ export class StdioAppServerClient implements AppServerClient {
     }
   }
 
+  /** Codex does not persist per-thread config, so every reload must send it again. */
+  private rememberToolConfig(threadId: string, config: Record<string, unknown>): void {
+    if (Object.keys(config).length > 0) this.toolConfigByThread.set(threadId, config);
+    else this.toolConfigByThread.delete(threadId);
+  }
+
+  private async sessionToolConfig(overrides?: SessionTurnOverrides): Promise<Record<string, unknown>> {
+    const servers = validateCodexDisabledMcpServers(overrides?.mcp);
+    const config: Record<string, unknown> = servers.length > 0
+      ? { mcp_servers: Object.fromEntries(servers.map((name) => [name, { enabled: false }])) }
+      : {};
+    const filter = overrides?.skills;
+    if (filter) {
+      const listed = (await this.listSkills(overrides?.cwd ? { cwd: overrides.cwd } : {})).flatMap((entry) => entry.skills);
+      // This array replaces the configured one, so Skills already disabled there stay listed.
+      config.skills = { config: listed
+        .filter((skill) => !skill.enabled || filter.deny?.includes(skill.name) || (filter.allow && !filter.allow.includes(skill.name)))
+        .map((skill) => ({ path: skill.path, enabled: false })) };
+    }
+    return config;
+  }
+
   private async getOrCreateThread(
     workspaceId: string,
     conversationId: string,
     model: string | null,
     cwd?: string,
-    disabledMcpServers: readonly string[] = []
+    toolConfig: Record<string, unknown> = {}
   ): Promise<string> {
     const wantsOpenRouter = isOpenRouterModel(model);
     if (wantsOpenRouter && !this.options.env?.[OPENROUTER_API_KEY_ENV]?.trim()) {
@@ -1672,6 +1700,7 @@ export class StdioAppServerClient implements AppServerClient {
     }
     const existing = this.getExistingThreadId(workspaceId, conversationId);
     if (existing) {
+      this.rememberToolConfig(existing, toolConfig);
       if (wantsOpenRouter || this.options.env?.[OPENROUTER_API_KEY_ENV]?.trim()) {
         const provider = this.modelProviderByThread.get(existing) ?? await this.readThreadModelProvider(existing);
         this.modelProviderByThread.set(existing, provider);
@@ -1688,13 +1717,7 @@ export class StdioAppServerClient implements AppServerClient {
     const developerInstructions = this.getDeveloperInstructions();
     const config: Record<string, unknown> = {
       ...(wantsOpenRouter ? openRouterCodexConfig() : {}),
-      ...(disabledMcpServers.length > 0
-        ? {
-            mcp_servers: Object.fromEntries(
-              disabledMcpServers.map((name) => [name, { enabled: false }])
-            )
-          }
-        : {})
+      ...toolConfig
     };
     const threadStartParams = {
       ...(cwd?{cwd}:{}),
@@ -1707,6 +1730,7 @@ export class StdioAppServerClient implements AppServerClient {
     const result = await this.request("thread/start", threadStartParams, this.threadStartTimeoutMs);
 
     const threadId = this.parseThreadId(result, "thread/start");
+    this.rememberToolConfig(threadId, toolConfig);
     this.taskPolicyByThread.set(threadId,observeNativeTaskPolicy(result));
     if (wantsOpenRouter) {
       this.modelProviderByThread.set(threadId, OPENROUTER_PROVIDER_ID);

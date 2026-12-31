@@ -9,7 +9,7 @@ import { allowsToolResult, allowsToolTarget, makeToolPreview, type ToolPreview }
 import { BackendMessageNotSentError, BackendTurnConflictError, ApprovalContextMissingError } from "../send-error.js";
 import path from "node:path";
 
-import type { BackendSessionReference, TaskDelegationMode, AgentConversationClient, ListModelsResponse, SessionMcpOverrides, SessionTurnOverrides, ThreadRunState, BackendTurnObservation } from "../contract.js";
+import type { BackendSessionReference, TaskDelegationMode, AgentConversationClient, ListModelsResponse, SessionMcpOverrides, SessionSkillFilter, SessionTurnOverrides, ThreadRunState, BackendTurnObservation } from "../contract.js";
 import type { ApprovalRequestEvent } from "../appserver/client.js";
 import type { ApprovalSubmission } from "../../approval/capabilities.js";
 import { claudeShellSandbox } from "./shell-sandbox.js";
@@ -259,6 +259,7 @@ export class ClaudeCliClient implements AgentConversationClient {
   private closed = false;
   private readonly permissions = new Map<string, {active: ActiveTurn; requestId: string} & Parameters<typeof claudePermissionResult>[1]>();
   private readonly activeByThreadId = new Map<string, ActiveTurn>();
+  private readonly skillRegistry = new Map<string, { skills: Array<{ name: string }>; expiresAt: number }>();
   private readonly steeringByThreadId = new Map<string, Promise<{ turnId: string }>>();
   private supportedModels: { rows: ClaudeSupportedModel[]; fetchedAt: number } | null = null;
   private supportedModelsRefresh: Promise<ClaudeSupportedModel[]> | null = null;
@@ -317,7 +318,9 @@ export class ClaudeCliClient implements AgentConversationClient {
       throw new BackendMessageNotSentError(`unsupported claude reasoning effort: ${effort}`);
     }
     const mcp = validateClaudeMcpOverrides(input.overrides?.mcp);
-    const args = this.buildArgs({ model, threadId, resume, ...(effort ? { effort } : {}), ...(mcp ? { mcp } : {}) });
+    const disabledSkills = input.overrides?.skills ? await this.disabledSkills(input.overrides.skills, cwd) : [];
+    const args = this.buildArgs({ model, threadId, resume, ...(effort ? { effort } : {}), ...(mcp ? { mcp } : {}),
+      ...(disabledSkills.length ? { disabledSkills } : {}) });
     try { input.beforeDispatch?.(); }
     catch (error) {
       if (error instanceof BackendMessageNotSentError) throw error;
@@ -430,6 +433,24 @@ export class ClaudeCliClient implements AgentConversationClient {
       command: this.options.command,
       env: this.childEnv()
     });
+  }
+
+  /** An allowlist needs the CLI's Skill registry; the command list omits model-only bundled Skills. */
+  private async disabledSkills(filter: SessionSkillFilter, cwd: string): Promise<string[]> {
+    if (!filter.allow) return [...(filter.deny ?? [])].sort();
+    let available: Array<{ name: string }>;
+    try {
+      const cached = this.skillRegistry.get(cwd);
+      available = cached && cached.expiresAt > Date.now()
+        ? cached.skills : await this.listRuntimeSkills({ cwd, forceReload: true });
+      if (available !== cached?.skills) this.skillRegistry.set(cwd, { skills: available, expiresAt: Date.now() + 60_000 });
+    } catch (error) {
+      // Running with every Skill would silently ignore the Bot's setting.
+      throw new BackendMessageNotSentError("claude skill list unavailable", { cause: error });
+    }
+    const allowed = new Set(filter.allow.filter((name) => !filter.deny?.includes(name)));
+    return [...new Set([...available.map((skill) => skill.name), ...(filter.deny ?? [])])]
+      .filter((name) => !allowed.has(name)).sort();
   }
 
   private childEnv(): NodeJS.ProcessEnv {
@@ -625,6 +646,7 @@ export class ClaudeCliClient implements AgentConversationClient {
     resume: boolean;
     effort?: string;
     mcp?: { strictConfig?: boolean; configPaths?: string[]; disallowedTools?: string[] };
+    disabledSkills?: string[];
   }): string[] {
     const prompts = this.promptsForPermission();
     const args = [
@@ -655,6 +677,9 @@ export class ClaudeCliClient implements AgentConversationClient {
     }
     for (const tool of input.mcp?.disallowedTools ?? []) {
       args.push("--disallowedTools", tool);
+    }
+    if (input.disabledSkills) {
+      args.push("--settings", JSON.stringify({ skillOverrides: Object.fromEntries(input.disabledSkills.map((name) => [name, "off"])) }));
     }
     for (const dir of this.options.additionalDirectories ?? []) {
       args.push("--add-dir", dir);

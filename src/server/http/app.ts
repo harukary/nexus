@@ -40,6 +40,7 @@ import { registerConversationRoutes } from "./routes/conversation-routes.js";
 import { registerBotRoutes } from "./routes/bot-routes.js";
 import { BotService } from "../../bots/service.js";
 import { resolveBotHomeToolOverrides } from "../../bots/home-tool-profile.js";
+import { resolveBotHomeCwd } from "../../bots/paths.js";
 import { BotAgentService } from "../../bots/agent-service.js";
 import { BotWakeRuntime } from "../../bots/wake-runtime.js";
 import { resolveNexusContextHome } from "../../context/shared-context-policy.js";
@@ -329,6 +330,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
     resolveSessionDefaultCwd:id=>conversationService.resolveConversationWorkTarget(id)?.workingDir
   });
 
+  const botContextHome=resolveNexusContextHome(deps.env.NEXUS_CONTEXT_HOME,deps.env.NEXUS_HOME);
   const forwardMessageWithSteer = createBackendConversationForwarder({
     store: deps.store,
     appServerClient: deps.appServerClient,
@@ -348,6 +350,11 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
           claude: deps.env.CLAUDE_HOME,
           opencode: deps.env.OPENCODE_HOME
         },
+        ...(backend === "antigravity" ? { antigravity: {
+          botHome: resolveBotHomeCwd(botContextHome, bot.slug),
+          home: antigravityHome,
+          userRoot: sharedContextSync.userSourceRoot
+        } } : {}),
         antigravitySharedMcpServers: () =>
           readPublishedAntigravityAcpMcp(sharedContextSync.userSourceRoot, nexusHome, antigravityHome)
       });
@@ -356,7 +363,6 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
     logSystemEvent
   });
 
-  const botContextHome=resolveNexusContextHome(deps.env.NEXUS_CONTEXT_HOME,deps.env.NEXUS_HOME);
   const conversationService:ConversationService = new ConversationService({
     store: deps.store,
     workspaceId: WORKSPACE_ID,

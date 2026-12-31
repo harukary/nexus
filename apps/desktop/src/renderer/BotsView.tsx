@@ -254,7 +254,7 @@ function Setup({host,detail,deleted}:{host:HostStatus;detail:BotDetail;deleted:(
         <input type="radio" name={"home-tool-profile-"+bot.id} value={preset} checked={toolPreset===preset} disabled={action.busy}
           onChange={()=>void update({homeToolProfile:{profile:preset}})}/> {label} <span className="meta">— {description}</span>
       </label>)}
-      <p className="meta">Applies to Bot Home only (Work Threads never inherit restrictions). Changes take effect on the next new session or after Reset Home (Claude applies MCP config on the next turn).</p>
+      <p className="meta">Applies to Bot Home only (Work Threads never inherit restrictions). Changes take effect on the next new session or after Reset Home (Claude applies MCP and Skill settings on the next turn).</p>
       {capabilities&&<div className="meta">
         {capabilityOrder.map(kind=>{
           const cap=capabilities.backends[kind];
