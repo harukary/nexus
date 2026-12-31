@@ -30,7 +30,7 @@ test("Dashboard renders both themes, all subscriptions, breakdown slices and pri
   const shotsDir = process.env.NEXUS_DASHBOARD_SHOTS ? resolve(process.env.NEXUS_DASHBOARD_SHOTS) : null;
   if (shotsDir) await mkdir(shotsDir, { recursive: true });
   const shot = async (page: Page, filename: string) => {
-    if (shotsDir) await page.screenshot({ path: join(shotsDir, filename) });
+    if (shotsDir) await page.screenshot({ path: join(shotsDir, filename), animations: "disabled" });
   };
 
   const fixture = spawn(process.execPath, ["--import", "tsx", resolve("tests/fixture-daemon.mjs")], {
@@ -80,23 +80,58 @@ test("Dashboard renders both themes, all subscriptions, breakdown slices and pri
 
     const dashboard = page.locator(".dashboard-view");
     const checkLayout = async () => {
-      await expect(dashboard.locator(".dv-hero")).toContainText("$");
+      await expect(dashboard.locator(".dv-hero")).toContainText(/\$|Tokens/);
       expect(await dashboard.evaluate(el => [el, ...el.querySelectorAll(".dv-body, .dv-box, .dv-grid, .dv-model, .dv-sub, .dv-thread")]
         .every(node => node.scrollWidth <= node.clientWidth + 1))).toBe(true);
     };
     await checkLayout();
-    await expect(dashboard).not.toContainText(/context-only|(?<!un)priced|no tokens|Daily/i);
+    await expect(dashboard).not.toContainText(/context-only|(?<!un)priced|no tokens/i);
     await expect(dashboard.locator(".dv-sub", { hasText: "Gemini" })).toContainText("84.9%");
     await expect(dashboard.locator(".dv-sub", { hasText: "Claude/GPT" })).toBeVisible();
     await expect(dashboard.locator(".dv-legend > span")).toHaveCount(4);
     await expect(dashboard.getByRole("group", { name: "Breakdown dimension" })).toBeVisible();
     await expect(dashboard).not.toContainText("% left");
+    const units = dashboard.getByRole("group", { name: "Unit" });
+    const chart = dashboard.locator(".dv-trend");
+    const bars = chart.locator("li");
+    await expect(dashboard.getByRole("heading", { name: "API equivalent (estimate)" })).toBeVisible();
+    await expect(chart.getByRole("list", { name: "Daily API equivalent" })).toBeVisible();
+    for (const [range, days] of [["24h", [2]], ["30d", [31]], ["7d", [8]]] as const) {
+      await dashboard.getByRole("button", { name: range, exact: true }).click();
+      await expect(bars).toHaveCount(days[0]);
+      await shot(page, `trend-${range}.png`);
+    }
     await shot(page, "home-light.png");
+    await units.getByRole("button", { name: "Tokens" }).click();
+    await expect(chart.getByRole("list", { name: "Daily tokens" })).toBeVisible();
+    await expect(dashboard.locator(".dv-kinds dt")).toHaveText(["Cached input", "Uncached input", "Cache write", "Output"]);
+    // Missing data shows as marks on the chart, never as explanatory wording.
+    await expect(dashboard.locator(".dv-usage")).not.toContainText(/without|unknown|missing|not measured|partial/i);
+    await expect(chart.locator("li[data-state=partial] em").first()).toHaveText("*");
+    await expect(dashboard.locator(".dv-usage .dv-legend")).toHaveCount(0);
+    await bars.last().focus();
+    await shot(page, "home-tokens-light.png");
+    await dashboard.getByRole("button", { name: "30d", exact: true }).click();
+    await expect(bars).toHaveCount(31);
+    await expect(units.getByRole("button", { name: "Tokens" })).toHaveAttribute("aria-pressed", "true");
+    await checkLayout();
+    // A day whose only turn has context telemetry is unknown, not zero.
+    await expect(chart.locator("li[data-state=unmeasured]")).toHaveCount(1);
+    await expect(chart.locator("li[data-state=unmeasured] em")).toHaveText("—");
+    await expect(chart.locator("li[data-state=unmeasured]")).toHaveAttribute("aria-label", /not measured/);
+    await expect(chart.locator("li[data-state=unmeasured]")).not.toHaveAttribute("title", /not measured|missing/);
+    await shot(page, "home-tokens-30d-light.png");
+    await dashboard.getByRole("button", { name: "7d", exact: true }).click();
+    await units.getByRole("button", { name: "API equivalent" }).click();
     await setTheme("dark");
     await sections.getByRole("button", { name: "Dashboard", exact: true }).click();
     await setWindowSize(app, 960, 820);
     await checkLayout();
     await shot(page, "home-dark.png");
+    await units.getByRole("button", { name: "Tokens" }).click();
+    await checkLayout();
+    await shot(page, "home-tokens-dark-narrow.png");
+    await units.getByRole("button", { name: "API equivalent" }).click();
     const back = dashboard.getByRole("button", { name: "Back to overview" });
     const measuredHeight = await dashboard.locator(".dv-sub .dv-track").first().evaluate(node => node.clientHeight);
     await dashboard.locator(".dv-sub").first().click();
@@ -133,6 +168,9 @@ test("Dashboard renders both themes, all subscriptions, breakdown slices and pri
     await back.click();
     await page.locator(".sidebar").getByRole("button", { name: "Beta", exact: true }).click();
     await expect(dashboard).toContainText("No activity in this range");
+    await shot(page, "host-beta-empty.png");
+    await page.locator(".sidebar").getByRole("button", { name: "Alpha", exact: true }).click();
+    await expect(dashboard.locator(".dv-trend li")).toHaveCount(8);
   } finally {
     if (app) await app.close();
     lines.close();

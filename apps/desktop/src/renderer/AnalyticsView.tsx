@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Ellipsis, RefreshCw } from "lucide-react";
 import {
   approx, count, cycleDate, dashboardJson, daySlots, detail, dimensions, equiv, formatDurationMinutes, heatmapGrid,
-  highWaste, legend, modelHighlights, modelLabel, originBars, percent, poolChips, poolShare, priceHint, rangeLabel,
+  highWaste, modelHighlights, modelLabel, originBars, percent, poolChips, poolShare, priceHint, rangeLabel,
   ranges, shareHint, summaryView, usd, usdPerUnit, weekdays, workShare,
   type Dashboard, type DashboardBot, type DashboardRange, type DashboardSubscription, type DashboardTarget,
   type DashboardWeeklyCycle, type Pool, type Rank
@@ -12,6 +12,7 @@ import { formatTokenCount as tokens } from "@nexus/client/usageAnalytics";
 import { unwrap, type HostStatus } from "../shared/bridge";
 import { hostKey } from "./Navigation";
 import { SkillUsageView } from "./SkillUsageView";
+import { UsageTrend, type Unit } from "./UsageTrend";
 
 type Destination = DashboardTarget & { name: string };
 type Drill = Destination | { kind: "subscription"; id: string; name: string };
@@ -141,26 +142,17 @@ function Threads({ rows, open }: { rows: Rank[]; open: (target: Destination) => 
   </section>;
 }
 
-function Home({ data, tab, setTab, open }: {
-  data: Dashboard; tab: Tab; setTab: (tab: Tab) => void; open: (target: Drill) => void;
+function Home({ data, unit, setUnit, tab, setTab, open }: {
+  data: Dashboard; unit: Unit; setUnit: (unit: Unit) => void;
+  tab: Tab; setTab: (tab: Tab) => void; open: (target: Drill) => void;
 }) {
   const view = summaryView(data);
-  const parts = legend(data);
   const empty = <p className="meta">No activity in this range</p>;
   return <>
-    <section className="dv-box dv-hero">
-      <div className="dv-figures">
-        <div><h2 title={priceHint}>API equivalent</h2><strong>{usd(data.apiEquivalentCostUsd)}</strong></div>
-        <div><h2>Turns</h2><strong>{count(view.turns)}</strong></div>
-      </div>
-      <div>
-        <div className="dv-track">{parts.map(p => <i key={p.name} data-pool={p.name} style={{ width: p.width + "%" }}/>)}</div>
-        <div className="dv-legend">{parts.map(p => <span key={p.name} data-pool={p.name}>{p.name} <b>{usd(p.amount)}</b></span>)}</div>
-      </div>
-    </section>
+    <UsageTrend data={data} unit={unit} setUnit={setUnit}/>
     <Losses items={view.subscriptions}/>
     <section className="dv-box">
-      <h2>Subscriptions (Weekly)</h2>
+      <div className="dv-line"><h2>Subscriptions (Weekly)</h2><span className="meta">Used is the quota % observed by each provider</span></div>
       {!view.subscriptions.length && <p className="meta">—</p>}
       {view.subscriptions.map(item => <Subscription key={item.pool} item={item}
         open={() => open({ kind: "subscription", id: item.pool, name: item.name })}/>)}
@@ -299,6 +291,7 @@ function DashboardPage({ host, picker, setHostId, hosts, openThread }: Props & {
   const client = useQueryClient();
   const [range, setRange] = useState<DashboardRange>("7d");
   const [tab, setTab] = useState<Tab>("model");
+  const [unit, setUnit] = useState<Unit>("usd");
   const [page, setPage] = useState<Drill | "Skill usage" | "JSON export" | null>(null);
   const [menu, setMenu] = useState(false);
   // A subscription drilldown is already part of the overview response.
@@ -358,7 +351,7 @@ function DashboardPage({ host, picker, setHostId, hosts, openThread }: Props & {
         {data && (page === "JSON export" ? <Export data={data}/>
           : page?.kind === "subscription" ? subscription ? <SubscriptionDetail item={subscription}/> : <p className="meta">—</p>
           : page ? <Detail data={data} target={page as Destination}/>
-          : <Home data={data} tab={tab} setTab={setTab} open={setPage}/>)}
+          : <Home data={data} unit={unit} setUnit={setUnit} tab={tab} setTab={setTab} open={setPage}/>)}
       </>}
     </div>
   </div>;

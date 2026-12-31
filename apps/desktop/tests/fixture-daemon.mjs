@@ -375,7 +375,7 @@ async function create(name) {
     for(const t of codexDays){
       addExact({backend:"codex",conv:t.conv,pId:t.pId,bot:t.conv===convOpsThread?opsBot:null,role:t.conv===convOpsThread?"work":null,origin:"human",model:t.model,daysAgo:t.d,hour:t.h,gap:t.gap,inTok:t.inT,readTok:t.r,w5:t.w5,w1:0,outTok:t.out,reasonTok:t.rs,peak:168000,ctxWin:272000,tools:t.tools});
     }
-    for(const d of [5,3,1,0]){
+    for(const d of [12,5,3,1,0]){
       addContextOnly({conv:convAg,pId:projectId,daysAgo:d,hour:17,gap:d===5?null:6400,peak:185000,ctxWin:1000000,sumCtx:420000,tools:6});
     }
     const nextWeekReset=new Date(nowMs+4*86_400_000).toISOString();

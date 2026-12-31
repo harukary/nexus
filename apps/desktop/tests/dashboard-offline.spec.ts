@@ -1,6 +1,6 @@
 import { _electron as electron, expect, test, type ElectronApplication } from "@playwright/test";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { build } from "esbuild";
 
@@ -64,13 +64,38 @@ test("Dashboard refreshes visible queries and exports details only after opt-in"
       Object.defineProperty(navigator, "clipboard", { value: {
         writeText: async (text: string) => { clipboard.push(text); }
       } });
-      return { calls, clipboard, state };
+      return { calls, clipboard, state, data };
     });
     await page.addScriptTag({ content: bundle.outputFiles[0]!.text });
 
     await expect(page.getByRole("status")).toContainText("Host unavailable");
     await bridge.evaluate(({ state }) => { state.fail = false; });
     await page.getByText("Retry").click();
+    // This Host predates the daily series: the amount stays, nothing is invented.
+    await expect(page.getByText("Update this Host to see the daily trend and token breakdown.")).toBeVisible();
+    await expect(page.getByRole("group", { name: "Unit" })).toHaveCount(0);
+    await expect(page.locator(".dv-trend")).toHaveCount(0);
+    const shots = process.env.NEXUS_DASHBOARD_SHOTS;
+    const shot = async (name: string) => {
+      if (shots) await page.locator(".dv-usage").screenshot({ path: resolve(shots, name), animations: "disabled" });
+    };
+    await page.addStyleTag({ path: resolve("src/renderer/styles.css") });
+    await shot("older-host.png");
+    // Nothing in the period could be measured: dashes everywhere, no zero.
+    await bridge.evaluate(({ data }) => {
+      const unknown = { turns: 2, unmeasuredTurns: 2, unpricedTurns: 0, apiEquivalentCostUsd: null, tokens: null };
+      Object.assign(data, {
+        apiEquivalentCostUsd: 0, usage: { total: unknown, daily: [{ date: "2026-04-14", ...unknown }] }
+      });
+    });
+    await page.getByRole("button", { name: "Refresh dashboard" }).click();
+    await expect(page.locator(".dv-figures strong").first()).toHaveText("—");
+    await expect(page.locator(".dv-trend")).toContainText("Max —");
+    await page.getByRole("button", { name: "Tokens" }).click();
+    await expect(page.locator(".dv-figures strong").first()).toHaveText("—");
+    await expect(page.locator(".dv-kinds dd")).toHaveText(["—", "—", "—", "—"]);
+    await expect(page.locator(".dv-usage")).not.toContainText(/without|unknown|missing|not measured/i);
+    await shot("unmeasured.png");
     await page.getByText("Threads", { exact: true }).click();
     await expect(page.getByText("Private thread")).toBeVisible();
     await bridge.evaluate(({ calls }) => { calls.length = 0; });
