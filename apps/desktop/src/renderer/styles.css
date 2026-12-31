@@ -1059,6 +1059,15 @@ button.dv-bot{padding:16px 20px}
 .dv-sub-head,.dv-bot-head{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,minmax(0,78px)) 16px;align-items:center;gap:10px}
 .dv-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .dv-tabs{justify-self:start}
+.dv-losses{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px;font-variant-numeric:tabular-nums}
+.dv-losses th,.dv-losses td{padding:6px 0;text-align:right;overflow-wrap:anywhere}
+.dv-losses th:first-child{text-align:left}
+.dv-losses thead th{font-size:12px;font-weight:400;color:var(--muted)}
+.dv-losses tbody th{font-weight:600}
+.dv-losses td{font-size:16px;font-weight:600}
+.dv-losses tbody tr{border-top:1px solid var(--border-subtle)}
+.dv-losses td[data-tone=attention]{color:var(--attention)}
+.dv-losses td[data-tone=error]{color:var(--error)}
 .dv-model{grid-template-columns:minmax(0,1fr) 60px 60px 96px 70px;text-align:right}
 .dv-model>span:first-child{display:grid;gap:3px;text-align:left;min-width:0}
 .dv-model small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

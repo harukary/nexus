@@ -1229,8 +1229,9 @@ describe("UsageAnalyticsRepository", () => {
       name: "Claude", currentUsedPercent: 100, lastCompletedUsedPercent: 70, lastCompletedWastedPercent: 30,
       avgUsedPercent: 62.5, avgWastedPercent: 37.5, stalledMinutes: 20, approximate: true, usdPerPercent: null
     });
-    expect(data).toMatchObject({ avgWastedPercent: 37.5, totalStalledMinutes: 20 });
-    expect(repo.getDashboard({ range: "24h" }).totalStalledMinutes).toBe(0);
+    expect(data).not.toHaveProperty("totalStalledMinutes");
+    expect(data).not.toHaveProperty("avgWastedPercent");
+    expect(repo.getDashboard({ range: "24h" }).subscriptions[0]!.stalledMinutes).toBe(0);
   });
 
   it("reconciles Bots with direct Threads and keeps shares per pool", () => {

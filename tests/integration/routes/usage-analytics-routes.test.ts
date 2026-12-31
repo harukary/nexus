@@ -240,7 +240,7 @@ describe("usage analytics HTTP routes", () => {
       method: "GET", headers: auth,
       url: "/api/monitoring/analytics/summary?view=dashboard&range=7d&tzOffsetMinutes=540"
     }))).toMatchObject({
-      view: "dashboard", turns: expect.any(Number), totalStalledMinutes: 0, avgWastedPercent: null,
+      view: "dashboard", turns: expect.any(Number),
       subscriptions: [], bots: expect.any(Array), directThreads: expect.any(Array),
       models: expect.any(Array), origins: expect.any(Array), heatmap: expect.any(Array)
     });

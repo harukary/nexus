@@ -79,6 +79,7 @@ describe("Dashboard v4", () => {
     expect(html).toContain("Gemini");
     expect(html).toContain("84.9%");
     expect(html).toContain("4h 15m");
+    for (const name of ["Claude", "Gemini"]) expect(html).toContain(`<th scope="row">${name}</th>`);
     expect(html).not.toMatch(/priced|tokens|Daily|Skill usage|JSON export|% left/);
   });
 

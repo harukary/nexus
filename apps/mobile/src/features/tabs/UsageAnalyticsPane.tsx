@@ -87,13 +87,24 @@ function Hero({ data }: { data: Dashboard }) {
 }
 
 function Losses({ data }: { data: Dashboard }) {
-  const { box } = usePalette();
-  const view = summaryView(data);
-  return <View style={[s.line, { alignItems: "stretch", gap: 10 }]}>
-    <View style={[box, s.fill]}><Stat large label="Avg wasted" value={percent(view.avgWastedPercent)}
-      tone={highWaste(view.avgWastedPercent) ? "attention" : undefined}/></View>
-    <View style={[box, s.fill]}><Stat large label="Limit stalled" value={formatDurationMinutes(view.totalStalledMinutes)}
-      tone={(view.totalStalledMinutes ?? 0) > 0 ? "danger" : undefined}/></View>
+  const { colors, quiet, text, box, divider } = usePalette();
+  const items = summaryView(data).subscriptions;
+  const value = [text, s.bold, s.loss];
+  return <View style={[box, { gap: 0 }]}>
+    <View style={[s.line, { paddingBottom: 6 }]}>
+      <Text style={[quiet, s.fill]}>Subscription</Text>
+      <Text style={[quiet, s.loss]}>Wasted</Text>
+      <Text style={[quiet, s.loss]}>Limit stalled</Text>
+    </View>
+    {!items.length && <Text style={[quiet, divider]}>—</Text>}
+    {items.map(item => <View key={item.pool} accessible style={[s.line, divider]}
+      accessibilityLabel={`${item.name}: wasted ${approx(item.avgWastedPercent, item.approximate)}, limit stalled ${formatDurationMinutes(item.stalledMinutes)}`}>
+      <Text style={[text, s.bold, s.fill]} numberOfLines={1}>{item.name}</Text>
+      <Text style={[value, highWaste(item.avgWastedPercent) && { color: colors.status.attention }]}>
+        {approx(item.avgWastedPercent, item.approximate)}</Text>
+      <Text style={[value, item.stalledMinutes > 0 && { color: colors.status.danger }]}>
+        {formatDurationMinutes(item.stalledMinutes)}</Text>
+    </View>)}
   </View>;
 }
 
@@ -488,6 +499,7 @@ const s = StyleSheet.create({
   choice: { alignItems: "center", justifyContent: "center", minWidth: 44, minHeight: 44, borderRadius: 9 },
   action: { minHeight: 44, justifyContent: "center" },
   track: { borderRadius: 4, overflow: "hidden", flexDirection: "row" },
+  loss: { width: 88, textAlign: "right" },
   share: { width: 48, textAlign: "right" },
   pool: { width: 40, textAlign: "right" },
   turns: { width: 34, textAlign: "right" },

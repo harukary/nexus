@@ -59,6 +59,22 @@ function Subscription({ item, open }: { item: DashboardSubscription; open: () =>
   </button>;
 }
 
+function Losses({ items }: { items: DashboardSubscription[] }) {
+  return <section className="dv-box">
+    <table className="dv-losses">
+      <thead><tr><th scope="col">Subscription</th><th scope="col">Wasted</th><th scope="col">Limit stalled</th></tr></thead>
+      <tbody>
+        {!items.length && <tr><th scope="row">—</th><td>—</td><td>—</td></tr>}
+        {items.map(item => <tr key={item.pool}>
+          <th scope="row">{item.name}</th>
+          <td data-tone={highWaste(item.avgWastedPercent) ? "attention" : undefined}>{approx(item.avgWastedPercent, item.approximate)}</td>
+          <td data-tone={item.stalledMinutes > 0 ? "error" : undefined}>{formatDurationMinutes(item.stalledMinutes)}</td>
+        </tr>)}
+      </tbody>
+    </table>
+  </section>;
+}
+
 function Models({ rows, data, open }: { rows: Rank[]; data: Dashboard; open: (target: Destination) => void }) {
   const best = modelHighlights(rows);
   const max = Math.max(0, ...rows.map(row => row.apiEquivalentCostUsd ?? 0));
@@ -142,12 +158,7 @@ function Home({ data, tab, setTab, open }: {
         <div className="dv-legend">{parts.map(p => <span key={p.name} data-pool={p.name}>{p.name} <b>{usd(p.amount)}</b></span>)}</div>
       </div>
     </section>
-    <div className="dv-tiles">
-      <section className="dv-box"><Stat label="Avg wasted" value={percent(view.avgWastedPercent)}
-        tone={highWaste(view.avgWastedPercent) ? "attention" : undefined}/></section>
-      <section className="dv-box"><Stat label="Limit stalled" value={formatDurationMinutes(view.totalStalledMinutes)}
-        tone={(view.totalStalledMinutes ?? 0) > 0 ? "error" : undefined}/></section>
-    </div>
+    <Losses items={view.subscriptions}/>
     <section className="dv-box">
       <h2>Subscriptions (Weekly)</h2>
       {!view.subscriptions.length && <p className="meta">—</p>}

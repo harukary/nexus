@@ -101,19 +101,19 @@ describe("Dashboard v4", () => {
     expect([formatDurationMinutes(255), formatDurationMinutes(0), formatDurationMinutes(null)]).toEqual(["4h 15m", "0m", "—"]);
     expect([usdPerUnit(1.4, 10), usdPerUnit(null, 10), usdPerUnit(1, 0)]).toEqual(["$0.14", "—", "—"]);
     expect(summaryView(data)).toMatchObject({
-      turns: null, avgWastedPercent: null, totalStalledMinutes: null, subscriptions: [], threads: [], bots: []
+      turns: null, subscriptions: [], threads: [], bots: []
     });
     expect(heatmapGrid([]).flat()).toHaveLength(42);
   });
 
   it("exports new totals without Bot or Thread names by default", () => {
     const current: Dashboard = {
-      ...data, turns: 3, totalStalledMinutes: 20, bots: [rank], directThreads: [rank], models: [rank],
+      ...data, turns: 3, bots: [rank], directThreads: [rank], models: [rank],
       subscriptions: [], origins: [], heatmap: []
     };
     const json = dashboardJson(current, false);
     expect(json).not.toMatch(/private|sample|bots|directThreads/i);
-    expect(JSON.parse(json)).toMatchObject({ turns: 3, totalStalledMinutes: 20, subscriptions: [] });
+    expect(JSON.parse(json)).toMatchObject({ turns: 3, subscriptions: [] });
   });
 
   it("retries without the time zone offset when an older Host rejects it", async () => {

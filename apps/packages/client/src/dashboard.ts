@@ -93,8 +93,6 @@ export interface Dashboard {
   breakdown: Breakdown;
   // Absent on older Hosts.
   turns?: number;
-  avgWastedPercent?: number | null;
-  totalStalledMinutes?: number;
   subscriptions?: DashboardSubscription[];
   models?: Rank[];
   bots?: DashboardBot[];
@@ -125,8 +123,6 @@ export const cycleDate = (cycle: DashboardWeeklyCycle) =>
 export function summaryView(data: Dashboard) {
   return {
     turns: data.turns ?? null,
-    avgWastedPercent: data.avgWastedPercent ?? null,
-    totalStalledMinutes: data.totalStalledMinutes ?? null,
     subscriptions: data.subscriptions ?? [],
     models: data.models ?? data.breakdown.model,
     bots: data.bots ?? data.breakdown.bot.filter(row => row.id !== "direct"),
@@ -212,7 +208,7 @@ export function dashboardJson(data: Dashboard, detailed: boolean) {
   return JSON.stringify(detailed ? data : {
     window: data.window, apiEquivalentCostUsd: data.apiEquivalentCostUsd,
     pools: legend(data).map(({ name, amount }) => ({ name, apiEquivalentCostUsd: amount })),
-    turns: data.turns, avgWastedPercent: data.avgWastedPercent, totalStalledMinutes: data.totalStalledMinutes,
+    turns: data.turns,
     subscriptions: data.subscriptions, origins: data.origins, heatmap: data.heatmap
   }, null, 2);
 }

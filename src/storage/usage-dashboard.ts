@@ -275,8 +275,6 @@ export function buildDashboard(window: UsageAnalyticsWindow, facts: DashboardFac
     apiEquivalentCostUsd: cost(selected),
     breakdown: breakdown(selected, quota?.current ?? [], quota?.denominator ?? 0, poolPeriods),
     turns: turns(selected),
-    avgWastedPercent: mean(subscriptions.flatMap(s => s.avgWastedPercent === null ? [] : [s.avgWastedPercent])),
-    totalStalledMinutes: subscriptions.reduce((n, s) => n + s.stalledMinutes, 0),
     subscriptions, models, bots, directThreads,
     origins: originRows(selected),
     heatmap: heatmap(selected, tzOffsetMinutes)
