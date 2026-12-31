@@ -1,3 +1,4 @@
+import { refreshUsageAnalytics } from "./dashboardModel";
 import React, { useState } from "react";
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
@@ -8,7 +9,7 @@ import { useTheme } from "../../theme";
 import { useI18n } from "../../i18n/I18nProvider";
 import { resolveHostIndex } from "../../utils/hostSelection";
 import type { ConversationTarget } from "../../utils/conversationNavigation";
-import { UsageAnalyticsPane, refreshUsageAnalytics } from "./UsageAnalyticsPane";
+import { UsageAnalyticsPane } from "./UsageAnalyticsPane";
 
 export function DashboardScreen({
   onSelectConversation

@@ -1,3 +1,4 @@
+import { refreshUsageAnalytics } from "../src/features/tabs/dashboardModel";
 import React, { useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useRouter } from "expo-router";
@@ -5,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft } from "lucide-react-native";
 import { HostSelector } from "../src/components/HostSelector";
-import { UsageAnalyticsPane, usageAnalyticsHostKey } from "../src/features/tabs/UsageAnalyticsPane";
+import { UsageAnalyticsPane } from "../src/features/tabs/UsageAnalyticsPane";
 import { conversationRouteParams } from "../src/utils/conversationNavigation";
 import { useAuth } from "../src/state/authStore";
 import { useScreenActive } from "../src/state/screenActivity";
@@ -24,7 +25,7 @@ export default function AnalyticsRoute() {
   const refresh = async () => {
     if (!host) return;
     setRefreshing(true);
-    try { await queryClient.invalidateQueries({ queryKey: usageAnalyticsHostKey(host) }); } finally { setRefreshing(false); }
+    try { await refreshUsageAnalytics(queryClient, host); } finally { setRefreshing(false); }
   };
   return <View style={{ flex: 1, backgroundColor: colors.bg.canvas, paddingTop: insets.top }}>
     <View style={[styles.header, { borderColor: colors.border.subtle }]}>
@@ -34,9 +35,10 @@ export default function AnalyticsRoute() {
       <Text accessibilityRole="header" style={{ flex: 1, fontSize: 20, fontWeight: "600", color: colors.fg.primary }}>Dashboard</Text>
     </View>
     <HostSelector />
-    <ScrollView key={host?.profile.serverId} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 16 + insets.bottom }}
+    <ScrollView key={JSON.stringify([host?.profile.serverId, host?.profile.deviceId, host?.epoch])} style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingBottom: 16 + insets.bottom }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor={colors.fg.secondary} />}>
       <UsageAnalyticsPane
+        hideTitle
         host={host}
         active={active}
         onOpenThread={
