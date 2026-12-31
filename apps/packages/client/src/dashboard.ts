@@ -28,7 +28,14 @@ export interface Dashboard {
   breakdown: Breakdown;
 }
 
-export const caption = "Quota measures account use. Share uses Nexus tokens this reset, excluding model weights and outside usage. Free models use paid API rates.";
+export const shareHint = "Share of Nexus tokens this reset, excluding model weights and outside use.";
+export const priceHint = "API equivalent at paid rates, including free models.";
+export const quotaHint = "Measured account usage";
+export const windowsLabel = (count: number) => `5-hour and unused quota windows (${count})`;
+export const rangeLabel = (data: Dashboard) =>
+  `${data.window.range} · ${data.pools.length} pools · ${data.breakdown.model.length} models`;
+export const quotaLabel = (q: Quota) =>
+  `${q.name}, ${quotaHint} ${percent(q.measuredUsedPercent)}, resets ${resetTime(q)}, API equivalent ${usd(q.apiEquivalentCostUsd)}`;
 export const usd = (amount: number | null) => amount === null ? "—"
   : amount > 0 && amount < 0.01 ? "<$0.01" : "$" + amount.toFixed(2);
 export const percent = (n: number | null) => n === null ? "—" : n > 0 && n < 0.1 ? "<0.1%" : Number(n.toFixed(1)) + "%";

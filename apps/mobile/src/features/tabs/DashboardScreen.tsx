@@ -6,7 +6,6 @@ import { HostSelector } from "../../components/HostSelector";
 import { useAuth } from "../../state/authStore";
 import { useScreenActive } from "../../state/screenActivity";
 import { useTheme } from "../../theme";
-import { useI18n } from "../../i18n/I18nProvider";
 import { resolveHostIndex } from "../../utils/hostSelection";
 import type { ConversationTarget } from "../../utils/conversationNavigation";
 import { UsageAnalyticsPane } from "./UsageAnalyticsPane";
@@ -18,14 +17,11 @@ export function DashboardScreen({
 }) {
   const { hosts, activeProfile } = useAuth();
   const { theme: { colors, radius } } = useTheme();
-  const { locale } = useI18n();
   const screenActive = useScreenActive();
   const queryClient = useQueryClient();
   const viewIndex = resolveHostIndex(hosts, activeProfile?.serverId ?? null);
   const host = hosts[viewIndex];
   const [refreshing, setRefreshing] = useState(false);
-
-  const L = (ja: string, en: string) => (locale === "ja" ? ja : en);
 
   const onRefresh = async () => {
     if (!host) return;
@@ -74,9 +70,7 @@ export function DashboardScreen({
             />
           ) : (
             <Text style={{ fontSize: 13, color: colors.fg.secondary, paddingVertical: 12 }}>
-              {host
-                ? L("設定から再ペアリングしてください。", "Pair again in Settings.")
-                : L("設定からホストを追加してください。", "Pair a host in Settings.")}
+              {host ? "Pair again in Settings." : "Pair a host in Settings."}
             </Text>
           )}
         </ScrollView>

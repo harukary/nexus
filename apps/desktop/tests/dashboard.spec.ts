@@ -88,6 +88,10 @@ test("Dashboard v4 renders both themes, independent quotas, entity slices and pr
     await expect(dashboard).not.toContainText(/context-only|priced|no tokens|Daily/i);
     await expect(dashboard.locator(".dv-quota", { hasText: "Gemini · Weekly" })).toContainText("84.9%");
     await expect(dashboard.locator(".dv-quota", { hasText: "Claude/GPT · Weekly" })).toBeVisible();
+    await expect(dashboard.locator(".dv-legend > span")).toHaveCount(4);
+    await expect(dashboard.getByRole("group", { name: "Breakdown dimension" })).toBeVisible();
+    await expect(dashboard.getByRole("heading", { name: "Breakdown" })).toHaveCount(0);
+    await expect(dashboard.getByRole("button", { name: /Gemini · Weekly, Measured account usage 84.9%/ })).toBeVisible();
     await shot(page, "home-light.png");
     await setTheme("dark");
     await sections.getByRole("button", { name: "Dashboard", exact: true }).click();
@@ -97,6 +101,10 @@ test("Dashboard v4 renders both themes, independent quotas, entity slices and pr
     const back = dashboard.getByRole("button", { name: "Back to overview" });
     await dashboard.locator(".dv-quota", { hasText: "Claude · Weekly" }).click();
     await expect(dashboard.locator(".dv-cards section")).toHaveCount(4);
+    await expect(dashboard.locator(".dv-meter")).toContainText("% used");
+    await expect(dashboard.getByRole("heading", { name: /Token share/ })).toBeVisible();
+    await expect(dashboard.locator(".dv-cards")).not.toContainText("Quota measures account use");
+    const measuredHeight = await dashboard.locator(".dv-meter .dv-track").evaluate(node => node.clientHeight);
     await shot(page, "quota.png");
     await back.click();
     for (const name of ["Bots", "Projects", "Threads", "Models"]) {
@@ -106,6 +114,11 @@ test("Dashboard v4 renders both themes, independent quotas, entity slices and pr
       if (name === "Bots") {
         await dashboard.getByRole("group", { name: "Quota pool" }).locator("button").nth(1).click();
         await expect(dashboard.locator(".dv-head")).toHaveCount(1);
+        const shareHeight = await dashboard.locator(".dv-grid .dv-track").first().evaluate(node => node.clientHeight);
+        expect(shareHeight).toBeGreaterThan(0);
+        expect(shareHeight).toBeLessThan(measuredHeight);
+        await expect(dashboard.locator(".dv-head")).toContainText(/Share.*\$.*Tokens/);
+        await expect(dashboard.locator(".dv-body > p.meta")).toHaveCount(0);
         await shot(page, "bot.png");
       }
       await back.click();
@@ -114,7 +127,7 @@ test("Dashboard v4 renders both themes, independent quotas, entity slices and pr
     await more.click();
     await dashboard.getByText("JSON export").click();
     await expect(dashboard.locator("pre")).not.toContainText("breakdown");
-    await dashboard.getByRole("checkbox").check();
+    await dashboard.getByRole("checkbox", { name: "Include details with identifiers" }).check();
     await expect(dashboard.locator("pre")).toContainText("breakdown");
     await page.keyboard.press("Escape");
     await more.click();

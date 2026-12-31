@@ -4,13 +4,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Ellipsis, RefreshCw } from "lucide-react-native";
 import * as Clipboard from "expo-clipboard";
 import {
-  caption, dashboardJson, detail, dimensions, equiv, getUsageDashboard, legend, percent, quotaRows, ranges, resetTime, tabs, usd,
+  priceHint, quotaHint, quotaLabel, rangeLabel, shareHint, windowsLabel,
+  dashboardJson, detail, dimensions, equiv, getUsageDashboard, legend, percent, quotaRows, ranges, resetTime, tabs, usd,
   type Dashboard, type DashboardRange, type DashboardTarget, type Dimension, type Pool, type Quota
 } from "@nexus/client/dashboard";
 import { formatTokenCount as tokens } from "@nexus/client/usageAnalytics";
 import type { HostConnection } from "../../state/authStore";
 import { BottomSheetModal } from "../../components/BottomSheetModal";
-import { useI18n } from "../../i18n/I18nProvider";
 import { MONO_FONT_FAMILY, useTheme } from "../../theme";
 import { dashboardKey, poolColor, refreshUsageAnalytics, usageAnalyticsHostKey } from "./dashboardModel";
 import { SkillUsageList } from "./SkillUsageList";
@@ -30,9 +30,9 @@ function usePalette() {
   };
 }
 
-function Bar({ width, color }: { width: number; color: string }) {
+function Bar({ width, color, height = 4 }: { width: number; color: string; height?: number }) {
   const { colors } = usePalette();
-  return <View style={[s.track, { backgroundColor: colors.bg.pressed }]}>
+  return <View style={[s.track, { height, backgroundColor: colors.bg.pressed }]}>
     <View style={{ width: `${Math.min(100, width)}%`, backgroundColor: color }}/>
   </View>;
 }
@@ -41,8 +41,10 @@ function Hero({ data }: { data: Dashboard }) {
   const { colors, quiet, text, box } = usePalette();
   const parts = legend(data);
   return <View style={box}>
-    <Text style={quiet}>API equivalent</Text>
-    <Text style={[text, s.figure]}>{usd(data.apiEquivalentCostUsd)}</Text>
+    <View style={[s.line, { flexWrap: "wrap", justifyContent: "space-between" }]}>
+      <Text style={quiet} accessibilityLabel={priceHint}>API equivalent</Text>
+      <Text style={[text, s.figure]}>{usd(data.apiEquivalentCostUsd)}</Text>
+    </View>
     <View style={[s.track, { height: 7, backgroundColor: colors.bg.pressed }]}>
       {parts.map(p => <View key={p.name} style={{ width: `${p.width}%`, backgroundColor: poolColor(p.name, colors) }}/>)}
     </View>
@@ -61,14 +63,14 @@ function Quotas({ data, open }: { data: Dashboard; open: (page: Destination) => 
   const { active, collapsed } = quotaRows(data);
   const render = (q: Quota) => {
     const color = q.measuredUsedPercent >= 80 ? colors.status.attention : colors.accent.text;
-    return <Pressable key={q.id} accessibilityRole="button" style={[divider, { gap: 6 }]}
+    return <Pressable key={q.id} accessibilityRole="button" accessibilityLabel={quotaLabel(q)} style={[divider, { gap: 6 }]}
       onPress={() => open({ kind: "quota", id: q.id, name: q.name })}>
       <View style={s.line}>
         <Text style={[text, s.fill, s.bold]}>{q.name}</Text>
         <Text style={[text, s.bold, { color }]}>{percent(q.measuredUsedPercent)}</Text>
         <ChevronRight color={colors.fg.secondary} size={15}/>
       </View>
-      <Bar width={q.measuredUsedPercent} color={color}/>
+      <Bar width={q.measuredUsedPercent} height={8} color={color}/>
       <View style={s.line}><Text style={[quiet, s.fill]}>Resets {resetTime(q)}</Text>
         <Text style={text}>{usd(q.apiEquivalentCostUsd)}</Text></View>
     </Pressable>;
@@ -77,9 +79,9 @@ function Quotas({ data, open }: { data: Dashboard; open: (page: Destination) => 
     <Text style={[text, s.title]}>Quotas</Text>
     {!data.quotas.length && <Text style={quiet}>No current quotas</Text>}
     {active.map(render)}
-    {!!collapsed.length && <Pressable accessibilityRole="button" accessibilityState={{ expanded }}
+    {!!collapsed.length && <Pressable accessibilityRole="button" accessibilityLabel={windowsLabel(collapsed.length)} accessibilityState={{ expanded }}
       style={s.action} onPress={() => setExpanded(!expanded)}>
-      <Text style={quiet}>5h &amp; unused windows ({collapsed.length}) {expanded ? "⌄" : "›"}</Text>
+      <Text style={quiet}>5h &amp; unused ({collapsed.length}) {expanded ? "⌄" : "›"}</Text>
     </Pressable>}
     {expanded && collapsed.map(render)}
   </View>;
@@ -91,9 +93,8 @@ function Breakdown({ data, open }: { data: Dashboard; open: (page: Destination) 
   const [limit, setLimit] = useState(20);
   const rows = data.breakdown[tab];
   return <View style={box}>
-    <Text style={[text, s.title]}>Breakdown</Text>
     <View style={[s.segment, { backgroundColor: colors.bg.subtle }]}>
-      {tabs.map(d => <Pressable key={d} accessibilityRole="tab" accessibilityState={{ selected: tab === d }}
+      {tabs.map(d => <Pressable key={d} accessibilityRole="tab" accessibilityLabel={`${dimensions[d]} breakdown`} accessibilityState={{ selected: tab === d }}
         onPress={() => { setTab(d); setLimit(20); }}
         style={[s.choice, s.fill, tab === d && { backgroundColor: colors.bg.raised }]}>
         <Text style={[tab === d ? text : quiet, { fontSize: 12 }]}>{dimensions[d]}</Text>
@@ -118,31 +119,30 @@ function Models({ pool }: { pool: Pool }) {
   return <View style={box}>
     <View style={s.line}>
       <Text style={[text, s.bold, s.fill]}>{pool.quota?.name ?? pool.name}
-        {pool.quota && <Text style={quiet}> {percent(pool.quota.measuredUsedPercent)}</Text>}</Text>
-      <Text style={text}>{percent(pool.sharePercent)} · {usd(pool.apiEquivalentCostUsd)}</Text>
+        {pool.quota && <Text style={quiet}> {percent(pool.quota.measuredUsedPercent)} used</Text>}</Text>
+      <Text style={text} accessibilityLabel={`Token share ${percent(pool.sharePercent)}, API equivalent ${usd(pool.apiEquivalentCostUsd)}`}>
+        {percent(pool.sharePercent)} · {usd(pool.apiEquivalentCostUsd)}
+      </Text>
     </View>
     <View style={s.line}>
-      <Text style={[quiet, s.fill]}>MODEL</Text><Text style={[quiet, s.share]}>SHARE</Text>
-      <Text style={[quiet, s.cost]}>$</Text><Text style={[quiet, s.count]}>TOKENS</Text>
+      <Text style={[quiet, s.fill]}>Model</Text><Text style={[quiet, s.share]} accessibilityLabel={shareHint}>Share</Text>
+      <Text style={[quiet, s.cost]} accessibilityLabel={priceHint}>$</Text><Text style={[quiet, s.count]}>Tokens</Text>
     </View>
     {pool.breakdown?.model.map(row => <View key={row.id} style={[divider, { gap: 7 }]}>
       <View style={s.line}>
-        <View style={s.fill}>
-          <Text style={[text, { fontFamily: MONO_FONT_FAMILY, fontSize: 12 }]}>{row.name}</Text>
-          {equiv(row.name) && <Text style={[quiet, s.tag, { backgroundColor: colors.bg.subtle }]}>equiv</Text>}
-        </View>
+        <Text style={[text, s.fill, { fontFamily: MONO_FONT_FAMILY, fontSize: 12 }]}
+          accessibilityLabel={equiv(row.name) ? row.name + ". " + priceHint : undefined}>{row.name}</Text>
         <Text style={[text, s.share]}>{percent(row.sharePercent)}</Text>
         <Text style={[text, s.cost]}>{usd(row.apiEquivalentCostUsd)}</Text>
         <Text style={[text, s.count]}>{tokens(row.tokens)}</Text>
       </View>
-      <Bar width={row.sharePercent ?? 100 * row.tokens / (pool.tokens || 1)} color={poolColor(pool.name, colors)}/>
+      <Bar height={3} width={row.sharePercent ?? 100 * row.tokens / (pool.tokens || 1)} color={poolColor(pool.name, colors)}/>
     </View>)}
   </View>;
 }
 
 function Detail({ data, target }: { data: Dashboard; target: Destination }) {
   const { colors, quiet, text, box, divider } = usePalette();
-  const { locale } = useI18n();
   const [pool, setPool] = useState<string>();
   const { quota, selected, groups, cards, breakdown } = detail(data, target, pool);
   const color = quota && quota.measuredUsedPercent >= 80 ? colors.status.attention : colors.accent.text;
@@ -151,14 +151,16 @@ function Detail({ data, target }: { data: Dashboard; target: Destination }) {
     {quota ? <View style={box}>
       <Text style={text}>Resets {resetTime(quota)}</Text>
       <View style={s.line}>
-        <Text style={[text, s.figure, { color }]}>{percent(quota.measuredUsedPercent)}</Text>
+        <Text style={[text, s.figure, { color }]} accessibilityLabel={`${quotaHint} ${percent(quota.measuredUsedPercent)}`}>
+          {percent(quota.measuredUsedPercent)} <Text style={[quiet, { letterSpacing: 0 }]}>used</Text>
+        </Text>
         <Text style={[text, s.fill, { textAlign: "right" }]}>{usd(quota.apiEquivalentCostUsd)} · {tokens(quota.tokens)} tokens</Text>
       </View>
-      <Bar width={quota.measuredUsedPercent} color={color}/>
+      <Bar width={quota.measuredUsedPercent} height={8} color={color}/>
     </View> : <>
       <View style={s.line}>
-        <Text style={[quiet, s.fill]}>{data.window.range} · {data.pools.length} pools · {data.breakdown.model.length} models</Text>
-        <Text style={[text, s.title]}>{usd(data.apiEquivalentCostUsd)}</Text>
+        <Text style={quiet} accessibilityLabel={rangeLabel(data)}>{data.window.range}</Text>
+        <Text style={[text, s.title]} accessibilityLabel={`API equivalent ${usd(data.apiEquivalentCostUsd)}`}>{usd(data.apiEquivalentCostUsd)}</Text>
       </View>
       <View style={[s.line, { flexWrap: "wrap" }]}>
         {[undefined, ...data.pools].map(p => <Pressable key={p?.id ?? "all"} accessibilityRole="button"
@@ -169,22 +171,20 @@ function Detail({ data, target }: { data: Dashboard; target: Destination }) {
       </View>
       {groups.map(p => <Models pool={p} key={p.id}/>)}
     </>}
+    {quota && <Text style={[text, s.title]} accessibilityRole="header" accessibilityLabel={shareHint}>Token share</Text>}
     {cards.map(d => <View key={d} style={box}>
-      <Text style={[text, s.title]}>{d === "thread" ? "Top Threads" : dimensions[d]}</Text>
+      <Text style={[text, s.title]} accessibilityRole="header" accessibilityLabel={d === "thread" ? "Top Threads" : dimensions[d]}>{dimensions[d]}</Text>
       {!breakdown[d].length && <Text style={quiet}>No activity</Text>}
       {breakdown[d].slice(0, 6).map(row => <View key={row.id} style={[divider, { gap: 4 }]}>
         <View style={s.line}>
-          <Text style={[text, s.fill]}>{row.name}{d === "model" && equiv(row.name) ? " · equiv" : ""}</Text>
-          {(quota || selected) && <Text style={text}>{percent(row.sharePercent)}</Text>}
-          <Text style={[text, s.bold]}>{usd(row.apiEquivalentCostUsd)}</Text>
+          <Text style={[text, s.fill]} accessibilityLabel={d === "model" && equiv(row.name) ? row.name + ". " + priceHint : undefined}>{row.name}</Text>
+          {(quota || selected) && <Text style={[text, s.share]} accessibilityLabel={`Token share ${percent(row.sharePercent)}`}>{percent(row.sharePercent)}</Text>}
+          <Text style={[text, s.bold, s.cost]}>{usd(row.apiEquivalentCostUsd)}</Text>
         </View>
         {!quota && <View style={s.line}><Text style={[quiet, s.fill]}>{row.models.join(" · ")}</Text>
           {selected && <Text style={quiet}>{tokens(row.tokens)} tokens</Text>}</View>}
       </View>)}
     </View>)}
-    <Text style={quiet}>{locale === "ja"
-      ? "Quota はアカウントの実測値。Share はリセット期間内の Nexus トークン比率で、モデルの重みや外部利用は含みません。無料モデルも有料 API 換算です。"
-      : caption}</Text>
   </View>;
 }
 
@@ -194,9 +194,9 @@ function Export({ data }: { data: Dashboard }) {
   const [status, setStatus] = useState("");
   const json = dashboardJson(data, detailed);
   return <View style={s.stack}>
-    <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: detailed }}
+    <Pressable accessibilityRole="checkbox" accessibilityLabel="Include details with identifiers" accessibilityState={{ checked: detailed }}
       style={s.action} onPress={() => { setDetailed(!detailed); setStatus(""); }}>
-      <Text style={text}>{detailed ? "☑" : "☐"} Include details with identifiers</Text>
+      <Text style={text}>{detailed ? "☑" : "☐"} Include IDs and details</Text>
     </Pressable>
     <Pressable accessibilityRole="button" style={s.action} onPress={() => void Clipboard.setStringAsync(json)
       .then(ok => setStatus(ok ? "Copied" : "Copy failed"), () => setStatus("Copy failed"))}>
@@ -281,8 +281,7 @@ const s = StyleSheet.create({
   segment: { flexDirection: "row", padding: 3, borderRadius: 11 },
   choice: { alignItems: "center", justifyContent: "center", minWidth: 40, minHeight: 40, borderRadius: 9 },
   action: { minHeight: 44, justifyContent: "center" },
-  track: { height: 4, borderRadius: 4, overflow: "hidden", flexDirection: "row" },
-  tag: { alignSelf: "flex-start", borderRadius: 4, paddingHorizontal: 5, paddingVertical: 2 },
+  track: { borderRadius: 4, overflow: "hidden", flexDirection: "row" },
   share: { width: 48, textAlign: "right" },
   cost: { width: 66, textAlign: "right" },
   count: { width: 52, textAlign: "right" }
