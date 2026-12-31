@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createTestStore } from "../helpers/createTestStore.js";
 import type { SqliteStore } from "../../src/storage/sqlite.js";
 import { computeWeightedTokens } from "../../src/storage/usage-analytics-repository.js";
@@ -1284,5 +1284,51 @@ describe("UsageAnalyticsRepository", () => {
       store.usageAnalytics.getDashboard({ range: "all", tzOffsetMinutes }).heatmap.map(c => [c.weekday, c.slot, c.turns]);
     expect(cell(0)).toEqual([[6, 5, 1]]);
     expect(cell(540)).toEqual([[0, 1, 1]]);
+  });
+
+  it("builds a daily series in the viewer's zone and never reports unmeasured usage as zero", () => {
+    const { store, db } = openStore();
+    store.usageAnalytics.ensureBackfilled();
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-04-15T12:00:00.000Z") });
+    try {
+      const turn = db.prepare(`INSERT INTO usage_turn_ledger
+        (workspace_id,backend_kind,backend_session_id,turn_id,model,started_at,updated_at,token_metrics_kind,
+         uncached_input_tokens,cache_read_tokens,cache_write_other_tokens,output_tokens,reasoning_tokens)
+        VALUES ('default',?,'s',?,?,?,?,?,?,?,?,?,?)`);
+      const add = (backend: string, id: string, model: string, at: string,
+        tokens: [number, number, number, number, number] | null) =>
+        turn.run(backend, id, model, at, at, tokens ? "exact" : "context_only", ...(tokens ?? [null, null, null, null, null]));
+      // 22:00 UTC is the next day at UTC+9.
+      add("claude", "a", "claude-sonnet-4-6", "2026-04-12T22:00:00.000Z", [10, 20, 0, 5, 3]);
+      add("codex", "b", "gpt-5.4", "2026-04-14T01:00:00.000Z", [100, 0, 0, 7, 4]);
+      add("opencode", "c", "unpriced-model", "2026-04-14T02:00:00.000Z", [1, 2, 3, 4, 5]);
+      add("antigravity", "d", "gemini-2.5-pro", "2026-04-11T03:00:00.000Z", null);
+      // An exact row whose result never arrived.
+      add("claude", "e", "claude-sonnet-4-6", "2026-04-11T04:00:00.000Z", [0, 0, 0, 0, 0]);
+
+      const usage = store.usageAnalytics.getDashboard({ range: "7d", tzOffsetMinutes: 540 }).usage!;
+      expect(usage.daily.map(d => d.date)).toEqual([
+        "2026-04-08", "2026-04-09", "2026-04-10", "2026-04-11",
+        "2026-04-12", "2026-04-13", "2026-04-14", "2026-04-15"
+      ]);
+      const day = (date: string) => usage.daily.find(d => d.date === date)!;
+      expect(day("2026-04-10")).toMatchObject({
+        turns: 0, apiEquivalentCostUsd: 0, tokens: { cachedInput: 0, output: 0, cacheWrite: 0 }
+      });
+      expect(day("2026-04-11")).toMatchObject({ turns: 2, unmeasuredTurns: 2, apiEquivalentCostUsd: null, tokens: null });
+      expect(day("2026-04-13").tokens).toEqual({
+        cachedInput: 20, uncachedInput: 10, output: 5, cacheWrite: 0, cacheWriteUnknownTurns: 0
+      });
+      // Codex stored 0 writes, which is not proof of none. OpenCode adds reasoning to output.
+      expect(day("2026-04-14")).toMatchObject({
+        unpricedTurns: 1,
+        tokens: { cachedInput: 2, uncachedInput: 101, output: 16, cacheWrite: 3, cacheWriteUnknownTurns: 1 }
+      });
+      expect(usage.total).toMatchObject({ turns: 5, unmeasuredTurns: 2, unpricedTurns: 1 });
+      expect(store.usageAnalytics.getDashboard({ range: "24h" }, { kind: "model", id: "gpt-5.4" }))
+        .not.toHaveProperty("usage");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

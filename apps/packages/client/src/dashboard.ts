@@ -82,6 +82,21 @@ export type DashboardSubscription = {
   origins: DashboardOrigin[];
   heatmap: DashboardHeatmapCell[];
 };
+export type DashboardUsageAmounts = {
+  turns: number;
+  unmeasuredTurns: number;
+  unpricedTurns: number;
+  apiEquivalentCostUsd: number | null;
+  tokens: {
+    cachedInput: number;
+    uncachedInput: number;
+    output: number;
+    cacheWrite: number | null;
+    cacheWriteUnknownTurns: number;
+  } | null;
+};
+export type DashboardUsageDay = DashboardUsageAmounts & { date: string };
+export type DashboardUsage = { total: DashboardUsageAmounts; daily: DashboardUsageDay[] };
 type Breakdown = Record<Dimension, Rank[]>;
 export type Pool = Identity & Amount & { sharePercent: number | null; quota: Measurement | null; breakdown?: Breakdown };
 export interface Dashboard {
@@ -99,6 +114,8 @@ export interface Dashboard {
   directThreads?: Rank[];
   origins?: DashboardOrigin[];
   heatmap?: DashboardHeatmapCell[];
+  /** Overview only. */
+  usage?: DashboardUsage;
 }
 
 export const weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];

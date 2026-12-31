@@ -6,7 +6,9 @@ import {
   type DashboardQuotaCycle,
   type DashboardQuotaPool,
   type DashboardTarget,
-  type DashboardWindow
+  type DashboardWindow,
+  type DashboardUsage,
+  type DashboardUsageAmounts
 } from "./usage-dashboard.js";
 import { usageRecovery, type UsageRecoveryItem } from "./usage-recovery.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -1150,6 +1152,57 @@ export interface AntigravityTokenUsage {
   cacheReadTokens: number;
   outputTokens: number;
   model: string | null;
+}
+
+/**
+ * Totals the Dashboard can vouch for. A turn without token counters (context-only telemetry, or an
+ * exact row that never received a result) is reported as unmeasured, never as zero.
+ */
+function dashboardAmounts(rows: readonly LedgerRow[], tables: PricingTables): DashboardUsageAmounts {
+  const measured = rows.filter(row => row.token_metrics_kind === "exact" && (row.uncached_input_tokens ?? 0) +
+    (row.cache_read_tokens ?? 0) + (row.cache_write_5m_tokens ?? 0) + (row.cache_write_1h_tokens ?? 0) +
+    (row.cache_write_other_tokens ?? 0) + (row.output_tokens ?? 0) > 0);
+  const totals = aggregateTotals(measured, tables);
+  // Antigravity transcripts have no cache-write field. Codex and OpenCode store an absent field as 0,
+  // so only a positive count proves that it was reported.
+  const writes = measured.filter(row => row.backend_kind === "claude" || (row.backend_kind !== "antigravity" &&
+    (row.cache_write_other_tokens ?? 0) > 0));
+  // OpenCode reports reasoning outside output.
+  const reasoning = measured.reduce((n, row) =>
+    n + (row.backend_kind === "opencode" ? row.reasoning_tokens ?? 0 : 0), 0);
+  return {
+    turns: rows.length,
+    unmeasuredTurns: rows.length - measured.length,
+    unpricedTurns: measured.length - totals.pricedTurns,
+    apiEquivalentCostUsd: rows.length ? totals.estimatedUsd : 0,
+    tokens: rows.length && !measured.length ? null : {
+      cachedInput: totals.cacheReadTokens,
+      uncachedInput: totals.uncachedInputTokens,
+      output: totals.outputTokens + reasoning,
+      cacheWrite: measured.length && !writes.length ? null : aggregateTotals(writes, tables).cacheWriteTokens,
+      cacheWriteUnknownTurns: measured.length - writes.length
+    }
+  };
+}
+
+/** Totals and one entry per calendar day of the window in the viewer's offset, idle days included. */
+function dashboardUsage(rows: readonly LedgerRow[], tables: PricingTables, from: string, to: string,
+  tzOffsetMinutes: number): DashboardUsage {
+  const day = (time: number) => new Date(time + tzOffsetMinutes * 60_000).toISOString().slice(0, 10);
+  const inRange = rows.filter(row => row.updated_at >= from && row.updated_at <= to);
+  const byDay = new Map<string, LedgerRow[]>();
+  for (const row of inRange) {
+    const date = day(Date.parse(row.updated_at));
+    const list = byDay.get(date);
+    if (list) list.push(row);
+    else byDay.set(date, [row]);
+  }
+  const daily: DashboardUsage["daily"] = [];
+  const last = day(Date.parse(to));
+  for (let time = Date.parse(from), date = day(time); date <= last; time += 86_400_000, date = day(time)) {
+    daily.push({ date, ...dashboardAmounts(byDay.get(date) ?? [], tables) });
+  }
+  return { total: dashboardAmounts(inRange, tables), daily };
 }
 
 export class UsageAnalyticsRepository {
@@ -3541,7 +3594,14 @@ export class UsageAnalyticsRepository {
         thread: { id: thread ?? "unassigned", name: row.live_title || thread || "Unassigned" }
       };
     });
-    return buildDashboard(window, facts, windows, { target, quotaPools, tzOffsetMinutes: query.tzOffsetMinutes ?? 0 });
+    const tzOffsetMinutes = query.tzOffsetMinutes ?? 0;
+    const dashboard: ReturnType<typeof buildDashboard> & { usage?: DashboardUsage } =
+      buildDashboard(window, facts, windows, { target, quotaPools, tzOffsetMinutes });
+    // Only the overview draws the series.
+    if (!target && window.from && window.to) {
+      dashboard.usage = dashboardUsage(rows, tables, window.from, window.to, tzOffsetMinutes);
+    }
+    return dashboard;
   }
 
   getSummary(query: UsageAnalyticsQuery = {}): UsageAnalyticsSummaryResponse {

@@ -24,6 +24,28 @@ export interface DashboardWindow extends Identity {
   resetsAt: string | null;
   measuredUsedPercent: number;
 }
+export interface DashboardUsageAmounts {
+  turns: number;
+  /** Turns without token counters. They are in neither the token counts nor the amount. */
+  unmeasuredTurns: number;
+  /** Measured turns without a price, missing from the amount. */
+  unpricedTurns: number;
+  /** Null when there were turns but none could be priced. */
+  apiEquivalentCostUsd: number | null;
+  /** Null when there were turns but none had token counters. */
+  tokens: {
+    cachedInput: number;
+    uncachedInput: number;
+    output: number;
+    /** Null when no measured turn could report cache writes. */
+    cacheWrite: number | null;
+    cacheWriteUnknownTurns: number;
+  } | null;
+}
+export interface DashboardUsage {
+  total: DashboardUsageAmounts;
+  daily: Array<DashboardUsageAmounts & { date: string }>;
+}
 /** One inferred Weekly reset cycle, before ledger amounts are attached. */
 export interface DashboardQuotaCycle {
   startedAt: string;
