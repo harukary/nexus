@@ -60,7 +60,6 @@ import {
   isMobileOperatorRouteAllowed,
   setRequestActor
 } from "./device-auth.js";
-import { APP_SERVER_DEVELOPER_INSTRUCTIONS } from "../developer-instructions.js";
 import type { CronRuntime } from "../../runtime/cron-runtime.js";
 import type { HeartbeatRuntime } from "../../runtime/heartbeat-runtime.js";
 import {registerAutomationRoutes} from "./routes/automation-routes.js";
@@ -683,7 +682,6 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
       repoRoot: deps.repoRoot,
       promptsStore,
       codexControlClient: deps.codexControlClient,
-      developerInstructions: APP_SERVER_DEVELOPER_INSTRUCTIONS,
       ...(deps.cronRuntime ? { cronRuntime: deps.cronRuntime } : {}),
       resolveAgentsCwd: ({requestedCwd})=>resolveContextCwd({requestedCwd,fallback:"repo"}),
       resolveSnapshotCwd: ({requestedCwd,conversationId})=>resolveContextCwd({requestedCwd,conversationId,fallback:"repo"}),

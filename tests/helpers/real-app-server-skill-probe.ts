@@ -6,7 +6,6 @@ import readline from "node:readline";
 export interface RealAppServerProbeOptions {
   prompt: string;
   cwd: string;
-  developerInstructions?: string;
   approvalPolicy?: "untrusted" | "on-failure" | "on-request" | "never";
   sandboxPolicy?: {
     type: "readOnly" | "workspaceWrite" | "dangerFullAccess";
@@ -244,9 +243,7 @@ export async function runRealAppServerSkillProbe(
     const availableSkills =
       skillsList.data?.flatMap((entry) => entry.skills?.map((skill) => skill.name ?? "").filter(Boolean) ?? []) ?? [];
 
-    const threadStart = await request<{ thread?: { id?: string } }>("thread/start", {
-      developerInstructions: options.developerInstructions ?? ""
-    });
+    const threadStart = await request<{ thread?: { id?: string } }>("thread/start", {});
 
     threadId = threadStart.thread?.id ?? "";
     if (!threadId) {

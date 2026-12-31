@@ -3,7 +3,6 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { APP_SERVER_DEVELOPER_INSTRUCTIONS } from "../../src/server/developer-instructions.js";
 import { runRealAppServerSkillProbe } from "../helpers/real-app-server-skill-probe.js";
 
 interface SkillRoutingCase {
@@ -35,7 +34,6 @@ describe("real codex app-server skill routing", () => {
         const result = await runRealAppServerSkillProbe({
           cwd: process.cwd(),
           prompt: testCase.userPrompt,
-          developerInstructions: APP_SERVER_DEVELOPER_INSTRUCTIONS,
           maxCommandExecutions: 2,
           timeoutMs: 120000
         });

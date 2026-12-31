@@ -4,6 +4,7 @@ Heartbeat is for monitoring nexus's running state, scheduled obligations, and fa
 
 ### Active tasks and evidence
 
+- The task source is `$NEXUS_HOME/HEARTBEAT.md`; edits to it apply from the next tick, without a restart.
 - When a `[HEARTBEAT_TASKS]` block is present, treat that block as the only active task source for the run. Never revive tasks from older heartbeats.
 - Observe the current runtime, pending jobs, failed operations, and relevant control-plane state. Distinguish command acceptance, terminal execution, and domain completion.
 - Prefer bounded `event_log` queries for recent events. Use history/rollout only to investigate a concrete abnormal event; keyword matches inside message text are not proof of an operational failure.

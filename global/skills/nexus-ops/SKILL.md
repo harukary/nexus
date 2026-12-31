@@ -21,6 +21,7 @@ When investigating backend CLI authentication or settings, use `$CODEX_HOME`, `$
 ## Core CLI surfaces
 
 - Settings, features, backends: `nexusctl config` / `nexusctl features` / `nexusctl backends` / `nexusctl opencode` / `nexusctl settings`
+- Use `nexusctl config` / `features` / `skills set` for static configuration (features, backends, Skills) and `nexusctl settings set` for runtime DB settings; verify by read-back, and do not initialize another runtime without being asked.
 - Projects, history, database compaction: `nexusctl project` / `nexus history` / `nexus recall` / `nexusctl compact`
 - Host diagnostics, maintenance, MCP: `nexusctl host status|events|devices|check-update|power|update` / `nexusctl mcp`
 - Automation and asynchronous tasks: `nexusctl automation` (schedule/event and prompt/script definitions, preview, revisioned CRUD, runs and history) / `nexus task`.

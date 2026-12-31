@@ -177,7 +177,6 @@ export function registerContextRoutes(
     repoRoot: string;
     promptsStore: PromptsStore;
     codexControlClient: CodexControlClient;
-    developerInstructions: string;
     cronRuntime?: CronRuntime;
     resolveAgentsCwd: (input: { requestedCwd?: string }) => string;
     resolveSnapshotCwd: (input: { requestedCwd?: string; conversationId?: string }) => string;
@@ -454,13 +453,6 @@ export function registerContextRoutes(
         })
       ) ?? [];
 
-    const developerInstructionsMeta = {
-      source: "APP_SERVER_DEVELOPER_INSTRUCTIONS",
-      length: deps.developerInstructions.length,
-      sha256: createHash("sha256").update(deps.developerInstructions).digest("hex"),
-      ...(includeContent ? { content: deps.developerInstructions } : {})
-    };
-
     const cronStatus = deps.cronRuntime ? deps.cronRuntime.status() : { enabled: false, running: false, jobs: { total: 0, enabled: 0 } };
     const cronJobs = deps.cronRuntime ? deps.cronRuntime.listJobs({ includeDisabled: true, limit: 200 }) : [];
 
@@ -491,7 +483,6 @@ export function registerContextRoutes(
         cwdPolicy: settings.cwdPolicy
       },
       layers: {
-        developerInstructions: developerInstructionsMeta,
         agents: {
           ...agents,
           activeContents: agentsContent

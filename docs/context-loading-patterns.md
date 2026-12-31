@@ -7,7 +7,7 @@
 | Shared product rules | `global/AGENTS.md` | All backends and projects |
 | User-private rules | `$NEXUS_CONTEXT_HOME/user/USER.md` | The configured user |
 | Project rules | `<session-cwd>/AGENTS.md` and project-local Skills | The active project |
-| Backend integration | `src/server/developer-instructions.ts` and adapter settings | The relevant execution backend |
+| Backend integration | Adapter settings | The relevant execution backend |
 
 The public repository does not contain user-private instructions, credentials, persistent conversation history, or runtime state. In particular, repository `AGENTS.md` is not a duplicate of `global/AGENTS.md`: the former is project-specific, while the latter is product-wide.
 
@@ -30,7 +30,7 @@ Within this repository, the root `CLAUDE.md` contains only `@AGENTS.md`, so Clau
 
 ### Codex
 
-Nexus's Codex app-server adapter supplies the stable `APP_SERVER_DEVELOPER_INSTRUCTIONS` for thread start and resume. The backend reads its generated `$CODEX_HOME/AGENTS.md` and discovers project instructions for the active working directory. Developer instructions define execution/runtime contracts and do not replace project AGENTS.
+Nexus supplies no developer instructions of its own to the Codex app-server. The backend reads its generated `$CODEX_HOME/AGENTS.md` and discovers project instructions for the active working directory, so shared execution contracts reach Codex the same way they reach the other backends.
 
 ### Claude Code
 
@@ -52,4 +52,4 @@ The OpenCode client uses the configured `OPENCODE_HOME` and publishes its genera
 
 Edit only the canonical source for the relevant ownership scope. `nexusctl context check` validates generated-file parity without publishing. `nexusctl context publish` writes generated files but does not automatically reload the runtime Skill cache. `nexusctl skills reload --cwd <repo>` publishes and requests a backend Skill reload. These operations must not be run concurrently, and common Context publication must use clean committed common source.
 
-Implementation entrypoints: `src/context/context-composer.ts`, `src/context/shared-context-sync.ts`, `src/backends/claude/client.ts`, `src/backends/opencode/client.ts`, and `src/server/developer-instructions.ts`.
+Implementation entrypoints: `src/context/context-composer.ts`, `src/context/shared-context-sync.ts`, `src/backends/claude/client.ts`, and `src/backends/opencode/client.ts`.

@@ -60,7 +60,6 @@ import { ProviderPermissions } from "./provider-permissions.js";
 import { ProviderCli } from "./provider-cli.js";
 import { registerBackendApprovalRequest } from "./approval-dispatch.js";
 import { createCloudflareAccessAuth } from "./http/cloudflare-access.js";
-import { APP_SERVER_DEVELOPER_INSTRUCTIONS } from "./developer-instructions.js";
 import {
   ensureRuntimeDirectories,
   loadResolvedEnv,
@@ -100,10 +99,6 @@ async function bootstrap(): Promise<void> {
     store.usageAnalytics.setPricingProvider(() => pricingCatalog.snapshot());
     const nexusContextHome = resolveNexusContextHome(env.NEXUS_CONTEXT_HOME);
     const migrationBundle = loadStorageMigrations({ repoRoot });
-    if (APP_SERVER_DEVELOPER_INSTRUCTIONS.length === 0) {
-      throw new Error("developer instructions are empty");
-    }
-
     const migrationSnapshot=store.protectMigrations(migrationBundle.migrations,path.join(env.NEXUS_HOME,"data","migration-recovery"));
     const migrationResult = store.applyMigrations(migrationBundle.migrations);
     const cloudLink = new CloudHostLink(env.NEXUS_HOME, store.cloudOutbox, store.devices.getOrCreateServerId(), env.NEXUS_CLOUD_ORIGIN);
@@ -505,7 +500,6 @@ async function bootstrap(): Promise<void> {
         if(!selected)throw new Error("backend_default_model_unverified");
         return selected.model;
       },
-      threadStartDeveloperInstructions: APP_SERVER_DEVELOPER_INSTRUCTIONS,
       resolveThreadId: ({ workspaceId, conversationId }) => {
         return (
           backendSessionStore.getBackendSession({ workspaceId, conversationId, backendKind: "codex" })?.backendSessionId ?? null

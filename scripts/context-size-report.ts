@@ -11,12 +11,12 @@ const collect = (file: string): void => {
   if (stat.isSymbolicLink()) throw new Error(`Context symlink is unsupported: ${file}`);
   if (stat.isDirectory()) {
     for (const name of fs.readdirSync(file).sort()) collect(path.join(file, name));
-  } else if (["AGENTS.md", "USER.md", "SKILL.md", "developer-instructions.ts"].includes(path.basename(file))) {
+  } else if (["AGENTS.md", "USER.md", "SKILL.md"].includes(path.basename(file))) {
     const content = fs.readFileSync(file);
     rows.push({ path: path.relative(repo, file), bytes: content.length, digest: createHash("sha256").update(content).digest("hex") });
   }
 };
-for (const file of ["AGENTS.md", "global/AGENTS.md", "global/skills", "src/server/developer-instructions.ts"]) collect(path.join(repo, file));
+for (const file of ["AGENTS.md", "global/AGENTS.md", "global/skills"]) collect(path.join(repo, file));
 const args = process.argv.slice(2);
 const previous: typeof rows = args.includes("--baseline-head") ? rows.flatMap(row => {
   try {
