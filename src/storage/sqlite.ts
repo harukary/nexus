@@ -987,6 +987,9 @@ export class SqliteStore implements BackendSessionStorePort {
   getCronRunDefinition(workspaceId:string,id:string):unknown|null{
     return this.cronJobs.getCronRunDefinition(workspaceId,id);
   }
+  hasBotAutomationBurst(...args:Parameters<CronRepository["hasBotAutomationBurst"]>):boolean{
+    return this.cronJobs.hasBotAutomationBurst(...args);
+  }
   listCronRuns(input:Parameters<CronRepository["listCronRuns"]>[0]):CronRunEntry[]{
     return this.cronJobs.listCronRuns(input);
   }
@@ -1013,8 +1016,8 @@ export class SqliteStore implements BackendSessionStorePort {
   recoverStaleRunningCronJobs(olderThanSec:number,activeIds:string[]=[],workspaceId?:string):string[]{
     return this.cronJobs.recoverStaleRunningCronJobs(olderThanSec,activeIds,workspaceId);
   }
-  finishCronJob(input:CronFinishInput):CronFinishResult{
-    return this.cronJobs.finishCronJob(input);
+  finishCronJob(input:CronFinishInput, onSkipped?: () => void):CronFinishResult{
+    return this.cronJobs.finishCronJob(input, onSkipped);
   }
 
   createTask(input: {

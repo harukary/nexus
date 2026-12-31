@@ -14,7 +14,10 @@ import { createBotHarness, ws } from "../helpers/botHarness.js";
 const cleanups: Array<() => unknown> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
 
-function setup(probeStdout: () => { exitCode: number; stdout: string; stderr: string } = () => ({ exitCode: 0, stdout: "ok", stderr: "" })) {
+function setup(
+  probeStdout: () => { exitCode: number; stdout: string; stderr: string } = () => ({ exitCode: 0, stdout: "ok", stderr: "" }),
+  decisionModel?: ConstructorParameters<typeof CronRuntime>[0]["decisionModel"]
+) {
   const harness = createBotHarness();
   cleanups.push(harness.close);
   const bot = harness.createBot("ops");
@@ -26,7 +29,7 @@ function setup(probeStdout: () => { exitCode: number; stdout: string; stderr: st
     enabled: true, workspaceId: ws, store: harness.store, eventBus: new EventBus(),
     appServerClient: { listConfiguredBackends: () => ["codex"], listModels: async () => ({ data: [] }) } as never,
     sendConversationMessage: async () => { throw new Error("unexpected_direct_send"); },
-    probeRunner: { run: probeRun }
+    probeRunner: { run: probeRun }, ...(decisionModel ? { decisionModel } : {})
   });
   cron.setBotWakeKick(kickWakes);
   const agent = new BotAgentService({
@@ -43,6 +46,119 @@ function setup(probeStdout: () => { exitCode: number; stdout: string; stderr: st
 }
 
 describe("Unified Bot Automations, probe diff, resting while unread, notices, and stalled work wakes", () => {
+  it.each([true, false])("delivers a one-shot to a quiet Home after many batches (delete=%s)", async deleteAfterRun => {
+    const h = setup();
+    const home = h.bot.homeConversationId!;
+    for (let i = 0; i < 13; i++) {
+      h.store.bots.enqueueWake({ id: String(i), botId: h.bot.id, reason: "automation", sourceKey: String(i) });
+      await h.runtime.sweep();
+      h.reply(home, "report");
+      h.complete(home);
+    }
+    expect(h.store.bots.attention(h.bot.id).quiet).toBe(true);
+    const job = h.cron.createJob({
+      name: "Verify", enabled: true, schedule: { kind: "at", atMs: Date.now() - 1000 }, deleteAfterRun,
+      target: { kind: "bot", botId: h.bot.id }, message: "Verify once", actionOptions: { kind: "agent" }
+    });
+    await h.tickNow();
+    const run = h.store.listCronRuns({ workspaceId: ws, jobId: job.id, limit: 1 })[0]!;
+    expect(h.store.getCronJob(job.id)).toEqual(deleteAfterRun ? null : expect.objectContaining({ enabled: false }));
+    expect(projectCronRun(h.store, run).state).toBe("queued");
+    await h.runtime.sweep();
+    expect(projectCronRun(h.store, run)).toMatchObject({ state: "accepted", conversationId: home, turnStatus: "running" });
+    expect(h.forward.mock.calls.at(-1)?.[0].message).toContain("Verify once");
+    expect(h.store.bots.listWakes(h.bot.id, "pending")).toEqual([]);
+  });
+
+  it("pauses only a bursting Event definition, skips its backlog and notifies once", async () => {
+    const h = setup();
+    const thread = h.conversations.create({ projectId: "p", title: "Work" }).conversationId;
+    const target = { kind: "bot" as const, botId: h.bot.id };
+    const job = h.cron.createJob({
+      name: "On input", enabled: true, target, message: "Check", deleteAfterRun: false,
+      eventTrigger: { kind: "event", event: "input.accepted", filter: { origins: ["human"] } }
+    });
+    for (let i = 0; i < 8; i++) {
+      await h.send(thread, "input-" + i);
+      h.complete(thread);
+    }
+    for (let i = 0; i < 6; i++) await h.tickNow();
+    expect(h.store.getCronJob(job.id)?.enabled).toBe(true);
+    const other = h.cron.createJob({
+      name: "Other", enabled: true, target, message: "Continue", deleteAfterRun: false,
+      schedule: { kind: "every", everySec: 1800 }
+    });
+    h.store.cloudOutbox.configure("scope");
+    h.makeDue(other.id);
+    await h.tickNow();
+    await h.tickNow();
+    const runs = h.store.listCronRuns({ workspaceId: ws, jobId: job.id, limit: 10 });
+    expect(runs.slice(0, 2)).toMatchObject([
+      { state: "skipped", reasonCode: "definition_paused" }, { state: "skipped", reasonCode: "bot_automation_burst" }
+    ]);
+    expect(runs.filter(r => r.state === "accepted")).toHaveLength(6);
+    expect(h.store.getCronJob(job.id)).toMatchObject({ enabled: false, lastError: "bot_automation_burst" });
+    expect(h.store.getCronJob(other.id)).toMatchObject({ enabled: true, lastStatus: "ok" });
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(7);
+    expect(h.store.bots.listOpenNotices(h.bot.id, "notify")).toMatchObject([{ topicKey: "system:automation-burst:" + job.id }]);
+    const push = h.store.cloudOutbox.next("scope", Date.now())!;
+    expect(push).toMatchObject({ targetId: h.bot.id, eventType: "turn.completed" });
+    h.store.cloudOutbox.remove("scope", push.seq);
+    expect(h.store.cloudOutbox.next("scope", Date.now())).toBeFalsy();
+    h.agent.automation(h.bot, { action: "resume", automationId: job.id });
+    await h.send(thread, "resumed");
+    await h.tickNow();
+    expect(h.store.getCronJob(job.id)).toMatchObject({ enabled: true, lastStatus: "ok" });
+  });
+
+  it.each(["passed", "filtered"] as const)("allows normal watch cadence and stops a burst before another %s Decision", async status => {
+    let n = 0;
+    const decide = vi.fn(async () => ({ status, reason: "fixture" }));
+    const h = setup(() => ({ exitCode: 0, stdout: String(++n), stderr: "" }), { decide, redact: value => value });
+    const job = h.cron.createJob({
+      name: "Watch", enabled: true, schedule: { kind: "every", everySec: 1800 }, deleteAfterRun: false,
+      target: { kind: "bot", botId: h.bot.id }, message: "Check", probe: { kind: "command", command: "fixture" },
+      condition: { kind: "stdout_changed" }, decision: { enabled: true, prompt: "Check changes" }
+    });
+    for (let i = 0; i < 8; i++) {
+      h.makeDue(job.id);
+      await h.tickNow();
+      h.store.migrate("UPDATE cron_runs SET started_at_ms=started_at_ms-1800000");
+    }
+    expect(h.store.getCronJob(job.id)).toMatchObject({ enabled: true, lastStatus: status === "passed" ? "ok" : "skipped" });
+    for (let i = 0; i < 7; i++) {
+      h.makeDue(job.id);
+      await h.tickNow();
+    }
+    expect(h.probeRun).toHaveBeenCalledTimes(14);
+    expect(decide).toHaveBeenCalledTimes(14);
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(status === "passed" ? 14 : 0);
+    expect(h.store.getCronJob(job.id)).toMatchObject({ enabled: false, lastError: "bot_automation_burst" });
+  });
+
+  it("exempts a manual start and conversion to one-shot on the same busy definition", async () => {
+    const h = setup();
+    const job = h.cron.createJob({
+      name: "Check", enabled: true, schedule: { kind: "every", everySec: 1800 }, deleteAfterRun: false,
+      target: { kind: "bot", botId: h.bot.id }, message: "Check"
+    });
+    for (let i = 0; i < 6; i++) {
+      h.makeDue(job.id);
+      await h.tickNow();
+    }
+    expect((await h.cron.runJobNow(job.id)).status).toBe("queued");
+    await vi.waitFor(() => expect(h.store.getCronJob(job.id)).toMatchObject({ running: false, lastStatus: "ok" }));
+    expect(h.cron.updateJob(job.id, {
+      name: job.name, enabled: true, target: job.target, message: job.message,
+      schedule: { kind: "at", atMs: Date.now() + 10000 }, deleteAfterRun: true
+    }).status).toBe("updated");
+    h.makeDue(job.id);
+    await h.tickNow();
+    expect(h.store.getCronJob(job.id)).toBeNull();
+    expect(h.store.bots.listWakes(h.bot.id)).toHaveLength(8);
+    expect(h.store.bots.listOpenNotices(h.bot.id, "notify")).toEqual([]);
+  });
+
   it("keeps a three-day Bot schedule anchored across an extra manual wake", async () => {
     const h = setup();
     const job = h.cron.createJob({
@@ -176,7 +292,7 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
     const woken = () => h.store.bots.listWakes(h.bot.id).length;
     const run = async (jobId: string) => { h.makeDue(jobId); await h.tickNow(); };
 
-    // Any number of runs nobody reacted to leaves the Automation running.
+    // Unanswered runs alone do not put the Bot to rest.
     for (let i = 0; i < 5; i++) await run(clock.id);
     expect(woken()).toBe(5);
     expect(h.store.getCronJob(clock.id)).toMatchObject({ enabled: true });
@@ -567,7 +683,7 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
     expect(h.store.getCronJob(automation.id)!.revisitAtMs).toBeUndefined();
   });
 
-  it("enforces dailyWakesRemaining, topic-key refusals, and bounded quiet-state behavior on revisitAt wakes", async () => {
+  it("enforces topic-key refusals and bounded quiet-state behavior on revisitAt wakes", async () => {
     const h = setup(() => ({ exitCode: 0, stdout: "same", stderr: "" }));
     // 1. Unread rest (attention.quiet): clock-only repeats rest, while a single due revisitAt evaluates once and is consumed.
     const clock = h.cron.createJob({
@@ -606,11 +722,9 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
     expect(() => h.agent.ask(h.bot, { text: "Escalate again?", options: ["Yes"], topicKey: "pr:10", scope: "once" }))
       .toThrow("bot_topic_dismissed");
 
-    // 3. Daily wake budget holds back revisitAt wakes just like any other autonomous automation wake.
-    await h.bots.update(h.bot.id, { dailyWakeLimit: 0 });
     await h.runtime.sweep();
-    expect(h.forward).not.toHaveBeenCalled();
-    expect(h.store.bots.listWakes(h.bot.id, "pending")).toHaveLength(1);
+    expect(h.forward).toHaveBeenCalledTimes(1);
+    expect(h.store.bots.listWakes(h.bot.id, "accepted")).toHaveLength(1);
   });
 });
 

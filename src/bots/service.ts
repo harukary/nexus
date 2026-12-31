@@ -31,7 +31,6 @@ export interface BotPatch {
   icon?: string | null;
   projectIds?: string[] | null;
   homeToolProfile?: BotHomeToolProfile | null;
-  dailyWakeLimit?: number;
   paused?: boolean;
   agentsMd?: string;
   memoryMd?: string;
@@ -444,7 +443,6 @@ export class BotService {
         ...(patch.icon !== undefined ? { icon: patch.icon } : {}),
         ...(patch.projectIds !== undefined ? { projectIds: patch.projectIds } : {}),
         ...(normalizedHomeToolProfile !== undefined ? { homeToolProfile: normalizedHomeToolProfile } : {}),
-        ...(patch.dailyWakeLimit !== undefined ? { dailyWakeLimit: patch.dailyWakeLimit } : {}),
         ...(patch.paused !== undefined ? { paused: patch.paused } : {})
       });
     };

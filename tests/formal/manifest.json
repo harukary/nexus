@@ -513,8 +513,8 @@
           "property": "RequestReceiptMatch"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "477fd94f0cdfc6edf937c5ef746d30b1a8498564a1bc4286bc2a3b6e5b81341f"
+      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
+      "fingerprint": "50ae48a9ce6df02babb1d1f84ece9913e722a174c75306093aa02d425278f0bc"
     },
     {
       "id": "goal-idle-admission",
@@ -677,7 +677,7 @@
     {
       "id": "automation",
       "module": "Automation.tla",
-      "scope": "Two committed Automation events, one definition revision, FIFO dispatch, ancestry, callback settlement/recovery, archive/restore and irreversible closure.",
+      "scope": "Two committed Automation events, one definition revision, FIFO dispatch, ancestry, Bot burst pause, callback settlement/recovery, archive/restore and irreversible closure.",
       "sources": [
         {
           "path": "src/storage/conversation-work.ts",
@@ -730,6 +730,14 @@
         {
           "path": "src/runtime/cron-schedule.ts",
           "contract": "Next occurrence calculation applied by the terminal transaction after evaluating durable receipt evidence"
+        },
+        {
+          "path": "src/storage/sqlite.ts",
+          "contract": "Forward the per-job burst lookup and transactional skip callback."
+        },
+        {
+          "path": "src/storage/bot-repository.ts",
+          "contract": "Create a system notice and enqueue its notification in the pause transaction."
         }
       ],
       "assumptions": [
@@ -739,7 +747,8 @@
         "One host runtime with atomic repository transactions. No fairness or schedule liveness claim.",
         "Thread execution identity is immutable. Historical context identifiers in SQLite are retained only for pre-existing ownership boundaries. Explicit closure is modeled after positive native idle (or a definitively missing known session) and no in-flight work; no external provider or filesystem guarantee is implied.",
         "Normal finalization also prefers durable acceptance/uncertainty over the callback fallback; uncertain outcomes pause and skip queued event runs. The separate automation-settlement model covers one-shot/recurring reschedule and retained manual request identity. Exact target equality is checked before existing-Thread dispatch; target resolution and filesystem behavior are excluded.",
-        "A resting Bot's clock-only repeat is a Skip before admission. A scheduled Automation's optional one-shot revisitAt (revisit_at_ms, mutable scheduling metadata outside the definition revision hash) may admit a scheduled run during preparing when due (revisitAt <= now) even if the probe condition did not match, the Decision filter returned filtered, or the Bot is resting, and is atomically cleared on accepted settlement without altering Event triggers, FIFO, ancestry or recovery. A Decision filter call is a bounded wait inside preparing: trigger false (without a due revisitAt) and a failed call are the same Skip before admission (no effect, preserving revisitAt), and trigger true proceeds through the same source checks and admission. The model call, its verdict and the probe baseline are outside this model. For a Bot target the run settles accepted once the wake is in the Bot inbox, with no send receipt; delivery is covered by bot-wake-admission. A crash between the inbox insert and run settlement is outside this model: recovery settles uncertain and disables the definition without replaying the run. Reporting a failed Decision call and switching the Host setting off after a rejected key happen after that Skip has settled, contain their own errors and change no run or definition; both are outside this model and covered by implementation tests."
+        "A resting Bot's clock-only repeat is a Skip before admission. A scheduled Automation's optional one-shot revisitAt (revisit_at_ms, mutable scheduling metadata outside the definition revision hash) may admit a scheduled run during preparing when due (revisitAt <= now) even if the probe condition did not match, the Decision filter returned filtered, or the Bot is resting, and is atomically cleared on accepted settlement without altering Event triggers, FIFO, ancestry or recovery. A Decision filter call is a bounded wait inside preparing: trigger false (without a due revisitAt) and a failed call are the same Skip before admission (no effect, preserving revisitAt), and trigger true proceeds through the same source checks and admission. The model call, its verdict and the probe baseline are outside this model. For a Bot target the run settles accepted once the wake is in the Bot inbox, with no send receipt; delivery is covered by bot-wake-admission. A crash between the inbox insert and run settlement is outside this model: recovery settles uncertain and disables the definition without replaying the run. Reporting a failed Decision call and switching the Host setting off after a rejected key happen after that Skip has settled, contain their own errors and change no run or definition; both are outside this model and covered by implementation tests.",
+        "BurstPause abstracts a Bot Event claim after six prior automatic starts with inbox acceptance or a Decision result in 60 seconds. The current run and queued siblings skip atomically without dispatch. The same pre-probe guard applies to scheduled repeats. Manual and one-shot starts bypass it. Window arithmetic, resumption, independent definitions and the single notice are checked outside TLC."
       ],
       "cases": [
         {
@@ -754,10 +763,17 @@
           "kind": "negative",
           "expect": "invariant",
           "property": "NoRecursiveDispatch"
+        },
+        {
+          "id": "unsafe-burst-queue",
+          "config": "UnsafeBurstQueue.cfg",
+          "kind": "negative",
+          "expect": "invariant",
+          "property": "NoStaleQueue"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "eb32efac7aa5c791a5052007fb31be1829af0281b0a976fd622141b32998aa28"
+      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
+      "fingerprint": "0bf23485e36aa4c94e89dd654a7ed950adeb6007f1adc1d3a636a975e765c116"
     },
     {
       "id": "host-lifecycle",
@@ -877,8 +893,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "5ae6d179f0ccd803a9bad18d0c425007e32477f7",
-      "fingerprint": "299be35422a991f1d3a197598821e3eb3f159af2e7cf34260c77667fad1e9088"
+      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
+      "fingerprint": "4a1c12a398944f9368c6d7dbd73a66507acbb905e9ee40771265e81a95f95040"
     },
     {
       "id": "client-sync",
@@ -1412,8 +1428,8 @@
           "property": "NoStrandedWait"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "8c8049a120a13456fb234fb889ead57a6b2b9b7869f6c43b7e4bee04cb33d47d"
+      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
+      "fingerprint": "f1ef499afce00bb973c4ced6b220e04760d1db1ccb96b362b72cd9f90a988b1c"
     },
     {
       "id": "recovery-fork",
@@ -1730,8 +1746,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "5ae6d179f0ccd803a9bad18d0c425007e32477f7",
-      "fingerprint": "67528e629b2cdbba43d092b1f932f42c3a5a29aa241d65548c9216f8d3509a9d"
+      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
+      "fingerprint": "5ffbcb7ad88486e801f85c0bff52204787804f36dc9d196a5ddf0900a4a42153"
     },
     {
       "id": "automation-settlement",
@@ -1775,7 +1791,8 @@
         "One fixed valid UUID and initially enabled definition. The actor/job/revision/workspace/interval option hash is represented by exact versus conflicting fingerprint; authentication and permission checks, hash cryptography, client UI persistence and history expiry are not modeled. Identical retries observe the retained run even after definition deletion. Different valid UUIDs may create distinct runs.",
         "One atomic repository transaction resolves the exact durable receipt before updating run and definition. An accepted agent receipt or recorded command Task abstracts accepted evidence; reserved/uncertain send takes priority over a failure fallback. A confirmed successful runtime callback has durable acceptance evidence. Terminal callback attempts after settlement are no-ops; concurrent writers and SQL rollback are covered by implementation tests.",
         "Default manual repeats preserve the stored due time. Explicit interval resets use normal/error timing. Disabled and removed definitions have no due time. Exact clock calculations are excluded. Recovery passes disable=true without normal reschedule, preserving accepted history but pausing the definition even for a delete-after-run schedule. Explicit enable/edit, already disabled definitions, event FIFO and execution effects after dispatch are separate concerns.",
-        "A Bot target whose Bot was deleted is disabled when skipped; Bot deletion also removes its definitions, so this disposition is not modeled. Skipping a resting Bot's repeat keeps a recurring definition enabled. Consuming a due scheduled revisitAt clears revisit_at_ms atomically only on accepted settlement and does not affect nextRunAtMs, manual-run preservation, definition disposition or revision hashes."
+        "A Bot target whose Bot was deleted is disabled when skipped; Bot deletion also removes its definitions, so this disposition is not modeled. Skipping a resting Bot's repeat keeps a recurring definition enabled. Consuming a due scheduled revisitAt clears revisit_at_ms atomically only on accepted settlement and does not affect nextRunAtMs, manual-run preservation, definition disposition or revision hashes.",
+        "The Bot burst pause applies only to automatic repeats and Events. No manual request takes that transition. Event queue disposition is modeled by Automation."
       ],
       "cases": [
         {
@@ -1820,8 +1837,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "e4a70f7c66d165129d4555a87d1105937960ffa59fdc1748a9466bec882c4de2"
+      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
+      "fingerprint": "850bfba3c7924d3b857326fc74f79511c214a5cd955c2a8eaabac52a7e013e5f"
     },
     {
       "id": "release-handoff",
@@ -2184,7 +2201,7 @@
       "sources": [
         {
           "path": "src/bots/wake-runtime.ts",
-          "contract": "beforeWake may replace an idle oversized Home, before a claim or on a sweep with no pending wake, only while no batch is in flight (covered by ResetHome, which switches the Home at any point); claimPendingBatch fixes eligible pending wakes (within peer count and byte bounds, or only responses at the daily limit) and prompt, and may leave a turn-only set pending for a bounded window; beforeDispatch revalidates deleted, paused, revision, live message eligibility, running Home turns and Home on every invocation (forwarding + backend adapter) while advancing claimed -> dispatching idempotently for the same (batchId, sendRequestId) attempt; never-sent batches return to pending (except deletion or invalidated peer messages); recoverStaleClaims requeues unsent claims and marks unknown sends uncertain without retry."
+          "contract": "beforeWake may replace an idle oversized Home, before a claim or on a sweep with no pending wake, only while no batch is in flight (covered by ResetHome, which switches the Home at any point); claimPendingBatch fixes eligible pending wakes (including every non-peer wake, with eligibility, count and byte bounds on peers) and prompt, and may leave a turn-only set pending for a bounded window; beforeDispatch revalidates deleted, paused, revision, live message eligibility, running Home turns and Home on every invocation (forwarding + backend adapter) while advancing claimed -> dispatching idempotently for the same (batchId, sendRequestId) attempt; never-sent batches return to pending (except deletion or invalidated peer messages); recoverStaleClaims requeues unsent claims and marks unknown sends uncertain without retry."
         },
         {
           "path": "src/storage/bot-repository.ts",
@@ -2197,8 +2214,9 @@
       ],
       "assumptions": [
         "The canonical send path is the only native dispatch: it persists a reservation before beforeDispatch, removes it only when nothing reached the backend, and startup turns abandoned reservations into uncertain receipts before wake recovery.",
-        "At most one batch per Bot is in flight. Claim context is volatile; losing it returns the batch to pending. Daily limits, the turn coalescing window (a delayed claim only), Home busy and presence checks, Home size limits, prompt content and wake creation from turns are covered by implementation tests.",
-        "The Home reply report, <no_reply/> silencing, read position and mute run after acceptance or as reader state and add no wake transition. Unread reports only decide whether a quiet Bot receives another clock-only Automation wake, which is an arrival that may simply not happen here. Both are covered by implementation tests."
+        "At most one batch per Bot is in flight. Claim context is volatile; losing it returns the batch to pending. The turn coalescing window (a delayed claim only), Home busy and presence checks, Home size limits, prompt content and wake creation from turns are covered by implementation tests.",
+        "The Home reply report, <no_reply/> silencing, read position and mute run after acceptance or as reader state and add no wake transition. Unread reports only decide whether a quiet Bot receives another clock-only Automation wake, which is an arrival that may simply not happen here. Both are covered by implementation tests.",
+        "Wake 1 is an ordinary wake and is always included when pending at claim. Wake 2 may be temporarily ineligible. Burst suppression happens before an Automation creates a wake."
       ],
       "cases": [
         {
@@ -2229,8 +2247,8 @@
           "property": "NoCancelWithoutDelete"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "405afe04d33e0edd0e1a25d5a94723357e4f9260cc15cb4401d6955b47c38f2b"
+      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
+      "fingerprint": "2c7011d19d184a6e427234bec31c5eadde5f56701e32cdbd00b582357769444d"
     },
     {
       "id": "bot-message-protocol",
@@ -2259,7 +2277,7 @@
         },
         {
           "path": "src/bots/wake-runtime.ts",
-          "contract": "beforeWake may replace an idle oversized Home, before a claim or on a sweep with no pending wake, only while no batch is in flight (covered by ResetHome, which switches the Home at any point); claimPendingBatch fixes eligible pending wakes (within peer count and byte bounds, or only responses at the daily limit) and prompt, and may leave a turn-only set pending for a bounded window; beforeDispatch revalidates deleted, paused, revision, live message eligibility, running Home turns and Home on every invocation (forwarding + backend adapter) while advancing claimed -> dispatching idempotently for the same (batchId, sendRequestId) attempt; never-sent batches return to pending (except deletion or invalidated peer messages); recoverStaleClaims requeues unsent claims and marks unknown sends uncertain without retry."
+          "contract": "beforeWake may replace an idle oversized Home, before a claim or on a sweep with no pending wake, only while no batch is in flight (covered by ResetHome, which switches the Home at any point); claimPendingBatch fixes eligible pending wakes (including every non-peer wake, with eligibility, count and byte bounds on peers) and prompt, and may leave a turn-only set pending for a bounded window; beforeDispatch revalidates deleted, paused, revision, live message eligibility, running Home turns and Home on every invocation (forwarding + backend adapter) while advancing claimed -> dispatching idempotently for the same (batchId, sendRequestId) attempt; never-sent batches return to pending (except deletion or invalidated peer messages); recoverStaleClaims requeues unsent claims and marks unknown sends uncertain without retry."
         },
         {
           "path": "src/storage/bot-repository.ts",
@@ -2353,8 +2371,8 @@
           "property": "NoSlugHijack"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "9f42da7601d33fc269a636bbbf03e0c9237c98dbb24dbcbf4acb3d2a20c5fa12"
+      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
+      "fingerprint": "d4f01d9975c04d68ff09d9b5e5bcc35a9168e29bd6569c068b564a5b8a38c05d"
     }
   ]
 }

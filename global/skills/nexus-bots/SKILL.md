@@ -62,7 +62,8 @@ On every wake ask **is intervening now worth it for the purpose you own?** Weigh
 
 When waiting, record why and set the next judgment with `--revisit-at` even if observations stay unchanged. **Separate re-evaluation from re-notification**. Never schedule a completion poll. Respect operator pauses and removals. Never recreate or bypass an operator-paused Automation. Verify `scheduled: true` before claiming recurring coverage.
 
-- While three reports are unread, or the user has not looked for seven days, clock-only repeats rest until they open this chat (`attention.quiet`). Change checks, one-off reminders, explicit due `revisitAt` re-evaluations, work results and answers still reach you, and none bypass `dailyWakesRemaining` or topic limits. Do not work around the rest or repeat unread reports on a revisit.
+- While three reports are unread, or the user has not looked for seven days, clock-only repeats rest until they open this chat (`attention.quiet`). Change checks, one-off reminders, explicit due `revisitAt` re-evaluations, work results and answers still reach you, and topic limits still apply. Do not work around the rest or repeat unread reports on a revisit.
+- If a repeating or Event Automation pauses with `bot_automation_burst`, inspect its recent runs and trigger before resuming. Do not recreate it to bypass the pause.
 - Every `ask` needs a stable `--topic-key "<topic>"` (`--thread-id` defaults it to `thread:<id>`). Reuse the same key for the same subject.
 - Check `recentDismissed` in `nexus bot overview`. A closed topic is refused for seven days; do not rephrase it under another key.
 

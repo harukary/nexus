@@ -407,6 +407,16 @@ export class CronRepository {
     return row?.definitionJson?parseAutomationDefinitionSnapshot(row.definitionJson):null;
   }
 
+  /** The exclusive job claim serializes starts. A burst pause resets the window on resume. */
+  hasBotAutomationBurst(workspaceId: string, jobId: string, now: number, windowMs: number, limit: number): boolean {
+    const recent = this.db.prepare(`SELECT reason_code FROM cron_runs
+      WHERE workspace_id=? AND job_id=? AND target_kind='bot' AND mode<>'manual'
+        AND started_at_ms>? AND started_at_ms<=?
+        AND (state='accepted' OR decision_status IS NOT NULL OR reason_code='bot_automation_burst')
+      ORDER BY started_at_ms DESC,seq DESC LIMIT ?`).all(workspaceId, jobId, now - windowMs, now, limit);
+    return recent.length === limit && recent.every(row => row.reason_code !== "bot_automation_burst");
+  }
+
   listCronRuns(input:{workspaceId:string;jobId?:string;beforeSeq?:number;limit:number;activeOnly?:boolean}):CronRunEntry[]{
     const filters=["workspace_id=?"];
     const args:Array<string|number>=[input.workspaceId];
@@ -594,11 +604,14 @@ export class CronRepository {
     },"recoverStaleRunningCronJobs");
   }
 
-  finishCronJob(input:CronFinishInput):CronFinishResult{
+  finishCronJob(input:CronFinishInput, onSkipped?: () => void):CronFinishResult{
     return this.transaction(()=>{
       const run=this.activeRun(input.id);
       if(!run||run.id!==input.runId)return {removed:false,updated:false};
-      return this.finish(run,input);
+      const result = this.finish(run,input);
+      // Persist the Bot notice and its outbox entry in the same transaction as the pause.
+      if (result.outcome === "skipped") onSkipped?.();
+      return result;
     },"finishCronJob");
   }
 

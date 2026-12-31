@@ -274,7 +274,7 @@ describe("Bot Home header", () => {
 describe("Bot tab badges", () => {
   const bot: BotSummary = {
     id: "same", name: "Example", workspaceId: "w", slug: "example", icon: null, isLeader: false,
-    status: "active", homeConversationId: "chat", projectIds: null, dailyWakeLimit: 5, pausedAt: null,
+    status: "active", homeConversationId: "chat", projectIds: null, pausedAt: null,
     revision: 1, createdAt: "2026-01-01", updatedAt: "2026-01-01",
     counts: { pendingAsks: 0, pendingWakes: 0, workThreads: 0, automations: 0 }
   };

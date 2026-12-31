@@ -5,7 +5,7 @@ import { BackendMessageNotSentError } from "../backends/send-error.js";
 import type { ConversationService } from "../conversations/service.js";
 import { botWakeActor } from "../storage/bot-repository.js";
 import type { SqliteStore } from "../storage/sqlite.js";
-import { isAutonomousWake, type BotRecord, type BotWakeRecord } from "./types.js";
+import type { BotRecord, BotWakeRecord } from "./types.js";
 
 /** Wake state machine, checked by tests/formal/bot-wake-admission.
  *
@@ -107,8 +107,7 @@ export class BotWakeRuntime {
     }
   }
 
-  /** Fix every eligible pending wake into one batch. Later wakes, and autonomous
-   * ones past the daily limit, wait for a later one. */
+  /** Fix all eligible pending wakes and their prompt in one batch. */
   claimPendingBatch(botId: string): { batchId: string; prompt: string } | null {
     const { store } = this.deps;
     const claimed = store.bots.transaction(() => {
@@ -135,10 +134,7 @@ export class BotWakeRuntime {
     const bot = store.bots.getBot(workspaceId, botId);
     if (!bot || bot.status !== "active" || bot.pausedAt || !bot.homeConversationId) return null;
     if (store.bots.listInFlightWakes(botId).length || !this.isHomeReady(bot.homeConversationId)) return null;
-    let pending = store.bots.listWakes(botId, "pending");
-    // Autonomous wakes stay pending past the limit, even when a response could carry them.
-    if (this.isDailyLimitReached(bot)) pending = pending.filter(wake => !isAutonomousWake(wake.reason));
-    pending = this.messages.eligible(pending);
+    const pending = this.messages.eligible(store.bots.listWakes(botId, "pending"));
     if (!pending.length || this.isCoalescing(botId, pending)) return null;
     return { bot, home: bot.homeConversationId, pending };
   }
@@ -192,7 +188,7 @@ export class BotWakeRuntime {
     const wakes = store.bots.listBatch(botId, batchId).filter(wake => wake.state === "claimed");
     if (!wakes.length) return "skipped";
     const claim = this.claims.get(batchId);
-    const admission = this.admission(botId, batchId, claim, wakes);
+    const admission = this.admission(botId, claim, wakes);
     if (admission !== "send" || !claim || !this.isHomeReady(claim.homeConversationId)) {
       return this.release(botId, batchId, admission === "cancel" ? "cancelled" : "pending");
     }
@@ -212,7 +208,7 @@ export class BotWakeRuntime {
         // Runs under the Home lock before forwarding and again right before each backend send.
         beforeDispatch: () => {
           store.bots.transaction(() => {
-            if (this.admission(botId, batchId, claim, wakes, dispatching ? requestId : undefined) !== "send" ||
+            if (this.admission(botId, claim, wakes, dispatching ? requestId : undefined) !== "send" ||
                 store.bots.runningTurnIds(workspaceId, home).length) {
               throw new BackendMessageNotSentError("bot_wake_stale");
             }
@@ -250,7 +246,7 @@ export class BotWakeRuntime {
     }
   }
 
-  private admission(botId: string, batchId: string, claim: Claim | undefined, wakes: BotWakeRecord[], sendRequestId?: string): "send" | "defer" | "cancel" {
+  private admission(botId: string, claim: Claim | undefined, wakes: BotWakeRecord[], sendRequestId?: string): "send" | "defer" | "cancel" {
     const bot = this.deps.store.bots.getBot(this.deps.workspaceId, botId);
     if (!bot || bot.status === "deleted") return "cancel";
     if (!claim || bot.pausedAt || bot.revision !== claim.revision || bot.homeConversationId !== claim.homeConversationId) return "defer";
@@ -258,12 +254,7 @@ export class BotWakeRuntime {
     if (!this.messages.admitted(wakes, sendRequestId)) return "defer";
     const home = this.deps.store.conversations.get(this.deps.workspaceId, claim.homeConversationId);
     if (!home || home.archivedAt || home.executionClosedAt) return "defer";
-    if (wakes.some(wake => isAutonomousWake(wake.reason)) && this.isDailyLimitReached(bot, batchId)) return "defer";
     return "send";
-  }
-
-  private isDailyLimitReached(bot: BotRecord, exceptBatchId = ""): boolean {
-    return this.deps.store.bots.countWakeBatchesToday(bot.id, exceptBatchId) >= bot.dailyWakeLimit;
   }
 
   /** Idle and settled: a wake never steers into or queues behind other work. */

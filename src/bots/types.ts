@@ -61,7 +61,6 @@ export interface BotRecord {
   homeSeed: BotHomeSeed | null;
   homeToolProfile: BotHomeToolProfile;
   projectIds: string[] | null;
-  dailyWakeLimit: number;
   pausedAt: string | null;
   pinnedAt: string | null;
   mutedAt: string | null;
@@ -71,15 +70,6 @@ export interface BotRecord {
   createdAt: string;
   updatedAt: string;
 }
-
-/** Answers to what a Bot asked and results of work it started. They are never held
- * by the daily wake limit; running work thread limits bound concurrent loops. */
-export const RESPONSE_WAKE_REASONS = ["ask_answered", "turn_completed", "turn_failed", "turn_interrupted"] as const;
-
-/** Everything else counts against the daily wake limit: `automation`, `scheduled_check`,
- * `event`, `bot_message`, the clock-driven `work_stalled` check, and any reason not listed above. */
-export const isAutonomousWake = (reason: string): boolean =>
-  !(RESPONSE_WAKE_REASONS as readonly string[]).includes(reason);
 
 export interface BotWakeRecord {
   id: string;

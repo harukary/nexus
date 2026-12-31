@@ -414,21 +414,6 @@ function ProjectsSheet({ host, detail, onClose }: { host: HostConnection; detail
   </BottomSheetModal>;
 }
 
-function LimitSheet({ host, detail, onClose }: { host: HostConnection; detail: BotDetail; onClose: () => void }) {
-  const { theme: { colors, radius } } = useTheme();
-  const L = useL();
-  const { busy, run } = useBotAction(host.profile.serverId);
-  const [value, setValue] = useState(String(detail.bot.dailyWakeLimit));
-  const limit = /^\d{1,4}$/.test(value) && Number(value) <= 1000 ? Number(value) : null;
-  return <BottomSheetModal visible title={L("1日の起動上限", "Daily wake limit")} onClose={onClose}
-    footer={<Button solid label={L("保存", "Save")} disabled={busy || !host.client || limit === null}
-      onPress={() => void run(() => host.client!.updateBot(detail.bot.id, { expectedRevision: detail.bot.revision, dailyWakeLimit: limit! })).then(saved => { if (saved) onClose(); })} />}>
-    <TextInput keyboardType="number-pad" value={value} onChangeText={setValue} accessibilityLabel={L("1日の起動上限", "Daily wake limit")}
-      style={[styles.input, { color: colors.fg.primary, borderColor: colors.border.default, borderRadius: radius.sm }]} />
-    <Text style={{ color: colors.fg.secondary, fontSize: 12 }}>0–1000</Text>
-  </BottomSheetModal>;
-}
-
 function HomeToolProfileSheet({ host, detail, onClose }: { host: HostConnection; detail: BotDetail; onClose: () => void }) {
   const { theme: { colors } } = useTheme();
   const { locale } = useI18n();
@@ -481,7 +466,7 @@ function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detai
   const { busy, run } = useBotAction(host.profile.serverId);
   const { theme: { colors, radius } } = useTheme();
   const [name, setName] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<FileField | "projects" | "limit" | "toolProfile" | null>(null);
+  const [sheet, setSheet] = useState<FileField | "projects" | "toolProfile" | null>(null);
   const bot = detail.bot, client = host.client, disabled = busy || !client;
   const toolPreset = botHomeToolProfilePreset(bot);
   const confirm = (title: string, message: string, label: string, action: () => void) => Alert.alert(title, message, [
@@ -506,7 +491,6 @@ function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detai
     <View style={{ paddingHorizontal: 16 }}><MemoryUndo host={host} detail={detail} /></View>
     <Section title={L("動作", "Behavior")} />
     <Line title={L("対象プロジェクト", "Target Projects")} sub={bot.projectIds === null ? L("すべて", "All") : L(`${bot.projectIds.length}件`, `${bot.projectIds.length} selected`)} onPress={() => setSheet("projects")} />
-    <Line title={L("1日の起動上限", "Daily wake limit")} sub={String(bot.dailyWakeLimit)} onPress={() => setSheet("limit")} />
     <Line title={L("Home ツールプロファイル", "Home tool profile")} sub={toolPreset === "orchestrator" ? L("Orchestrator（軽量 Home）", "Orchestrator") : L("Standard（標準）", "Standard")} onPress={() => setSheet("toolProfile")} />
     <View style={styles.body}>
       <Button danger label="Stop All" disabled={disabled} onPress={() => confirm("Stop All", L("Botを一時停止し、実行中の作業を中断します。", "Pause the Bot and interrupt its running work."), "Stop All",
@@ -522,7 +506,6 @@ function SetupSegment({ host, detail, onDeleted }: { host: HostConnection; detai
     </View>
     {sheet === "agentsMd" || sheet === "memoryMd" ? <FileSheet key={sheet} host={host} detail={detail} field={sheet} onClose={() => setSheet(null)} /> : null}
     {sheet === "projects" ? <ProjectsSheet host={host} detail={detail} onClose={() => setSheet(null)} /> : null}
-    {sheet === "limit" ? <LimitSheet host={host} detail={detail} onClose={() => setSheet(null)} /> : null}
     {sheet === "toolProfile" ? <HomeToolProfileSheet host={host} detail={detail} onClose={() => setSheet(null)} /> : null}
   </ScrollView>;
 }

@@ -222,6 +222,10 @@ function resolveCronCondition(job: CronJobEntry): CronJobCondition {
   return { kind: "always" };
 }
 
+// Even the shortest operator interval is 60s (Bot-created: 1800s). Allow a small
+// Event burst, then stop this definition before another probe or Decision call.
+const BOT_AUTOMATION_BURST = { windowMs: 60_000, limit: 6 };
+
 /** Repeats that only the clock starts. Change checks, events, one-off reminders
  * and manual runs are never held back by a resting Bot. */
 function isClockOnly(job: CronJobEntry): boolean {
@@ -704,6 +708,25 @@ export class CronRuntime {
           this.finishSkippedJob(job, "bot_quiet", { botId: bot.id });
           return;
         }
+        // Only "at" is one-shot, whether retained or deleted after acceptance.
+        if (mode !== "manual" && job.schedule?.kind !== "at" &&
+            this.deps.store.hasBotAutomationBurst(this.deps.workspaceId, job.id, job.claimedAtMs,
+              BOT_AUTOMATION_BURST.windowMs, BOT_AUTOMATION_BURST.limit)) {
+          this.finishSkippedJob(job, "bot_automation_burst", { botId: bot.id }, {
+            disable: true,
+            onSkipped: () => {
+              const topicKey = `system:automation-burst:${job.id}`;
+              const { bots } = this.deps.store;
+              for (const open of bots.listOpenTopicNotices(bot.id, topicKey)) bots.closeNotice(bot.id, open.id, "withdrawn");
+              bots.createNotice({
+                id: "notice_" + randomUUID(), botId: bot.id, kind: "notify", topicKey,
+                text: `Automation "${job.name}" paused after repeated triggers in a short time. Check its recent runs and trigger before resuming.`
+              });
+            }
+          });
+          this.deps.eventBus.publish({ type: "sessions_changed", payload: { provider: "ui" } });
+          return;
+        }
       }
       let probeContext:
         | {
@@ -1004,7 +1027,7 @@ export class CronRuntime {
     job:CronJobClaim,
     reason:string,
     details: Record<string, unknown> = {},
-    options: { disable?: boolean; lastProbeHash?: string | undefined; lastProbeExcerpt?: string } = {}
+    options: { disable?: boolean; onSkipped?: () => void; lastProbeHash?: string | undefined; lastProbeExcerpt?: string } = {}
   ): void {
     const finishedAt = Date.now();
     const finalize = this.deps.store.finishCronJob({
@@ -1013,7 +1036,7 @@ export class CronRuntime {
       ...(options.lastProbeHash !== undefined ? { lastProbeHash: options.lastProbeHash } : {}),
       ...(options.lastProbeExcerpt !== undefined ? { lastProbeExcerpt: options.lastProbeExcerpt } : {}),
       finishedAtMs:finishedAt,reasonCode:reason,error:reason,reschedule:job
-    });
+    }, options.onSkipped);
     if (!finalize.updated) {
       throw new Error(`cron skip finalization failed: ${job.id}`);
     }

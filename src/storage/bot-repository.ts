@@ -6,12 +6,12 @@ import type {
   BotAttention, BotHomeToolProfile, BotNoticeKind, BotNoticeRecord, BotNoticeScope, BotRecord, BotStatus, BotWakeRecord, BotWakeState
 } from "../bots/types.js";
 import { parseBotHomeToolProfileJson, serializeBotHomeToolProfile } from "../bots/home-tool-profile.js";
-import { botWakeActor, isAutonomousWake } from "../bots/types.js";
+import { botWakeActor } from "../bots/types.js";
 import { hasPendingThreadWork, recoveryRequiredSql } from "./conversation-work.js";
 
 const BOT_COLUMNS = `id,workspace_id AS workspaceId,slug,name,icon,is_leader AS isLeader,status,
   create_request_id AS createRequestId,home_conversation_id AS homeConversationId,home_seed_json AS homeSeedJson,
-  home_tool_profile_json AS homeToolProfileJson,project_ids_json AS projectIdsJson,daily_wake_limit AS dailyWakeLimit,
+  home_tool_profile_json AS homeToolProfileJson,project_ids_json AS projectIdsJson,
   paused_at AS pausedAt,pinned_at AS pinnedAt,muted_at AS mutedAt,last_read_message_id AS lastReadMessageId,
   revision,created_at AS createdAt,updated_at AS updatedAt`;
 const WAKE_COLUMNS = `id,bot_id AS botId,reason,source_key AS sourceKey,payload_json AS payloadJson,batch_id AS batchId,
@@ -44,8 +44,6 @@ export { botWakeActor };
 
 /** Internal follow-ups that continue whoever started the work before them. */
 const CONTINUATION_ACTORS = "('legacy:task','legacy:goal')";
-/** Local midnight expressed in the UTC format of CURRENT_TIMESTAMP. */
-const TODAY = "datetime('now','localtime','start of day','utc')";
 
 export interface BotWorkThread {
   conversationId: string;
@@ -314,14 +312,6 @@ export class BotRepository {
       .all(workspaceId, botId).map(row => String(row.id));
   }
 
-  /** Home wakes sent today that carried an autonomous wake (see isAutonomousWake). */
-  countWakeBatchesToday(botId: string, exceptBatchId = ""): number {
-    const rows = this.db.prepare(`SELECT DISTINCT batch_id AS batchId,reason FROM bot_wakes
-      WHERE bot_id=@botId AND batch_id<>@except AND state IN ('dispatching','accepted','uncertain') AND updated_at>=${TODAY}`)
-      .all({ botId, except: exceptBatchId }) as unknown as Array<{ batchId: string; reason: string }>;
-    return new Set(rows.filter(row => isAutonomousWake(row.reason)).map(row => row.batchId)).size;
-  }
-
   recentTurnStatuses(workspaceId: string, conversationId: string, limit: number): string[] {
     return this.db.prepare("SELECT status FROM conversation_turns WHERE workspace_id=? AND conversation_id=? ORDER BY rowid DESC LIMIT ?")
       .all(workspaceId, conversationId, limit).map(row => String(row.status));
@@ -543,7 +533,7 @@ export class BotRepository {
 
   updateBot(input: {
     workspaceId: string; id: string; expectedRevision?: number; name?: string; icon?: string | null; status?: BotStatus;
-    homeConversationId?: string; homeToolProfile?: BotHomeToolProfile | null; projectIds?: string[] | null; dailyWakeLimit?: number; paused?: boolean;
+    homeConversationId?: string; homeToolProfile?: BotHomeToolProfile | null; projectIds?: string[] | null; paused?: boolean;
   }): BotRecord {
     const sets = ["revision=revision+1", "updated_at=CURRENT_TIMESTAMP"];
     const values: Array<string | number | null> = [];
@@ -554,7 +544,6 @@ export class BotRepository {
     if (input.homeConversationId !== undefined) set("home_conversation_id", input.homeConversationId);
     if (input.homeToolProfile !== undefined) set("home_tool_profile_json", serializeBotHomeToolProfile(input.homeToolProfile));
     if (input.projectIds !== undefined) set("project_ids_json", input.projectIds === null ? null : JSON.stringify(input.projectIds));
-    if (input.dailyWakeLimit !== undefined) set("daily_wake_limit", input.dailyWakeLimit);
     if (input.paused !== undefined) sets.push(input.paused ? "paused_at=COALESCE(paused_at,CURRENT_TIMESTAMP)" : "paused_at=NULL");
     const guard = input.expectedRevision === undefined ? [] : [input.expectedRevision];
     const result = this.db.prepare(`UPDATE bots SET ${sets.join(",")} WHERE workspace_id=? AND id=?${guard.length ? " AND revision=?" : ""}`)

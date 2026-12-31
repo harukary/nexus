@@ -235,73 +235,20 @@ describe("Bot wake dispatch", () => {
     expect(h.states()).toEqual(["uncertain"]);
   });
 
-  it("holds autonomous wakes past the daily limit", async () => {
+  it("takes every eligible wake in one batch even after many Home deliveries", async () => {
     const h = setup();
-    await h.bots.update(h.bot.id, { dailyWakeLimit: 1 });
-    h.enqueue("a");
-    await h.runtime.sweep();
-    h.complete(h.home);
-    h.enqueue("b");
-    await h.runtime.sweep();
-    expect(h.states().sort()).toEqual(["accepted", "pending"]);
-  });
-
-  const exhausted = async () => {
-    const h = setup();
-    await h.bots.update(h.bot.id, { dailyWakeLimit: 0 });
-    const add = (reason: string) => h.store.bots.enqueueWake({ id: "w-" + reason, botId: h.bot.id, reason, sourceKey: reason,
-      payloadJson: JSON.stringify({ askId: "a", conversationId: "c", turnId: "t" }) });
-    const state = () => Object.fromEntries(h.store.bots.listWakes(h.bot.id).map(wake => [wake.reason, wake.state]));
-    return { ...h, add, state };
-  };
-
-  it.each(["turn_completed", "turn_failed", "turn_interrupted", "ask_answered"])(
-    "delivers %s past the daily limit", async reason => {
-      const h = await exhausted();
-      h.add(reason);
+    for (let i = 0; i < 14; i++) {
+      h.enqueue(String(i));
       await h.runtime.sweep();
-      expect(h.state()).toEqual({ [reason]: "accepted" });
-    });
-
-  it.each(["automation", "scheduled_check", "event", "work_stalled"])(
-    "keeps %s pending past the daily limit", async reason => {
-      const h = await exhausted();
-      h.add(reason);
-      await h.runtime.sweep();
-      expect(h.state()).toEqual({ [reason]: "pending" });
-      expect(h.forward).not.toHaveBeenCalled();
-    });
-
-  it("batches only responses when both kinds wait past the limit", async () => {
-    const h = await exhausted();
-    for (const reason of ["automation", "turn_completed", "event", "ask_answered"]) h.add(reason);
+      h.complete(h.home);
+    }
+    for (const reason of ["automation", "turn_completed", "turn_failed", "turn_interrupted", "ask_answered", "work_stalled"]) {
+      h.store.bots.enqueueWake({ id: reason, botId: h.bot.id, reason, sourceKey: reason,
+        payloadJson: JSON.stringify({ askId: "a", conversationId: "c", turnId: "t" }) });
+    }
     await h.runtime.sweep();
-    expect(h.state()).toEqual({ automation: "pending", turn_completed: "accepted", event: "pending", ask_answered: "accepted" });
-    expect(h.forward).toHaveBeenCalledTimes(1);
-  });
-
-  it("counts only batches that carry an autonomous wake", async () => {
-    const h = await exhausted();
-    h.add("turn_completed");
-    await h.runtime.sweep();
-    h.complete(h.home);
-    expect(h.store.bots.countWakeBatchesToday(h.bot.id)).toBe(0);
-
-    await h.bots.update(h.bot.id, { dailyWakeLimit: 1 });
-    h.add("automation");
-    h.add("ask_answered");
-    await h.runtime.sweep();
-    expect(h.store.bots.countWakeBatchesToday(h.bot.id)).toBe(1);
-  });
-
-  it("defers a claimed autonomous batch once the limit is reached", async () => {
-    const h = setup();
-    h.enqueue("a");
-    const claimed = h.runtime.claimPendingBatch(h.bot.id)!;
-    // Written directly: a revision bump would defer the batch for another reason.
-    h.store.migrate(`UPDATE bots SET daily_wake_limit=0 WHERE id='${h.bot.id}'`);
-    expect(await h.runtime.dispatchBatch(h.bot.id, claimed.batchId)).toBe("pending");
-    expect(h.forward).not.toHaveBeenCalled();
+    expect(h.forward).toHaveBeenCalledTimes(15);
+    expect(h.store.bots.listWakes(h.bot.id, "accepted")).toHaveLength(20);
   });
 });
 

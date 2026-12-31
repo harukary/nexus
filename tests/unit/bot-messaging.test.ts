@@ -90,7 +90,6 @@ it("deduplicates, restricts status and serializes peer data once with a bounded 
   expect(claim.prompt).toContain('"trust":"peer_bot"');
   expect(claim.prompt).not.toContain(input.text);
   expect(await h.runtime.dispatchBatch(h.b.id, claim.batchId)).toBe("accepted");
-  expect(h.store.bots.countWakeBatchesToday(h.b.id)).toBe(1);
   expect(h.store.bots.listWakes(h.b.id)[0]?.batchPrompt).toBeNull();
   expect(() => h.m.send(h.b, { ...input, to: "gamma" })).toThrow("hop_limit");
   const response = reply();
@@ -131,7 +130,7 @@ it("releases a fixed mixed batch on sender deletion and never resurrects a cance
   expect(h.runtime.claimPendingBatch(h.b.id)?.prompt).not.toContain("peer_bot");
 });
 
-it("rechecks sender pause and expiry under the Home lock, even at a zero wake budget", async () => {
+it("rechecks sender pause and expiry under the Home lock", async () => {
   const h = await setup();
   const receipt = h.sendMessage();
   const batch = h.runtime.claimPendingBatch(h.b.id)!;
@@ -141,9 +140,8 @@ it("rechecks sender pause and expiry under the Home lock, even at a zero wake bu
     throw new Error("unexpected");
   });
   expect(await h.runtime.dispatchBatch(h.b.id, batch.batchId)).toBe("pending");
-  h.bots.setPaused(h.a.id, false);
-  await h.bots.update(h.b.id, { dailyWakeLimit: 0 });
   expect(h.runtime.claimPendingBatch(h.b.id)).toBeNull();
+  h.bots.setPaused(h.a.id, false);
   h.store.migrate("UPDATE bot_messages SET expires_at=0");
   await h.runtime.sweep();
   expect(h.m.status(h.a, receipt.messageId).state).toBe("expired");

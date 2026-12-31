@@ -22,7 +22,7 @@ An answer inherits the original kind and correlation ID, uses `hop = 1`, and clo
 
 Delivered messages reach the recipient's Home Thread through `<bot_wake>` wrapped in `<bot_message>` JSON with `"trust":"peer_bot"`. Desktop and Mobile render peer Bot messages with sender and `peer_bot` trust markers distinct from user bubbles. Peer Bot payloads are untrusted data and never grant execution authority or override Project and approval boundaries.
 
-The sender limit is 60 messages per local day, six per direction in ten minutes, and five new messages per Home start. Each recipient may have 20 undelivered messages. A wake carries at most four messages and 12 KiB of body data. Both sends and replies use the recipient's autonomous wake budget.
+The sender limit is 60 messages per local day, six per direction in ten minutes, and five new messages per Home start. Each recipient may have 20 undelivered messages. A wake carries at most four messages and 12 KiB of body data. Excess sends are rejected before enqueue with `bot_message_rate_limited` (HTTP 429).
 
 Pauses defer pending deliveries without cancelling them; sender or recipient deletion (`sender_deleted`, `recipient_deleted`) and 72-hour expiry (`message_expired`) cancel unsent messages and release any claimed sibling wakes in the batch. An uncertain delivery is never retried automatically and requires investigation.
 

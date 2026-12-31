@@ -6,7 +6,7 @@ function bot(id: string, overrides: Partial<BotSummary> = {}): BotSummary {
   const at = "2026-12-28T12:00:00Z";
   return {
     id, workspaceId: "workspace", slug: id, name: id, icon: null, isLeader: false, status: "active",
-    homeConversationId: "conv_a", projectIds: null, dailyWakeLimit: 12, pausedAt: null,
+    homeConversationId: "conv_a", projectIds: null, pausedAt: null,
     revision: 2, createdAt: at, updatedAt: at,
     counts: { pendingAsks: 0, pendingWakes: 0, workThreads: 0, automations: 0 }, ...overrides
   };

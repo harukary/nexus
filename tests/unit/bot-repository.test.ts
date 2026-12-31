@@ -31,7 +31,7 @@ describe("bot storage and Home", () => {
     const { store, contextHome, bots } = setup();
     const leader = bots.ensureLeaderBot();
     expect(bots.ensureLeaderBot()).toEqual(leader);
-    expect(leader).toMatchObject({ slug: "leader", isLeader: true, status: "active", dailyWakeLimit: 12 });
+    expect(leader).toMatchObject({ slug: "leader", isLeader: true, status: "active" });
     expect(store.bots.listBots(ws)).toHaveLength(1);
     expect(store.conversations.get(ws, leader.homeConversationId!)).toMatchObject({ botId: leader.id, botRole: "home" });
     expect(fs.readFileSync(path.join(contextHome, "agents", "leader", "CLAUDE.md"), "utf8")).toBe("@AGENTS.md\n");

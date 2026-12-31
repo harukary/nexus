@@ -358,10 +358,9 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
     getBot: id => client.getBot(text(id,128)),
     updateBot: (id, raw) => {
       const value=object(raw);
-      keys(value,["expectedRevision","name","dailyWakeLimit","projectIds","homeToolProfile","agentsMd","memoryMd"]);
+      keys(value,["expectedRevision","name","projectIds","homeToolProfile","agentsMd","memoryMd"]);
       if(value.name!==undefined)text(value.name,80);
       number(value.expectedRevision);
-      if(value.dailyWakeLimit!==undefined)number(value.dailyWakeLimit,1000);
       if(value.projectIds!==undefined&&value.projectIds!==null){
         if(!Array.isArray(value.projectIds)||value.projectIds.length>100)throw new Error("Invalid projects.");
         value.projectIds.forEach(project=>text(project,128));

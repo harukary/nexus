@@ -66,7 +66,6 @@ export interface Bot {
   homeToolProfile?: BotHomeToolProfile;
   /** `null` allows every Project. */
   projectIds: string[] | null;
-  dailyWakeLimit: number;
   pausedAt: string | null;
   /** The reader's own settings and read position. Absent on older Hosts. */
   pinned?: boolean;
@@ -200,7 +199,6 @@ export interface BotPatch {
   icon?: string | null;
   projectIds?: string[] | null;
   homeToolProfile?: BotHomeToolProfile | null;
-  dailyWakeLimit?: number;
   paused?: boolean;
   agentsMd?: string;
   memoryMd?: string;

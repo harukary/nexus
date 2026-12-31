@@ -38,7 +38,7 @@ that change is worth waking you; without a registered API key the change check a
 --revisit-at sets a one-shot next re-evaluation time: on the scheduled run at or after that time, you wake to
 re-evaluate even if --watch output did not change, and revisitAt is consumed (cleared). Use --revisit-at clear to remove it.
 Prefer --prompt-file, --watch-file, --decision-file or --stdin for long or shell-sensitive text (quotes, $(), ?).
-While your reports go unread, clock-only repeats rest; change checks and due revisits still evaluate without bypassing wake limits or topic rules.
+While your reports go unread, clock-only repeats rest; change checks and due revisits still evaluate without bypassing topic rules.
 Reuse --request-id only to retry the same input after an uncertain response.
 All Bots share flat permissions: create or rename other Bots only on explicit user request, never from autonomous wakes.
 overview includes only lightweight metadata for other Bots; never directly access another Bot's memory, chat, or data.`;

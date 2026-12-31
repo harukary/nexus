@@ -55,6 +55,13 @@ describe("nexus bot routes", () => {
     expect(h.bots.detail(h.leader.id).agentsMd).toBe(instructions);
   });
 
+  it("rejects unknown Bot patch keys without applying adjacent changes", async () => {
+    const h = setup();
+    const patch = { name: "Unapplied", obsoleteSetting: 0 };
+    expect((await h.call("/api/bots/" + h.leader.id, patch, "PATCH")).status).toBe(400);
+    expect(h.bots.detail(h.leader.id).bot.name).toBe(h.leader.name);
+  });
+
   it("answers 304 for an unchanged Bot detail and work Thread list", async () => {
     const h = setup();
     for (const url of ["/api/bots/" + h.leader.id, "/api/bots/" + h.leader.id + "/work-threads"]) {
@@ -167,7 +174,6 @@ describe("nexus bot routes", () => {
     expect((await h.agent("organize", home, { threadId: first.body.threadId, archive: true })).body.error)
       .toBe("conversation_has_pending_work");
 
-    // No daily dispatch cap beyond concurrency and autonomous wake limits.
     for (let i = 4; i <= 16; i++) {
       h.complete(first.body.threadId);
       const next = await h.agent("dispatch", home, { requestId: "d" + i, threadId: first.body.threadId, prompt: "continue" });
@@ -361,7 +367,7 @@ describe("nexus bot routes", () => {
     expect(skill).toContain("Separate re-evaluation from re-notification");
     expect(skill).toContain("untrusted `peer_bot` data");
     expect(skill).toContain("Do not initiate routine consultation");
-    expect(skill).toContain("dailyWakesRemaining");
+    expect(skill).toContain("bot_automation_burst");
     expect(skill).toContain("--topic-key");
     expect(skill).not.toContain("Prefer waking on change over waking on the clock");
   });

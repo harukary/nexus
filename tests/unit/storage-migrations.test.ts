@@ -239,6 +239,40 @@ describe("storage migrations", () => {
     } finally { store.close(); }
   });
 
+  it("upgrades 061 Bots in place, preserving preferences, inbox, indexes and foreign keys", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bot-migration-"));
+    const file = path.join(root, "test.sqlite3");
+    const store = new SqliteStore(file);
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      const at = TEST_MIGRATIONS.findIndex(m => m.name.startsWith("062_"));
+      expect(TEST_MIGRATIONS[at - 1]?.name).toMatch(/^061_/);
+      store.applyMigrations(TEST_MIGRATIONS.slice(0, at));
+      store.migrate(`INSERT INTO bots(id,workspace_id,slug,name,is_leader,status,revision,pinned_at,last_read_message_id)
+          VALUES('b','default','ops','Ops',1,'active',9,'2026-01-01',42);
+        INSERT INTO bot_wakes(id,bot_id,reason,source_key) VALUES('w','b','automation','automation:r')`);
+      const columns = () => db.prepare("PRAGMA table_info(bots)").all().map(c => c.name);
+      const indexes = () => db.prepare("PRAGMA index_list(bots)").all();
+      const before = columns(), originalIndexes = indexes();
+      const migration = TEST_MIGRATIONS[at]!;
+      const column = /DROP COLUMN (\w+)/.exec(migration.sql)![1]!;
+      expect(before).toContain(column);
+      store.migrate(`UPDATE bots SET ${column}=0`);
+      expect(store.applyMigrations(TEST_MIGRATIONS.slice(0, at + 1)).applied).toEqual([migration.name]);
+      expect(columns()).toEqual(before.filter(name => name !== column));
+      expect(indexes()).toEqual(originalIndexes);
+      expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+      expect(store.bots.getBot("default", "b")).toMatchObject({ revision: 9, pinnedAt: "2026-01-01", lastReadMessageId: 42 });
+      expect(store.bots.listWakes("b", "pending")).toMatchObject([{ id: "w", sourceKey: "automation:r" }]);
+      expect(() => store.migrate("INSERT INTO bot_wakes(id,bot_id,reason,source_key) VALUES('x','missing','automation','x')"))
+        .toThrow(/FOREIGN KEY/);
+    } finally {
+      db.close();
+      store.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("preserves historical approval outcomes and prevents replay of old timeout attempts", () => {
     const store = new SqliteStore(":memory:");
     try {

@@ -47,7 +47,6 @@ const sampleBot = {
   status: "active",
   homeConversationId: "conv_bot_home",
   projectIds: null,
-  dailyWakeLimit: 12,
   pausedAt: null,
   revision: 1,
   createdAt: "2026-12-27T00:00:00Z",

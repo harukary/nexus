@@ -4,7 +4,7 @@ EXTENDS Naturals, Sequences, FiniteSets
 \* One definition, two distinct committed Automation events, one edit and one
 \* irreversible execution closure. Native action admission is the durable
 \* dispatching boundary, not proof of the subsequent external effect.
-CONSTANT UnsafeAncestry
+CONSTANTS UnsafeAncestry, UnsafeBurstQueue
 Events == {"e1", "e2"}
 VARIABLES enabled, defRev, closed, archived, order, ancestry,
           eventRev, run, receipt, effects, active, invalid
@@ -55,6 +55,16 @@ Skip(i) ==
     /\ run[i] = "preparing"
     /\ run' = [run EXCEPT ![i] = "skipped"]
     /\ UNCHANGED <<enabled, defRev, closed, archived, order, ancestry,
+                   eventRev, receipt, effects, active, invalid>>
+
+\* A burst detected during preparation pauses only this definition. The
+\* threshold may have been reached by starts before the two modeled events.
+BurstPause(i) ==
+    /\ run[i] = "preparing" /\ SourceCurrent(i)
+    /\ enabled' = FALSE
+    /\ run' = [j \in Events |->
+         IF j = i \/ (run[j] = "queued" /\ ~UnsafeBurstQueue) THEN "skipped" ELSE run[j]]
+    /\ UNCHANGED <<defRev, closed, archived, order, ancestry,
                    eventRev, receipt, effects, active, invalid>>
 
 NativeAccepted(i) ==
@@ -135,7 +145,7 @@ Archive ==
                    eventRev, run, receipt, effects, active, invalid>>
 
 Next == Claim \/ NativeDone \/ Disable \/ Enable \/ Edit \/ Close \/ Archive \/ Restore
-     \/ (\E i \in Events: Admit(i) \/ Skip(i) \/ NativeAccepted(i)
+     \/ (\E i \in Events: Admit(i) \/ Skip(i) \/ BurstPause(i) \/ NativeAccepted(i)
                            \/ NativeUncertain(i) \/ Recover(i)
                            \/ (\E proposed \in {"accepted","failed","uncertain"}: Finalize(i,proposed)))
      \/ (\E i \in Events, origin \in {"human","automation"}: Commit(i,origin))
@@ -158,6 +168,7 @@ AcceptedEvidence == \A i \in Events:
     /\ run[i] = "accepted" => receipt[i] = "accepted"
     /\ (receipt[i] = "accepted" /\ run[i] \notin Pending) => run[i] = "accepted"
 FIFO == IF Len(order) = 2 THEN (run[order[1]] = "queued" => run[order[2]] \notin Pending) ELSE TRUE
+SkippedWithoutDispatch == \A i \in Events: run[i] = "skipped" => effects[i] = 0 /\ receipt[i] = "none"
 NoStaleQueue == \A i \in Events: run[i] = "queued" => enabled /\ ~closed /\ eventRev[i] = defRev
 
 =============================================================================

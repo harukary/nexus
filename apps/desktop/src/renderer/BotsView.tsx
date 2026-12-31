@@ -222,12 +222,10 @@ function Setup({host,detail,deleted}:{host:HostStatus;detail:BotDetail;deleted:(
   const action=useBotAction(host);
   const projects=useQuery({queryKey:[...hostKey(host),"projects"],enabled:host.state==="connected",queryFn:()=>window.nexus.call(host.serverId,"listProjects").then(unwrap)});
   const [name,setName]=useState<string|null>(null);
-  const [limit,setLimit]=useState<string|null>(null);
   const [confirm,setConfirm]=useState<{title:string;message:string;run:()=>Promise<unknown>}|null>(null);
   const [notice,setNotice]=useState("");
   const partial=(failed:number)=>setNotice(failed?failed+" items could not be stopped or archived. Run it again.":"");
-  const update=(patch:{name?:string;projectIds?:string[]|null;homeToolProfile?:BotHomeToolProfile|null;dailyWakeLimit?:number})=>action.run(async()=>unwrap(await window.nexus.call(host.serverId,"updateBot",bot.id,{expectedRevision:bot.revision,...patch})));
-  const limitValue=limit!==null&&/^\d{1,4}$/.test(limit)&&Number(limit)<=1000?Number(limit):null;
+  const update=(patch:{name?:string;projectIds?:string[]|null;homeToolProfile?:BotHomeToolProfile|null})=>action.run(async()=>unwrap(await window.nexus.call(host.serverId,"updateBot",bot.id,{expectedRevision:bot.revision,...patch})));
   const toolPreset=botHomeToolProfilePreset(bot);
   const capabilities=detail.homeToolCapabilities;
   const capabilityOrder:BotHomeToolBackend[]=["claude","codex","antigravity","opencode"];
@@ -247,9 +245,6 @@ function Setup({host,detail,deleted}:{host:HostStatus;detail:BotDetail;deleted:(
       {bot.projectIds!==null&&projects.data?.projects.map(project=><label key={project.id}><input type="checkbox" checked={bot.projectIds!.includes(project.id)} disabled={action.busy}
         onChange={e=>void update({projectIds:e.target.checked?[...bot.projectIds!,project.id]:bot.projectIds!.filter(id=>id!==project.id)})}/> {project.name}</label>)}
     </div>
-    <h2>Daily wake limit</h2>
-    <div className="inline-actions"><input type="number" min={0} max={1000} aria-label="Daily wake limit" value={limit??String(bot.dailyWakeLimit)} onChange={e=>setLimit(e.target.value)}/>
-      <button className="secondary" disabled={action.busy||limitValue===null||limitValue===bot.dailyWakeLimit} onClick={()=>void update({dailyWakeLimit:limitValue!}).then(saved=>{if(saved)setLimit(null);})}>Save</button></div>
     <h2>Home tool profile</h2>
     <div className="ui-card bots-card">
       {([

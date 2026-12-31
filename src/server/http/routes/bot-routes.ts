@@ -15,7 +15,6 @@ const patchSchema = z.object({
   icon: z.string().trim().min(1).max(64).nullable().optional(),
   projectIds: z.array(z.string().min(1).max(128)).max(100).nullable().optional(),
   homeToolProfile: botHomeToolProfileSchema.nullable().optional(),
-  dailyWakeLimit: z.number().int().min(0).max(1000).optional(),
   paused: z.boolean().optional(),
   agentsMd: z.string().max(65_536).optional(),
   memoryMd: z.string().max(8192).optional()
@@ -283,7 +282,6 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
         ...(body.homeToolProfile !== undefined
           ? { homeToolProfile: body.homeToolProfile === null ? null : normalizeBotHomeToolProfile(body.homeToolProfile) }
           : {}),
-        ...(body.dailyWakeLimit !== undefined ? { dailyWakeLimit: body.dailyWakeLimit } : {}),
         ...(body.paused !== undefined ? { paused: body.paused } : {}),
         ...(body.agentsMd !== undefined ? { agentsMd: body.agentsMd } : {}),
         ...(body.memoryMd !== undefined ? { memoryMd: body.memoryMd } : {})

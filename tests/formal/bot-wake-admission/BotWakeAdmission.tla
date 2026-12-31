@@ -68,8 +68,9 @@ ClaimBatch ==
     /\ ~paused /\ ~deleted
     /\ batchId < 3
     /\ LET pending == {w \in Wakes : wakeState[w] = "pending"}
-       \* At the daily limit only responses are eligible, so any nonempty subset may be fixed.
-       IN \E chosen \in (SUBSET pending) \ {{}} :
+       \* Only the peer (wake 2) may be ineligible, e.g. while its sender is paused.
+       IN \E chosen \in {pending, pending \ {2}} :
+          /\ chosen # {}
           /\ batchId' = batchId + 1
           /\ batchWakes' = chosen
           /\ batchRev' = revision
