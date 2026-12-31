@@ -772,8 +772,8 @@
           "property": "NoStaleQueue"
         }
       ],
-      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
-      "fingerprint": "0bf23485e36aa4c94e89dd654a7ed950adeb6007f1adc1d3a636a975e765c116"
+      "reviewedCommit": "9fa35470157ec3337cf4ac28b6a16fe2c83dcc73",
+      "fingerprint": "7a7f157b421ef948f7416a0c1e5589efc2cd6acb7c88e6cda40a8d26e4a47ff1"
     },
     {
       "id": "host-lifecycle",
@@ -893,8 +893,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
-      "fingerprint": "4a1c12a398944f9368c6d7dbd73a66507acbb905e9ee40771265e81a95f95040"
+      "reviewedCommit": "9fa35470157ec3337cf4ac28b6a16fe2c83dcc73",
+      "fingerprint": "9bba0021af98b207f95a7c5f084b6680eeedd2e515a8547548c40bf03a9f42ad"
     },
     {
       "id": "client-sync",
@@ -1746,8 +1746,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
-      "fingerprint": "5ffbcb7ad88486e801f85c0bff52204787804f36dc9d196a5ddf0900a4a42153"
+      "reviewedCommit": "9fa35470157ec3337cf4ac28b6a16fe2c83dcc73",
+      "fingerprint": "15946f8ec4857c28a26a927b7340a78c61c6fdddc650ab8dd70ca66b9265c318"
     },
     {
       "id": "automation-settlement",
@@ -1837,8 +1837,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
-      "fingerprint": "850bfba3c7924d3b857326fc74f79511c214a5cd955c2a8eaabac52a7e013e5f"
+      "reviewedCommit": "9fa35470157ec3337cf4ac28b6a16fe2c83dcc73",
+      "fingerprint": "a1db3de5df539fdb08b6c73e71b02412bd8aa60766f8d096bba49cb0d30b609c"
     },
     {
       "id": "release-handoff",
@@ -2216,7 +2216,8 @@
         "The canonical send path is the only native dispatch: it persists a reservation before beforeDispatch, removes it only when nothing reached the backend, and startup turns abandoned reservations into uncertain receipts before wake recovery.",
         "At most one batch per Bot is in flight. Claim context is volatile; losing it returns the batch to pending. The turn coalescing window (a delayed claim only), Home busy and presence checks, Home size limits, prompt content and wake creation from turns are covered by implementation tests.",
         "The Home reply report, <no_reply/> silencing, read position and mute run after acceptance or as reader state and add no wake transition. Unread reports only decide whether a quiet Bot receives another clock-only Automation wake, which is an arrival that may simply not happen here. Both are covered by implementation tests.",
-        "Wake 1 is an ordinary wake and is always included when pending at claim. Wake 2 may be temporarily ineligible. Burst suppression happens before an Automation creates a wake."
+        "Wake 1 is an ordinary wake and is always included when pending at claim. Wake 2 may be temporarily ineligible. Burst suppression happens before an Automation creates a wake.",
+        "ArriveWake(1) abstracts an eligible work result. The Host resolves the starter of a scheduled one-shot from the stored run before this transition. Caller validation, chained schedules and Task or Goal attribution are covered by tests/integration/routes/bot-cron-wake.test.ts outside the batch model."
       ],
       "cases": [
         {
@@ -2247,8 +2248,8 @@
           "property": "NoCancelWithoutDelete"
         }
       ],
-      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
-      "fingerprint": "2c7011d19d184a6e427234bec31c5eadde5f56701e32cdbd00b582357769444d"
+      "reviewedCommit": "9fa35470157ec3337cf4ac28b6a16fe2c83dcc73",
+      "fingerprint": "ab84e34052a9c5b06430939cc019af20d1247e1b40d61105b9b9dda3304716b5"
     },
     {
       "id": "bot-message-protocol",
@@ -2371,8 +2372,8 @@
           "property": "NoSlugHijack"
         }
       ],
-      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
-      "fingerprint": "d4f01d9975c04d68ff09d9b5e5bcc35a9168e29bd6569c068b564a5b8a38c05d"
+      "reviewedCommit": "9fa35470157ec3337cf4ac28b6a16fe2c83dcc73",
+      "fingerprint": "7bd0fc683cfbe6ae6572df87517eb09bb20998b1e2cb8b06a33b23d483862a82"
     }
   ]
 }

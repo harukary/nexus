@@ -28,6 +28,11 @@ const definitionFields={
   action:actionSchema
 };
 const definitionSchema=z.object(definitionFields).strict();
+const callerId=z.string().min(1).max(256);
+const createSchema=definitionSchema.extend({caller:z.union([
+  z.object({conversationId:callerId,backendKind:callerId,backendSessionId:callerId,turnId:callerId}).strict(),
+  z.object({conversationId:callerId,taskId:z.string().uuid()}).strict()
+]).optional()});
 const revision=z.string().regex(/^[a-f0-9]{64}$/);
 const updateSchema=z.object({...definitionFields,expectedRevision:revision}).strict();
 const revisionSchema=z.object({expectedRevision:revision}).strict();
@@ -184,10 +189,11 @@ export function registerAutomationRoutes(app:FastifyInstance,deps:{
   });
   app.post(root,async(request,reply)=>{
     if(!authorize(request,reply,false)||!mutationAllowed(reply))return;
-    const parsed=definitionSchema.safeParse(request.body);
+    const parsed=createSchema.safeParse(request.body);
     if(!parsed.success)return reply.code(400).send({error:"invalid_automation"});
     try{
-      const def=parsed.data,actor=getRequestActor(request);
+      const {caller,...def}=parsed.data,actor=getRequestActor(request);
+      if(caller&&actor?.kind!=="admin")return reply.code(403).send({error:"agent_caller_forbidden"});
       // Ordinary paired-device authoring is intentionally narrower than the
       // full administrator contract and matches the existing schedule editor.
       if(actor?.kind==="device"){
@@ -213,7 +219,7 @@ export function registerAutomationRoutes(app:FastifyInstance,deps:{
       }
       const input=await normalize(def);
       if(!mutationAllowed(reply))return;
-      return reply.code(201).send(publicDefinition(runtime!.createJob(input,{disabledBy:input.enabled?null:"operator"}),true,getRequestActor(request)));
+      return reply.code(201).send(publicDefinition(runtime!.createJob(input,{disabledBy:input.enabled?null:"operator",...(caller?{caller}:{})}),true,getRequestActor(request)));
     }catch(error){return invalid(reply,error);}
   });
   app.put(root+"/:id",async(request,reply)=>{

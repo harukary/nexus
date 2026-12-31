@@ -4,6 +4,7 @@ import path from "node:path";
 import {pathToFileURL} from "node:url";
 import {randomUUID} from "node:crypto";
 import {buildGatewayEnv,loadNexusDotenv,parseArgs,requestJson} from "../lib/cli-common.mjs";
+import {nativeSessionCandidate,resolveThreadScope} from "../lib/thread-scope.mjs";
 
 export const usage=`Usage:
   nexusctl automation list
@@ -80,6 +81,25 @@ async function main(){
   try{parsed=buildAutomationRequest(process.argv.slice(2));}
   catch(error){console.error(error instanceof Error?error.message:String(error));process.exitCode=2;return;}
   const {pretty,definitionOnly,...request}=parsed;
+  if(request.method==="POST"&&request.endpoint==="/api/automation/definitions"){
+    // Only the verified execution scope may accompany a definition read from JSON.
+    const body=request.body;
+    if("caller" in body)throw new Error("caller is reserved for the current Thread");
+    if(body.trigger?.kind==="schedule"&&body.trigger.schedule?.kind==="at"&&body.action?.kind==="agent"&&
+      body.action.target?.kind==="conversation"&&
+      (process.env.NEXUS_CONVERSATION_ID||process.env.NEXUS_EXECUTION_ID||nativeSessionCandidate(process.env))){
+      let turn;
+      const scope=await resolveThreadScope({compact:true,onVerified:thread=>{turn=thread.activeTurn;}});
+      const {conversationId}=scope;
+      if(conversationId===body.action.target.conversationId){
+        if(scope.kind==="execution")body.caller={conversationId,taskId:scope.executionId};
+        else if(turn?.current&&turn.status==="running"){
+          const {backendKind,backendSessionId,turnId}=turn;
+          body.caller={conversationId,backendKind,backendSessionId,turnId};
+        }
+      }
+    }
+  }
   if(request.body?.clientRequestId)console.error(JSON.stringify({requestId:request.body.clientRequestId}));
   const result=await requestJson({...request,env:buildGatewayEnv(loadNexusDotenv().dotenv),timeoutMs:process.argv[2]==="test"?70000:30000});
   if(request.endpoint.endsWith("/run")&&request.body?.clientRequestId&&(result?.status!=="queued"||result.runId!==request.body.clientRequestId)){

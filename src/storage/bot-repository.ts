@@ -7,6 +7,7 @@ import type {
 } from "../bots/types.js";
 import { parseBotHomeToolProfileJson, serializeBotHomeToolProfile } from "../bots/home-tool-profile.js";
 import { botWakeActor } from "../bots/types.js";
+import { captureExecutionSource } from "./automation-provenance.js";
 import { hasPendingThreadWork, recoveryRequiredSql } from "./conversation-work.js";
 
 const BOT_COLUMNS = `id,workspace_id AS workspaceId,slug,name,icon,is_leader AS isLeader,status,
@@ -55,27 +56,66 @@ export interface BotWorkThread {
   lastTurnStatus: string | null;
 }
 
-/** Called inside the transaction that commits a terminal turn. A turn wakes its
- * Bot only when the Bot started it, directly or through a task or Goal
- * continuation; operator turns in the same work Thread do not. */
-export function recordBotTurnWake(db: DatabaseSync, input: {
-  workspaceId: string; conversationId: string; backendKind: string; backendSessionId: string; turnId: string;
-  status: "completed" | "failed" | "interrupted";
+type WorkTurn = { conversationId: string; backendKind: string; backendSessionId: string; turnId: string };
+export type CronWorkCaller = WorkTurn | { conversationId: string; taskId: string };
+
+/** The first accepted send owns a turn, even if another actor steers it.
+ * A Task or Goal started under Automation carries its exact run on the start
+ * input. Never substitute the latest cron in the Thread for that run. */
+function workTurnActor(db: DatabaseSync, workspaceId: string, turn: WorkTurn): string | null {
+  const { conversationId, backendKind, backendSessionId, turnId } = turn;
+  const args = [workspaceId, conversationId, backendKind, backendSessionId, turnId];
+  const owner = db.prepare(`SELECT rowid AS id, actor_id AS actor, request_id AS requestId FROM conversation_send_requests
+    WHERE workspace_id=? AND conversation_id=? AND backend_kind=? AND backend_session_id=? AND turn_id=?
+      AND status='accepted' ORDER BY rowid LIMIT 1`).get(...args);
+  if (!owner) return null;
+  if (owner.actor === "legacy:cron") {
+    // The turn can finish before scheduler settlement. Dispatch already bound the exact target and key.
+    const run = db.prepare(`SELECT work_actor_id AS actor FROM cron_runs
+      WHERE workspace_id=? AND conversation_id=? AND request_key=?`).get(workspaceId, conversationId, owner.requestId!);
+    return typeof run?.actor === "string" ? run.actor : null;
+  }
+  if (owner.actor === "legacy:task" || owner.actor === "legacy:goal") {
+    const source = db.prepare(`SELECT i.automation_run_id AS runId, r.work_actor_id AS actor FROM conversation_inputs i
+      LEFT JOIN cron_runs r ON r.id=i.automation_run_id AND r.workspace_id=i.workspace_id AND r.conversation_id=i.conversation_id
+      WHERE i.workspace_id=? AND i.conversation_id=? AND i.backend_kind=? AND i.backend_session_id=? AND i.turn_id=?
+        AND i.mode='start' ORDER BY i.id LIMIT 1`).get(...args);
+    if (source?.runId) return typeof source.actor === "string" ? source.actor : null;
+    const prior = db.prepare(`SELECT actor_id AS actor FROM conversation_send_requests WHERE workspace_id=? AND conversation_id=?
+      AND rowid<? AND status='accepted' AND mode='start' AND actor_id NOT IN ${CONTINUATION_ACTORS} ORDER BY rowid DESC LIMIT 1`)
+      .get(workspaceId, conversationId, owner.id!);
+    return typeof prior?.actor === "string" ? prior.actor : null;
+  }
+  return String(owner.actor);
+}
+
+/** Caller identity is a lookup key only. Resolve the current execution on this Host. */
+export function captureCronWorkActor(db: DatabaseSync, workspaceId: string, caller: CronWorkCaller): string | null {
+  const { conversationId } = caller;
+  let turn: WorkTurn;
+  if ("taskId" in caller) {
+    const source = captureExecutionSource(db, { workspaceId, conversationId, parentTaskId: caller.taskId });
+    if (!source?.backend || !source.backendSessionId || !source.turnId) return null;
+    turn = { conversationId, backendKind: source.backend, backendSessionId: source.backendSessionId, turnId: source.turnId };
+  } else {
+    turn = caller;
+  }
+  // A managed Task may outlive its initiating turn, but never its Thread generation.
+  const active = db.prepare(`SELECT 1 FROM conversation_turns t JOIN conversations c USING(workspace_id,conversation_id,generation)
+    WHERE t.workspace_id=? AND t.conversation_id=? AND t.backend_kind=? AND t.backend_session_id=? AND t.turn_id=?
+      AND (t.status='running' OR ?=1) AND c.archived_at IS NULL AND c.execution_closed_at IS NULL AND c.bot_role='work'`)
+    .get(workspaceId, conversationId, turn.backendKind, turn.backendSessionId, turn.turnId, "taskId" in caller ? 1 : 0);
+  return active ? workTurnActor(db, workspaceId, turn) : null;
+}
+
+/** Called inside the transaction that commits a terminal turn. */
+export function recordBotTurnWake(db: DatabaseSync, input: WorkTurn & {
+  workspaceId: string; status: "completed" | "failed" | "interrupted";
 }): void {
   const thread = db.prepare(`SELECT c.bot_id AS botId FROM conversations c JOIN bots b ON b.id=c.bot_id AND b.workspace_id=c.workspace_id
     WHERE c.workspace_id=? AND c.conversation_id=? AND c.bot_role='work' AND b.status<>'deleted'`)
     .get(input.workspaceId, input.conversationId) as { botId: string } | undefined;
-  if (!thread) return;
-  let owner = db.prepare(`SELECT rowid AS id,actor_id AS actorId FROM conversation_send_requests WHERE workspace_id=? AND conversation_id=?
-    AND backend_kind=? AND backend_session_id=? AND turn_id=? AND status='accepted' ORDER BY rowid LIMIT 1`)
-    .get(input.workspaceId, input.conversationId, input.backendKind, input.backendSessionId, input.turnId) as
-    { id: number; actorId: string } | undefined;
-  if (owner?.actorId === "legacy:task" || owner?.actorId === "legacy:goal") {
-    owner = db.prepare(`SELECT rowid AS id,actor_id AS actorId FROM conversation_send_requests WHERE workspace_id=? AND conversation_id=?
-      AND rowid<? AND status='accepted' AND actor_id NOT IN ${CONTINUATION_ACTORS} ORDER BY rowid DESC LIMIT 1`)
-      .get(input.workspaceId, input.conversationId, owner.id) as { id: number; actorId: string } | undefined;
-  }
-  if (owner?.actorId !== botDispatchActor(thread.botId)) return;
+  if (!thread || workTurnActor(db, input.workspaceId, input) !== botDispatchActor(thread.botId)) return;
   db.prepare("INSERT INTO bot_wakes(id,bot_id,reason,source_key,payload_json) VALUES(?,?,?,?,?) ON CONFLICT(bot_id,source_key) DO NOTHING")
     .run("wake_" + randomUUID(), thread.botId, "turn_" + input.status, `turn:${input.conversationId}:${input.turnId}`,
       JSON.stringify({ conversationId: input.conversationId, turnId: input.turnId, status: input.status }));

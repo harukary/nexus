@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import {randomUUID,createHash} from "node:crypto";
+import {captureCronWorkActor,type CronWorkCaller} from "./bot-repository.js";
 import {readIdleEventState,type IdleEventCandidate} from "./automation-idle.js";
 import {serializeAutomationDefinition,cronJobConfigVersion,parseAutomationDefinitionSnapshot} from "../runtime/automation-definition.js";
 import {parseAutomationActionOptions,parseAutomationTiming,serializeAutomationTiming,matchesAutomationEvent} from "../runtime/automation-contract.js";
@@ -51,17 +52,21 @@ export class CronRepository {
     private readonly executeWithRetry: <T>(operation: () => T, operationName?: string) => T
   ) {}
 
-  addCronJob(input:CronDefinitionInput&{id:string;workspaceId:string;nextRunAtMs?:number;revisitAtMs?:number|null;disabledBy?:CronJobDisabledBy|null}): void {
-    this.executeWithRetry(() => {
+  addCronJob(input:CronDefinitionInput&{caller?:CronWorkCaller;id:string;workspaceId:string;nextRunAtMs?:number;revisitAtMs?:number|null;disabledBy?:CronJobDisabledBy|null}): void {
+    this.transaction(() => {
+      const actor=input.caller && input.schedule?.kind==="at" && input.target.kind==="conversation" &&
+        input.target.conversationId===input.caller.conversationId && input.actionOptions?.kind!=="command"
+        ? captureCronWorkActor(this.db,input.workspaceId,input.caller) : null;
       this.db
         .prepare(
           `INSERT INTO cron_jobs
-            (id, name, enabled, trigger_json, workspace_id, conversation_id, bot_id, target_kind, probe_json, condition_json, decision_json, action_options_json, message, delete_after_run, running, next_run_at_ms, revisit_at_ms, disabled_by, created_at, updated_at)
+            (id, name, enabled, trigger_json, workspace_id, conversation_id, bot_id, target_kind, probe_json, condition_json, decision_json, action_options_json, message, delete_after_run, running, next_run_at_ms, revisit_at_ms, disabled_by, work_actor_id, created_at, updated_at)
            VALUES
-            (@id, @name, @enabled, @triggerJson, @workspaceId, @conversationId, @botId, @targetKind, @probeJson, @conditionJson, @decisionJson, @actionOptionsJson, @message, @deleteAfterRun, 0, @nextRunAtMs, @revisitAtMs, @disabledBy, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+            (@id, @name, @enabled, @triggerJson, @workspaceId, @conversationId, @botId, @targetKind, @probeJson, @conditionJson, @decisionJson, @actionOptionsJson, @message, @deleteAfterRun, 0, @nextRunAtMs, @revisitAtMs, @disabledBy, @workActorId, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
         )
         .run({
           id: input.id,
+          workActorId: actor,
           name: input.name,
           enabled: input.enabled ? 1 : 0,
           triggerJson:serializeAutomationTiming(input),
@@ -141,6 +146,8 @@ export class CronRepository {
           `UPDATE cron_jobs
            SET name = @name,
                enabled = @enabled,
+               work_actor_id = CASE WHEN conversation_id = @conversationId AND trigger_json = @triggerJson
+                 AND message = @message AND action_options_json IS @actionOptionsJson THEN work_actor_id END,
                trigger_json = @triggerJson,
                conversation_id = @conversationId,
                bot_id = @botId,
@@ -350,12 +357,14 @@ export class CronRepository {
   private claim(job:CronJobEntry,mode:Exclude<CronRunMode,"event">,nowMs:number,identity?:{id:string;hash:string}):CronJobClaim|null{
     if(!this.acquire(job.id))return null;
     const runId=identity?.id??randomUUID(),requestKey=`cron:${job.id}:${mode}:${runId}`;
+    // Bind attribution at claim, before dispatch can finish a turn or settlement can delete the job.
+    const workJobId=mode==="scheduled"&&job.schedule?.kind==="at"?job.id:null;
     const triggerIdentity=mode==="scheduled"?"schedule:"+job.nextRunAtMs:"manual:"+runId;
     this.db.prepare(`INSERT INTO cron_runs(id,workspace_id,job_id,job_name,mode,target_kind,scheduled_for_ms,
-      started_at_ms,state,request_key,action_kind,definition_revision,definition_json,trigger_identity,manual_request_hash)
-      VALUES(?,?,?,?,?,?,?,?,'preparing',?,?,?,?,?,?)`)
+      started_at_ms,state,request_key,action_kind,definition_revision,definition_json,trigger_identity,manual_request_hash,work_actor_id)
+      VALUES(?,?,?,?,?,?,?,?,'preparing',?,?,?,?,?,?,(SELECT work_actor_id FROM cron_jobs WHERE id=?))`)
       .run(runId,job.workspaceId,job.id,job.name,mode,job.target.kind,mode==="scheduled"?job.nextRunAtMs??null:null,nowMs,requestKey,
-        storedActionKind(job),cronJobConfigVersion(job),serializeAutomationDefinition(job),triggerIdentity,identity?.hash??null);
+        storedActionKind(job),cronJobConfigVersion(job),serializeAutomationDefinition(job),triggerIdentity,identity?.hash??null,workJobId);
     return {...job,running:true,runId,runMode:mode,claimedAtMs:nowMs,requestKey};
   }
 

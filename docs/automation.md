@@ -4,6 +4,12 @@ Automation runs a user-defined action at a scheduled time or in reaction to a co
 
 Manual runs preserve recurring due times by default. See [manual execution and interval reset](scheduled-executions.md#manual-acceptance-and-retry).
 
+## Resuming Bot work
+
+When a Bot starts work and the agent in that work Thread schedules an `at` action back to the same Thread with `nexusctl automation create`, the resumed turn wakes the Bot’s Home on completion, failure or interruption. This also applies to chained one-shots and Task or Goal continuations. Steering a turn does not change who started it.
+
+The CLI identifies the calling turn or managed Task. The Host resolves the requester from accepted sends and saves it with the job, then copies it to the scheduled run before dispatch. Deleting the job after acceptance leaves that evidence intact. Changing the target, timing, prompt or action options clears the association. Pausing and enabling preserve it. Paired devices cannot supply a caller. Operator starts, manual runs, repeating schedules and jobs without recorded attribution do not produce this wake. Automation ancestry for Event filtering is unchanged.
+
 ## Definitions
 
 Schedule and Event are trigger kinds for one Automation definition store. Context Hooks are separate backend-native lifecycle packages; Automation is asynchronous, never published to native hook configuration, and cannot intercept native tool execution. A run records both its definition's trigger kind and its actual execution mode (scheduled, event, or manual).

@@ -16,6 +16,7 @@ import {validateAutomationAgent,resolveAutomationWorkTarget,resolveAutomationSou
 import type {ConversationForkService} from "../conversations/fork-service.js";
 import type {TaskLauncher} from "./task-launcher.js";
 import {observeThreadNativeIdle} from "../conversations/native-idle.js";
+import type {CronWorkCaller} from "../storage/bot-repository.js";
 import type {AutomationEvent} from "../storage/types.js";
 import {decisionExcerpt,type DecisionModel,type DecisionOutcome} from "./decision-model.js";
 
@@ -369,13 +370,14 @@ export class CronRuntime {
     return this.deps.store.listCronJobs(input);
   }
 
-  createJob(input: CronJobCreateInput, options?: { disabledBy?: CronJobDisabledBy | null; revisitAtMs?: number | null }): CronJobEntry {
+  createJob(input: CronJobCreateInput, options?: { caller?: CronWorkCaller; disabledBy?: CronJobDisabledBy | null; revisitAtMs?: number | null }): CronJobEntry {
     const id = randomUUID();
     const now = Date.now();
     const timing=input.eventTrigger?{eventTrigger:input.eventTrigger}:{schedule:normalizeSchedule(input.schedule)};
     const nextRunAtMs=timing.schedule?computeNextRunAtMs(timing.schedule,now):undefined;
     const createPayload = {
       id,
+      ...(options?.caller ? {caller:options.caller} : {}),
       name: input.name,
       enabled: input.enabled,
       ...timing,
