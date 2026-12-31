@@ -4,24 +4,23 @@ import type { SharedSkillMode } from "@nexus/client/types";
 import { formatByteSize, type SkillUsageAnalyticsItem, type UsageAnalyticsRange } from "@nexus/client/usageAnalytics";
 import { unwrap, type HostStatus } from "../shared/bridge";
 import { hostKey } from "./Navigation";
-import type { UsageAnalyticsBackendFilter } from "./UsageAnalyticsPane";
 
 type Filter = "all" | "zero" | "rare";
 const FILTERS: readonly [Filter, string][] = [["all", "All"], ["zero", "No use"], ["rare", "Rare"]];
 const matches = (item: SkillUsageAnalyticsItem, filter: Filter) =>
   filter === "all" || item.flags.includes(filter === "zero" ? "zero_use" : "rare_use");
 
-export function SkillUsageView({ host, range, backend }: { host: HostStatus; range: UsageAnalyticsRange; backend: UsageAnalyticsBackendFilter }) {
+export function SkillUsageView({ host, range }: { host: HostStatus; range: UsageAnalyticsRange }) {
   const queryClient = useQueryClient();
   const [filter, setFilter] = useState<Filter>("all");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const key = [...hostKey(host), "usage-analytics", "skills"];
   const skills = useQuery({
-    queryKey: [...key, range, backend],
+    queryKey: [...key, range],
     enabled: host.state === "connected",
     retry: false,
-    queryFn: () => window.nexus.call(host.serverId, "listSkillUsageAnalytics", { range, ...(backend === "all" ? {} : { backend }) }).then(unwrap)
+    queryFn: () => window.nexus.call(host.serverId, "listSkillUsageAnalytics", { range }).then(unwrap)
   });
   const data = skills.data;
 
@@ -45,7 +44,7 @@ export function SkillUsageView({ host, range, backend }: { host: HostStatus; ran
   if (!data && !skills.isError) return <p className="meta">Loading Skill usage…</p>;
   return <div className="usage-analytics-stack">
     <p className="meta">
-      Counts reflect recorded reads and mentions in the selected period and provider filter.
+      Counts reflect recorded reads and mentions in the selected period.
       Older or uninstrumented sessions can miss activity. “No use” means no observed use.
     </p>
     {skills.isError && (

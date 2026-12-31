@@ -185,7 +185,7 @@ function DashboardPage({ host, picker, setHostId, hosts, openThread }: Props & {
       </div>}
     </header>
     <div className="dv-body" key={target?.id ?? String(page)}>
-      {page === "Skill usage" ? <SkillUsageView host={host} range={range} backend="all"/> : <>
+      {page === "Skill usage" ? <SkillUsageView host={host} range={range}/> : <>
         {query.isError && <p role="status">{data ? "Refresh failed. Showing saved data." : query.error.message}
           <button onClick={() => void query.refetch()}>Retry</button></p>}
         {!data && query.isLoading && <p>Loading…</p>}
