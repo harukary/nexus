@@ -23,7 +23,7 @@ async function setWindowSize(app: ElectronApplication, width: number, height: nu
   }, { width, height });
 }
 
-test("Dashboard Neon 2-layer telemetry: populated, light/dark, responsive 960px, breakdowns, JSON drawer, and empty host", async () => {
+test("Dashboard v4 renders both themes, independent quotas, entity slices and private exports", async () => {
   test.setTimeout(180000);
   const profile = await mkdtemp(join(tmpdir(), "nexus-desktop-dashboard-"));
   const root = resolve("../..");
@@ -78,108 +78,51 @@ test("Dashboard Neon 2-layer telemetry: populated, light/dark, responsive 960px,
     await sections.getByRole("button", { name: "Dashboard", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Dashboard", level: 1 })).toBeVisible();
 
-    // Verify Layer 1 populated telemetry for Alpha.
-    await expect(page.locator(".dashboard-hero-figure")).toContainText("$");
-    await expect(page.locator(".dashboard-hero")).toContainText("priced");
-    await expect(page.locator(".dashboard-hero")).toContainText("context-only");
-    await expect(page.locator(".dashboard-provider-card")).toHaveCount(3);
-    await expect(page.locator(".dashboard-provider-card", { hasText: "Claude" })).toContainText("Account quota");
-    await expect(page.locator(".dashboard-provider-card", { hasText: "Antigravity" })).toContainText("Context-only");
-    await expect(page.locator(".dashboard-daily-card")).toContainText("Weekly reset");
-    await expect(page.locator(".dashboard-daily-card")).toContainText("100% observed (≥99.5%)");
-    const history = page.locator(".dashboard-provider-card", { hasText: "Claude" }).locator(".dashboard-quota-history");
-    await history.locator(":scope > summary").click();
-    await expect(history.getByRole("img", { name: "5h quota used, 0 to 100%" })).toBeVisible();
-    await expect(history.getByRole("img", { name: "Weekly quota used, 0 to 100%" })).toBeVisible();
-    await expect(history).toContainText("100% (≥99.5%) observed runs · 1");
-    await expect(history).toContainText("Inferred resets · 1");
-    await expect(history).toContainText("5h limit · Message match");
-    const short = history.locator(".dashboard-quota-series").filter({ has: page.getByRole("img", { name: "5h quota used, 0 to 100%" }) });
-    await short.locator("summary").click();
-    await expect(short).toContainText("Account usage 28% → 100% (+72pt)");
-    await expect(short).toContainText("Gap over 30 min");
-    await expect(short.getByRole("button", { name: /Desktop shell layout refactor.*fixture-model/ })).toBeVisible();
-    await history.locator(":scope > summary").click();
-    // Ensure no legacy "Work" terminology appears anywhere in the Dashboard.
-    await expect(page.locator(".dashboard-view")).not.toContainText("Home+Work");
-    await expect(page.locator(".dashboard-view")).not.toContainText("Home + Work");
-    await shot(page, "01-dashboard-light-1440.png");
-
-    // Switch to Dark theme and capture 1440px dark screenshot.
+    const dashboard = page.locator(".dashboard-view");
+    const checkLayout = async () => {
+      await expect(dashboard.locator(".dv-hero")).toContainText("$");
+      expect(await dashboard.evaluate(el => [el, ...el.querySelectorAll(".dv-body, .dv-box, .dv-grid, .dv-rank, .dv-quota")]
+        .every(node => node.scrollWidth <= node.clientWidth + 1))).toBe(true);
+    };
+    await checkLayout();
+    await expect(dashboard).not.toContainText(/context-only|priced|no tokens|Daily/i);
+    await expect(dashboard.locator(".dv-quota", { hasText: "Gemini · Weekly" })).toContainText("84.9%");
+    await expect(dashboard.locator(".dv-quota", { hasText: "Claude/GPT · Weekly" })).toBeVisible();
+    await shot(page, "home-light.png");
     await setTheme("dark");
     await sections.getByRole("button", { name: "Dashboard", exact: true }).click();
-    await expect(page.locator(".dashboard-provider-card")).toHaveCount(3);
-    await shot(page, "02-dashboard-dark-1440.png");
-
-    // Switch back to Light and verify 960px viewport layout.
-    await setTheme("light");
-    await sections.getByRole("button", { name: "Dashboard", exact: true }).click();
     await setWindowSize(app, 960, 820);
-    await expect(page.locator(".dashboard-hero")).toBeVisible();
-    await shot(page, "03-dashboard-960.png");
-
-    // Restore 1440px and exercise Breakdown tabs + Layer 2 drill-down.
-    await setWindowSize(app, 1440, 900);
-    const breakdown = page.locator(".dashboard-breakdown-card");
-    const dimGroup = breakdown.getByRole("group", { name: "Breakdown dimension" });
-    await expect(dimGroup.getByRole("button", { name: "Bots", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await breakdown.locator(".dashboard-breakdown-trigger").first().click();
-    await expect(breakdown.locator(".dashboard-subthread-row").first()).toBeVisible();
-
-    await dimGroup.getByRole("button", { name: "Projects", exact: true }).click();
-    await expect(breakdown).toContainText("Nexus Core");
-    await dimGroup.getByRole("button", { name: "Models", exact: true }).click();
-    await expect(breakdown).toContainText("claude-sonnet-4-6");
-    await expect(breakdown).toContainText("Unpriced");
-
-    await dimGroup.getByRole("button", { name: "Threads", exact: true }).click();
-    const firstThread = breakdown.locator(".dashboard-breakdown-trigger").first();
-    await expect(firstThread).toBeVisible();
-    await firstThread.click();
-    await expect(breakdown.locator(".dashboard-turns-table")).toBeVisible();
-    await breakdown.scrollIntoViewIfNeeded();
-    await shot(page, "04-dashboard-breakdowns.png");
-
-    // Verify aggregate defaults, explicit details, and Escape-to-close.
-    await page.locator(".dashboard-json-btn").click();
-    const drawer = page.getByRole("dialog", { name: "Telemetry JSON" });
-    await expect(drawer).toBeVisible();
-    await expect(drawer.locator(".dashboard-json-pre")).toContainText('"byBackend"');
-    await expect(drawer.locator(".dashboard-json-pre")).not.toContainText('"quotaHistory"');
-    await expect(drawer.locator(".dashboard-json-pre")).not.toContainText("Nexus Core");
-    await drawer.getByRole("checkbox", { name: "Include details with identifiers" }).check();
-    await expect(drawer.locator(".dashboard-json-pre")).toContainText('"quotaHistory"');
-    await expect(drawer).toContainText("Quota history includes Thread and Bot references");
-    await drawer.getByRole("checkbox", { name: "Include details with identifiers" }).uncheck();
-    await expect(drawer.locator(".dashboard-json-pre")).not.toContainText('"insights"');
-    await shot(page, "05-dashboard-json.png");
+    await checkLayout();
+    await shot(page, "home-dark.png");
+    const back = dashboard.getByRole("button", { name: "Back to overview" });
+    await dashboard.locator(".dv-quota", { hasText: "Claude · Weekly" }).click();
+    await expect(dashboard.locator(".dv-cards section")).toHaveCount(4);
+    await shot(page, "quota.png");
+    await back.click();
+    for (const name of ["Bots", "Projects", "Threads", "Models"]) {
+      await dashboard.getByRole("button", { name, exact: true }).click();
+      await dashboard.locator(".dv-rank").first().click();
+      await expect(dashboard.locator(".dv-head").first()).toBeVisible();
+      if (name === "Bots") {
+        await dashboard.getByRole("group", { name: "Quota pool" }).locator("button").nth(1).click();
+        await expect(dashboard.locator(".dv-head")).toHaveCount(1);
+        await shot(page, "bot.png");
+      }
+      await back.click();
+    }
+    const more = dashboard.getByRole("button", { name: "More options" });
+    await more.click();
+    await dashboard.getByText("JSON export").click();
+    await expect(dashboard.locator("pre")).not.toContainText("breakdown");
+    await dashboard.getByRole("checkbox").check();
+    await expect(dashboard.locator("pre")).toContainText("breakdown");
     await page.keyboard.press("Escape");
-    await expect(drawer).toHaveCount(0);
-
-    // Filter by provider and range, then reset.
-    await page.getByRole("group", { name: "Provider filter" }).getByRole("button", { name: "Claude" }).click();
-    await expect(page.locator(".dashboard-provider-card")).toHaveCount(1);
-    await page.getByRole("group", { name: "Time range" }).getByRole("button", { name: "Rolling 24h" }).click();
-    await expect(page.locator(".dashboard-hero-figure")).toContainText("$");
-    await page.getByRole("group", { name: "Provider filter" }).getByRole("button", { name: "All" }).click();
-    await page.getByRole("group", { name: "Time range" }).getByRole("button", { name: "7d" }).click();
-
-    await page.getByRole("button", { name: "Skill usage", exact: true }).click();
-    await expect(page.getByRole("region", { name: "Skill usage" })).toContainText("no observed use");
-    await page.getByRole("button", { name: "Refresh dashboard" }).click();
-    await page.getByRole("button", { name: "Back to overview" }).click();
-    await expect(page.locator(".dashboard-hero")).toBeVisible();
-
-    // Switch to Beta host (zero recorded turns) for empty state screenshot.
+    await more.click();
+    await dashboard.getByText("Skill usage").click();
+    await expect(dashboard).toContainText("no observed use");
+    await back.click();
     await page.locator(".sidebar").getByRole("button", { name: "Beta", exact: true }).click();
-    await expect(page.locator(".dashboard-empty-card")).toContainText("No recorded turns in this window");
-    await shot(page, "06-dashboard-empty.png");
-
-    await page.locator(".sidebar").getByRole("button", { name: "Alpha", exact: true }).click();
-    await history.locator(":scope > summary").click();
-    await history.getByRole("button", { name: /Desktop shell layout refactor.*fixture-model/ }).click();
-    await expect(page.locator(".dashboard-view")).toHaveCount(0);
-    await expect(page.getByText("Desktop shell layout refactor", { exact: true }).first()).toBeVisible();
+    await expect(dashboard).toContainText("No activity in this range");
   } finally {
     if (app) await app.close();
     lines.close();

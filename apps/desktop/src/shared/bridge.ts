@@ -68,6 +68,7 @@ export type ApiMethods = {
   patchConversation: (threadId: string, input: Parameters<NexusApiClient["patchConversation"]>[1]) => ReturnType<NexusApiClient["patchConversation"]>;
   deleteConversation: (threadId: string, revision: number) => ReturnType<NexusApiClient["deleteConversation"]>;
   getUnifiedUsage: () => ReturnType<NexusApiClient["getUnifiedUsage"]>;
+  getUsageDashboard: (query: import("@nexus/client/dashboard").DashboardQuery) => Promise<import("@nexus/client/dashboard").Dashboard>;
   getUsageAnalyticsSummary: (query?: UsageAnalyticsQuery) => ClientMethod<"getUsageAnalyticsSummary">;
   listBotUsageAnalytics: (query?: UsageAnalyticsQuery) => ClientMethod<"listBotUsageAnalytics">;
   listThreadUsageAnalytics: (query?: ThreadUsageAnalyticsQuery) => ClientMethod<"listThreadUsageAnalytics">;

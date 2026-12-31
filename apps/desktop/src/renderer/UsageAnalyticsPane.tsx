@@ -27,7 +27,7 @@ import {
 import { unwrap, type HostStatus } from "../shared/bridge";
 import { BackendIcon } from "./BackendIcon";
 import { hostKey } from "./Navigation";
-import { QuotaHistory } from "./AnalyticsView";
+
 import { SkillUsageView } from "./SkillUsageView";
 
 export type UsageAnalyticsSubView = "overview" | "bots" | "threads" | "skills";
@@ -452,12 +452,6 @@ function OverviewView({ summary, openThread }: { summary: UsageAnalyticsSummaryR
               <div className="ui-empty">No provider data</div>
             )}
           </div>
-          {summary.quotaHistory?.map(history => (
-            <div className="ui-card-body" key={history.backend}>
-              <strong>{BACKEND_LABELS[history.backend].full}</strong>
-              <QuotaHistory history={history} openThread={openThread} />
-            </div>
-          ))}
         </section>
 
         {/* Daily stacked trend + reset & cap markers */}

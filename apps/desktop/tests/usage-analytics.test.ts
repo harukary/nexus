@@ -12,20 +12,7 @@ import type {
 } from "@nexus/client/usageAnalytics";
 import { operations } from "../src/main/operations";
 import type { SendReceipts } from "../src/main/send-receipts";
-import {
-  AnalyticsView,
-  buildDailyChartModel,
-  buildDashboardQuery,
-  buildDashboardThreadQuery,
-  buildNeutralTelemetryJson,
-  computeBreakdownShares,
-  describeThreadCoverage,
-  formatBotRoleLabel,
-  formatDashboardAmount,
-  isUnsupportedDashboardError,
-  resolveProviderQuota,
-  summarizeMeasurementCoverage
-} from "../src/renderer/AnalyticsView";
+import { AnalyticsView } from "../src/renderer/AnalyticsView";
 import {
   UsageAnalyticsPane,
   buildAnalyticsQuery,
@@ -202,6 +189,7 @@ describe("usage analytics view-model helpers", () => {
 describe("desktop IPC operations for usage analytics", () => {
   it("delegates valid queries and rejects invalid arguments", async () => {
     const client = {
+      fetchAuthenticatedBinary: vi.fn().mockResolvedValue({ bytes: new TextEncoder().encode('{"view":"dashboard"}') }),
       getUsageAnalyticsSummary: vi.fn().mockResolvedValue({}),
       listBotUsageAnalytics: vi.fn().mockResolvedValue({}),
       listThreadUsageAnalytics: vi.fn().mockResolvedValue({}),
@@ -209,6 +197,10 @@ describe("desktop IPC operations for usage analytics", () => {
     } as unknown as NexusApiClient;
     const ops = operations(client, "srv-1", "dev-1", {} as SendReceipts);
 
+    await ops.getUsageDashboard({ range: "7d", target: { kind: "quota", id: "gemini-weekly" } });
+    expect(client.fetchAuthenticatedBinary).toHaveBeenCalledWith(
+      "/api/monitoring/analytics/summary?range=7d&view=dashboard&kind=quota&id=gemini-weekly", {});
+    expect(() => ops.getUsageDashboard({ range: "all" as never })).toThrow();
     await ops.getUsageAnalyticsSummary({ range: "7d", backend: "claude" });
     await ops.listBotUsageAnalytics({ range: "30d" });
     await ops.listThreadUsageAnalytics({ range: "24h", sort: "cost", limit: 25 });
@@ -446,7 +438,6 @@ describe("UsageAnalyticsPane rendering", () => {
       expect(html).not.toContain("4 unpriced");
       expect(html).toContain("10 exact · 4 context-only");
       expect(html).toContain("Wk +64% · 100% observed 1x");
-      expect(html).toContain("Failure and activity history unavailable on this Host");
       expect(html).toContain("Attribution (MECE)");
       expect(html).toContain("Bot · Home+Work");
       expect(html).toContain("By model");
@@ -597,424 +588,22 @@ describe("UsageAnalyticsPane rendering", () => {
   });
 });
 
-describe("AnalyticsView (Neon 2-layer Dashboard)", () => {
-  const scope = ["host", HOST.serverId, HOST.deviceId];
-
-  it("exposes honest coverage, role, quota resolution, daily chart, and neutral JSON helpers", () => {
-    expect(isUnsupportedDashboardError({ statusCode: 404 })).toBe(true);
-    expect(isUnsupportedDashboardError({ kind: "unsupported" })).toBe(true);
-    expect(isUnsupportedDashboardError(new Error("timeout"))).toBe(false);
-
-    expect(buildDashboardQuery("30d", "codex")).toEqual({ range: "30d", backend: "codex" });
-    expect(buildDashboardThreadQuery("7d", "all", "turns", 20)).toEqual({
-      range: "7d",
-      sort: "turns",
-      limit: 20
+describe("Dashboard v4", () => {
+  it("shows both weekly pools with the same duration and hides details on Home", () => {
+    const client = new QueryClient();
+    client.setQueryData(["host", HOST.serverId, HOST.deviceId, "usage-analytics", "dashboard", "7d", undefined], {
+      apiEquivalentCostUsd: 42, pools: [], breakdown: { bot: [] },
+      quotas: ["Claude/GPT", "Gemini"].map((name, i) => ({
+        id: name, name: name + " · Weekly", durationMinutes: 10080, measuredUsedPercent: i ? 84.9 : 49,
+        apiEquivalentCostUsd: 21
+      }))
     });
-
-    // Never use "Work" terminology for Bot roles.
-    expect(formatBotRoleLabel("home")).toBe("Home");
-    expect(formatBotRoleLabel("work")).toBe("Thread");
-    expect(formatBotRoleLabel(null)).toBeNull();
-
-    const mixed = makeTotals({
-      turns: 20,
-      exactTokenTurns: 16,
-      contextOnlyTurns: 4,
-      pricedTurns: 14,
-      unpricedModelTurns: 2,
-      estimatedUsd: 12.4
-    });
-    expect(formatDashboardAmount(mixed)).toBe("$12.40*");
-    expect(summarizeMeasurementCoverage(mixed).summaryText).toBe("70% priced · 2 unpriced model · 4 context-only");
-
-    // Live quota takes precedence over history; absent quota degrades cleanly to source "none".
-    const liveQuota = resolveProviderQuota(
-      "claude",
-      [
-        {
-          backend: "claude",
-          available: true,
-          fetchedAt: "2026-12-28T07:00:00Z",
-          error: null,
-          windows: [{ label: "week", durationMinutes: 10080, usedPercent: 42, resetsAt: "2027-01-03T00:00:00Z" }]
-        }
-      ],
-      undefined
-    );
-    expect(liveQuota.source).toBe("live");
-    expect(liveQuota.windows[0]?.usedPercent).toBe(42);
-    expect(resolveProviderQuota("antigravity", [], []).source).toBe("none");
-
-    // Breakdown share bars never mix USD and context-only token units in the same scale.
-    const shares = computeBreakdownShares([
-      { totals: makeTotals({ estimatedUsd: 8.0, pricedTurns: 5 }) },
-      { totals: makeTotals({ estimatedUsd: 2.0, pricedTurns: 2 }) },
-      {
-        totals: makeTotals({
-          estimatedUsd: null,
-          pricedTurns: 0,
-          exactTokenTurns: 0,
-          contextOnlyTurns: 4,
-          sumStepContext: 1_700_000
-        })
-      }
-    ], makeTotals({ estimatedUsd: 20 }));
-    expect(shares.mode).toBe("usd");
-    expect(shares.values[0]?.sharePercent).toBe(40);
-    expect(shares.values[0]?.barPercent).toBe(40);
-    expect(shares.values[1]?.sharePercent).toBe(10);
-    expect(shares.values[2]?.sharePercent).toBeNull();
-    expect(shares.values[2]?.barPercent).toBe(0);
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client },
+      createElement(AnalyticsView, { hosts: [HOST], hostId: HOST.serverId, setHostId: vi.fn(), picker: false, openThread: vi.fn() })));
+    expect(html).toContain("Gemini · Weekly");
+    expect(html).toContain("Claude/GPT · Weekly");
+    expect(html).toContain("84.9%");
+    expect(html).not.toMatch(/priced|tokens|Daily|Skill usage|JSON export/);
+    client.clear();
   });
-
-  it("renders Layer 1 scan, weekly reset + 5h cap markers, neutral breakdowns, Layer 2 drill-down, JSON drawer, and empty state", () => {
-    const qc = new QueryClient();
-    const summary: UsageAnalyticsSummaryResponse = {
-      generatedAt: "2026-12-28T07:00:00Z",
-      window: { range: "7d", from: "2026-12-21T07:00:00Z", to: "2026-12-28T07:00:00Z" },
-      pricingVersion: "api-rates-2026-04-est",
-      totals: makeTotals({
-        turns: 14,
-        exactTokenTurns: 10,
-        contextOnlyTurns: 4,
-        pricedTurns: 10,
-        unpricedModelTurns: 0,
-        estimatedUsd: 18.5
-      }),
-      cacheGapBuckets: [],
-      byBackend: [
-        { backend: "claude", totals: makeTotals({ turns: 10, exactTokenTurns: 10, pricedTurns: 10, estimatedUsd: 18.5 }) },
-        {
-          backend: "antigravity",
-          totals: makeTotals({
-            turns: 4,
-            exactTokenTurns: 0,
-            contextOnlyTurns: 4,
-            pricedTurns: 0,
-            estimatedUsd: null,
-            uncachedInputTokens: 0,
-            cacheReadTokens: 0,
-            cacheWriteTokens: 0,
-            outputTokens: 0,
-            weightedTokens: null,
-            cacheHitRate: null,
-            sumStepContext: 320_000,
-            peakContextUsed: 150_000,
-            contextWindow: 1_000_000
-          })
-        }
-      ],
-      byOrigin: [],
-      byProject: [{ projectId: "proj-1", projectName: "Nexus Core", totals: makeTotals({ estimatedUsd: 18.5, pricedTurns: 10 }) }],
-      byModel: [
-        { backend: "claude", model: "claude-sonnet-4-6", priced: true, totals: makeTotals({ estimatedUsd: 18.5, pricedTurns: 10 }) }
-      ],
-      attribution: [
-        { kind: "project", id: "proj-1", label: "Direct-only result", slug: null, threadCount: 1,
-          backends: ["claude"], totals: makeTotals({ turns: 3 }) }
-      ],
-      daily: [
-        {
-          date: "2026-12-27",
-          turns: 6,
-          exactTokenTurns: 4,
-          contextOnlyTurns: 2,
-          pricedTurns: 4,
-          unpricedModelTurns: 0,
-          estimatedUsd: 7.5,
-          uncachedInputTokens: 800,
-          cacheReadTokens: 30_000,
-          cacheWriteTokens: 7_000,
-          outputTokens: 1_500,
-          weightedTokens: 22_000,
-          sumStepContext: 140_000
-        },
-        {
-          date: "2026-12-28",
-          turns: 8,
-          exactTokenTurns: 6,
-          contextOnlyTurns: 2,
-          pricedTurns: 6,
-          unpricedModelTurns: 0,
-          estimatedUsd: 11.0,
-          uncachedInputTokens: 1_200,
-          cacheReadTokens: 50_000,
-          cacheWriteTokens: 11_000,
-          outputTokens: 2_500,
-          weightedTokens: 35_000,
-          sumStepContext: 180_000
-        }
-      ],
-      dailyByBackend: [
-        {
-          date: "2026-12-27",
-          backend: "claude",
-          turns: 4,
-          exactTokenTurns: 4,
-          contextOnlyTurns: 0,
-          pricedTurns: 4,
-          unpricedModelTurns: 0,
-          estimatedUsd: 7.5,
-          uncachedInputTokens: 800,
-          cacheReadTokens: 30_000,
-          cacheWriteTokens: 7_000,
-          outputTokens: 1_500,
-          weightedTokens: 22_000,
-          sumStepContext: 140_000
-        },
-        {
-          date: "2026-12-28",
-          backend: "claude",
-          turns: 6,
-          exactTokenTurns: 6,
-          contextOnlyTurns: 0,
-          pricedTurns: 6,
-          unpricedModelTurns: 0,
-          estimatedUsd: 11.0,
-          uncachedInputTokens: 1_200,
-          cacheReadTokens: 50_000,
-          cacheWriteTokens: 11_000,
-          outputTokens: 2_500,
-          weightedTokens: 35_000,
-          sumStepContext: 180_000
-        }
-      ],
-      quotaHistory: [
-        {
-          backend: "claude",
-          failures: [{
-            failedAt: "2026-12-28T05:01:00Z", reason: "five_hour_limit", evidence: "message",
-            work: { conversationId: "failed-thread", title: "Job failed", bot: "Helper", model: null, startedAt: "2026-12-28T05:00:00Z" }
-          }],
-          windows: [
-            {
-              windowKey: "shared::week",
-              label: "week",
-              quotaGroupId: "shared",
-              quotaGroupLabel: null,
-              bucketId: "week",
-              durationMinutes: 10080,
-              latestUsedPercent: 52,
-              latestResetsAt: "2027-01-03T00:00:00Z",
-              latestObservedAt: "2026-12-28T06:00:00Z",
-              peakUsedPercent: 88,
-              consumedDeltaPercent: 64,
-              resetEvents: ["2026-12-27T01:00:00Z"],
-              capHitCount: 0,
-              capHitDates: [],
-              points: []
-            },
-            {
-              windowKey: "shared::5h",
-              label: "5h",
-              quotaGroupId: "shared",
-              quotaGroupLabel: null,
-              bucketId: "5h",
-              durationMinutes: 300,
-              latestUsedPercent: 36,
-              latestResetsAt: "2026-12-28T11:00:00Z",
-              latestObservedAt: "2026-12-28T06:00:00Z",
-              peakUsedPercent: 100,
-              consumedDeltaPercent: 80,
-              resetEvents: [],
-              capHitCount: 1,
-              capHitDates: ["2026-12-28"],
-              increases: [{
-                from: "2026-12-28T04:59:00Z", to: "2026-12-28T05:00:00Z",
-                fromPercent: 94, toPercent: 100, longGap: false, candidates: [
-                  { conversationId: "job", title: "Task", bot: null, model: "sample", startedAt: "2026-12-28T04:58:00Z" }
-                ]
-              }],
-              observedIntervals: [{
-                thresholdPercent: 99.5,
-                firstObservedAt: "2026-12-28T05:00:00Z",
-                lastObservedAt: "2026-12-28T05:00:00Z",
-                peakUsedPercent: 100
-              }],
-              points: [
-                { observedAt: "2026-12-28T05:00:00Z", usedPercent: 100, resetsAt: null },
-                { observedAt: "2026-12-28T06:00:00Z", usedPercent: 36, resetsAt: null }
-              ]
-            }
-          ]
-        }
-      ],
-      insights: [{ code: "over_1h_cache_writes", severity: "warn", title: "Hidden insight", detail: "Excluded from neutral telemetry" }]
-    };
-
-    const chart = buildDailyChartModel(summary);
-    expect(chart.hasWeeklyReset).toBe(true);
-    expect(chart.hasFiveHourCap).toBe(true);
-
-    const neutralPayload = buildNeutralTelemetryJson({
-      ...summary,
-      totals: { ...summary.totals, unpricedModels: ["private-model"] }
-    });
-    expect(Object.keys(neutralPayload)).toEqual(["window", "totals", "byBackend"]);
-    expect(neutralPayload.totals).toMatchObject({ turns: 14, pricedTurns: 10, contextOnlyTurns: 4 });
-    expect(neutralPayload.byBackend).toHaveLength(2);
-    expect(JSON.stringify(neutralPayload)).not.toMatch(/private-model|proj-1|Nexus Core|claude-sonnet|shared::5h|Hidden insight/);
-
-    qc.setQueryData([...scope, "usage-analytics", "summary", "7d", "all"], summary);
-
-    try {
-      const html = renderToStaticMarkup(
-        createElement(
-          QueryClientProvider,
-          { client: qc },
-          createElement(AnalyticsView, {
-            hosts: [HOST],
-            hostId: HOST.serverId,
-            setHostId: () => {},
-            picker: false,
-            openThread: () => {},
-            initialBreakdown: "projects",
-            initialSelectedKey: "project:proj-1",
-            initialJsonOpen: true
-          })
-        )
-      );
-      expect(html).toContain("Dashboard");
-      expect(html).toContain("$18.50*");
-      expect(html).toContain("71.4% priced · 4 context-only");
-      expect(html).toContain("Nexus API equiv.");
-      expect(html).toContain("Account quota");
-      expect(html).toContain("Weekly reset");
-      expect(html).toContain("100% observed (≥99.5%)");
-      expect(html).toContain("5h quota used, 0 to 100%");
-      expect(html.match(/5h limit · Message match/g)).toHaveLength(1);
-      expect(html).toContain("Bot · Helper · Job failed · Unknown model");
-      expect(html).toContain("Account usage 94% → 100% (+6pt) · One candidate");
-      expect(html).toContain("Task · sample");
-      expect(html).toContain("Inferred resets · 1");
-      expect(html).toContain("100% (≥99.5%) observed runs · 1");
-      expect(html).toContain("Observation intervals unavailable on this Host");
-      expect(html).toContain("Scheduled reset · 2027-01-03 00:00:00");
-      expect(html).toContain("Nexus Core");
-      expect(html).toContain("Telemetry JSON");
-      expect(html).toContain("Aggregate-only telemetry");
-      expect(html).toContain("Include details with identifiers");
-      expect(html).toContain("3 direct · 7 Bot turns");
-      expect(html).toContain("Share of all priced API equivalent");
-      expect(html).toContain("Rolling 24h");
-      expect(html).toContain("Daily trend (UTC)");
-      expect(html).not.toContain("Hidden insight");
-      expect(html).not.toContain("Home+Work");
-      expect(html).not.toContain("Home + Work");
-      expect(html).toContain("Skill usage");
-
-      // Empty state rendering
-      qc.setQueryData([...scope, "usage-analytics", "summary", "7d", "all"], {
-        ...summary,
-        totals: makeTotals({
-          turns: 0,
-          exactTokenTurns: 0,
-          contextOnlyTurns: 0,
-          pricedTurns: 0,
-          unpricedModelTurns: 0,
-          estimatedUsd: null,
-          cacheHitRate: null,
-          outputTokens: 0
-        }),
-        byBackend: [],
-        byProject: [],
-        byModel: [],
-        daily: [],
-        dailyByBackend: [],
-        quotaHistory: []
-      });
-      const emptyHtml = renderToStaticMarkup(
-        createElement(
-          QueryClientProvider,
-          { client: qc },
-          createElement(AnalyticsView, {
-            hosts: [HOST],
-            hostId: HOST.serverId,
-            setHostId: () => {},
-            picker: false,
-            openThread: () => {}
-          })
-        )
-      );
-      expect(emptyHtml).toContain("No recorded turns in this window");
-    } finally {
-      qc.clear();
-    }
-  });
-  it("reports capped and unknown thread counts while sharing against all filtered work", () => {
-    const items = Array.from({ length: 50 }, (_, index) => ({
-      conversationId: `private-thread-${index}`,
-      title: `Thread ${index}`,
-      projectId: null, projectName: null, botId: null, botName: null, botSlug: null, botRole: null,
-      backends: [], models: [], totals: makeTotals({ turns: 1, estimatedUsd: 1 }),
-      lastActivityAt: "2026-12-28T07:00:00Z"
-    }));
-    const list = {
-      generatedAt: "2026-12-28T07:00:00Z",
-      window: { range: "7d", from: null, to: null },
-      sort: "cost",
-      items
-    } satisfies ThreadUsageAnalyticsListResponse;
-    expect(describeThreadCoverage({ ...list, totalCount: 80 }, 50)).toBe("Showing top 50 of 80 matching threads · 30 omitted");
-    expect(describeThreadCoverage(list, 50)).toBe("Showing 50 (up to 50) · Total matching threads unknown");
-    expect(describeThreadCoverage({ ...list, totalCount: 50 }, 50)).toBe("Showing 50 of 50 matching threads");
-    const shares = computeBreakdownShares(items, makeTotals({ turns: 80, estimatedUsd: 100 }));
-    expect(shares.values.every(value => value.sharePercent === 1 && value.barPercent === 1)).toBe(true);
-  });
-
-  it("retains summary and stale thread rows on partial failure, with scoped retries", async () => {
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
-    const window = { range: "7d", from: null, to: null } as const;
-    const totals = makeTotals({ turns: 1, estimatedUsd: 1 });
-    const item = {
-      conversationId: "private-thread", title: "Cached thread", totals,
-      projectId: null, projectName: null, botId: null, botName: null, botSlug: null, botRole: null,
-      backends: [], models: [], lastActivityAt: "2026-12-28T07:00:00Z"
-    };
-    const generatedAt = "2026-12-28T07:00:00Z";
-    const threadsKey = [...scope, "usage-analytics", "threads", "7d", "all", "cost"];
-    const summaryKey = [...scope, "usage-analytics", "summary", "7d", "all"];
-    const failure = new Error("private provider error");
-    const fail = async () => { throw failure; };
-    qc.setQueryData(summaryKey, {
-      generatedAt, window, totals: { ...totals, turns: 2, estimatedUsd: 2 },
-      byProject: [], byOrigin: [], byBackend: [{ backend: "claude", totals }],
-      daily: [], cacheGapBuckets: [], insights: []
-    } satisfies UsageAnalyticsSummaryResponse);
-    const render = () => renderToStaticMarkup(createElement(
-      QueryClientProvider, { client: qc },
-      createElement(AnalyticsView, {
-        hosts: [HOST], hostId: HOST.serverId, setHostId: () => {}, picker: false,
-        openThread: () => {}, initialBreakdown: "threads", initialSelectedKey: "thread:private-thread"
-      })
-    ));
-    try {
-      await expect(qc.fetchQuery({ queryKey: threadsKey, queryFn: fail })).rejects.toBe(failure);
-      let html = render();
-      expect(html).toContain("Partial dashboard: Thread telemetry unavailable.");
-      expect(html).toContain("Retry");
-      expect(html).toContain("Providers");
-      expect(html).not.toContain("No Threads recorded");
-
-      qc.setQueryData(threadsKey, { generatedAt, window, sort: "cost", items: [item], totalCount: 2 });
-      qc.setQueryData([...scope, "usage-analytics", "thread-detail", item.conversationId, "7d", "all"], {
-        generatedAt, window, thread: item, turns: []
-      } satisfies ThreadUsageAnalyticsDetailResponse);
-      await expect(qc.fetchQuery({ queryKey: threadsKey, queryFn: fail })).rejects.toBe(failure);
-      await expect(qc.fetchQuery({ queryKey: [...scope, "usage"], queryFn: fail })).rejects.toBe(failure);
-      html = render();
-      expect(html).toContain("Partial dashboard: Account quota unavailable.");
-      expect(html).toContain("Thread telemetry refresh failed. Showing stale data.");
-      expect(html).toContain("Showing top 1 of 2 matching threads · 1 omitted");
-      expect(html).toContain("Cached thread");
-      expect(html).toContain("0 of 1 recorded turns · 1 omitted");
-      expect(html).not.toContain(failure.message);
-      await expect(qc.fetchQuery({ queryKey: summaryKey, queryFn: fail })).rejects.toBe(failure);
-      expect(render()).toContain("Telemetry refresh failed. Showing stale data.");
-    } finally {
-      qc.clear();
-    }
-  });
-
 });

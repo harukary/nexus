@@ -16,8 +16,7 @@ test("Dashboard refreshes visible queries and exports details only after opt-in"
           QueryClientProvider, { client: new QueryClient() },
           createElement(AnalyticsView, {
             hosts: [{ serverId: "host", deviceId: "device", state: "connected", name: "Mock host" }],
-            hostId: "host", setHostId: () => {}, picker: false, openThread: () => {},
-            initialBreakdown: "threads"
+            hostId: "host", setHostId: () => {}, picker: false, openThread: () => {}
           })
         ));
       `,
@@ -49,38 +48,17 @@ test("Dashboard refreshes visible queries and exports details only after opt-in"
     const bridge = await page.evaluateHandle(() => {
       const calls: string[] = [];
       const clipboard: string[] = [];
-      const state = { failThreads: true };
-      const totals = {
-        turns: 1, exactTokenTurns: 0, contextOnlyTurns: 1, estimatedUsd: null, sumStepContext: 0,
-        uncachedInputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 0,
-        reasoningTokens: 0, toolCalls: 0, stepCount: 1, unpricedModels: ["private-model"]
-      };
-      const windowPeriod = { range: "7d", from: null, to: null };
-      const thread = {
-        conversationId: "private-thread-id", title: "Private thread title",
-        backends: [], models: [], totals
-      };
-      const responses: Record<string, unknown> = {
-        getUsageAnalyticsSummary: {
-          window: windowPeriod, totals: { ...totals, turns: 60 }, daily: [], byBackend: [],
-          byProject: [{ projectId: "private-project-id", projectName: "Private project", totals }]
-        },
-        listThreadUsageAnalytics: {
-          items: [thread, ...Array.from({ length: 49 }, (_, index) => ({
-            ...thread, conversationId: `thread-${index}`, title: `Thread ${index}`
-          }))],
-          totalCount: 60
-        },
-        getUnifiedUsage: { backends: [{ backend: "claude", error: "private error" }] },
-        getThreadUsageAnalytics: { window: windowPeriod, thread, turns: [] },
-        listSkillUsageAnalytics: { items: [] }
+      const state = { fail: true };
+      const row = { name: "Private thread", id: "private-id", apiEquivalentCostUsd: 42, tokens: 200, models: [] };
+      const data = {
+        view: "dashboard", window: { range: "7d" }, apiEquivalentCostUsd: 42,
+        pools: [], quotas: [], breakdown: { bot: [], project: [], thread: [row], model: [] }
       };
       Object.defineProperty(window, "nexus", { value: {
         call: async (_host: string, method: string) => {
           calls.push(method);
-          return method === "listThreadUsageAnalytics" && state.failThreads
-            ? { ok: false, message: "private thread error", kind: "unavailable" }
-            : { ok: true, value: responses[method] };
+          return state.fail ? { ok: false, message: "Host unavailable", kind: "unavailable" }
+            : { ok: true, value: data };
         }
       } });
       Object.defineProperty(navigator, "clipboard", { value: {
@@ -90,39 +68,22 @@ test("Dashboard refreshes visible queries and exports details only after opt-in"
     });
     await page.addScriptTag({ content: bundle.outputFiles[0]!.text });
 
-    await expect(page.getByText("Partial dashboard: Thread telemetry unavailable.")).toBeVisible();
-    await bridge.evaluate(({ state }) => { state.failThreads = false; });
-    await page.getByRole("button", { name: "Retry", exact: true }).click();
-    await expect(page.getByText("Showing top 50 of 60 matching threads · 10 omitted")).toBeVisible();
-
-    await page.getByRole("button", { name: /Private thread title/ }).click();
-    const detail = page.getByLabel("Turn-by-turn telemetry");
-    await expect(detail.getByText("0 of 1 recorded turns · 1 omitted", { exact: false })).toBeVisible();
+    await expect(page.getByRole("status")).toContainText("Host unavailable");
+    await bridge.evaluate(({ state }) => { state.fail = false; });
+    await page.getByText("Retry").click();
+    await page.getByText("Threads", { exact: true }).click();
+    await expect(page.getByText("Private thread")).toBeVisible();
     await bridge.evaluate(({ calls }) => { calls.length = 0; });
     await page.getByRole("button", { name: "Refresh dashboard" }).click();
-    await expect.poll(() => bridge.evaluate(({ calls }) => [...calls].sort())).toEqual([
-      "getThreadUsageAnalytics", "getUnifiedUsage", "getUsageAnalyticsSummary", "listThreadUsageAnalytics"
-    ]);
-
-    await detail.getByRole("button", { name: "JSON" }).click();
-    const drawer = page.getByRole("dialog");
-    await drawer.getByRole("button", { name: "Copy", exact: true }).click();
-    const aggregate = await bridge.evaluate(({ clipboard }) => clipboard.at(-1)!);
-    expect(JSON.parse(aggregate)).toMatchObject({ window: { range: "7d" }, totals: { turns: 1 } });
-    expect(aggregate).not.toMatch(/private|Private|unpricedModels/);
-
-    await drawer.getByRole("checkbox", { name: "Include details with identifiers" }).check();
-    await expect(drawer).toContainText("0 of 1 recorded turns · 1 omitted");
-    await drawer.getByRole("button", { name: "Copy", exact: true }).click();
-    expect(await bridge.evaluate(({ clipboard }) => clipboard.at(-1))).toContain("private-thread-id");
-    await page.keyboard.press("Escape");
-
-    await page.getByRole("button", { name: "Skill usage", exact: true }).click();
-    await expect(page.getByRole("region", { name: "Skill usage" })).toContainText("no observed use");
-    await expect(page.getByText("No Skill usage or catalog entries available for this filter.")).toBeVisible();
-    await bridge.evaluate(({ calls }) => { calls.length = 0; });
-    await page.getByRole("button", { name: "Refresh dashboard" }).click();
-    await expect.poll(() => bridge.evaluate(({ calls }) => [...calls])).toEqual(["listSkillUsageAnalytics"]);
+    await expect.poll(() => bridge.evaluate(({ calls }) => [...calls])).toEqual(["getUnifiedUsage", "getUsageDashboard"]);
+    await page.getByRole("button", { name: "More options" }).click();
+    await page.getByText("JSON export").click();
+    await page.getByText("Copy JSON").click();
+    await expect.poll(() => bridge.evaluate(({ clipboard }) => clipboard.length)).toBe(1);
+    expect(await bridge.evaluate(({ clipboard }) => clipboard[0])).not.toContain("private-id");
+    await page.getByRole("checkbox").check();
+    await page.getByText("Copy JSON").click();
+    await expect.poll(() => bridge.evaluate(({ clipboard }) => clipboard[1])).toContain("private-id");
   } finally {
     await app?.close();
     await rm(profile, { recursive:true, force:true });

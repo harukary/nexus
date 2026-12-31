@@ -384,6 +384,13 @@ async function create(name) {
     const recordQ=(backend,daysAgo,hour,windows)=>ctx.store.usageAnalytics.recordQuotaObservation({
       backend,available:true,accountScopeId:"fixture-acct",fetchedAt:isoDaysAgo(daysAgo,hour),error:null,windows
     },isoDaysAgo(daysAgo,hour));
+    recordQ("antigravity",0,1,[
+      {label:"Claude/GPT weekly",bucketId:"3p-weekly",durationMinutes:10080,usedPercent:12,resetsAt:nextWeekReset},
+      {label:"Gemini weekly",bucketId:"gemini-weekly",durationMinutes:10080,usedPercent:84.9,resetsAt:nextWeekReset}
+    ]);
+    for(const [backend,model] of [["antigravity","gemini-2.5-pro"],["antigravity","claude-sonnet-4-6"],["opencode","glm-5.3:free"]]){
+      addExact({backend,conv:convAg,pId:projectId,origin:"human",model,daysAgo:0,hour:1,gap:null,inTok:320000,readTok:1000000,w5:0,w1:0,outTok:120000,reasonTok:0,peak:150000,ctxWin:200000,tools:2});
+    }
     // Claude weekly reset on day -3 and 5h cap hit on day -1
     recordQ("claude",5,12,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:68,resetsAt:prevWeekReset},{label:"5h",bucketId:"5h",durationMinutes:300,usedPercent:42,resetsAt:isoDaysAgo(5,17)}]);
     recordQ("claude",4,18,[{label:"week",bucketId:"week",durationMinutes:10080,usedPercent:89,resetsAt:prevWeekReset},{label:"5h",bucketId:"5h",durationMinutes:300,usedPercent:64,resetsAt:isoDaysAgo(4,22)}]);
