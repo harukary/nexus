@@ -25,7 +25,12 @@ describe("first-time Host setup requirements", () => {
     expect(installer).toMatchObject({ ok: true, label: "Package installer" });
   });
   it("reports each missing tool", async () => {
-    expect((await checkRequirements(26, versions({ pnpm: "9.15.0" }))).map(item => item.ok)).toEqual([false, false, false]);
+    expect((await checkRequirements(26, versions({ pnpm: "9.15.0" }))).map(item => item.ok)).toEqual([false, false, true]);
+  });
+  it("does not require an agent CLI before installing the Host", async () => {
+    const items = await checkRequirements(26, versions({ node: "v26.1.0", pnpm: "10.6.1" }));
+    expect(items.every(item => item.ok)).toBe(true);
+    expect(items[2]).toMatchObject({ id: "agent", detail: "None yet. Install one from Providers after setup." });
   });
   it("does not claim Node is usable when the release cannot be read", async () => {
     const [node] = await checkRequirements(null, versions(all));

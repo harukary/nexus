@@ -186,17 +186,10 @@ if (fs.existsSync(path.join(repoRoot, "runtime-package.json"))) {
   });
 }
 
-const shellQuote = value => "'" + value.replace(/'/g, "'\\''") + "'";
 console.log("Nexus configuration ready: " + runtimeHome);
 if (creatingConfig) {
-  const login = {
-    codex: "CODEX_HOME=" + shellQuote(path.join(runtimeHome, ".codex")) + " codex login",
-    claude: "CLAUDE_CONFIG_DIR=" + shellQuote(path.join(runtimeHome, ".claude")) + " claude auth login",
-    antigravity: "agy acp --gemini-dir " + shellQuote(path.join(runtimeHome, ".gemini")) + " --login",
-    opencode: "OPENCODE_CONFIG=" + shellQuote(path.join(runtimeHome, ".config/opencode/opencode.jsonc")) + " opencode auth login"
-  };
   console.log("Selected backend: " + chosenBackend);
-  console.log("Authenticate in the selected environment if needed: " + login[chosenBackend]);
+  console.log("Sign in from Providers in the app after the Host starts (see docs/setup.md).");
 } else {
   console.log("Existing backend selection retained. Inspect with nexusctl config get backends.default.");
 }

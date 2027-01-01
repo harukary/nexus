@@ -52,8 +52,10 @@ Options (as environment variables or flags):
 
 Prerequisites:
   git, node (>=22.13.0), pnpm (>=10)
-  one backend CLI: claude, codex, opencode, or agy (required when --start true;
-  a fresh config.jsonc enables only the first one detected in that order)
+
+A backend CLI (claude, codex, opencode, agy) is not required. A fresh config.jsonc enables
+the first one detected in that order, or Claude Code when none is installed; install and
+sign in to it from the app's Providers screen.
 EOF
 }
 
@@ -382,10 +384,6 @@ case "$detected_backend_cli" in
   opencode) setup_backend="opencode" ;;
 esac
 
-if [[ -z "$detected_backend_cli" && "$start" == "true" ]]; then
-  fail "at least one supported backend CLI (codex, claude, agy, or opencode) is required when --start true"
-fi
-
 env_file="${home_abs}/.env"
 config_file="${home_abs}/config.jsonc"
 if [[ ! -f "$env_file" || ! -f "$config_file" ]]; then
@@ -539,18 +537,15 @@ if [[ "$write_shellrc" == "true" ]]; then
 fi
 
 if [[ -z "$detected_backend_cli" ]]; then
-  if [[ "$start" == "true" ]]; then
-    fail "at least one supported backend CLI (codex, claude, agy, or opencode) is required when --start true"
-  fi
-  echo "WARNING: no supported backend CLI (codex, claude, agy, opencode) found. Install one before starting nexus." >&2
+  echo "No agent CLI found. Install one from Providers in the app, then sign in." >&2
 fi
 
 if [[ "$start" == "true" ]]; then
   echo "Installing and starting launchd service..." >&2
   NEXUS_HOME="$home_abs" "$wrapper" ensure
-  echo "Nexus server is running. Authenticate your chosen backend separately if needed, then run nexusctl pair to connect a phone." >&2
+  echo "Nexus server is running. Sign in from Providers in the app, then run nexusctl pair to connect a phone." >&2
 else
-  echo "Nexus installed but not started. On macOS, run nexusctl ensure after authenticating your chosen backend." >&2
+  echo "Nexus installed but not started. On macOS, run nexusctl ensure to start it." >&2
 fi
 
 echo "ok: installed" >&2

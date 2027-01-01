@@ -90,7 +90,7 @@ describe("nexusctl setup", () => {
     expect(fs.existsSync(runtimeHome(root))).toBe(false);
   });
 
-  it("gives the actual selected home and backend login instructions, not a false readiness claim", () => {
+  it("gives the actual selected home and points to the app login, not a false readiness claim", () => {
     const root = fixtureRoot();
     const selected = path.join(root, "new home");
     const output = runSetup(root, ["--backend", "claude"], selected);
@@ -99,7 +99,7 @@ describe("nexusctl setup", () => {
     const config = JSON.parse(fs.readFileSync(path.join(selected, "config.jsonc"), "utf8"));
     expect(config.backends.claude.model).toBe("claude-sonnet-5-6");
     expect(config.features.cron).toBe(true);
-    expect(output).toContain("CLAUDE_CONFIG_DIR='" + path.join(selected, ".claude") + "' claude auth login");
+    expect(output).toContain("Sign in from Providers in the app");
     expect(output).toContain("does not indicate backend authentication or server readiness");
     expect(output).not.toContain("pnpm dev");
     expect(runSetup(root, [], selected)).toContain("Existing backend selection retained");

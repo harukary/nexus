@@ -50,88 +50,18 @@ Nexus 自体は LLM を提供しません。モデルの利用資格、課金、
 - **拡張ツール（任意）**: ブラウザ、コンピューター、モバイル端末の操作。
 - **自己管理**: Nexus 自身の設定変更やソース変更をエージェントに依頼できる。
 
-## 必要環境
+## はじめ方
 
-- Git、Node.js 22.13 以降、pnpm 10 以降。リリースパッケージはビルドに使われた Node.js メジャーバージョン（現在は 26）でのみ動作し、Git は不要
-- 対応バックエンド CLI のうち少なくとも1つ
-- リリースパッケージ（Apple Silicon）および常駐サービス（launchd）は macOS。ソースからの前景起動は macOS または Linux
-- リリースインストーラーの検証に GitHub CLI（`gh`）
+必要なのは Apple Silicon の Mac、Node.js 22.13 以降、pnpm 10 以降（または npm）です。スマホを接続する場合は、Mac とスマホに Tailscale を入れて同じ tailnet に参加させます。
 
-初回セットアップでは、インストール済みの CLI を Codex、Claude Code、OpenCode、Antigravity の順に検出します。
+1. **Nexus Desktop を入れる。** [最新のリリース](https://github.com/harukary/nexus/releases/latest)からダウンロードするか、`brew install --cask harukary/tap/nexus` を実行します。
+2. **この Mac をセットアップする。** Settings → Hosts を開き、**Set up this Mac** を選びます。Host を導入・起動して、アプリを接続します。この時点ではエージェント CLI がなくても構いません。
+3. **Providers でログインする。** 使うエージェントの **Login** を選びます。CLI が Mac にない場合は先に **Install**（導入済みで無効な場合は **Enable**）を選び、Settings → Hosts から Host を再起動します。
+4. **スマホを接続する。** [App Store](https://apps.apple.com/app/id6842094244) または [Google Play](https://play.google.com/store/apps/details?id=com.harukary.nexus) から Nexus Mobile を入れます。Mac の Terminal で `~/.nexus/bin/nexusctl pair` を実行し、求められたら private HTTPS の設定を承認して、アプリで QR コードを読み取ります。
 
-## インストール
+ペアリングにはワンタイムコードを使い、Daemon の管理者トークンを入力する必要はありません。
 
-### リリースパッケージ（macOS / Apple Silicon）
-
-いちばん簡単なのは Nexus Desktop からの導入です。[アプリ](https://github.com/harukary/nexus/releases/latest)を入れて Settings → Connections の **Set up this Mac** を使うと、必要な環境を確認して Host を導入し、そのまま接続します。
-
-Terminal から導入する場合:
-
-最新の[リリース](https://github.com/harukary/nexus/releases/latest)からインストーラー（`runtime-package.mjs`）を取得し、対応する Node.js メジャーバージョンと pnpm で実行します。インストーラーは Host を取得し、依存パッケージをそれぞれのライセンスのもとで npm レジストリから導入します。
-
-```bash
-gh release download vX.Y.Z -R harukary/nexus -p runtime-package.mjs
-gh release verify-asset vX.Y.Z runtime-package.mjs -R harukary/nexus
-node runtime-package.mjs install "$HOME/.nexus" --start true
-```
-
-最初の2つのコマンド（GitHub CLI）で指定リリースのインストーラーを取得し、署名付き attestation を検証します（`vX.Y.Z` を対象バージョンに置き換えてください）。インストーラー自体は最新の安定版を導入します。
-
-Host マシンで `nexusctl config set server.allowRemoteUpdate true` を実行して再起動すると、Desktop・Mobile クライアントから更新できます（初期設定はオフ）。
-
-### ソースから常駐サービスとして導入
-
-```bash
-git clone https://github.com/harukary/nexus.git ~/workspace/nexus
-cd ~/workspace/nexus
-bash scripts/install.sh --start true
-```
-
-インストーラーは設定、checkout から分離された稼働用リリース、Context、CLI リンクを作成し、launchd サービスを起動します。この方式ではリモート更新は無効です。ローカルで更新・移行する前に既存の常駐サービスを停止してください。サーバーの起動成功とバックエンドの認証済み状態は別です。
-
-### ソースから前景起動
-
-```bash
-git clone https://github.com/harukary/nexus.git
-cd nexus
-pnpm install --frozen-lockfile
-pnpm run setup
-```
-
-`pnpm run setup` は初回実行時に `~/.nexus/.env`、`~/.nexus/.env.secret`、`~/.nexus/config.jsonc` を作成します。秘密値は `.env.secret` に保存され、既存設定は上書きされず標準出力にも表示されません。別の場所を使う場合は `NEXUS_HOME` を指定します。
-
-## セットアップ
-
-### 1. バックエンドを認証
-
-Nexus 専用の認証ディレクトリを使ってログインします。既定の Codex の場合:
-
-```bash
-CODEX_HOME="$HOME/.nexus/.codex" codex login
-```
-
-- Claude Code: `CLAUDE_CONFIG_DIR="$HOME/.nexus/.claude" claude auth login`
-- OpenCode（`@opencode/cli` v2）: `OPENCODE_CONFIG="$HOME/.nexus/.config/opencode/opencode.jsonc" opencode auth login`
-
-既定バックエンドの変更は `./bin/nexusctl config set backends.default claude`、別バックエンドの有効化は `backends.<name>.enabled` を `true` に設定します。Codex・Claude の既定モデルはアプリのプロバイダ詳細（「Default model」）または `backends.<name>.model` で指定します（Thread ごとの指定が優先）。
-
-稼働中のホストでは `nexusctl backends status` で各 CLI の導入・有効化状態を確認できます。未導入 CLI は `nexusctl backends install --backend claude --apply` で公式インストーラーから導入し、`nexusctl backends enable --backend claude --apply` で有効化します。更新は各 CLI 自身の更新コマンドに委譲されます。
-
-Antigravity は初期設定で無効です。ACP 権限（`./bin/nexusctl backends permissions --backend antigravity`）を確認したうえで `./bin/nexusctl config set backends.antigravity.enabled true` を実行し、ホスト上で `agy acp --gemini-dir "<nexusHome>/.gemini" --login` により認証してください。MCP サーバーは `${NEXUS_CONTEXT_HOME}/user/config/antigravity/mcp_config.json` に定義できます。ターミナル Sandbox は全ツールのファイル操作を隔離するものではありません。詳細は[バックエンド運用契約](docs/backend-harness-contract.md)を参照してください。
-
-### 2. 起動とクライアント接続
-
-常駐インストーラーで起動済みなら `nexusctl status` で確認します。ソースから前景起動する場合は次を実行します。
-
-```bash
-pnpm build
-pnpm dev
-```
-
-- **Desktop**: `brew install --cask harukary/tap/nexus`、[リリース](https://github.com/harukary/nexus/releases/latest)（macOS Apple Silicon）、または `apps/desktop/` からのビルド（詳細は [Nexus Desktop](apps/desktop/README.md)）で導入します。Connections からローカルの Nexus CLI とペアリングするか、別ホストの `nexusctl pair --json true` の QR payload を入力します。
-- **Mobile**: [App Store](https://apps.apple.com/app/id6842094244) または [Google Play](https://play.google.com/store/apps/details?id=com.harukary.nexus) から導入するか、`apps/mobile/`（Expo / React Native）からビルドします。ホストとスマートフォンを同じ Tailscale tailnet に接続し、ホストで `nexusctl pair` を実行して必要に応じて private HTTPS 設定を承認し、アプリで QR コードを読み取ります。
-
-ペアリングにはワンタイムコードを使い、Daemon の管理者トークンを直接入力する必要はありません。許可するディレクトリは `nexusctl project add .` で Project として登録します。
+Terminal やソースからの導入、Linux での実行、コマンドラインでの認証は[セットアップ](docs/setup.md)を参照してください。
 
 ## コマンドラインインターフェース
 

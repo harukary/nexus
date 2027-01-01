@@ -85,9 +85,9 @@ export async function checkRequirements(nodeReq: number | NodeRequirement | null
   return [
     nodeItem,
     installerItem,
-    { id: "agent", label: "An agent CLI", ok: found.length > 0,
-      detail: found.length ? "Found " + found.join(", ") : "Claude Code, Codex, Antigravity or OpenCode",
-      command: "npm install -g @anthropic-ai/claude-code" }
+    // Never blocks the install: the app installs or enables a CLI from Providers.
+    { id: "agent", label: "An agent CLI", ok: true,
+      detail: found.length ? "Found " + found.join(", ") : "None yet. Install one from Providers after setup." }
   ];
 }
 

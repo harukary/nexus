@@ -2,7 +2,7 @@
 
 These are the current specifications and contracts of HARUKARY Nexus. Start with
 [Architecture and product contract](master.md). For installation, see the
-[repository README](../README.md).
+[repository README](../README.md) and [Setup](setup.md).
 
 ## Architecture
 

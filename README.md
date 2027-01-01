@@ -50,88 +50,18 @@ Most multi-agent clients focus on putting chat tabs side by side. Nexus focuses 
 - **Optional tools**: browser, computer, and mobile-device control.
 - **Self-management**: ask an agent to change Nexus settings or its source.
 
-## Requirements
+## Get started
 
-- Git, Node.js 22.13 or later, pnpm 10 or later. A release package runs only on the Node.js major version it was built with (currently 26) and does not need Git
-- At least one supported backend CLI
-- macOS for release packages (Apple Silicon) and the resident (launchd) service; macOS or Linux for running from source in the foreground
-- GitHub CLI (`gh`) to verify a release installer
+You need a Mac with Apple Silicon, Node.js 22.13 or later, and pnpm 10 or later (or npm). To connect a phone, install Tailscale on the Mac and the phone and join the same tailnet.
 
-On first setup, installed CLIs are detected in the order Codex, Claude Code, OpenCode, Antigravity.
+1. **Install Nexus Desktop.** Download it from [the latest release](https://github.com/harukary/nexus/releases/latest), or run `brew install --cask harukary/tap/nexus`.
+2. **Set up this Mac.** Open Settings → Hosts and choose **Set up this Mac**. It installs the Host, starts it and connects the app. You do not need an agent CLI yet.
+3. **Log in from Providers.** Choose **Login** for the agent you use. If its CLI is not on the Mac, choose **Install** first (or **Enable** for a CLI that is installed but turned off), then restart the Host from Settings → Hosts.
+4. **Connect your phone.** Install Nexus Mobile from the [App Store](https://apps.apple.com/app/id6842094244) or [Google Play](https://play.google.com/store/apps/details?id=com.harukary.nexus). On the Mac, run `~/.nexus/bin/nexusctl pair` in Terminal, approve the private HTTPS setup if asked, and scan the QR code in the app.
 
-## Install
+Pairing uses a one-time code; you never enter the daemon's admin token.
 
-### Release package (macOS, Apple Silicon)
-
-The easiest way is Nexus Desktop: download [the app](https://github.com/harukary/nexus/releases/latest), open Settings → Connections, and use **Set up this Mac**. It checks the requirements, installs the Host and connects to it.
-
-To install from Terminal instead:
-
-Download the installer (`runtime-package.mjs`) from the latest [release](https://github.com/harukary/nexus/releases/latest), then run it with a matching Node.js major version and pnpm. It downloads the Host and installs its dependencies from the npm registry, under their own licenses:
-
-```bash
-gh release download vX.Y.Z -R harukary/nexus -p runtime-package.mjs
-gh release verify-asset vX.Y.Z runtime-package.mjs -R harukary/nexus
-node runtime-package.mjs install "$HOME/.nexus" --start true
-```
-
-The first two commands (GitHub CLI) fetch the installer of a chosen release and verify its signed attestation; replace `vX.Y.Z` with that release. The installer itself installs the latest stable release.
-
-A release installation can be updated from the Desktop and Mobile clients after you allow it on the Host machine with `nexusctl config set server.allowRemoteUpdate true` and restart. It is off by default.
-
-### From source, as a service
-
-```bash
-git clone https://github.com/harukary/nexus.git ~/workspace/nexus
-cd ~/workspace/nexus
-bash scripts/install.sh --start true
-```
-
-The installer creates the configuration, a runtime release separate from your checkout, Context, and CLI links, then starts the launchd service. Remote updates are disabled for this method. Stop an existing resident service before updating or moving it locally. A running server does not mean a backend is authenticated.
-
-### From source, in the foreground
-
-```bash
-git clone https://github.com/harukary/nexus.git
-cd nexus
-pnpm install --frozen-lockfile
-pnpm run setup
-```
-
-`pnpm run setup` creates `~/.nexus/.env`, `~/.nexus/.env.secret`, and `~/.nexus/config.jsonc` on first run. Secrets stay in `.env.secret`; existing settings are not overwritten and secrets are not printed. Set `NEXUS_HOME` to use another location.
-
-## Set up
-
-### 1. Authenticate a backend
-
-Log in with the authentication directory dedicated to Nexus. For the default backend, Codex:
-
-```bash
-CODEX_HOME="$HOME/.nexus/.codex" codex login
-```
-
-- Claude Code: `CLAUDE_CONFIG_DIR="$HOME/.nexus/.claude" claude auth login`
-- OpenCode (`@opencode/cli` v2): `OPENCODE_CONFIG="$HOME/.nexus/.config/opencode/opencode.jsonc" opencode auth login`
-
-Change the default with `./bin/nexusctl config set backends.default claude`. Enable another backend by setting `backends.<name>.enabled` to `true`. Set the default Codex or Claude model in the app (provider details, "Default model") or with `backends.<name>.model`; a per-Thread choice takes precedence.
-
-On a running host, `nexusctl backends status` shows which CLIs are installed and enabled. Install a missing one with its official installer through `nexusctl backends install --backend claude --apply`, and enable it with `nexusctl backends enable --backend claude --apply`. Updates are delegated to each CLI's own update command.
-
-Antigravity is disabled by default. Review its ACP permissions (`./bin/nexusctl backends permissions --backend antigravity`), run `./bin/nexusctl config set backends.antigravity.enabled true`, then authenticate on the host with `agy acp --gemini-dir "<nexusHome>/.gemini" --login`. MCP servers can be declared in `${NEXUS_CONTEXT_HOME}/user/config/antigravity/mcp_config.json`. Its terminal sandbox does not isolate file operations of every tool. See the [backend harness contract](docs/backend-harness-contract.md).
-
-### 2. Start and connect a client
-
-After the service installer, check `nexusctl status`. For a source setup, run in the foreground:
-
-```bash
-pnpm build
-pnpm dev
-```
-
-- **Desktop**: install with `brew install --cask harukary/tap/nexus`, download the macOS Apple Silicon app from [Releases](https://github.com/harukary/nexus/releases/latest), or build from `apps/desktop/` (see [Nexus Desktop](apps/desktop/README.md)). Pair with the local Nexus CLI from Connections, or enter the QR payload from `nexusctl pair --json true` for another host.
-- **Mobile**: install from the [App Store](https://apps.apple.com/app/id6842094244) or [Google Play](https://play.google.com/store/apps/details?id=com.harukary.nexus), or build from `apps/mobile/` (Expo / React Native). Connect the host and phone to the same Tailscale tailnet, run `nexusctl pair` on the host, approve the private HTTPS setup if asked, and scan the QR code in the app.
-
-Pairing uses a one-time code; you never enter the daemon's admin token. Register any allowed directory as a Project with `nexusctl project add .`.
+To install from Terminal or from source, to run on Linux, or to sign in from the command line, see [Setup](docs/setup.md).
 
 ## Command-line interfaces
 

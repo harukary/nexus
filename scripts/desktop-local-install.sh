@@ -39,11 +39,6 @@ else
   required="${requirement#exact:}"
   [[ "$(node -p 'process.versions.node.split(".")[0]')" == "$required" ]] || fail "Node.js $required is required."
 fi
-found=false
-for backend in codex claude agy opencode; do
-  if command -v "$backend" >/dev/null 2>&1; then found=true; break; fi
-done
-[[ "$found" == true ]] || fail "Install at least one supported backend CLI first."
 if [[ "${1:-}" == "--check" ]]; then
   printf 'Ready for fresh installation.\n'
   exit 0

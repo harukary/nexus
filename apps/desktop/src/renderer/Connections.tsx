@@ -46,7 +46,7 @@ export function Connections({hosts,onOpenProviders}:{hosts:HostStatus[];onOpenPr
         {!showSetup&&<p className="meta">{local.data?.detected?"Existing Nexus CLI detected. Pair with this installation without changing its settings.":"Connect an existing Nexus installation on this Mac."}</p>}
         {local.isError&&<div className="ui-banner is-error"><AlertTriangle size={15}/><span>Unable to check local installation.</span></div>}
         {showSetup&&<LocalSetup onInstalled={async()=>{await local.refetch();unwrap(await window.nexus.pairLocal(true));await qc.invalidateQueries({queryKey:["hosts"]});setInstalledNow(true);}}/>}
-        {installedNow&&<div role="status" className="ui-banner" style={{marginTop:12,justifyContent:"space-between"}}><span>Host installed and connected. Next, sign in to an agent CLI in Providers.</span>{onOpenProviders&&<button className="primary" onClick={onOpenProviders}>Open Providers</button>}</div>}
+        {installedNow&&<div role="status" className="ui-banner" style={{marginTop:12,justifyContent:"space-between"}}><span>Host installed and connected. Next, open Providers to sign in, installing an agent CLI first if needed.</span>{onOpenProviders&&<button className="primary" onClick={onOpenProviders}>Open Providers</button>}</div>}
       </div>
       <div className="ui-card-footer">
         <div className="ui-card-footer-actions">
