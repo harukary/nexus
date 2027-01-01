@@ -2,8 +2,8 @@
 EXTENDS Naturals, FiniteSets
 CONSTANT Fault
 Processes == {"a","b"}
-Work == {"startupHeartbeat","taskPoll","cronClaim"}
-Phases == {"new","bound","recovered","starting","ready","draining","closed","failed","crashed"}
+Work == {"taskPoll","cronClaim"}
+Phases == {"new","bound","recovered","ready","draining","closed","failed","crashed"}
 VARIABLES owner, phase, pending, recovered, cronStarted, badRecovery, badRearm
 vars == <<owner,phase,pending,recovered,cronStarted,badRecovery,badRearm>>
 
@@ -35,39 +35,35 @@ Recover(p) ==
     /\ badRecovery' = (badRecovery \/ owner # p)
     /\ UNCHANGED <<owner,pending,cronStarted,badRearm>>
 
-\* HostRuntime.activate: synchronous recovery, queue start and accepting
-\* flag precede an asynchronous startup heartbeat. Cron is still stopped.
+\* HostRuntime.activate runs without yielding: queue start, the accepting flag,
+\* the first Task pass and Cron start become visible together.
 Activate(p) ==
     /\ owner = p /\ phase[p] = "recovered"
-    /\ phase' = [phase EXCEPT ![p] = "starting"]
-    /\ pending' = [pending EXCEPT ![p] = {"startupHeartbeat","taskPoll"}]
-    /\ UNCHANGED <<owner,recovered,cronStarted,badRecovery,badRearm>>
+    /\ phase' = [phase EXCEPT ![p] = "ready"]
+    /\ pending' = [pending EXCEPT ![p] = {"taskPoll"}]
+    /\ cronStarted' = cronStarted \cup {p}
+    /\ UNCHANGED <<owner,recovered,badRecovery,badRearm>>
 
-HeartbeatDone(p) ==
-    /\ phase[p] \in {"starting","draining"} /\ "startupHeartbeat" \in pending[p]
-    /\ pending' = [pending EXCEPT ![p] = @ \ {"startupHeartbeat"}]
-    /\ phase' = IF phase[p] = "starting" THEN [phase EXCEPT ![p] = "ready"] ELSE phase
-    /\ cronStarted' = IF phase[p] = "starting" \/ Fault = "rearmAfterStop"
-                      THEN cronStarted \cup {p} ELSE cronStarted
-    /\ badRearm' = (badRearm \/ (phase[p] = "draining" /\ Fault = "rearmAfterStop"))
-    /\ UNCHANGED <<owner,recovered,badRecovery>>
+\* Negative control only: a startup continuation that outlives stop.
+LateStart(p) ==
+    /\ Fault = "rearmAfterStop" /\ phase[p] = "draining"
+    /\ cronStarted' = cronStarted \cup {p} /\ badRearm' = TRUE
+    /\ UNCHANGED <<owner,phase,pending,recovered,badRecovery>>
 
 StartWork(p,w) ==
-    /\ owner = p
+    /\ owner = p /\ phase[p] = "ready"
     /\ w \notin pending[p]
-    /\ IF w = "cronClaim"
-       THEN phase[p] = "ready" /\ p \in cronStarted
-       ELSE w = "taskPoll" /\ phase[p] \in {"starting","ready"}
+    /\ w = "cronClaim" => p \in cronStarted
     /\ pending' = [pending EXCEPT ![p] = @ \cup {w}]
     /\ UNCHANGED <<owner,phase,recovered,cronStarted,badRecovery,badRearm>>
 
 CompleteWork(p,w) ==
-    /\ w \in pending[p] /\ w # "startupHeartbeat"
+    /\ w \in pending[p]
     /\ pending' = [pending EXCEPT ![p] = @ \ {w}]
     /\ UNCHANGED <<owner,phase,recovered,cronStarted,badRecovery,badRearm>>
 
 Stop(p) ==
-    /\ owner = p /\ phase[p] \in {"bound","recovered","starting","ready"}
+    /\ owner = p /\ phase[p] \in {"bound","recovered","ready"}
     /\ phase' = [phase EXCEPT ![p] = "draining"]
     /\ cronStarted' = cronStarted \ {p}
     /\ UNCHANGED <<owner,pending,recovered,badRecovery,badRearm>>
@@ -82,7 +78,7 @@ Release(p) ==
     /\ UNCHANGED <<pending,recovered,cronStarted,badRecovery,badRearm>>
 
 Crash(p) ==
-    /\ owner = p /\ phase[p] \in {"bound","recovered","starting","ready","draining"}
+    /\ owner = p /\ phase[p] \in {"bound","recovered","ready","draining"}
     /\ owner' = "none"
     /\ phase' = [phase EXCEPT ![p] = "crashed"]
     /\ pending' = [pending EXCEPT ![p] = {}]
@@ -90,7 +86,7 @@ Crash(p) ==
     /\ UNCHANGED <<recovered,badRecovery,badRearm>>
 
 Next == \E p \in Processes:
-    Bind(p) \/ BindFailed(p) \/ Recover(p) \/ Activate(p) \/ HeartbeatDone(p)
+    Bind(p) \/ BindFailed(p) \/ Recover(p) \/ Activate(p) \/ LateStart(p)
     \/ Stop(p) \/ Release(p) \/ Crash(p)
     \/ (\E w \in Work: StartWork(p,w) \/ CompleteWork(p,w))
 
@@ -103,9 +99,9 @@ TypeOK ==
 
 OnlyBoundOwnerRecovers == ~badRecovery
 AdmissionOwned == \A p \in Processes:
-    phase[p] \in {"starting","ready"} => owner = p /\ p \in recovered
+    phase[p] = "ready" => owner = p /\ p \in recovered
 GracefulHandoffDrained == \A p \in Processes: phase[p] = "closed" => pending[p] = {}
 NoLateSchedulerStart == ~badRearm /\ \A p \in cronStarted: phase[p] = "ready"
-SingleListener == Cardinality({p \in Processes: phase[p] \in {"bound","recovered","starting","ready","draining"}}) <= 1
+SingleListener == Cardinality({p \in Processes: phase[p] \in {"bound","recovered","ready","draining"}}) <= 1
 
 =============================================================================

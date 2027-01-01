@@ -134,8 +134,8 @@
           "property": "PreserveOtherRegistrations"
         }
       ],
-      "reviewedCommit": "c2d0bfcb0bc683be1de1c0b6270e99672eb1b037",
-      "fingerprint": "9189fbd7a569594429fb932f8fe9d51f5e6215566f271e9f602ae6709f1b0de1"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "41af64e0ebc8dd2f81c385bffd8ec8b15fc76a93ac963d977073453f006e0ace"
     },
     {
       "id": "notification-context",
@@ -300,8 +300,8 @@
           "property": "AtMostOnce"
         }
       ],
-      "reviewedCommit": "693f687aedef9a20b1bc1a18ac45e3acb2642d76",
-      "fingerprint": "c4aea1f0cc5b0652d31c951d918e1b16e5cf540cc990b79300a4ffdfc4b92d14"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "b22abe86d6b7c87e3e66b7cbbb19229ee0f328cfece0ca22434d6bb006b16c14"
     },
     {
       "id": "task-goal",
@@ -367,8 +367,8 @@
           "property": "NoBlockedClaim"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "8200712bc6988b37bbb36038b9572a9c89901e949c52d9fc6d51e354dbcd82b7"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "6f50a39c331fd8af71c434e86a0e5fd0d3791ddff917d4082575607e28d34154"
     },
     {
       "id": "goal-continuation",
@@ -457,8 +457,8 @@
           "property": "NoRecoveryWork"
         }
       ],
-      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
-      "fingerprint": "9450596424629433606b5f2d6955a2efbf157b2d01bd034bc4de5750c45b7afa"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "633732590af219f076e789d67e4bea377b049faad9cd0ebfa005c890f701cae7"
     },
     {
       "id": "goal-request-claim",
@@ -514,8 +514,8 @@
           "property": "RequestReceiptMatch"
         }
       ],
-      "reviewedCommit": "c2d0bfcb0bc683be1de1c0b6270e99672eb1b037",
-      "fingerprint": "81685beed34db762eaa90e86d9c762993532ab66c0caf249fe90c8539dfe7af4"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "8f38932d3c6a1cc24791c6aa5e3a280ce4e261aebbcdb646ef9c698168ad7e3c"
     },
     {
       "id": "goal-idle-admission",
@@ -599,8 +599,8 @@
           "property": "NoIdleWhileWaiting"
         }
       ],
-      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
-      "fingerprint": "c13d9305e9b3ca5dff505c6007786e60a1807f1c480a816c88537bc23c891e71"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "791bd00376603d1b1b3f9690cce360e24b3cd58ffb443c518d8cff162486b9a5"
     },
     {
       "id": "interactions",
@@ -672,8 +672,8 @@
           "property": "NoStaleRevision"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "13f845c8c5dbaefad548bc0b5bb656a4953ad1e383c9374bf5f74a08bed67749"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "b32760e71af72deb9257010c5008f41b3f0c27cc50e17a34f68b21941877e6f2"
     },
     {
       "id": "automation",
@@ -773,8 +773,8 @@
           "property": "NoStaleQueue"
         }
       ],
-      "reviewedCommit": "c2d0bfcb0bc683be1de1c0b6270e99672eb1b037",
-      "fingerprint": "dc30bd9f9f485b84e58cb846d690cd862808bfb9a52e25ecd9cf7f9bb078e77c"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "359d4cee4ab1e35483cdcc36eac3bb882f61ea91d25778fe01bf9f43488668fc"
     },
     {
       "id": "host-lifecycle",
@@ -826,10 +826,6 @@
           "contract": "maintenance and permanent shutdown guard for claims; wait for claimed dispatches, not native completion"
         },
         {
-          "path": "src/runtime/heartbeat-runtime.ts",
-          "contract": "Stop admitting heartbeat work and await an in-flight dispatch before releasing host resources"
-        },
-        {
           "path": "src/server/index.ts",
           "contract": "startup recovery, runtime event evidence and supervised shutdown after rechecking restart ownership"
         },
@@ -861,7 +857,7 @@
         "Native probe may confirm idle, explicitly unavailable or error; the final durable idle and request-owner recheck is one abstract action. Forced restart bypasses drain only when explicitly selected.",
         "Candidate build reserves maintenance while leaving execution admission open. Preparation success synchronously establishes drain and its barrier; preparation failure leaves the old release active. Activation requires an active scheduled update with a verified target. Bind correlates selected release, compiled identity and schedule evidence; only completed service startup settles the update. Failure before readiness is interrupted. Filesystem identity, independent dependency installation and pointer replacement are exercised by isolated runtime-release tests.",
         "No liveness guarantee for native probes, processes or builds. No direct CLI drain-to-restart gap, active provider maintenance or external Git writers.",
-        "This slice models approved restart/update outcomes, not competing bootstrap and scheduler lifetime; listener-ownership separately explores binding, admission, startup heartbeat and graceful handoff. A startup receipt is emitted only after runtime.start returns and shutdown has not begun.",
+        "This slice models approved restart/update outcomes, not competing bootstrap and scheduler lifetime; listener-ownership separately explores binding, admission, service startup and graceful handoff. A startup receipt is emitted only after runtime.start returns and shutdown has not begun.",
         "Fresh official update approval is required before Begin. Same-version updates require explicit opt-in and a different revision (downgrades are refused); non-approval metadata is stripped before pinning approval for apply. A drain failure persists its code with failed operation state; specific reason strings and provider login are outside this model.",
         "Notification capture and usage polling observe state without owning maintenance transitions. The supervisor resolves Node shims to the real executable so the gateway parent is the preflight process, and waits for its log readers after the child exits; gateway descendants do not inherit those log descriptors. Bounded log flushing is outside the model."
       ],
@@ -894,8 +890,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "c2d0bfcb0bc683be1de1c0b6270e99672eb1b037",
-      "fingerprint": "c72d90408b545b249d7f025d06544c05403cb08274d8723b2b6ed3f0d078c321"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "5c1055444cc82bb2504b75485c2dedd8ba07c6424a231af43b68c5450e7f9623"
     },
     {
       "id": "client-sync",
@@ -962,8 +958,8 @@
           "property": "NoStaleCursorReset"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "e4588b50cb1dbe0f3039ae422c9830325d22be57ee9cb297915edd2d63cf1a38"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "437a69b86ba69431c2aa58887048d45b2bb322979b3434ee50c7a2f5a4753eea"
     },
     {
       "id": "worktree",
@@ -1237,8 +1233,8 @@
           }
         }
       ],
-      "reviewedCommit": "693f687aedef9a20b1bc1a18ac45e3acb2642d76",
-      "fingerprint": "7224355a5abca8a101a41cebf9194322c12b18e55305bd5ee5847572a6aaec55"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "f72a135fc588a9fc83b85f5fd3a2ff6c4d06b34a4a144a39c1b3f74441c6d291"
     },
     {
       "id": "worker-composition",
@@ -1383,8 +1379,8 @@
           }
         }
       ],
-      "reviewedCommit": "c2d0bfcb0bc683be1de1c0b6270e99672eb1b037",
-      "fingerprint": "76231bce0b24089506b3a880270274b02659e318d69c554f2dd9695bde08753c"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "4cd79d470f82d091e91006139ce58d834c75b0c5172206a43a5ff98b3a0a631f"
     },
     {
       "id": "legacy-context-migration",
@@ -1506,8 +1502,8 @@
           "property": "NoClosedDispatch"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "fa522ab3bf3f9786d3d4f183d122c4477b945d69ff527f8422fb21e4fe8b5997"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "ba24e34b50d88c8ec69f64feae4f4c74a9503456d13bef3120cb82b47f730e3e"
     },
     {
       "id": "native-fork",
@@ -1588,8 +1584,8 @@
           "property": "ReplayKeepsRestoredSource"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "aa1a5b236e40ce2b1f900b22270ae12acdb74466fd9dad4db4aad2391b8b9bb8"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "d36fd39221e6e968db3f46fff2c347f36f5039afc459389758f59123020cc9b4"
     },
     {
       "id": "fresh-thread",
@@ -1683,13 +1679,13 @@
           "property": "PinMovesOnlyWithArchive"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "0e27d43017ecfb07517fd9795577bae11b83d489694598a0a1e046320401348c"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "423fc6911af479f4f3f29ed4c70a1378759accb34eb5f160e68e3d1e93c3ec4e"
     },
     {
       "id": "listener-ownership",
       "module": "ListenerOwnership.tla",
-      "scope": "Two competing processes, one listener, one lifetime per process, ownership recovery after binding, readiness, startup heartbeat, recurring Task reconciliation, a Cron claim and graceful drain versus deadline exit.",
+      "scope": "Two competing processes, one listener, one lifetime per process, ownership recovery after binding, readiness, recurring Task reconciliation, a Cron claim and graceful drain versus deadline exit.",
       "sources": [
         {
           "path": "src/server/index.ts",
@@ -1697,7 +1693,7 @@
         },
         {
           "path": "src/server/host-runtime.ts",
-          "contract": "Ordinary activate starts queue/poll before async heartbeat; candidate startup is separately fenced in release-handoff. Start guards stopping; stop removes admission, clears timer, awaits owned services and prevents late cron.start."
+          "contract": "Ordinary activate starts queue, the first Task poll and Cron without yielding; candidate startup is separately fenced in release-handoff. Start guards stopping; stop removes admission, clears timer, awaits owned services and prevents late cron.start."
         },
         {
           "path": "src/server/http/app.ts",
@@ -1706,15 +1702,11 @@
         {
           "path": "src/runtime/cron-runtime.ts",
           "contract": "shutdown prevents new claims and waits for owned dispatches; it does not await detached native work."
-        },
-        {
-          "path": "src/runtime/heartbeat-runtime.ts",
-          "contract": "shutdown permanently closes heartbeat scheduling and awaits in-flight dispatch."
         }
       ],
       "assumptions": [
         "Both processes attempt the same exclusive OS listener. A failed bind cannot invoke recoverOwnership. Database ownership before opening the database is independently enforced and explored in release-handoff. Schema migration and shared Context synchronization before binding are outside this model.",
-        "Ordinary startup transitions abstract synchronous recovery and initial service activation; accepting begins before the startup heartbeat finishes, while Cron starts only after it returns and only if still active. Managed candidate startup suppresses startup heartbeat and requires the additional release-handoff receipt. Three representative pending work classes stand for the finite set of promises/owned participants awaited by graceful shutdown; actual HTTP request drain and external resources are tested separately.",
+        "Ordinary startup transitions abstract synchronous recovery and initial service activation; activation does not yield, so admission and Cron start together and no stop interleaves within it. The unsafe-rearm negative control injects a startup continuation that outlives stop. Managed candidate startup requires the additional release-handoff receipt. Two representative pending work classes stand for the finite set of promises/owned participants awaited by graceful shutdown; actual HTTP request drain and external resources are tested separately.",
         "Normal port handoff follows completed or settled shutdown participants. Deadline/abrupt exit removes the process without a graceful completion guarantee; durable uncertainty, detached Task/native effects and the next owner's recovery outcomes are outside this slice. No liveness or external provider guarantee.",
         "The usage alert monitor starts only after runtime.start returns without shutdown, stops rearming and is awaited with the other shutdown participants. Lost-turn notification capture extends the awaited startup reconciliation. Both belong to the abstract awaited work class."
       ],
@@ -1747,8 +1739,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "c2d0bfcb0bc683be1de1c0b6270e99672eb1b037",
-      "fingerprint": "7432d31b3ea6f0f1f1f1b9a8ee727e160affb82189349a52802f0c58b5d6a9e6"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "1416bb222cd6f9fbad25e063d4914daaed1a103ab5be00c794114811a0a57b34"
     },
     {
       "id": "automation-settlement",
@@ -1910,8 +1902,8 @@
           "property": "NoRollbackAfterLaunch"
         }
       ],
-      "reviewedCommit": "c2d0bfcb0bc683be1de1c0b6270e99672eb1b037",
-      "fingerprint": "0a6d2765acb3d17acf254a4f080e07e9012c330783c7cd569c938480a77aabdf"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "c8dde0c7d4faa1ab0e13dd4c1fcfd2b2fc7907434cbe94b513be0d870ba973d5"
     },
     {
       "id": "release-recovery-retention",
@@ -1981,8 +1973,8 @@
           "property": "SafeReclamation"
         }
       ],
-      "reviewedCommit": "c2d0bfcb0bc683be1de1c0b6270e99672eb1b037",
-      "fingerprint": "d9efc3904605f9f477d93eb7df1e62572e4b4e0410fee3b8f6ac1b8625ad751f"
+      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
+      "fingerprint": "41d8a7ddd160d910e1bbc4115a329dbaa1a8557a3f4007fb95578812ce07507d"
     },
     {
       "id": "timeline-navigation",
