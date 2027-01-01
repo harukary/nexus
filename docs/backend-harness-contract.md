@@ -134,6 +134,10 @@ An `uncertain` approval requires recovery only while its turn has not reached a 
 
 ## Bot Home tool profile
 
+`GET /api/bots/:id/home-contents` lists the instructions, Skills and MCP servers the Home loads on its current backend, with each item's source, whether it is on and whether it can be turned off. Items or groups the Host cannot observe have `enabled: null`. `PATCH` on the same path turns one Skill or MCP server on or off.
+
+The stored profile holds `allow` / `deny` lists per kind. The former `orchestrator` preset reads as allowlists (no MCP server; only the `nexus-bots` Skill), and switching an item rewrites that list, so items added later stay off until the profile is cleared.
+
 A Bot's tool profile narrows MCP servers and Skills on its Home turns only; Work Threads and ordinary Threads are never changed. Backends keep their shared authentication and history homes.
 
 | Backend | MCP | Skills | Not covered |

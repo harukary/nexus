@@ -1,9 +1,9 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { BotAgentService, BotAutomationInput } from "../../../bots/agent-service.js";
-import { botHomeToolProfileSchema, normalizeBotHomeToolProfile } from "../../../bots/home-tool-profile.js";
+import { botHomeToolProfileSchema, botToolNameSchema, normalizeBotHomeToolProfile } from "../../../bots/home-tool-profile.js";
 import type { BotService } from "../../../bots/service.js";
-import type { BotRecord } from "../../../bots/types.js";
+import type { BotHomeContents, BotRecord } from "../../../bots/types.js";
 import { WorkTargetError } from "../../../projects/worktrees.js";
 import { cronScheduleSchema, effortSchema } from "../../../runtime/automation-contract.js";
 import { sendJsonWithWeakETag } from "../etag.js";
@@ -135,6 +135,8 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
   notifyChanged: () => void; kickWakes: () => void;
   /** Whether this Host is running scheduled Automations now. */
   cronEnabled?: () => boolean;
+  /** Absent in route-only callers without backends. */
+  describeHome?: (botId: string) => Promise<BotHomeContents>;
 }): void {
   const respond = async (reply: FastifyReply, operation: () => unknown, changed = true) => {
     try {
@@ -256,6 +258,27 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
     const { id } = params.parse(request.params);
     try { return sendJsonWithWeakETag(request, reply, { ...deps.service.detail(id), ...(deps.cronEnabled ? { cronEnabled: deps.cronEnabled() } : {}) }); } catch (error) { return sendError(reply, error); }
   });
+  const { describeHome } = deps;
+  if (describeHome) secured.get("/api/bots/:id/home-contents", async (request, reply) => {
+    const { id } = params.parse(request.params);
+    reply.header("Cache-Control", "private, no-store");
+    try { return await describeHome(id); } catch (error) { return sendError(reply, error); }
+  });
+  secured.patch("/api/bots/:id/home-contents", async (request, reply) => {
+    const { id } = params.parse(request.params);
+    const parsed = z.object({
+      expectedRevision: z.number().int().positive(),
+      kind: z.enum(["skill", "mcp"]),
+      name: botToolNameSchema,
+      enabled: z.boolean()
+    }).strict().safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "invalid_bot_request" });
+    try {
+      const bot = await deps.service.setHomeItem(id, parsed.data);
+      deps.notifyChanged();
+      return { bot: deps.service.publicBot(bot) };
+    } catch (error) { return sendError(reply, error); }
+  });
   secured.get("/api/bots/:id/work-threads", async (request, reply) => {
     const { id } = params.parse(request.params);
     try { return sendJsonWithWeakETag(request, reply, { threads: deps.service.workThreadStates(id) }); } catch (error) { return sendError(reply, error); }
@@ -290,7 +313,7 @@ export function registerBotRoutes(secured: FastifyInstance, deps: {
         ...(body.memoryMd !== undefined ? { memoryMd: body.memoryMd } : {})
       });
       deps.notifyChanged();
-      return { bot: deps.service.publicBot(bot), homeToolCapabilities: deps.service.homeToolCapabilities(bot) };
+      return { bot: deps.service.publicBot(bot) };
     } catch (error) { return sendError(reply, error); }
   });
 }

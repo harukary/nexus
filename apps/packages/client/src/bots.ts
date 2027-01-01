@@ -17,39 +17,110 @@ export interface BotHomeToolProfile {
   skills?: BotToolFilter;
 }
 
-export type BotHomeMcpControlLevel = "full" | "per_server" | "shared_only" | "partial" | "unsupported";
-export type BotHomeSkillControlLevel = "full" | "partial" | "disable_all" | "unsupported";
+export type BotHomeItemKind = "instructions" | "skill" | "mcp";
+export type BotHomeItemSource = "shared" | "bot" | "project" | "builtin" | "external";
+export type BotHomeItemLock =
+  | "instructions" | "bot_skill" | "plugin" | "project" | "unfilterable"
+  | "host_disabled" | "codex_apps" | "name_unsupported" | "shadowed" | "unobserved";
+export type BotHomeItemNote = "first_input" | "connectors_not_listable" | "definitions_may_remain";
+export type BotHomeApplies = "next_turn" | "next_session";
 export type BotHomeToolBackend = "codex" | "claude" | "opencode" | "antigravity";
 
-export interface BotHomeToolBackendCapability {
-  backend: BotHomeToolBackend;
-  mcpControl: BotHomeMcpControlLevel;
-  skillControl: BotHomeSkillControlLevel;
-  appliesOn: "next_turn" | "next_session";
-  note: string;
+export interface BotHomeItem {
+  kind: BotHomeItemKind;
+  /** Null stands for a group the Host cannot enumerate. */
+  name: string | null;
+  source: BotHomeItemSource;
+  /** Null when the Host cannot tell whether it is loaded. */
+  enabled: boolean | null;
+  canTurnOff: boolean;
+  lock?: BotHomeItemLock;
+  note?: BotHomeItemNote;
 }
 
-export interface BotHomeToolCapabilities {
+/** What the Bot's Home loads on its current backend. */
+export interface BotHomeContents {
   homeBackend: BotHomeToolBackend | null;
-  backends: Record<BotHomeToolBackend, BotHomeToolBackendCapability>;
+  appliesOn: { skill: BotHomeApplies; mcp: BotHomeApplies } | null;
+  /** False while an allowlist is in effect: items added later start off. */
+  newItemsEnabled: { skill: boolean; mcp: boolean };
+  items: BotHomeItem[];
 }
 
-export function botHomeToolProfilePreset(bot: Pick<Bot, "homeToolProfile">): BotHomeToolProfilePreset {
-  return bot.homeToolProfile?.profile ?? "standard";
+export interface BotHomeItemPatch {
+  expectedRevision: number;
+  kind: "skill" | "mcp";
+  name: string;
+  enabled: boolean;
 }
 
-export function botHomeToolControlLabel(
-  level: BotHomeMcpControlLevel | BotHomeSkillControlLevel,
-  japanese = false
-): string {
-  switch (level) {
-    case "full": return japanese ? "完全制御" : "full";
-    case "per_server": return japanese ? "サーバー単位" : "per-server";
-    case "shared_only": return japanese ? "共有MCPのみ" : "shared MCP only";
-    case "disable_all": return japanese ? "全無効化のみ" : "disable all only";
-    case "partial": return japanese ? "一部のみ" : "partial";
-    case "unsupported": return japanese ? "未対応" : "unsupported";
-  }
+/** Desktop and Mobile render the same sections, rows and wording. */
+export function botHomeSections(contents: BotHomeContents, japanese = false) {
+  const titles: Record<BotHomeItemKind, string> = japanese
+    ? { instructions: "指示", skill: "Skill", mcp: "MCP サーバー" }
+    : { instructions: "Instructions", skill: "Skills", mcp: "MCP servers" };
+  return (["instructions", "skill", "mcp"] as const).map(kind => {
+    const applies = kind === "instructions" ? undefined : contents.appliesOn?.[kind];
+    return {
+      kind,
+      title: titles[kind],
+      applies: applies === "next_turn"
+        ? japanese ? "変更は次のターンから反映されます。" : "Changes apply from the next turn."
+        : applies === "next_session"
+          ? japanese ? "変更は次の新しいセッションから反映されます（すぐ反映するには Refresh）。" : "Changes apply to the next new session (Refresh to apply now)."
+          : null,
+      newItemsOff: kind !== "instructions" && !contents.newItemsEnabled[kind]
+        ? japanese ? "今後追加される項目はオフで始まります。" : "Items added later start off."
+        : null,
+      rows: contents.items.filter(item => item.kind === kind).map(item => ({
+        item,
+        key: `${item.kind}:${item.source}:${item.name ?? ""}`,
+        title: botHomeItemTitle(item, japanese),
+        detail: botHomeItemDetail(item, japanese)
+      }))
+    };
+  });
+}
+
+const HOME_SOURCES: Record<BotHomeItemSource, [string, string]> = {
+  shared: ["共有", "Shared"], bot: ["Bot", "Bot"], project: ["プロジェクト", "Project"],
+  builtin: ["組み込み", "Built-in"], external: ["外部", "External"]
+};
+
+const HOME_LOCKS: Record<BotHomeItemLock, [string, string]> = {
+  instructions: ["オフにできません", "Cannot be turned off"],
+  bot_skill: ["Bot 自身の Skill はオフにできません", "A Bot's own Skill cannot be turned off"],
+  plugin: ["プラグインの Skill はオフにできません", "Plugin Skills cannot be turned off"],
+  project: ["ここからは切り替えられません", "Cannot be changed here"],
+  unfilterable: ["オフにできません", "Cannot be turned off"],
+  host_disabled: ["Host の設定で無効です", "Disabled in Host settings"],
+  codex_apps: ["オフにできません", "Cannot be turned off"],
+  name_unsupported: ["この名前は切り替えられません", "This name cannot be switched"],
+  shadowed: ["同名の共有 Skill が優先されます", "A shared Skill with the same name takes precedence"],
+  unobserved: ["Host から一覧を確認できません", "The Host cannot list these"]
+};
+
+const HOME_NOTES: Record<BotHomeItemNote, [string, string]> = {
+  first_input: ["新しいセッションの最初の入力で渡します", "Sent with the first input of a new session"],
+  connectors_not_listable: ["接続中のコネクタは一覧できません", "Connected connectors cannot be listed"],
+  definitions_may_remain: ["オフでも定義がコンテキストに残る場合があります", "Definitions may stay in context when off"]
+};
+
+export function botHomeItemTitle(item: BotHomeItem, japanese = false): string {
+  if (item.name === null) return japanese ? "一覧できない項目" : "Unlisted items";
+  return item.kind === "mcp" && item.note === "connectors_not_listable"
+    ? japanese ? "claude.ai コネクタ" : "claude.ai connectors"
+    : item.name;
+}
+
+export function botHomeItemDetail(item: BotHomeItem, japanese = false): string {
+  const index = japanese ? 0 : 1;
+  return [
+    HOME_SOURCES[item.source][index],
+    item.enabled === null ? japanese ? "状態は不明" : "State unknown" : item.enabled ? japanese ? "オン" : "On" : japanese ? "オフ" : "Off",
+    ...(item.lock ? [HOME_LOCKS[item.lock][index]] : []),
+    ...(item.note ? [HOME_NOTES[item.note][index]] : [])
+  ].join(" · ");
 }
 
 export interface Bot {
@@ -177,8 +248,6 @@ export interface BotWorkThread {
 
 export interface BotDetail {
   bot: Bot;
-  /** Honest backend capability report for Home tool profiles. Absent on older Hosts. */
-  homeToolCapabilities?: BotHomeToolCapabilities;
   agentsMd: string | null;
   memoryMd: string | null;
   /** The latest MEMORY.md edit by the Bot, while it can still be undone. Absent on older Hosts. */

@@ -384,6 +384,15 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
       for(const key of ["agentsMd","memoryMd"])if(value[key]!==undefined&&(typeof value[key]!=="string"||(value[key] as string).length>65_536))throw new Error("Invalid Bot file.");
       return client.updateBot(text(id,128),raw);
     },
+    getBotHomeContents: id => client.getBotHomeContents(text(id,128)),
+    setBotHomeItem: (id, raw) => {
+      const value=object(raw);
+      keys(value,["expectedRevision","kind","name","enabled"]);
+      number(value.expectedRevision);
+      text(value.name,128);
+      if((value.kind!=="skill"&&value.kind!=="mcp")||typeof value.enabled!=="boolean")throw new Error("Invalid Home item.");
+      return client.setBotHomeItem(text(id,128),raw);
+    },
     pauseBot: id => client.pauseBot(text(id,128)),
     resumeBot: id => client.resumeBot(text(id,128)),
     stopAllBot: id => client.stopAllBot(text(id,128)),

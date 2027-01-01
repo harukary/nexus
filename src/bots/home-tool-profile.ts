@@ -8,8 +8,6 @@ import { nativeConfig, nativeServers } from "../context/shared-mcp.js";
 import { assertSyncPathWithinRoot } from "../context/sync-tree.js";
 import { projectAntigravityHomeTools } from "./antigravity-home-tools.js";
 import type {
-  BotHomeToolBackendCapability,
-  BotHomeToolCapabilities,
   BotHomeToolProfile,
   BotRecord,
   BotToolFilter
@@ -25,7 +23,7 @@ const ORCHESTRATOR_DEFAULT_SKILLS = ["nexus-bots"] as const;
 
 export const DEFAULT_BOT_HOME_TOOL_PROFILE: BotHomeToolProfile = { profile: "standard" };
 
-const toolNameSchema = z
+export const botToolNameSchema = z
   .string()
   .trim()
   .min(1)
@@ -37,8 +35,8 @@ const toolNameSchema = z
 
 export const botToolFilterSchema = z
   .object({
-    allow: z.array(toolNameSchema).max(100).optional(),
-    deny: z.array(toolNameSchema).max(100).optional()
+    allow: z.array(botToolNameSchema).max(100).optional(),
+    deny: z.array(botToolNameSchema).max(100).optional()
   })
   .strict();
 
@@ -114,56 +112,13 @@ export function parseBotHomeToolProfileJson(raw: unknown): BotHomeToolProfile {
   }
 }
 
-const BACKEND_HOME_TOOL_CAPABILITIES: Record<BackendKind, BotHomeToolBackendCapability> = {
-  claude: {
-    backend: "claude",
-    mcpControl: "full",
-    skillControl: "partial",
-    appliesOn: "next_turn",
-    note: "MCP uses --strict-mcp-config with a Bot-isolated config; excluded Skills are turned off with skillOverrides. Plugin Skills cannot be turned off, and Skill lists already in a session's history remain until you refresh Bot Home."
-  },
-  codex: {
-    backend: "codex",
-    mcpControl: "per_server",
-    skillControl: "full",
-    appliesOn: "next_session",
-    note: "Disables excluded MCP servers and Skills through the Home session config, on new sessions and when a session is reloaded after a Host restart. Codex Apps (features.apps) is not controlled here."
-  },
-  antigravity: {
-    backend: "antigravity",
-    mcpControl: "partial",
-    skillControl: "partial",
-    appliesOn: "next_session",
-    note: "Filters managed Nexus MCP servers and Skills with files in the Bot Home. Builtins and additional configuration installed in the Nexus Antigravity directory or the working directory can still be available."
-  },
-  opencode: {
-    backend: "opencode",
-    mcpControl: "per_server",
-    skillControl: "full",
-    appliesOn: "next_session",
-    note: "Refreshes Skill permission rules before Home turns. When a Home session starts, MCP rules deny excluded configured servers by tool prefix (MCP schema token reduction unverified)."
-  }
-};
-
-export function getBotHomeToolCapabilities(homeBackend: BackendKind | null): BotHomeToolCapabilities {
-  return {
-    homeBackend,
-    backends: {
-      claude: { ...BACKEND_HOME_TOOL_CAPABILITIES.claude },
-      codex: { ...BACKEND_HOME_TOOL_CAPABILITIES.codex },
-      antigravity: { ...BACKEND_HOME_TOOL_CAPABILITIES.antigravity },
-      opencode: { ...BACKEND_HOME_TOOL_CAPABILITIES.opencode }
-    }
-  };
-}
-
-function isAllowedByFilter(name: string, filter: BotToolFilter): boolean {
+export function isAllowedByFilter(name: string, filter: BotToolFilter): boolean {
   if (filter.deny?.includes(name)) return false;
   if (filter.allow !== undefined) return filter.allow.includes(name);
   return true;
 }
 
-function effectiveFilters(profile: BotHomeToolProfile): { mcp?: BotToolFilter; skills?: BotToolFilter } {
+export function effectiveFilters(profile: BotHomeToolProfile): { mcp?: BotToolFilter; skills?: BotToolFilter } {
   const normalized = normalizeBotHomeToolProfile(profile);
   if (normalized.profile === "standard") {
     return {
@@ -195,6 +150,37 @@ function readNativeMcpEntriesSafe(backend: "codex" | "claude" | "opencode", home
   } catch {
     return {};
   }
+}
+
+/**
+ * Turns one Skill or MCP server on or off. A list that already works as an
+ * allowlist (including the Orchestrator defaults) stays an allowlist, so items
+ * added later remain off and existing narrowing is never dropped.
+ */
+export function setBotHomeToolItem(
+  profile: BotHomeToolProfile,
+  kind: "skill" | "mcp",
+  name: string,
+  enabled: boolean
+): BotHomeToolProfile {
+  const filters = effectiveFilters(profile);
+  const key = kind === "skill" ? "skills" : "mcp";
+  const filter = filters[key] ?? {};
+  const without = (names: readonly string[] = []) => names.filter((item) => item !== name);
+  filters[key] = filter.allow !== undefined
+    ? { allow: enabled ? [...without(filter.allow), name] : without(filter.allow), deny: without(filter.deny) }
+    : { deny: enabled ? without(filter.deny) : [...without(filter.deny), name] };
+  return normalizeBotHomeToolProfile({ profile: profile.profile, ...filters });
+}
+
+/** Deny or allow entry that stands for every claude.ai account connector. */
+export const CLAUDE_CONNECTORS_NAME = "claude_ai";
+
+export function claudeConnectorsAllowed(filter: BotToolFilter | undefined): boolean {
+  if (!filter) return true;
+  if (filter.deny?.includes(CLAUDE_CONNECTORS_NAME)) return false;
+  return filter.allow === undefined
+    || filter.allow.some((name) => name === CLAUDE_CONNECTORS_NAME || name.startsWith(`${CLAUDE_CONNECTORS_NAME}_`));
 }
 
 export function botProfileRuntimeDir(nexusHome: string, slug: string): string {
@@ -272,11 +258,9 @@ export function resolveBotHomeToolOverrides(
     }
     const configPath = projectClaudeBotMcpConfig(input.nexusHome, input.bot.slug, filtered);
     const disallowed: string[] = [];
-    if (mcpFilter.allow !== undefined && !mcpFilter.allow.some((name) => name.startsWith("claude_ai_"))) {
-      disallowed.push("mcp__claude_ai_*");
-    }
+    if (!claudeConnectorsAllowed(mcpFilter)) disallowed.push("mcp__claude_ai_*");
     for (const denied of mcpFilter.deny ?? []) {
-      disallowed.push(`mcp__${denied}__*`);
+      if (denied !== CLAUDE_CONNECTORS_NAME) disallowed.push(`mcp__${denied}__*`);
     }
     const disallowedTools = dedupe(disallowed);
     return {
@@ -309,9 +293,8 @@ export function resolveBotHomeToolOverrides(
     for (const name of Object.keys(entries)) {
       if (!isAllowedByFilter(name, mcpFilter)) disabled.add(name);
     }
-    for (const name of mcpFilter.deny ?? []) {
-      disabled.add(name);
-    }
+    // Codex rejects the whole session when an override names a server its config does not define,
+    // so deny entries saved for another backend are left out.
     const disabledServers = [...disabled]
       .filter((name) => CODEX_SERVER_KEY_RE.test(name) && !RESERVED_KEYS.has(name))
       .sort((a, b) => a.localeCompare(b));

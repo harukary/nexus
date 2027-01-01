@@ -2048,18 +2048,36 @@ export class OpencodeClient implements AgentConversationClient {
     }
   }
 
+  /** Skills a session in this directory can load. Rejects while the native catalog is not ready. */
+  async listRuntimeSkills(input: { directory: string; botHome?: string }): Promise<Array<{ name: string; path: string; enabled: boolean }>> {
+    const [rules, catalog] = [
+      await this.isolatedSkillPermissions(input.directory, this.defaultAgent, [], input.botHome),
+      skillCatalogSchema.parse(await this.request("/skill", { method: "GET", directory: input.directory }))
+    ];
+    if (!catalog.length) throw new Error("opencode skill catalog unavailable");
+    const personal = this.personalSkillRoots();
+    const allowed = new Set(rules.filter((rule) => rule.action === "skill" && rule.effect !== "deny").map((rule) => rule.resource));
+    return catalog
+      .filter((skill) => !(this.opts.isolatePersonalSkills && path.isAbsolute(skill.path) && personal.some((root) => isWithinRoot(root, skill.path))))
+      .map((skill) => ({ name: skill.id, path: skill.path, enabled: allowed.has(skill.id) }));
+  }
+
+  private personalSkillRoots(): string[] {
+    const home = path.resolve(this.opts.env.HOME || os.homedir());
+    return [...new Set([home, fs.realpathSync.native(home)])].flatMap((root) => [
+      path.join(root, ".agents", "skills"),
+      path.join(root, ".claude", "skills"),
+      path.join(root, ".claude", "commands")
+    ]);
+  }
+
   private async isolatedSkillPermissions(
     directory: string, agentId: string, rules: OpencodePermissionRule[], botHome?: string
   ): Promise<OpencodePermissionRule[]> {
     // The resident server can return empty catalogs while it initializes this cwd.
     const own = botHome && path.join(botHome, ".agents", "skills");
     const ownNames = own ? skillDirectoryNames(own) : [];
-    const home = path.resolve(this.opts.env.HOME || os.homedir());
-    const personal = [...new Set([home, fs.realpathSync.native(home)])].flatMap((root) => [
-      path.join(root, ".agents", "skills"),
-      path.join(root, ".claude", "skills"),
-      path.join(root, ".claude", "commands")
-    ]);
+    const personal = this.personalSkillRoots();
     for (let attempt = 0; attempt < AGENT_LIST_ATTEMPTS; attempt += 1) {
       if (attempt) await new Promise((resolve) => setTimeout(resolve, AGENT_LIST_RETRY_MS));
       const agents = agentPermissionsSchema.parse(await this.request("/agent", { method: "GET", directory }));

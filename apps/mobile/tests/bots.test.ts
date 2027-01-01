@@ -4,8 +4,7 @@ import { NexusApiClient } from "@nexus/client/client";
 import {
   botAutomationLiveness,
   botListBadge, botListRows, currentBotSummary, type BotSummary,
-  botHomeToolControlLabel,
-  botHomeToolProfilePreset,
+  botHomeSections,
   botNeedsYouText,
   botWorkRows,
   orderBots,
@@ -73,14 +72,24 @@ describe("Bot client", () => {
     expect(result.bot).toMatchObject({ name: "Nova", isLeader: true, homeConversationId: "home" });
   });
 
-  it("sends homeToolProfile updates and falls back to standard on older Hosts", async () => {
-    const { api, calls } = client({ bot: { id: "b", homeToolProfile: { profile: "orchestrator" } } });
-    await api.updateBot("b", { expectedRevision: 3, homeToolProfile: { profile: "orchestrator" } });
-    expect(calls()).toEqual([["PATCH", "/api/bots/b", { expectedRevision: 3, homeToolProfile: { profile: "orchestrator" } }]]);
-    expect(botHomeToolProfilePreset({})).toBe("standard");
-    expect(botHomeToolProfilePreset({ homeToolProfile: { profile: "orchestrator" } })).toBe("orchestrator");
-    expect(botHomeToolControlLabel("per_server")).toBe("per-server");
-    expect(botHomeToolControlLabel("shared_only", true)).toBe("共有MCPのみ");
+  it("reads and switches Home items, and reports older Hosts as unsupported", async () => {
+    const { api, calls } = client({ bot: { id: "b" } });
+    await api.getBotHomeContents("b");
+    await api.setBotHomeItem("b", { expectedRevision: 3, kind: "skill", name: "writer", enabled: false });
+    expect(calls()).toEqual([["GET", "/api/bots/b/home-contents", undefined],
+      ["PATCH", "/api/bots/b/home-contents", { expectedRevision: 3, kind: "skill", name: "writer", enabled: false }]]);
+  });
+
+  it("labels unknown and locked Home items", () => {
+    const [instructions, skills, mcp] = botHomeSections({
+      homeBackend: "codex", appliesOn: { skill: "next_session", mcp: "next_session" }, newItemsEnabled: { skill: false, mcp: true },
+      items: [{ kind: "skill", name: null, source: "builtin", enabled: null, canTurnOff: false, lock: "unobserved" },
+        { kind: "mcp", name: "Codex Apps", source: "external", enabled: null, canTurnOff: false, lock: "codex_apps" }]
+    });
+    expect(instructions!.rows).toEqual([]);
+    expect(skills).toMatchObject({ applies: expect.stringContaining("next new session"), newItemsOff: expect.any(String) });
+    expect(skills!.rows[0]).toMatchObject({ title: "Unlisted items", detail: "Built-in · State unknown · The Host cannot list these" });
+    expect(mcp!.rows[0]!.detail).toBe("External · State unknown · Cannot be turned off");
   });
 
   it("asks the Host to narrow Needs you to one Bot", async () => {

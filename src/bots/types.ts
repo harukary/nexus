@@ -16,20 +16,34 @@ export interface BotHomeToolProfile {
   skills?: BotToolFilter;
 }
 
-export type BotHomeMcpControlLevel = "full" | "per_server" | "shared_only" | "partial" | "unsupported";
-export type BotHomeSkillControlLevel = "full" | "partial" | "disable_all" | "unsupported";
+export type BotHomeItemKind = "instructions" | "skill" | "mcp";
+export type BotHomeItemSource = "shared" | "bot" | "project" | "builtin" | "external";
+/** Why an item cannot be turned on or off from Bot settings. */
+export type BotHomeItemLock =
+  | "instructions" | "bot_skill" | "plugin" | "project" | "unfilterable"
+  | "host_disabled" | "codex_apps" | "name_unsupported" | "shadowed" | "unobserved";
+export type BotHomeItemNote = "first_input" | "connectors_not_listable" | "definitions_may_remain";
+export type BotHomeApplies = "next_turn" | "next_session";
 
-export interface BotHomeToolBackendCapability {
-  backend: "codex" | "claude" | "opencode" | "antigravity";
-  mcpControl: BotHomeMcpControlLevel;
-  skillControl: BotHomeSkillControlLevel;
-  appliesOn: "next_turn" | "next_session";
-  note: string;
+export interface BotHomeItem {
+  kind: BotHomeItemKind;
+  /** Null stands for a group the Host cannot enumerate. */
+  name: string | null;
+  source: BotHomeItemSource;
+  /** Null when the Host cannot tell whether it is loaded. */
+  enabled: boolean | null;
+  canTurnOff: boolean;
+  lock?: BotHomeItemLock;
+  note?: BotHomeItemNote;
 }
 
-export interface BotHomeToolCapabilities {
+export interface BotHomeContents {
   homeBackend: "codex" | "claude" | "opencode" | "antigravity" | null;
-  backends: Record<"codex" | "claude" | "opencode" | "antigravity", BotHomeToolBackendCapability>;
+  /** When a toggle takes effect. Null without a Home backend. */
+  appliesOn: { skill: BotHomeApplies; mcp: BotHomeApplies } | null;
+  /** False while an allowlist is in effect: items added later start off. */
+  newItemsEnabled: { skill: boolean; mcp: boolean };
+  items: BotHomeItem[];
 }
 
 /** When the person last looked, and whether clock-only scheduled work is resting. */

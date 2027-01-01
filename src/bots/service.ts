@@ -5,10 +5,10 @@ import type { SqliteStore, ConversationRecord, CronJobEntry } from "../storage/s
 import { validateAutomationAgent } from "../runtime/automation-contract.js";
 import { cronJobConfigVersion } from "../runtime/automation-definition.js";
 import { assertBotFileSize, initializeBotFiles, readBotFile, writeBotFile } from "./files.js";
-import { getBotHomeToolCapabilities, normalizeBotHomeToolProfile } from "./home-tool-profile.js";
+import { normalizeBotHomeToolProfile, setBotHomeToolItem } from "./home-tool-profile.js";
 import { settleMemoryTurn, undoableMemoryChange, undoMemoryChange } from "./memory-undo.js";
 import { botHomeDir, ensureBotHomeDir } from "./paths.js";
-import type { BotHomeSeed, BotHomeToolCapabilities, BotHomeToolProfile, BotNoticeRecord, BotNoticeScope, BotRecord } from "./types.js";
+import type { BotHomeSeed, BotHomeToolProfile, BotNoticeRecord, BotNoticeScope, BotRecord } from "./types.js";
 import { botWorkState } from "./work-state.js";
 
 interface NeedsYouBase {
@@ -369,11 +369,22 @@ export class BotService {
     });
   }
 
-  homeToolCapabilities(bot: Pick<BotRecord, "homeConversationId">): BotHomeToolCapabilities {
-    const homeBackend = bot.homeConversationId && this.deps.resolveHomeBackend
+  /** The Home's current backend, or null while there is no Home. */
+  homeBackend(botId: string): { bot: BotRecord; backend: BackendKind | null } {
+    const bot = this.require(botId);
+    const backend = bot.homeConversationId && this.deps.resolveHomeBackend
       ? this.deps.resolveHomeBackend(bot.homeConversationId)
       : null;
-    return getBotHomeToolCapabilities(homeBackend);
+    return { bot, backend };
+  }
+
+  /** The revision check makes this a no-overwrite change of one item. */
+  setHomeItem(botId: string, input: { expectedRevision: number; kind: "skill" | "mcp"; name: string; enabled: boolean }): Promise<BotRecord> {
+    const bot = this.require(botId);
+    return this.update(botId, {
+      expectedRevision: input.expectedRevision,
+      homeToolProfile: setBotHomeToolItem(bot.homeToolProfile, input.kind, input.name, input.enabled)
+    });
   }
 
   detail(botId: string) {
@@ -384,7 +395,6 @@ export class BotService {
     return {
       memoryUndo: change ? { changedAt: change.changedAt, afterHash: change.afterHash, canUndo: true as const } : null,
       bot: this.publicBot(bot),
-      homeToolCapabilities: this.homeToolCapabilities(bot),
       agentsMd: readBotFile(contextHome, bot.slug, "AGENTS.md"),
       memoryMd: readBotFile(contextHome, bot.slug, "MEMORY.md"),
       workThreads: this.listWorkThreads(bot.id),

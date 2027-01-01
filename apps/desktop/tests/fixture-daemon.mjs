@@ -230,6 +230,8 @@ async function create(name) {
     }
   }
   if(process.env.NEXUS_BOTS_FIXTURE==="1"){
+    fs.mkdirSync(ctx.env.CODEX_HOME,{recursive:true});
+    fs.appendFileSync(path.join(ctx.env.CODEX_HOME,"config.toml"),'\n[mcp_servers.fixture-docs]\ncommand = "true"\n');
     const [bot]=(await ctx.app.inject({method:"GET",url:"/api/bots",headers})).json().bots;
     ctx.store.bots.createNotice({id:"ask_fixture",botId:bot.id,kind:"ask",topicKey:"fixture-top-page",text:"Publish the new top page?",scope:"once",optionsJson:JSON.stringify(["Publish","Keep the old page"])});
     const linked=(await ctx.app.inject({method:"POST",url:"/api/conversations",headers,payload:{title:name+" report target",projectId}})).json().conversationId;

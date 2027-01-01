@@ -562,7 +562,21 @@ export class NexusApiClient {
       throw error;
     }
   }
-  updateBot(id: string, patch: import("./bots").BotPatch): Promise<{ bot: import("./bots").Bot; homeToolCapabilities?: import("./bots").BotHomeToolCapabilities }> {
+  /** `null` when the Host predates this route. A paired device gets 403 there instead of 404. */
+  async getBotHomeContents(id: string, signal?: AbortSignal): Promise<import("./bots").BotHomeContents | null> {
+    try {
+      // Reading the native Skill catalog can start a backend process.
+      return await this.request("GET", this.botEndpoint(id, "/home-contents"), { signal, timeoutMs: 60_000 });
+    } catch (error) {
+      if (error instanceof NexusApiError && (error.code === "device_scope_forbidden"
+        || error.kind === "not_found" && error.code !== "bot_not_found")) return null;
+      throw error;
+    }
+  }
+  setBotHomeItem(id: string, patch: import("./bots").BotHomeItemPatch): Promise<{ bot: import("./bots").Bot }> {
+    return this.request("PATCH", this.botEndpoint(id, "/home-contents"), { body: patch });
+  }
+  updateBot(id: string, patch: import("./bots").BotPatch): Promise<{ bot: import("./bots").Bot }> {
     return this.request("PATCH", this.botEndpoint(id), { body: patch });
   }
   pauseBot(id: string): Promise<{ bot: import("./bots").Bot }> {

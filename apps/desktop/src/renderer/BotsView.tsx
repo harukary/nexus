@@ -2,8 +2,8 @@ import {useEffect,useRef,useState,type ReactNode} from "react";
 import {useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
 import {ArrowUpRight,Bell,BellOff,Bot,CircleAlert,Layers,Pin,PinOff,Plus,X} from "lucide-react";
 import {
-  BOT_NEEDS_YOU_LABELS,botAgo,botAutomationLiveness,botCreationPrompt,botHomeToolControlLabel,botHomeToolProfilePreset,botNeedsYouText,botNoticeText,botWorkRows,botListBadge,botListRows,botListTime,currentBotSummary,selectedBot,
-  type BotAutomation,type BotDetail,type BotHomeToolBackend,type BotHomeToolProfile,type BotHomeToolProfilePreset,type BotNeedsYouItem,type BotSummary,type BotWorkRow
+  BOT_NEEDS_YOU_LABELS,botAgo,botAutomationLiveness,botCreationPrompt,botHomeSections,botNeedsYouText,botNoticeText,botWorkRows,botListBadge,botListRows,botListTime,currentBotSummary,selectedBot,
+  type BotAutomation,type BotDetail,type BotNeedsYouItem,type BotSummary,type BotWorkRow
 } from "@nexus/client/bots";
 import { scheduleLabel } from "@nexus/client/scheduledTasks";
 import type { ScheduledTask } from "@nexus/client/types";
@@ -217,6 +217,36 @@ function FileEditor({host,detail,field,title}:{host:HostStatus;detail:BotDetail;
   </section>;
 }
 
+function HomeContents({host,detail}:{host:HostStatus;detail:BotDetail}){
+  const bot=detail.bot;
+  const action=useBotAction(host);
+  const contents=useQuery({queryKey:[...botsKey(host),"home-contents",bot.id,bot.homeConversationId],enabled:host.state==="connected",retry:false,
+    queryFn:()=>window.nexus.call(host.serverId,"getBotHomeContents",bot.id).then(unwrap)});
+  const data=contents.data;
+  const narrowed=data&&(!data.newItemsEnabled.skill||!data.newItemsEnabled.mcp||data.items.some(item=>item.canTurnOff&&item.enabled===false));
+  return <>
+    <h2>Loaded by Home</h2>
+    <p className="meta">{data?.homeBackend?"On "+data.homeBackend+". ":""}Switches affect this Bot's Home only, not its work Threads.</p>
+    {contents.isPending&&<p className="meta" role="status">Loading…</p>}
+    {contents.isError&&<p className="error" role="alert">Could not load the list. <button className="secondary" onClick={()=>void contents.refetch()}>Retry</button></p>}
+    {data===null&&<p className="meta">Update the Host to see this list.</p>}
+    {data&&botHomeSections(data).map(section=><div className="ui-card bots-card" key={section.kind} role="group" aria-label={section.title}>
+      <strong>{section.title}</strong>
+      {section.applies&&<p className="meta">{section.applies}</p>}
+      {section.newItemsOff&&<p className="meta">{section.newItemsOff}</p>}
+      {!section.rows.length&&<p className="meta">None</p>}
+      {section.rows.map(({item,key,title,detail:description})=>item.canTurnOff&&item.name!==null&&item.kind!=="instructions"
+        ?<label key={key}><input type="checkbox" checked={item.enabled===true} disabled={action.busy}
+          onChange={e=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"setBotHomeItem",bot.id,
+            {expectedRevision:bot.revision,kind:item.kind as "skill"|"mcp",name:item.name!,enabled:e.target.checked})))}/> {title} <span className="meta">— {description}</span></label>
+        :<p key={key}>{title} <span className="meta">— {description}</span></p>)}
+    </div>)}
+    {narrowed&&<div className="inline-actions"><button className="secondary" disabled={action.busy}
+      onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,"updateBot",bot.id,{expectedRevision:bot.revision,homeToolProfile:null})))}>Turn everything on</button></div>}
+    {action.error&&<p className="error" role="alert">{action.error}</p>}
+  </>;
+}
+
 function Setup({host,detail,deleted}:{host:HostStatus;detail:BotDetail;deleted:()=>void}){
   const bot=detail.bot;
   const action=useBotAction(host);
@@ -225,10 +255,7 @@ function Setup({host,detail,deleted}:{host:HostStatus;detail:BotDetail;deleted:(
   const [confirm,setConfirm]=useState<{title:string;message:string;run:()=>Promise<unknown>}|null>(null);
   const [notice,setNotice]=useState("");
   const partial=(failed:number)=>setNotice(failed?failed+" items could not be stopped or archived. Run it again.":"");
-  const update=(patch:{name?:string;projectIds?:string[]|null;homeToolProfile?:BotHomeToolProfile|null})=>action.run(async()=>unwrap(await window.nexus.call(host.serverId,"updateBot",bot.id,{expectedRevision:bot.revision,...patch})));
-  const toolPreset=botHomeToolProfilePreset(bot);
-  const capabilities=detail.homeToolCapabilities;
-  const capabilityOrder:BotHomeToolBackend[]=["claude","codex","antigravity","opencode"];
+  const update=(patch:{name?:string;projectIds?:string[]|null})=>action.run(async()=>unwrap(await window.nexus.call(host.serverId,"updateBot",bot.id,{expectedRevision:bot.revision,...patch})));
   return <>
     <h2>Bot name</h2>
     <div className="inline-actions">
@@ -245,25 +272,7 @@ function Setup({host,detail,deleted}:{host:HostStatus;detail:BotDetail;deleted:(
       {bot.projectIds!==null&&projects.data?.projects.map(project=><label key={project.id}><input type="checkbox" checked={bot.projectIds!.includes(project.id)} disabled={action.busy}
         onChange={e=>void update({projectIds:e.target.checked?[...bot.projectIds!,project.id]:bot.projectIds!.filter(id=>id!==project.id)})}/> {project.name}</label>)}
     </div>
-    <h2>Home tool profile</h2>
-    <div className="ui-card bots-card">
-      {([
-        ["standard","Standard","Inherit full Host MCP servers and Skills on Home."],
-        ["orchestrator","Orchestrator","Lightweight Bot Home profile (Work Threads keep full tools)."]
-      ] as Array<[BotHomeToolProfilePreset,string,string]>).map(([preset,label,description])=><label key={preset}>
-        <input type="radio" name={"home-tool-profile-"+bot.id} value={preset} checked={toolPreset===preset} disabled={action.busy}
-          onChange={()=>void update({homeToolProfile:{profile:preset}})}/> {label} <span className="meta">— {description}</span>
-      </label>)}
-      <p className="meta">Applies to Bot Home only (Work Threads never inherit restrictions). Changes take effect on the next new session or after Refresh (Claude applies MCP and Skill settings on the next turn).</p>
-      {capabilities&&<div className="meta">
-        {capabilityOrder.map(kind=>{
-          const cap=capabilities.backends[kind];
-          if(!cap)return null;
-          const active=capabilities.homeBackend===kind;
-          return <p key={kind} title={cap.note}><strong>{kind}{active?" (Home)":""}</strong>: MCP {botHomeToolControlLabel(cap.mcpControl)} · Skills {botHomeToolControlLabel(cap.skillControl)} — {cap.note}</p>;
-        })}
-      </div>}
-    </div>
+    <HomeContents host={host} detail={detail}/>
     <h2>Controls</h2>
     <div className="inline-actions">
       <button className="secondary" disabled={action.busy} onClick={()=>void action.run(async()=>unwrap(await window.nexus.call(host.serverId,bot.pausedAt?"resumeBot":"pauseBot",bot.id)))}>{bot.pausedAt?"Resume":"Pause"}</button>

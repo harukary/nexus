@@ -70,6 +70,15 @@ test("closes a Bot question without answering and keeps memory undo only in Setu
 
     await view.getByRole("tab",{name:"Setup",exact:true}).click();
     await expect(view.getByText("Memory was updated")).toBeVisible();
+    await expect(view.getByRole("heading",{name:"Loaded by Home",exact:true})).toBeVisible();
+    const servers=view.getByRole("group",{name:"MCP servers"}),docs=servers.getByRole("checkbox",{name:/fixture-docs/});
+    await expect(docs).toBeChecked();
+    await expect(servers.getByText("Codex Apps")).toBeVisible();
+    await docs.click();
+    await expect(docs).not.toBeChecked();
+    if(shots){await servers.scrollIntoViewIfNeeded();await page.screenshot({path:join(shots,"bots-home-contents.png")});}
+    await view.getByRole("button",{name:"Turn everything on",exact:true}).click();
+    await expect(docs).toBeChecked();
     await view.getByRole("tab",{name:"Threads"}).click();
     await expect(view.getByRole("heading",{name:"Active threads",exact:true})).toBeVisible();
     await view.getByRole("tab",{name:"Chat"}).click();

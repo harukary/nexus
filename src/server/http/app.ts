@@ -8,6 +8,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { registerResponseCompression } from "./compression.js";
 import { timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { APP_WORKSPACE_ID as WORKSPACE_ID } from "../../config/workspace.js";
@@ -41,6 +42,7 @@ import { registerConversationRoutes } from "./routes/conversation-routes.js";
 import { registerBotRoutes } from "./routes/bot-routes.js";
 import { BotService } from "../../bots/service.js";
 import { resolveBotHomeToolOverrides } from "../../bots/home-tool-profile.js";
+import { describeBotHomeContents } from "../../bots/home-contents.js";
 import { ensureClaudeBotSkillsLink, resolveBotHomeCwd } from "../../bots/paths.js";
 import { BotAgentService } from "../../bots/agent-service.js";
 import { BotWakeRuntime } from "../../bots/wake-runtime.js";
@@ -115,7 +117,8 @@ interface AppDeps {
   approvalManager: ApprovalManager;
   appServerClient: AgentBackendPort;
   codexControlClient: CodexControlClient;
-  readClaudeRuntimeSkills?: (input: { cwd: string; forceReload: boolean }) => Promise<Array<{ name: string; description: string }>>;
+  readClaudeRuntimeSkills?: (input: { cwd: string; forceReload: boolean }) => Promise<Array<{ name: string; description: string; builtin?: true }>>;
+  readOpencodeRuntimeSkills?: (input: { directory: string; botHome?: string }) => Promise<Array<{ name: string; path: string; enabled: boolean }>>;
   eventBus: EventBus;
   antigravityHome?: string;
   onConversationSendAccepted?: (input: {backend: BackendKind; threadId: string; turnId?: string}) => void;
@@ -563,6 +566,23 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
     });
     registerBotRoutes(secured, {
       service: botService,
+      describeHome: botId => {
+        const {bot,backend} = botService.homeBackend(botId);
+        const readOpencode = deps.readOpencodeRuntimeSkills;
+        return describeBotHomeContents({
+          bot, backend,
+          botHome: resolveBotHomeCwd(botContextHome, bot.slug),
+          homes: { codex: resolvedCodexHome, claude: deps.env.CLAUDE_HOME, opencode: deps.env.OPENCODE_HOME, antigravity: antigravityHome },
+          userRoot: sharedContextSync.userSourceRoot,
+          operatorHome: process.env.HOME || os.homedir(),
+          ...(backend === "codex" ? { runtimeSkills: async cwd =>
+            (await deps.codexControlClient.listSkills({ cwd, forceReload: true })).flatMap(entry => entry.skills) } : {}),
+          ...(backend === "claude" && listClaudeRuntimeSkills ? { runtimeSkills: cwd =>
+            listClaudeRuntimeSkills({ cwd, forceReload: true }) } : {}),
+          ...(backend === "opencode" && readOpencode ? { runtimeSkills: cwd =>
+            readOpencode({ directory: cwd, botHome: cwd }) } : {})
+        });
+      },
       agent: new BotAgentService({
         store:deps.store,workspaceId:WORKSPACE_ID,bots:botService,conversations:conversationService,contextHome:botContextHome,
         resolveBackend:id=>resolveBackendForConversation({conversationId:id}),resolveOverrides:resolveSessionSendOverrides,

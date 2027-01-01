@@ -12,7 +12,6 @@ import { allowsUnrestrictedExecution } from "../../src/backends/opencode/permiss
 import type { AgentBackendPort } from "../../src/backends/port.js";
 import { BotAgentService } from "../../src/bots/agent-service.js";
 import {
-  getBotHomeToolCapabilities,
   normalizeBotHomeToolProfile,
   resolveBotHomeToolOverrides,
   serializeBotHomeToolProfile
@@ -106,36 +105,6 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
     ]) {
       expect(() => normalizeBotHomeToolProfile(invalid as never)).toThrow("invalid_bot_request");
     }
-  });
-
-  it("reports honest per-backend capabilities for Bot Home tool profiles", () => {
-    const capabilities = getBotHomeToolCapabilities("codex");
-    expect(capabilities.homeBackend).toBe("codex");
-    expect(capabilities.backends.claude).toMatchObject({
-      backend: "claude",
-      mcpControl: "full",
-      skillControl: "partial",
-      appliesOn: "next_turn"
-    });
-    expect(capabilities.backends.codex).toMatchObject({
-      backend: "codex",
-      mcpControl: "per_server",
-      skillControl: "full",
-      appliesOn: "next_session"
-    });
-    expect(capabilities.backends.codex.note).toContain("features.apps");
-    expect(capabilities.backends.antigravity).toMatchObject({
-      backend: "antigravity",
-      mcpControl: "partial",
-      skillControl: "partial",
-      appliesOn: "next_session"
-    });
-    expect(capabilities.backends.opencode).toMatchObject({
-      backend: "opencode",
-      mcpControl: "per_server",
-      skillControl: "full",
-      appliesOn: "next_session"
-    });
   });
 
   it("keeps standard default completely inert and projects isolated overrides per backend", () => {
@@ -618,21 +587,11 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
         title: "Ordinary Thread"
       });
 
-      // GET /api/bots/:id returns default "standard" profile and honest capability report.
+      // GET /api/bots/:id returns default "standard" profile without a capability report.
       const initialGet = await app.inject({ method: "GET", url: `/api/bots/${leader.id}` });
       expect(initialGet.statusCode).toBe(200);
-      expect(initialGet.json()).toMatchObject({
-        bot: { id: leader.id, homeToolProfile: { profile: "standard" } },
-        homeToolCapabilities: {
-          homeBackend: "codex",
-          backends: {
-            claude: { mcpControl: "full", skillControl: "partial" },
-            codex: { mcpControl: "per_server", skillControl: "full" },
-            antigravity: { mcpControl: "partial", skillControl: "partial" },
-            opencode: { mcpControl: "per_server", skillControl: "full" }
-          }
-        }
-      });
+      expect(initialGet.json()).toMatchObject({ bot: { id: leader.id, homeToolProfile: { profile: "standard" } } });
+      expect(initialGet.json()).not.toHaveProperty("homeToolCapabilities");
 
       // PATCH /api/bots/:id rejects invalid homeToolProfile with 400.
       const badPatch = await app.inject({
@@ -642,7 +601,7 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
       });
       expect(badPatch.statusCode).toBe(400);
 
-      // PATCH /api/bots/:id saves orchestrator profile and returns read-back + capabilities.
+      // PATCH /api/bots/:id saves orchestrator profile and returns the read-back.
       const savePatch = await app.inject({
         method: "PATCH",
         url: `/api/bots/${leader.id}`,
@@ -650,8 +609,7 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
       });
       expect(savePatch.statusCode).toBe(200);
       expect(savePatch.json()).toMatchObject({
-        bot: { id: leader.id, homeToolProfile: { profile: "orchestrator" } },
-        homeToolCapabilities: { homeBackend: "codex" }
+        bot: { id: leader.id, homeToolProfile: { profile: "orchestrator" } }
       });
 
       // Forwarding to Bot Home applies overrides; Work Thread and ordinary Thread do NOT inherit them.
@@ -665,8 +623,28 @@ describe("Bot homeToolProfile migration, validation, projection, and backend wir
         { conversationId: normalThread.conversationId }
       ]);
 
+      // Switching one item on keeps the preset's allowlists.
+      const switched = await app.inject({
+        method: "PATCH",
+        url: `/api/bots/${leader.id}/home-contents`,
+        payload: { expectedRevision: savePatch.json().bot.revision, kind: "skill", name: "writer", enabled: true }
+      });
+      expect(switched.statusCode).toBe(200);
+      expect(switched.json().bot.homeToolProfile).toEqual({
+        profile: "orchestrator", mcp: { allow: [] }, skills: { allow: ["nexus-bots", "writer"] }
+      });
+      const stale = await app.inject({
+        method: "PATCH",
+        url: `/api/bots/${leader.id}/home-contents`,
+        payload: { expectedRevision: savePatch.json().bot.revision, kind: "mcp", name: "alpha", enabled: true }
+      });
+      expect(stale.statusCode).toBe(409);
+      dispatched.length = 0;
+      await forward({ conversationId: workThread.conversationId, message: "still unrestricted", origin: "system", backend: "codex" });
+      expect(dispatched).toEqual([{ conversationId: workThread.conversationId }]);
+
       // PATCH with null resets back to default standard profile.
-      const savedRevision = savePatch.json().bot.revision as number;
+      const savedRevision = switched.json().bot.revision as number;
       const resetPatch = await app.inject({
         method: "PATCH",
         url: `/api/bots/${leader.id}`,

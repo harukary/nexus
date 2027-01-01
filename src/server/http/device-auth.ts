@@ -88,6 +88,8 @@ const MOBILE_OPERATOR_ROUTES: ReadonlyArray<{ method: string; pattern: RegExp }>
   route("GET", "/api/bots/:p"),
   route("GET", "/api/bots/:p/work-threads"),
   route("PATCH", "/api/bots/:p"),
+  route("GET", "/api/bots/:p/home-contents"),
+  route("PATCH", "/api/bots/:p/home-contents"),
   route("DELETE", "/api/bots/:p"),
   route("POST", "/api/bots/:p/reset-home"),
   route("POST", "/api/bots/:p/pause"),

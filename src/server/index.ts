@@ -1102,6 +1102,7 @@ async function bootstrap(): Promise<void> {
       appServerClient,
       codexControlClient,
       readClaudeRuntimeSkills: (input) => claudeCliClient.listRuntimeSkills(input),
+      readOpencodeRuntimeSkills: (input) => opencodeRawClient.listRuntimeSkills(input),
       eventBus,
       onConversationSendAccepted: (result) => conversationProjector.onAccepted(result),
       registerAutomationBackendResolver: (resolver) => { automationBackendResolver = resolver; },
