@@ -6,6 +6,7 @@ import {fileURLToPath,pathToFileURL} from "node:url";
 import {describe,it} from "vitest";
 const script=pathToFileURL(fileURLToPath(new URL("../../scripts/runtime-package.mjs",import.meta.url))).href;
 const releaseScript=new URL("../../scripts/runtime-release.mjs",import.meta.url).href;
+const switchScript=new URL("../../scripts/switch-host-release.mjs",import.meta.url).href;
 const run=(code:string,...args:string[])=>execFileSync(process.execPath,["--input-type=module","-e","import * as p from "+JSON.stringify(script)+"; import * as r from "+JSON.stringify(releaseScript)+"; "+code,...args],{encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 
 describe("published host packages",()=>{
@@ -113,6 +114,10 @@ describe("published host packages",()=>{
       write("src/storage/migrations/001.sql","");
       write("node_modules/.bin/tsx","#!/bin/sh\n",0o700);
       for(const file of ["bin/nexus","bin/nexusctl","scripts/run-gateway-launchd.sh","scripts/install.sh"])write(file,"#!/bin/sh\n",0o700);
+      // The switch sequence runs the candidate's own activation command.
+      for(const name of ["runtime-release.mjs","runtime-package.mjs"]){
+        write("scripts/"+name,fs.readFileSync(fileURLToPath(new URL("../../scripts/"+name,import.meta.url)),"utf8"));
+      }
       run(`import assert from "node:assert/strict";
         assert.throws(()=>p.verifyPackagedRoot(process.argv[1],process.argv[2]),/host_package_runtime_script_missing/);`,root,identity.revision);
       write("dist/scripts/load-runtime-env.js","");
@@ -145,7 +150,33 @@ describe("published host packages",()=>{
         r.activate(home,selected,identity.revision,"-",operation);
         assert.equal(fs.existsSync(path.join(selected,".nexus-prepared.json")),false);
         assert.throws(()=>r.discardPrepared(home,selected,identity.revision,operation),/release_retained/);
-        assert.equal(fs.realpathSync(path.join(home,"runtime/current")),selected);`,home,archive,JSON.stringify(identity));
+        assert.equal(fs.realpathSync(path.join(home,"runtime/current")),selected);
+        // Manual update of a running Host: prepare-official marks the candidate,
+        // and switch-release selects it without that operation.
+        const start=()=>{
+          const root=fs.realpathSync(path.join(home,"runtime/current"));
+          r.preflight(home,root,process.pid);
+          const op=r.beginStartup(home,root,process.pid,process.pid);
+          r.confirmStartup(home,root,process.pid,op.operationId);
+        };
+        start();
+        const marked=await p.stagePackage(home,archive,descriptor,other);
+        const s=await import(process.argv[4]);
+        s.executeSwitchSequence({homeAbs:home,candidateAbs:marked,expectedAbs:selected,
+          currentLink:path.join(home,"runtime/current"),revision:identity.revision,delaySeconds:0,
+          statusFile:path.join(home,"logs/switch.json")},{log:()=>{}});
+        assert.equal(fs.realpathSync(path.join(home,"runtime/current")),marked);
+        assert.equal(fs.existsSync(path.join(marked,".nexus-prepared.json")),false);
+        // A local selection must not ask startup for remote update evidence.
+        assert.equal(JSON.parse(fs.readFileSync(path.join(home,"runtime/handoff.json"),"utf8")).remote,false);
+        assert.throws(()=>r.discardPrepared(home,marked,identity.revision,other),/release_retained/);
+        start();
+        // A marker for another revision, or another remote operation, is still refused.
+        const foreign=await p.stagePackage(home,archive,descriptor,operation);
+        assert.throws(()=>r.activate(home,foreign,identity.revision,marked,other),/invalid_prepared_release_owner/);
+        fs.writeFileSync(path.join(foreign,".nexus-prepared.json"),JSON.stringify({operationId:operation,revision:"b".repeat(40)}));
+        assert.throws(()=>r.activate(home,foreign,identity.revision,marked),/invalid_prepared_release_owner/);
+        assert.equal(fs.realpathSync(path.join(home,"runtime/current")),marked);`,home,archive,JSON.stringify(identity),switchScript);
     }finally{fs.rmSync(tmp,{recursive:true,force:true});}
   },60_000);
 });

@@ -148,7 +148,10 @@ function preparedMarker(dir,operationId,revision){
   if(!stat)return null;
   if(!stat.isFile()||stat.nlink!==1)throw Error("invalid_prepared_release_owner");
   const marker=JSON.parse(fs.readFileSync(file,"utf8"));
-  if(!UUID.test(operationId??"")||marker.operationId!==operationId||marker.revision!==revision)
+  // A local selection names no operation and may take over any marked candidate
+  // of this revision. A remote update must match its own marker.
+  const owner=operationId===null?marker.operationId:operationId;
+  if(!UUID.test(owner??"")||marker.operationId!==owner||marker.revision!==revision)
     throw Error("invalid_prepared_release_owner");
   return file;
 }
@@ -160,6 +163,7 @@ export function discardPrepared(home,candidate,revision,operationId){
   return locked(r,()=>{
     const dir=verify(r,candidate,revision),j=journal(r);
     if(active(r)===dir||j?.candidate===dir||j?.previous===dir)throw Error("release_retained");
+    if(!UUID.test(operationId??""))throw Error("invalid_release_operation");
     const marker=preparedMarker(dir,operationId,revision);
     if(!marker)throw Error("release_retained");
     fs.rmSync(dir,{recursive:true});

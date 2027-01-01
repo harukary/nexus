@@ -127,6 +127,13 @@ Verify each surface independently rather than assuming they share one version:
      (reports any `src/storage/migrations` diff and warns on removed or modified
      migrations before stopping the current Host).
 
+  Activation runs the candidate's own script, and releases up to v0.2.1 refuse
+  the candidate of step 2 with `invalid_prepared_release_owner` (the previous
+  Host is restarted). For those targets, delete
+  `<candidate-dir>/.nexus-prepared.json` between steps 3 and 4. The file only
+  lets a failed remote update discard its own candidate. Updates started from
+  Desktop or Mobile are not affected.
+
 For the first release there is no earlier version to update from. Check a fresh
 installation with the README commands, `node runtime-package.mjs check X.Y.Z`
 (prints `null`), startup, pairing, restart, and the signed Desktop on another

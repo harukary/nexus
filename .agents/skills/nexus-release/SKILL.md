@@ -58,7 +58,7 @@ Choose the path based on whether the target Host is fresh/stopped or currently r
   1. Check for an update: `node scripts/runtime-package.mjs check <current-version>` (note: currently returns `null` when the release has the same semver even if the commit revision differs; inspect `nexus-host-darwin-arm64.json` when verifying a same-version revision change).
   2. Stage the approved immutable release: `node scripts/runtime-package.mjs prepare-official "<HOME>" '<approval-json>' <operation-uuid>`
   3. Verify the staged candidate: `node scripts/runtime-release.mjs check "<HOME>" "<candidate-dir>" <target-revision>`
-  4. Switch explicitly: `nexusctl host switch-release "<candidate-dir>" --revision <target-revision> --confirm true` (prints any `src/storage/migrations` diff and warns on removed/modified migrations before stopping).
+  4. Switch explicitly: `nexusctl host switch-release "<candidate-dir>" --revision <target-revision> --confirm true` (prints any `src/storage/migrations` diff and warns on removed/modified migrations before stopping). Targets up to v0.2.1 also need `<candidate-dir>/.nexus-prepared.json` removed first; see `docs/releasing.md`.
 
 ## 4. Homebrew Tap (`harukary/homebrew-tap`)
 

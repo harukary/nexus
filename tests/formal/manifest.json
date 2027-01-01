@@ -890,8 +890,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
-      "fingerprint": "5c1055444cc82bb2504b75485c2dedd8ba07c6424a231af43b68c5450e7f9623"
+      "reviewedCommit": "9d8582298f0b3ce8807131941fb9a2df1249db73",
+      "fingerprint": "9aff0a0751295a6104319551c8c2d11587f94fa0d6aed8c12de561acc0003f39"
     },
     {
       "id": "client-sync",
@@ -1902,8 +1902,8 @@
           "property": "NoRollbackAfterLaunch"
         }
       ],
-      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
-      "fingerprint": "c8dde0c7d4faa1ab0e13dd4c1fcfd2b2fc7907434cbe94b513be0d870ba973d5"
+      "reviewedCommit": "9d8582298f0b3ce8807131941fb9a2df1249db73",
+      "fingerprint": "05cf649b875e4c7ab7b63c53e668dbe03777ef522f250651766d49404040c925"
     },
     {
       "id": "release-recovery-retention",
@@ -1973,8 +1973,8 @@
           "property": "SafeReclamation"
         }
       ],
-      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
-      "fingerprint": "41d8a7ddd160d910e1bbc4115a329dbaa1a8557a3f4007fb95578812ce07507d"
+      "reviewedCommit": "9d8582298f0b3ce8807131941fb9a2df1249db73",
+      "fingerprint": "30933754488dc8b176c0697587bb1883b2f0312c2f3721c04f2789fc6a834755"
     },
     {
       "id": "timeline-navigation",
