@@ -199,6 +199,9 @@ function parsePersistedConfig(raw: unknown): {config: NexusConfig; legacyPermiss
     delete features.controlUi;
     delete features.todo;
     delete features.globalReview;
+    delete features.heartbeat;
+    delete features.notion;
+    delete features.revenueCat;
     record.features = features;
   }
   const security = z.record(z.string(), z.unknown()).parse(record.security ?? {});
@@ -388,7 +391,6 @@ export function configToEnvOverrides(config: NexusConfig): Record<string, string
     ...(config.backends.codex.command ? { CODEX_COMMAND: config.backends.codex.command } : {}),
     ...(config.backends.opencode.command ? { OPENCODE_COMMAND: config.backends.opencode.command } : {}),
     ...(config.backends.claude.command ? { CLAUDE_COMMAND: config.backends.claude.command } : {}),
-    HEARTBEAT_ENABLED: String(config.features.heartbeat),
     EVENT_LOG_RETENTION_DAYS: String(config.retention.eventLogDays),
     BACKEND_EVENT_RETENTION_DAYS: String(config.retention.backendEventDays),
   };

@@ -378,19 +378,6 @@ export interface AutomationSettings {
   updatedAt: string;
 }
 
-export interface HeartbeatSettings {
-  enabled: boolean;
-  intervalHour: number;
-  scheduleKind: "interval" | "daily";
-  dailyHour?: number;
-  dailyMinute?: number;
-  timeZone?: string;
-  workspaceId: string;
-  conversationId: string;
-  runOnStartup: boolean;
-  updatedAt: string;
-}
-
 export type MonitoringBackend = BackendKind;
 export interface CodexBackendEventEntry {
   id: number;

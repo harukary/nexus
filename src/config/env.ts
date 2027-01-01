@@ -80,13 +80,6 @@ const envSchema = z.object({
   LOG_RETENTION_STARTUP_BATCH_PAUSE_MS: z.coerce.number().int().min(0).max(5000).default(0),
   SQLITE_AUTO_VACUUM_MIN_DELETED_ROWS: z.coerce.number().int().min(0).max(5000000).default(25000),
   SQLITE_AUTO_VACUUM_MIN_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(525600).default(720),
-  HEARTBEAT_ENABLED: booleanLike.default(false),
-  HEARTBEAT_INTERVAL_HOUR: z.coerce.number().int().min(1).max(168).default(1),
-  HEARTBEAT_CONVERSATION_ID: z.string().default("heartbeat-main"),
-  HEARTBEAT_WORKSPACE_ID: z.string().default("default"),
-  HEARTBEAT_RUN_ON_STARTUP: booleanLike.default(false),
-  STARTUP_KICK_CONVERSATION_ID: z.string().default(""),
-  STARTUP_KICK_WORKSPACE_ID: z.string().default("default"),
   SQLITE_PATH: z.string().default("")
 });
 

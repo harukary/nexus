@@ -44,7 +44,7 @@ The OpenCode client uses the configured `OPENCODE_HOME` and publishes its genera
 
 - A new user turn supplies its own text and the selected session/project settings.
 - Native inputs carry the authenticated conversation identity needed for routing; another conversation's history is not implicitly merged into the text.
-- Cron and heartbeat runs issue explicit task messages. They are not automatic additions to every user turn.
+- Cron runs issue explicit task messages. They are not automatic additions to every user turn.
 - Skills are selected from enabled runtime Skills; an index or Skill name is not proof that its full instructions were read.
 - Prompt and history lookup use explicit backend/API or tool operations, not a shared implicit document injection.
 

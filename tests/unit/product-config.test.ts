@@ -130,6 +130,17 @@ describe("nexus product config", () => {
     fs.writeFileSync(path.join(home,"config.jsonc"),JSON.stringify({security:{sandboxMode:"read-only"},backends:{codex:{sandboxMode:"danger-full-access"}}}));
     expect(()=>loadNexusConfig({nexusHome:home})).toThrow("Conflicting");
   });
+  it("ignores retired feature flags when reading an existing installation",()=>{
+    const home=tempDir();
+    fs.writeFileSync(path.join(home,"config.jsonc"),JSON.stringify({features:{heartbeat:true,notion:true,revenueCat:false,cron:false}}));
+    const config=loadNexusConfig({nexusHome:home}).config;
+    expect(config?.features.cron).toBe(false);
+    for(const retired of ["heartbeat","notion","revenueCat"]){
+      expect(config?.features).not.toHaveProperty(retired);
+      expect(nexusConfigSchema.safeParse({features:{[retired]:true}}).success).toBe(false);
+    }
+  });
+
   it("ignores retired review settings when reading an existing installation",()=>{
     const home=tempDir();
     fs.writeFileSync(path.join(home,"config.jsonc"),JSON.stringify({features:{globalReview:true,controlUi:true,cron:false},globalReview:{backend:"codex"}}));
@@ -196,8 +207,6 @@ describe("nexus product config", () => {
     const mobileOff = nexusConfigSchema.parse({ version: 1, features: { mobile: false } });
     expect(resolveSkillEnabled(mobileOff, "mobile")).toEqual({ mode: "disabled", enabled: false, reason: "disabled_by_feature:mobile" });
     expect(resolveSkillEnabled(mobileOff, "mobile-release-ops")).toMatchObject({mode:"auto",enabled:true});
-    const revenueCatOff=nexusConfigSchema.parse({features:{revenueCat:false}});
-    expect(resolveSkillEnabled(revenueCatOff,"revenuecat")).toMatchObject({mode:"auto",enabled:true});
   });
 
 

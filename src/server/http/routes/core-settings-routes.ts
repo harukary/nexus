@@ -9,9 +9,7 @@ import { isOpenRouterModel } from "../../../backends/codex/openrouter-model.js";
 import type { CodexControlClient } from "../../../backends/appserver/client.js";
 import type { SqliteStore } from "../../../storage/sqlite.js";
 import type { EventBus } from "../../../core/event-bus.js";
-import { isValidTimeZone } from "../../../core/time-zone.js";
 import type { CronRuntime } from "../../../runtime/cron-runtime.js";
-import type { HeartbeatRuntime } from "../../../runtime/heartbeat-runtime.js";
 import { FEATURE_IDS, FEATURE_REGISTRY } from "../../../config/feature-registry.js";
 import {
   disableFeatureWithDependents,
@@ -37,36 +35,6 @@ const automationSettingsSchema = z.object({
   cronTickSec: z.coerce.number().int().min(60).max(3600)
 });
 
-const heartbeatTimeZoneSchema = z
-  .string()
-  .min(1)
-  .refine((value) => isValidTimeZone(value), { message: "invalid timeZone" });
-
-const heartbeatSettingsSchema = z.object({
-  enabled: z.boolean(),
-  intervalHour: z.coerce.number().int().min(1).max(168),
-  scheduleKind: z.enum(["interval", "daily"]).default("interval"),
-  dailyHour: z.coerce.number().int().min(0).max(23).optional(),
-  dailyMinute: z.coerce.number().int().min(0).max(59).optional(),
-  timeZone: heartbeatTimeZoneSchema.optional(),
-  workspaceId: z.string().min(1),
-  conversationId: z.string().min(1),
-  runOnStartup: z.boolean()
-}).superRefine((value, ctx) => {
-  if (value.scheduleKind !== "daily") {
-    return;
-  }
-  if (value.dailyHour === undefined) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["dailyHour"], message: "dailyHour is required for daily schedule" });
-  }
-  if (value.dailyMinute === undefined) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["dailyMinute"], message: "dailyMinute is required for daily schedule" });
-  }
-  if (!value.timeZone) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["timeZone"], message: "timeZone is required for daily schedule" });
-  }
-});
-
 function publishLogChanged(eventBus: EventBus, source: "ui" | "system", action: string): void {
   eventBus.publish({ type: "logs_changed", payload: { source, action } });
 }
@@ -80,7 +48,6 @@ export function registerCoreSettingsRoutes(
     eventBus: EventBus;
     codexControlClient: CodexControlClient;
     cronRuntime?: CronRuntime;
-    heartbeatRuntime?: HeartbeatRuntime;
     buildHealthPayload: () => Promise<Record<string, unknown>> | Record<string, unknown>;
     reloadContext?: () => Promise<unknown> | unknown;
   }
@@ -181,30 +148,6 @@ export function registerCoreSettingsRoutes(
       cronTickSec: currentAutomation.cronTickSec,
     });
     deps.cronRuntime?.updateConfig({ enabled: automation.cronEnabled, tickSec: automation.cronTickSec });
-    const currentHeartbeat = deps.store.getHeartbeatSettings();
-    const heartbeat = deps.store.updateHeartbeatSettings({
-      enabled: parsed.data.features.heartbeat,
-      intervalHour: currentHeartbeat.intervalHour,
-      scheduleKind: currentHeartbeat.scheduleKind,
-      ...(currentHeartbeat.dailyHour !== undefined ? { dailyHour: currentHeartbeat.dailyHour } : {}),
-      ...(currentHeartbeat.dailyMinute !== undefined ? { dailyMinute: currentHeartbeat.dailyMinute } : {}),
-      ...(currentHeartbeat.timeZone ? { timeZone: currentHeartbeat.timeZone } : {}),
-      workspaceId: currentHeartbeat.workspaceId,
-      conversationId: currentHeartbeat.conversationId,
-      runOnStartup: currentHeartbeat.runOnStartup,
-    });
-    deps.heartbeatRuntime?.updateConfig({
-      enabled: heartbeat.enabled,
-      intervalSec: heartbeat.intervalHour * 3600,
-      scheduleKind: heartbeat.scheduleKind,
-      ...(heartbeat.dailyHour !== undefined ? { dailyHour: heartbeat.dailyHour } : {}),
-      ...(heartbeat.dailyMinute !== undefined ? { dailyMinute: heartbeat.dailyMinute } : {}),
-      ...(heartbeat.timeZone ? { timeZone: heartbeat.timeZone } : {}),
-      workspaceId: heartbeat.workspaceId,
-      conversationId: heartbeat.conversationId,
-      runOnStartup: heartbeat.runOnStartup,
-    });
-
     let reload: unknown = null;
     let reloadError: string | null = null;
     if ((skillsChanged || JSON.stringify(previousEffective.backends.antigravity) !== JSON.stringify(parsed.data.backends.antigravity)) && deps.reloadContext) {
@@ -258,54 +201,6 @@ export function registerCoreSettingsRoutes(
       payloadJson: JSON.stringify(updated)
     });
     publishLogChanged(deps.eventBus, "ui", "automation_settings_updated");
-    return updated;
-  });
-
-  secured.get("/api/heartbeat/settings", async () => deps.store.getHeartbeatSettings());
-
-  secured.put("/api/heartbeat/settings", async (request, reply) => {
-    const parsed = heartbeatSettingsSchema.safeParse(request.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: parsed.error.issues });
-    }
-    if (parsed.data.enabled) {
-      const targetError = deps.store.conversations.workTargetError(parsed.data.workspaceId, parsed.data.conversationId);
-      if (targetError) return reply.code(targetError==="conversation_not_found"?404:409).send({error:targetError});
-    }
-    updateExistingProductConfig((config) =>
-      parsed.data.enabled
-        ? enableFeatureWithDependencies(config, "heartbeat")
-        : disableFeatureWithDependents(config, "heartbeat"),
-    );
-    const updated = deps.store.updateHeartbeatSettings({
-      enabled: parsed.data.enabled,
-      intervalHour: parsed.data.intervalHour,
-      scheduleKind: parsed.data.scheduleKind,
-      ...(parsed.data.dailyHour !== undefined ? { dailyHour: parsed.data.dailyHour } : {}),
-      ...(parsed.data.dailyMinute !== undefined ? { dailyMinute: parsed.data.dailyMinute } : {}),
-      ...(parsed.data.timeZone ? { timeZone: parsed.data.timeZone } : {}),
-      workspaceId: parsed.data.workspaceId,
-      conversationId: parsed.data.conversationId,
-      runOnStartup: parsed.data.runOnStartup
-    });
-    deps.heartbeatRuntime?.updateConfig({
-      enabled: updated.enabled,
-      intervalSec: updated.intervalHour * 3600,
-      scheduleKind: updated.scheduleKind,
-      ...(updated.dailyHour !== undefined ? { dailyHour: updated.dailyHour } : {}),
-      ...(updated.dailyMinute !== undefined ? { dailyMinute: updated.dailyMinute } : {}),
-      ...(updated.timeZone ? { timeZone: updated.timeZone } : {}),
-      workspaceId: updated.workspaceId,
-      conversationId: updated.conversationId,
-      runOnStartup: updated.runOnStartup
-    });
-    deps.store.addEventLog({
-      workspaceId: WORKSPACE_ID,
-      source: "ui",
-      eventType: "heartbeat.settings_updated",
-      payloadJson: JSON.stringify(updated)
-    });
-    publishLogChanged(deps.eventBus, "ui", "heartbeat_settings_updated");
     return updated;
   });
 

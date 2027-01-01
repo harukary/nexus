@@ -139,8 +139,7 @@ const kindLabel = (kind: AutomatedKind, say: Localize) => ({
   bot_wake: say("自動通知", "Update"),
   automation: say("オートメーション", "Automation"),
   task: say("バックグラウンド処理", "Background task"),
-  goal: say("Goalの継続", "Goal continuation"),
-  heartbeat: say("定期確認", "Heartbeat")
+  goal: say("Goalの継続", "Goal continuation")
 })[kind];
 
 const peerKindLabel = (kind: BotMessageKind, isReply: boolean, say: Localize) => {

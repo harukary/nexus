@@ -6,7 +6,6 @@ const protectedReads = [
   "/api/health",
   "/api/settings",
   "/api/automation/settings",
-  "/api/heartbeat/settings",
   "/api/secrets/status",
   "/api/codex/web-search-mode",
   "/api/context/prompts?scope=shared",

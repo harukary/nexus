@@ -60,9 +60,6 @@ Execution tools are called only through `nexus`. Old forms are rejected with exi
 
 ### External integrations
 
-- `notion` and `revenuecat` status/login print small state, authentication, and endpoint results.
-- `list-tools`, search, and page/tool calls recursively shorten MCP results by default, with limits on strings, arrays, and deep objects. The complete MCP result is `--full`.
-- Tool input is `--input-json <object>`. Input JSON is never summarized before sending.
 - `bitwarden` prints short human-readable repo/mapping/check output. `--json` is structured, `--pretty` formats, and sync subprocess stdout/stderr appears only with `--verbose`. Secret values are never printed.
 
 ### Thread
@@ -135,7 +132,6 @@ nexusctl settings get codex-config --pretty
 
 # without truncation
 nexusctl config show --full --pretty
-nexus notion get-page --page-id <id> --full
 nexusctl context check --full
 
 # bodies and streams keep their own format

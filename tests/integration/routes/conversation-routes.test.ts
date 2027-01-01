@@ -4,7 +4,6 @@ import path from "node:path";
 import { createTestApp, type TestAppContext } from "../../helpers/createTestApp.js";
 import { ConversationEventProjector } from "../../../src/conversations/events.js";
 import type { RuntimeConversationSender } from "../../../src/conversations/service.js";
-import { HeartbeatRuntime } from "../../../src/runtime/heartbeat-runtime.js";
 
 describe("common conversation routes",()=>{
   const contexts: TestAppContext[]=[];
@@ -703,39 +702,6 @@ describe("common conversation routes",()=>{
     expect(await sender!(input)).toMatchObject({threadId:"runtime-thread",turnId:"runtime-turn"});
     expect(sendUserMessage).toHaveBeenCalledTimes(1);
     expect(ctx.store.getPreferredBackendSession({workspaceId:"default",conversationId:id})).toEqual(binding);
-  });
-
-  it("leaves heartbeat recovery to the shared sender without clearing another backend",async()=>{
-    let sender:RuntimeConversationSender|null=null;
-    const clearConversationBinding=vi.fn();
-    const sendUserMessage=vi.fn(async(_input:{backend?:string})=>{throw new Error("session not found");});
-    const ctx=fresh({
-      env:{AGENT_BACKEND:"claude"},
-      backend:{clearConversationBinding,getActiveTurn:async()=>null,sendUserMessage,resumeConversation:async()=>({threadId:"claude-session"})},
-      registerConversationSender:(registered)=>{sender=registered;}
-    });
-    const id=await create(ctx);
-    ctx.store.conversations.setAiOverride({workspaceId:"default",conversationId:id,expectedRevision:0,
-      backendKind:"claude",model:null,reasoningEffort:null});
-    for (const backendKind of ["claude","opencode"] as const) {
-      ctx.store.upsertBackendSession({workspaceId:"default",conversationId:id,backendKind,
-        backendSessionId:backendKind+"-session",backendSessionDirectory:ctx.env.NEXUS_HOME});
-    }
-    ctx.store.migrate("UPDATE conversation_backend_sessions SET updated_at='2000-01-01' WHERE backend_kind='claude'");
-    const heartbeatPlanPath=path.join(ctx.env.NEXUS_HOME,"HEARTBEAT.md");
-    fs.writeFileSync(heartbeatPlanPath,"- Check progress\n");
-    const runtime=new HeartbeatRuntime({enabled:true,intervalSec:3600,workspaceId:"default",conversationId:id,
-      heartbeatPlanPath,runOnStartup:true,appServerClient:ctx.appServerClient,
-      sendConversationMessage:sender!,store:ctx.store,eventBus:ctx.eventBus});
-    try {
-      await runtime.start();
-      expect(sendUserMessage).toHaveBeenCalledTimes(1);
-      expect(sendUserMessage.mock.calls.every(([input])=>input.backend==="claude")).toBe(true);
-      expect(clearConversationBinding).not.toHaveBeenCalled();
-      expect(ctx.store.getBackendSession({workspaceId:"default",conversationId:id,backendKind:"opencode"}))
-        .toMatchObject({backendSessionId:"opencode-session"});
-      expect(ctx.store.listEventLogs(100).some((event)=>event.eventType==="heartbeat.binding_recovered")).toBe(false);
-    } finally {await runtime.stop();}
   });
 
   it("requires explicit recovery after native history loss and transfers only confirmed context",async()=>{

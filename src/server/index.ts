@@ -37,7 +37,6 @@ import { NativeMcpLoginService } from "../context/native-mcp-login.js";
 import { ensureMcpGatewayConfig } from "../context/mcp-gateway-config.js";
 import { KeychainMcpOAuthVault } from "../context/mcp-gateway-vault.js";
 import { McpGatewayOAuthService } from "../context/mcp-gateway-oauth.js";
-import { HeartbeatRuntime } from "../runtime/heartbeat-runtime.js";
 import { runLogRetentionSweep as runRetentionSweep } from "../runtime/log-retention.js";
 import { DecisionModel } from "../runtime/decision-model.js";
 import { CronRuntime } from "../runtime/cron-runtime.js";
@@ -126,18 +125,6 @@ async function bootstrap(): Promise<void> {
         cronEnabled: loadedConfig.config.features.cron,
         cronTickSec: currentAutomation.cronTickSec,
       });
-      const currentHeartbeat = store.getHeartbeatSettings();
-      store.updateHeartbeatSettings({
-        enabled: loadedConfig.config.features.heartbeat,
-        intervalHour: currentHeartbeat.intervalHour,
-        scheduleKind: currentHeartbeat.scheduleKind,
-        ...(currentHeartbeat.dailyHour !== undefined ? { dailyHour: currentHeartbeat.dailyHour } : {}),
-        ...(currentHeartbeat.dailyMinute !== undefined ? { dailyMinute: currentHeartbeat.dailyMinute } : {}),
-        ...(currentHeartbeat.timeZone ? { timeZone: currentHeartbeat.timeZone } : {}),
-        workspaceId: currentHeartbeat.workspaceId,
-        conversationId: currentHeartbeat.conversationId,
-        runOnStartup: currentHeartbeat.runOnStartup,
-      });
     }
     ensureMcpGatewayConfig(env.NEXUS_HOME, env.GATEWAY_PORT);
     syncSharedContextOnStartup({ env, store, eventBus, repoRoot });
@@ -170,85 +157,6 @@ async function bootstrap(): Promise<void> {
       return startupMaintenance;
     };
     const automationSettings = store.getAutomationSettings();
-    const HEARTBEAT_SETTINGS_FACTORY_DEFAULT = {
-      enabled: false,
-      intervalHour: 1,
-      scheduleKind: "interval",
-      workspaceId: "default",
-      conversationId: "heartbeat-main",
-      runOnStartup: false
-    } as const;
-    const isSameHeartbeatRuntimeSettings = (
-      a: {
-        enabled: boolean;
-        intervalHour: number;
-        scheduleKind: "interval" | "daily";
-        dailyHour?: number;
-        dailyMinute?: number;
-        timeZone?: string;
-        workspaceId: string;
-        conversationId: string;
-        runOnStartup: boolean;
-      },
-      b: {
-        enabled: boolean;
-        intervalHour: number;
-        scheduleKind: "interval" | "daily";
-        dailyHour?: number;
-        dailyMinute?: number;
-        timeZone?: string;
-        workspaceId: string;
-        conversationId: string;
-        runOnStartup: boolean;
-      }
-    ): boolean =>
-      a.enabled === b.enabled &&
-      a.intervalHour === b.intervalHour &&
-      a.scheduleKind === b.scheduleKind &&
-      a.dailyHour === b.dailyHour &&
-      a.dailyMinute === b.dailyMinute &&
-      a.timeZone === b.timeZone &&
-      a.workspaceId === b.workspaceId &&
-      a.conversationId === b.conversationId &&
-      a.runOnStartup === b.runOnStartup;
-
-    let heartbeatSettings = store.getHeartbeatSettings();
-    const heartbeatFromEnv = {
-      enabled: env.HEARTBEAT_ENABLED,
-      intervalHour: env.HEARTBEAT_INTERVAL_HOUR,
-      scheduleKind: "interval" as const,
-      workspaceId: env.HEARTBEAT_WORKSPACE_ID,
-      conversationId: env.HEARTBEAT_CONVERSATION_ID,
-      runOnStartup: env.HEARTBEAT_RUN_ON_STARTUP
-    };
-    if (
-      isSameHeartbeatRuntimeSettings(heartbeatSettings, HEARTBEAT_SETTINGS_FACTORY_DEFAULT) &&
-      !isSameHeartbeatRuntimeSettings(heartbeatSettings, heartbeatFromEnv)
-    ) {
-      const previous = heartbeatSettings;
-      heartbeatSettings = store.updateHeartbeatSettings(heartbeatFromEnv);
-      store.addEventLog({
-        workspaceId: "default",
-        source: "system",
-        eventType: "heartbeat.settings_bootstrapped_from_env",
-        payloadJson: JSON.stringify({
-          previous: {
-            enabled: previous.enabled,
-            intervalHour: previous.intervalHour,
-            scheduleKind: previous.scheduleKind,
-            ...(previous.dailyHour !== undefined ? { dailyHour: previous.dailyHour } : {}),
-            ...(previous.dailyMinute !== undefined ? { dailyMinute: previous.dailyMinute } : {}),
-            ...(previous.timeZone ? { timeZone: previous.timeZone } : {}),
-            workspaceId: previous.workspaceId,
-            conversationId: previous.conversationId,
-            runOnStartup: previous.runOnStartup
-          },
-          next: heartbeatFromEnv
-        })
-      });
-      eventBus.publish({ type: "logs_changed", payload: { source: "system", action: "heartbeat_settings_bootstrapped_from_env" } });
-    }
-
     const approvalManager = new ApprovalManager(store);
     const workspaceDir = path.resolve(env.CODEX_WORKSPACE_PATH);
     const conversationProjector = new ConversationEventProjector(
@@ -848,32 +756,6 @@ async function bootstrap(): Promise<void> {
       appServerClient
     });
 
-    const STARTUP_KICK_MIN_INTERVAL_MS = 5 * 60 * 1000;
-
-    function formatJstTimestamp(date: Date): string {
-      const formatter = new Intl.DateTimeFormat("ja-JP", {
-        timeZone: "Asia/Tokyo",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-        hour12: false
-      });
-      return `${formatter.format(date)} JST`;
-    }
-
-    function parseSqliteUtcTimestampMs(value: string): number | null {
-      const normalized = value.trim().replace(" ", "T");
-      if (!normalized) {
-        return null;
-      }
-      const withZone = normalized.endsWith("Z") ? normalized : `${normalized}Z`;
-      const ms = Date.parse(withZone);
-      return Number.isFinite(ms) ? ms : null;
-    }
-
     let registeredConversationSender: RuntimeConversationSender | null = null;
     const sendRuntimeConversationMessage: RuntimeConversationSender = (input) => {
       const sender = registeredConversationSender;
@@ -881,99 +763,9 @@ async function bootstrap(): Promise<void> {
       return sender(input);
     };
 
-    const sendStartupKickIfConfigured = async (): Promise<void> => {
-      const conversationId = env.STARTUP_KICK_CONVERSATION_ID.trim();
-      if (conversationId.length === 0) {
-        return;
-      }
-
-      const workspaceId = env.STARTUP_KICK_WORKSPACE_ID.trim() || APP_WORKSPACE_ID;
-      const latestKick = store
-        .listEventLogs({ limit: 200, eventType: "codex.startup_kick_sent" })
-        .find((entry) => {
-          if (entry.workspaceId !== workspaceId) {
-            return false;
-          }
-          try {
-            const parsed = JSON.parse(entry.payloadJson) as { conversationId?: unknown };
-            return typeof parsed.conversationId === "string" && parsed.conversationId === conversationId;
-          } catch {
-            return false;
-          }
-        });
-      const latestKickMs = latestKick ? parseSqliteUtcTimestampMs(latestKick.createdAt) : null;
-      if (latestKickMs !== null) {
-        const elapsedMs = Date.now() - latestKickMs;
-        if (elapsedMs >= 0 && elapsedMs < STARTUP_KICK_MIN_INTERVAL_MS) {
-          store.addEventLog({
-            workspaceId,
-            source: "system",
-            eventType: "codex.startup_kick_suppressed",
-            payloadJson: JSON.stringify({
-              conversationId,
-              reason: "recent_kick",
-              elapsedMs,
-              minIntervalMs: STARTUP_KICK_MIN_INTERVAL_MS
-            })
-          });
-          eventBus.publish({ type: "logs_changed", payload: { source: "system", action: "codex_startup_kick_suppressed" } });
-          return;
-        }
-      }
-
-      const message = `Started (${formatJstTimestamp(new Date())})`;
-
-      try {
-        const sent = await sendRuntimeConversationMessage({
-          workspaceId,conversationId,message,origin:"system",requireStart:true,
-          inputKey:`startup:${APP_PROCESS_STARTED_AT}`
-        });
-        store.addEventLog({
-          workspaceId,
-          source: "system",
-          eventType: "codex.startup_kick_sent",
-          payloadJson: JSON.stringify({
-            conversationId,
-            threadId: sent.threadId,
-            turnId: sent.turnId,
-            message
-          })
-        });
-        eventBus.publish({ type: "logs_changed", payload: { source: "system", action: "codex_startup_kick_sent" } });
-      } catch (error) {
-        store.addEventLog({
-          workspaceId,
-          source: "system",
-          eventType: "codex.startup_kick_failed",
-          payloadJson: JSON.stringify({
-            conversationId,
-            message,
-            reason: error instanceof Error ? error.message : "unknown error"
-          })
-        });
-        eventBus.publish({ type: "logs_changed", payload: { source: "system", action: "codex_startup_kick_failed" } });
-      }
-    };
-
     let automationBackendResolver: ResolveAutomationBackend | undefined;
     const resolveAutomationBackend: ResolveAutomationBackend = (input) =>
       automationBackendResolver?.(input) ?? appServerClient.resolveBackendKind(input);
-    const heartbeatRuntime = new HeartbeatRuntime({
-      enabled: heartbeatSettings.enabled,
-      intervalSec: heartbeatSettings.intervalHour * 3600,
-      scheduleKind: heartbeatSettings.scheduleKind,
-      ...(heartbeatSettings.dailyHour !== undefined ? { dailyHour: heartbeatSettings.dailyHour } : {}),
-      ...(heartbeatSettings.dailyMinute !== undefined ? { dailyMinute: heartbeatSettings.dailyMinute } : {}),
-      ...(heartbeatSettings.timeZone ? { timeZone: heartbeatSettings.timeZone } : {}),
-      workspaceId: heartbeatSettings.workspaceId,
-      conversationId: heartbeatSettings.conversationId,
-      heartbeatPlanPath: path.join(env.NEXUS_HOME, "HEARTBEAT.md"),
-      runOnStartup: heartbeatSettings.runOnStartup,
-      appServerClient,
-      sendConversationMessage: sendRuntimeConversationMessage,
-      store,
-      eventBus
-    });
     const cronRuntime = new CronRuntime({
       enabled: automationSettings.cronEnabled,
       workspaceId: "default",
@@ -1084,7 +876,6 @@ async function bootstrap(): Promise<void> {
       registerAutomationBackendResolver: (resolver) => { automationBackendResolver = resolver; },
       registerConversationSender: (sender) => { registeredConversationSender = sender; },
       cronRuntime,
-      heartbeatRuntime,
       getAppServerHealth: () => (appServerClient.getHealth ? appServerClient.getHealth() : { processStarted: false }),
       getCodexAccountIdentity: () => codexDeviceLogin.getAccountIdentity(),
       cloudflareAccessAuth
@@ -1295,8 +1086,6 @@ async function bootstrap(): Promise<void> {
         store.addEventLog({workspaceId:"default",source:"system",eventType:"system.started",
           payloadJson:JSON.stringify(startupMaintenance?{requestId:startupMaintenance.requestId,
             operationKind:startupMaintenance.operationKind,outcome}:{})});
-        await sendStartupKickIfConfigured();
-        if (shuttingDown) return;
         startupLogRetentionTimer = setTimeout(() => { void runLogRetentionSweep("startup"); }, 30_000);
         // eslint-disable-next-line no-console
         console.log(`gateway listening on ${env.GATEWAY_HOST}:${env.GATEWAY_PORT}`);

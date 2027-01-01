@@ -71,12 +71,12 @@ describe("Antigravity ingress and automation policy", () => {
     expect(goal.json()).toMatchObject({ status: "applied", message: expect.stringContaining("continuation: started") });
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ backend: "antigravity", origin: "goal", overrides: expect.objectContaining({ model: "gemini-4-neon" }) }));
     expect(store.getCurrentNexusGoal({ workspaceId: "default", conversationId: "conv_goal" })?.status).toBe("active");
-    for (const origin of ["cron", "heartbeat", "system"] as const) {
+    for (const origin of ["cron", "system"] as const) {
       await expect(runtimeSender({
         workspaceId: "default", conversationId: "conv_runtime-" + origin, message: raw, inputKey: origin, origin
       })).resolves.toMatchObject({ threadId: "fake-native-session-conv_runtime-" + origin });
     }
-    expect(send).toHaveBeenCalledTimes(4);
+    expect(send).toHaveBeenCalledTimes(3);
   });
 
   it("creates a native fresh fork without starting an Antigravity session",async()=>{

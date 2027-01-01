@@ -366,8 +366,6 @@ print_agent_help() {
   history     Search or render conversation history
   recall      Query or update the recall index
   secrets     Check keys or inject them into a command
-  notion      Use Notion
-  revenuecat  Use RevenueCat
   mobile      Observe and operate QA devices
 Use nexusctl help for installation, client pairing and host administration.'
       ;;
@@ -375,14 +373,6 @@ Use nexusctl help for installation, client pairing and host administration.'
       printf '%s\n' 'Usage:
   nexus secrets check KEY [KEY ...]
   nexus secrets run --env ENV=KEY [--env ENV=KEY ...] -- command [args...]'
-      ;;
-    notion)
-      printf '%s\n' 'Usage:
-  nexus notion <login|status|logout|list-tools|search|get-page|call> ...'
-      ;;
-    revenuecat)
-      printf '%s\n' 'Usage:
-  nexus revenuecat <status|list-tools|find-tools|describe-tool|call> ...'
       ;;
     thread)
       node "${repo_dir}/scripts/cli/ops/thread-tool.mjs" --help
@@ -482,16 +472,6 @@ case "${1:-}" in
 esac
 
 case "$cmd" in
-  notion)
-    caller_cwd="$(pwd)"
-    require_config_feature notion
-    run_repo_tsx_tool "src/integrations/notion/cli.ts" "${caller_cwd}" "$@"
-    ;;
-  revenuecat)
-    caller_cwd="$(pwd)"
-    require_config_feature revenueCat
-    run_repo_tsx_tool "src/integrations/revenuecat/cli.ts" "${caller_cwd}" "$@"
-    ;;
   subagent)
     subcmd="${1:-}"
     shift || true

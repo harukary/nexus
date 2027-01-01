@@ -48,7 +48,7 @@ export type RuntimeConversationSender = (input: {
   workspaceId: string;
   conversationId: string;
   message: string;
-  origin: "cron" | "heartbeat" | "system";
+  origin: "cron" | "system";
   inputKey: string;
   backend?: BackendKind;
   overrides?: SessionTurnOverrides;

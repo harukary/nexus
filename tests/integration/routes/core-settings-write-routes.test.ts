@@ -182,43 +182,5 @@ describe("core settings write routes", () => {
     });
   });
 
-  describe("PUT /api/heartbeat/settings", () => {
-    it("rejects daily schedule without dailyHour with 400", async () => {
-      const ctx = createTestApp();
-      contexts.push(ctx);
-      const response = await authedPut(ctx, "/api/heartbeat/settings", {
-        enabled: true,
-        intervalHour: 1,
-        scheduleKind: "daily",
-        workspaceId: "default",
-        conversationId: "heartbeat-main",
-        runOnStartup: false
-      });
-      expect(response.statusCode).toBe(400);
-    });
-
-    it("updates interval schedule and logs heartbeat.settings_updated", async () => {
-      const ctx = createTestApp();
-      contexts.push(ctx);
-      expect(await readSettings(ctx, "/api/heartbeat/settings")).toEqual(ctx.store.getHeartbeatSettings());
-      const response = await authedPut(ctx, "/api/heartbeat/settings", {
-        enabled: true,
-        intervalHour: 3,
-        scheduleKind: "interval",
-        workspaceId: "default",
-        conversationId: "dm:42",
-        runOnStartup: false
-      });
-      expect(response.statusCode).toBe(200);
-      expect(response.json()).toMatchObject({
-        enabled: true,
-        intervalHour: 3,
-        conversationId: "dm:42"
-      });
-      expect(recordedEventTypes(ctx.store)).toContain("heartbeat.settings_updated");
-      expect(await readSettings(ctx, "/api/heartbeat/settings")).toMatchObject({ enabled: true, intervalHour: 3, conversationId: "dm:42" });
-    });
-  });
-
 
 });

@@ -283,7 +283,6 @@ export function registerContextRoutes(
 
     const settings = deps.store.getSettings();
     const automationSettings = deps.store.getAutomationSettings();
-    const heartbeatSettings = deps.store.getHeartbeatSettings();
 
     let conversationBinding:
       | {
@@ -498,7 +497,6 @@ export function registerContextRoutes(
         },
         runtimeSettings: settings,
         automationSettings,
-        heartbeatSettings,
 
 
         conversationBinding,

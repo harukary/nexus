@@ -82,8 +82,7 @@ describe("system routes", () => {
         appServer: { processStarted: true },
         pendingApprovals: { pending: 0, forwarding: 0 },
         restart: expect.any(Object),
-        automation: expect.any(Object),
-        heartbeat: expect.any(Object)
+        automation: expect.any(Object)
       });
     });
   });

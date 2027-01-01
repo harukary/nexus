@@ -5,8 +5,7 @@
       "userPrompt": "このホストの nexus の状態を確認して、必要なら restart と health check まで進めてください。",
       "expectedPrimarySkill": "nexus-ops",
       "requiredDescriptionTerms": [
-        "deploy/restart",
-        "heartbeat"
+        "deploy/restart"
       ],
       "forbiddenPrimarySkills": [
         "project-ops",

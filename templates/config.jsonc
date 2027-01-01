@@ -26,12 +26,9 @@
 
   "features": {
     "cron": true,
-    "heartbeat": false,
     "browser": true,
     "computer": true,
-    "mobile": true,
-    "notion": false,
-    "revenueCat": false
+    "mobile": true
   },
 
   "secrets": { "provider": "local" },

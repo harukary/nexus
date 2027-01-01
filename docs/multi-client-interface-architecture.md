@@ -76,7 +76,7 @@ A conversation's working location is resolved from its Project binding. An allow
 
 ## Sending to a conversation
 
-All ordinary conversation input reaches `ConversationService.send`. Desktop, Mobile, CLI, Chat API, task notifications, goal continuation, Cron, Heartbeat, and conversation review pass their source and idempotency key to the same acceptance path.
+All ordinary conversation input reaches `ConversationService.send`. Desktop, Mobile, CLI, Chat API, task notifications, goal continuation, Cron, and conversation review pass their source and idempotency key to the same acceptance path.
 
 1. The server checks the conversation, working location, whether input may be sent, and backend settings.
 2. It enters the per-conversation exclusive section and records the send request in SQLite as `reserved`.
@@ -96,7 +96,7 @@ The lock is held only during acceptance, not until the model finishes. Different
 - If acceptance cannot be settled after submitting to the backend, the request is `uncertain` and the original text is stored as unconfirmed history. It is not resubmitted without evidence.
 - `reserved` requests remaining at service startup are conservatively moved to `uncertain`. While the current execution context has an unsettled send or turn, new sends from other clients and automated runs are refused.
 - Unconfirmed history is not included in the finalized boundary for hand-off or fork.
-- Cron uses job ID and slot, task notifications use task ID and notification stage, and Heartbeat uses tick and target conversation as the send key.
+- Cron uses job ID and slot, and task notifications use task ID and notification stage as the send key.
 
 `accepted` does not mean the model has answered; it means the backend accepted the input and that result was stored.
 
@@ -223,7 +223,7 @@ Network reachability or the format of a conversation ID is never treated as acce
 - Multiple questions, partial answers, approvals, refusal of revision conflicts
 - Per-conversation AI settings and refusal of revision conflicts
 - History retention on client disconnect and reconnection
-- Cron, Heartbeat, conversation review, and task notifications go through the common service without duplicating on retry
+- Cron, conversation review, and task notifications go through the common service without duplicating on retry
 - Full build, related tests, public source audit
 - End-to-end with real backends and a copy of existing SQLite data, and manual operation of Desktop, Mobile, and CLI
 

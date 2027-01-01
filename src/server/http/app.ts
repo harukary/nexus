@@ -65,7 +65,6 @@ import {
   setRequestActor
 } from "./device-auth.js";
 import type { CronRuntime } from "../../runtime/cron-runtime.js";
-import type { HeartbeatRuntime } from "../../runtime/heartbeat-runtime.js";
 import {registerAutomationRoutes} from "./routes/automation-routes.js";
 import {registerDecisionModelRoutes} from "./routes/decision-model-routes.js";
 import {DecisionModel} from "../../runtime/decision-model.js";
@@ -124,7 +123,6 @@ interface AppDeps {
   registerAutomationBackendResolver?: (resolver: ResolveAutomationBackend) => void;
   registerConversationSender?: (sender: RuntimeConversationSender) => void;
   cronRuntime?: CronRuntime;
-  heartbeatRuntime?: HeartbeatRuntime;
   processStartedAt?:string;
   getAppServerHealth?: () => { processStarted: boolean; busy?: boolean };
   getCodexAccountIdentity?: () => Promise<CodexLoginAccountIdentity | null>;
@@ -228,7 +226,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
     ...(deps.restartScheduler?{restartScheduler:deps.restartScheduler}:{}),
     ...(deps.getAppServerHealth?{getAppServerHealth:deps.getAppServerHealth}:{}),
     ...(deps.cronRuntime?{cronRuntime:deps.cronRuntime}:{}),
-    ...(deps.heartbeatRuntime?{heartbeatRuntime:deps.heartbeatRuntime}:{}),logSystemEvent
+    logSystemEvent
   });
   const sharedContextSync = new SharedContextSync({
     commonContextRoot: path.join(deps.repoRoot, "global"),
@@ -458,8 +456,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
     maintenance: hostMaintenance, queue: inputQueue, browser: browserMaintenance, pollTasks, bots: botWakes,
     ...(deps.hostPowerEnabled ? { power: hostPower } : {}),
     ...(deps.cloudLink ? { cloud: deps.cloudLink } : {}),
-    ...(deps.cronRuntime ? { cron: deps.cronRuntime } : {}),
-    ...(deps.heartbeatRuntime ? { heartbeat: deps.heartbeatRuntime } : {})
+    ...(deps.cronRuntime ? { cron: deps.cronRuntime } : {})
   });
   app.addHook("onRequest", async (_request, reply) => {
     if (!runtime.accepting) return reply.code(503).send({ error: "host_not_ready" });
@@ -645,7 +642,6 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
       eventBus: deps.eventBus,
       codexControlClient: deps.codexControlClient,
       ...(deps.cronRuntime ? { cronRuntime: deps.cronRuntime } : {}),
-      ...(deps.heartbeatRuntime ? { heartbeatRuntime: deps.heartbeatRuntime } : {}),
       buildHealthPayload,
       reloadContext,
     });

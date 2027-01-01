@@ -670,7 +670,7 @@ export interface ConversationMessage extends ConversationInput {
   sourceWorkTarget?:ConversationWorkTarget|null;
   committedSeq: number | null;
   /** Set when the Host wrote this input itself. Older Hosts omit it. */
-  automated?: "bot_wake" | "automation" | "task" | "goal" | "heartbeat";
+  automated?: "bot_wake" | "automation" | "task" | "goal";
   /** A Bot Home's <no_reply/> and the turn it closed: history only, never unread. */
   silent?: boolean;
   revision: number;

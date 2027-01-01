@@ -17,7 +17,6 @@ import type {
   CronFinishInput,
   CronFinishResult,
   EventLogEntry,
-  HeartbeatSettings,
   NexusProjectEntry,
   NexusGoalEntry,
   NexusGoalStatus,
@@ -416,14 +415,6 @@ export class SqliteStore implements BackendSessionStorePort {
     });
   }
 
-  deleteConversationThread(input: { workspaceId: string; conversationId: string }): void {
-    this.deleteBackendSession({
-      workspaceId: input.workspaceId,
-      conversationId: input.conversationId,
-      backendKind: "codex"
-    });
-  }
-
   listConversationThreads(input?: { workspaceId?: string; limit?: number }): ConversationThreadEntry[] {
     return this.backendSessions.listConversationThreads(input);
   }
@@ -497,7 +488,7 @@ export class SqliteStore implements BackendSessionStorePort {
     workspaceId: string;
     conversationId: string;
     inputKey: string;
-    origin: "human" | "bot" | "cron" | "heartbeat" | "goal" | "task" | "system";
+    origin: "human" | "bot" | "cron" | "goal" | "task" | "system";
     backendKind: BackendKind | null;
     backendSessionId: string;
     turnId: string;
@@ -855,24 +846,6 @@ export class SqliteStore implements BackendSessionStorePort {
 
   updateAutomationSettings(input: { cronEnabled: boolean; cronTickSec: number }): AutomationSettings {
     return this.runtimeControl.updateAutomationSettings(input);
-  }
-
-  getHeartbeatSettings(): HeartbeatSettings {
-    return this.runtimeControl.getHeartbeatSettings();
-  }
-
-  updateHeartbeatSettings(input: {
-    enabled: boolean;
-    intervalHour: number;
-    scheduleKind?: "interval" | "daily";
-    dailyHour?: number;
-    dailyMinute?: number;
-    timeZone?: string;
-    workspaceId: string;
-    conversationId: string;
-    runOnStartup: boolean;
-  }): HeartbeatSettings {
-    return this.runtimeControl.updateHeartbeatSettings(input);
   }
 
   addCronJob(input:Parameters<CronRepository["addCronJob"]>[0]): void {

@@ -1,11 +1,8 @@
 export const FEATURE_IDS = [
   "cron",
-  "heartbeat",
   "browser",
   "computer",
   "mobile",
-  "notion",
-  "revenueCat",
 ] as const;
 
 export type FeatureId = (typeof FEATURE_IDS)[number];
@@ -27,14 +24,6 @@ export const FEATURE_REGISTRY: Record<FeatureId, FeatureDefinition> = {
     skills: [],
     dependencies: [],
     description: "Automatic scheduled execution (saved definitions and explicit manual runs remain available)",
-  },
-  heartbeat: {
-    id: "heartbeat",
-    defaultEnabled: false,
-    restartRequired: false,
-    skills: [],
-    dependencies: [],
-    description: "Heartbeat automation",
   },
   browser: {
     id: "browser",
@@ -59,22 +48,6 @@ export const FEATURE_REGISTRY: Record<FeatureId, FeatureDefinition> = {
     skills: ["mobile"],
     dependencies: [],
     description: "iOS Simulator and Android Emulator operations",
-  },
-  notion: {
-    id: "notion",
-    defaultEnabled: true,
-    restartRequired: false,
-    skills: [],
-    dependencies: [],
-    description: "Notion integration",
-  },
-  revenueCat: {
-    id: "revenueCat",
-    defaultEnabled: true,
-    restartRequired: false,
-    skills: [],
-    dependencies: [],
-    description: "RevenueCat integration",
   },
 };
 

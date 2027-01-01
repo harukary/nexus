@@ -43,7 +43,6 @@ Use `nexus task run -- <command...>` for long jobs that terminate and for collec
 - settings, shared MCP, Context drift reads, repository audit: `references/runtime-sync-and-repo-audit.md`
 - Nexus Project and Codex App Projects registration: `references/project-provisioning.md`
 - runtime failures by symptom: `references/failure-catalog.md`
-- heartbeat monitoring contract (no self-improvement): `references/heartbeat-reflection-runbook.md`
 - storage investigation and SQLite maintenance: `references/storage-maintenance.md`
 
 ## Mutation contract

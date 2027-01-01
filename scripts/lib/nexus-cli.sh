@@ -224,27 +224,6 @@ resolve_opencode_config_path() {
   printf '%s\n' "${OPENCODE_HOME}/opencode.json"
 }
 
-run_repo_tsx_tool() {
-  local entrypoint="$1"
-  shift
-  local caller_cwd="${1:-}"
-  shift || true
-  local opencode_config_path
-  opencode_config_path="$(resolve_opencode_config_path)"
-  if [[ -n "${caller_cwd}" ]]; then
-    run_repo_cmd exec env \
-      NEXUS_HOME="${NEXUS_HOME}" \
-      CODEX_HOME="${CODEX_HOME}" \
-      OPENCODE_HOME="${OPENCODE_HOME}" \
-      OPENCODE_CONFIG="${opencode_config_path}" \
-      OPENCODE_CONFIG_DIR="${OPENCODE_HOME}" \
-      NEXUS_WORKSPACE_DIR="${NEXUS_WORKSPACE_DIR}" \
-      NEXUS_CALLER_CWD="${caller_cwd}" \
-      pnpm exec tsx "${entrypoint}" "$@"
-  fi
-  run_repo_cmd run_env_cmd pnpm exec tsx "${entrypoint}" "$@"
-}
-
 resolve_backend_tool_commands() {
   local USER_HOME="${HOME}"
   local nvm_root backend_config commands

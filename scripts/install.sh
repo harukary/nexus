@@ -403,9 +403,6 @@ fi
 chmod 600 "$env_file"
 chmod 600 "$config_file"
 
-heartbeat_plan_file="${home_abs}/HEARTBEAT.md"
-copy_if_missing_from_template "$heartbeat_plan_file" "${repo_dir}/templates/HEARTBEAT.md" "heartbeat plan"
-
 set_env_kv "$env_file" "NEXUS_HOME" "$home_abs"
 set_env_kv "$env_file" "NEXUS_CONTEXT_HOME" "${nexus_runtime_root}"
 set_env_kv "$env_file" "CODEX_HOME" "${home_abs}/.codex"

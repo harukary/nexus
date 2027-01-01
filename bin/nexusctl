@@ -40,7 +40,7 @@ Core commands:
 Operations:
   config      Unified feature, backend, security, and Skill configuration
   features    List, enable, disable, or explain product features
-  settings    Runtime / automation / heartbeat / codex-config settings
+  settings    Runtime / automation / codex-config settings
   bitwarden   Bitwarden administration and existing workspace sync operations
   skills      Audit, list, or reload active skills for a cwd
   context     Migrate, build, or check common + user Context
@@ -97,10 +97,10 @@ print_subcommand_help() {
       ;;
     settings)
       printf '%s\n' 'Usage:
-  nexusctl settings get <runtime|automation|heartbeat|secrets|codex-config|web-search-mode> [--full] [--pretty]
-  nexusctl settings set <runtime|automation|heartbeat> ... [--pretty]
-  nexusctl settings diff <runtime|automation|heartbeat> ... [--full] [--pretty]
-  nexusctl settings options <runtime|automation|heartbeat> [--pretty]
+  nexusctl settings get <runtime|automation|secrets|codex-config|web-search-mode> [--full] [--pretty]
+  nexusctl settings set <runtime|automation> ... [--pretty]
+  nexusctl settings diff <runtime|automation> ... [--full] [--pretty]
+  nexusctl settings options <runtime|automation> [--pretty]
   nexusctl settings schema [--target <...>] [--pretty]'
       ;;
     bitwarden)

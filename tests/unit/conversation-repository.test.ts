@@ -55,9 +55,9 @@ describe("multi-client conversation persistence",()=>{
     };
     const first = send("device:phone", "legacy:cron", "human");
     const automated = [["bot-wake:bot_1", "wake", "system"], ["legacy:cron", "cron", "cron"], ["legacy:task", "task", "task"],
-      ["legacy:goal", "goal", "goal"], ["legacy:heartbeat", "beat", "heartbeat"]].map(args => send(args[0]!, args[1]!, args[2]!));
+      ["legacy:goal", "goal", "goal"]].map(args => send(args[0]!, args[1]!, args[2]!));
     const agent = send("bot:bot_1", "dispatch", "system");
-    expect(automated.map(message => message.automated)).toEqual(["bot_wake", "automation", "task", "goal", "heartbeat"]);
+    expect(automated.map(message => message.automated)).toEqual(["bot_wake", "automation", "task", "goal"]);
     expect([first, agent].map(message => "automated" in message)).toEqual([false, false]);
     expect(repo.findInputMessageId(ws, "auto", agent.messageId)).toBe(first.messageId);
     expect(repo.findInputMessageId(ws, "auto", undefined, first.messageId)).toBe(agent.messageId);

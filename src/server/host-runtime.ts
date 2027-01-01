@@ -3,7 +3,6 @@ import type { InputQueue } from "../conversations/input-queue.js";
 import type { BrowserMaintenance } from "../runtime/browser-maintenance.js";
 import type { CloudHostLink } from "../runtime/cloud-host-link.js";
 import type { CronRuntime } from "../runtime/cron-runtime.js";
-import type { HeartbeatRuntime } from "../runtime/heartbeat-runtime.js";
 import type { HostMaintenance } from "../runtime/host-maintenance.js";
 import type { RestartStartupOperation } from "../runtime/restart-activity.js";
 import type { HostPowerController } from "../runtime/host-power.js";
@@ -15,7 +14,6 @@ interface HostServices {
   browser: Pick<BrowserMaintenance, "tick" | "stop">;
   pollTasks: () => Promise<void>;
   cloud?: Pick<CloudHostLink, "start" | "stop">;
-  heartbeat?: Pick<HeartbeatRuntime, "start" | "shutdown">;
   cron?: Pick<CronRuntime, "start" | "shutdown">;
   bots?: Pick<BotWakeRuntime, "start" | "stop">;
 }
@@ -40,7 +38,7 @@ export class HostRuntime {
   }
 
   private async activate(operation:RestartStartupOperation|null,confirmRelease?:()=>void): Promise<void> {
-    const { maintenance, cloud, power, queue, browser, heartbeat, cron } = this.services;
+    const { maintenance, cloud, power, queue, browser, cron } = this.services;
     this.confirmingUpdate=maintenance.recover(operation)||Boolean(confirmRelease);
     cloud?.start();
     power?.start();
@@ -52,18 +50,13 @@ export class HostRuntime {
       this.pollOnce();
       void browser.tick().catch(() => console.warn("nexus.browser_tick_failed"));
     }, 2_000);
-    // Candidate startup must not dispatch its startup heartbeat before
-    // confirming the update. Ordinary startup preserves the existing tick.
-    await heartbeat?.start(this.confirmingUpdate?{runStartupTick:false}:undefined);
-    if (this.active) {
-      cron?.start();
-      confirmRelease?.();
-      maintenance.completeStartup();
-      const wasConfirming=this.confirmingUpdate;
-      this.confirmingUpdate=false;
-      if(wasConfirming)this.pollOnce();
-      this.services.bots?.start();
-    }
+    cron?.start();
+    confirmRelease?.();
+    maintenance.completeStartup();
+    const wasConfirming=this.confirmingUpdate;
+    this.confirmingUpdate=false;
+    if(wasConfirming)this.pollOnce();
+    this.services.bots?.start();
   }
 
   private pollOnce(): void {
@@ -81,10 +74,10 @@ export class HostRuntime {
     this.active = false;
     if (this.timer) clearInterval(this.timer);
     if (!this.starting) return;
-    const { cron, heartbeat, cloud, browser, queue, power } = this.services;
+    const { cron, cloud, browser, queue, power } = this.services;
     const result = await Promise.allSettled([
       this.starting.catch(() => { /* Startup errors belong to the caller of start. */ }),
-      cron?.shutdown(), heartbeat?.shutdown(), this.poll,
+      cron?.shutdown(), this.poll,
       browser.stop(), queue.stop(), power?.stop(), cloud?.stop(), this.services.bots?.stop()
     ]);
     const failures = result.flatMap(item => item.status === "rejected" ? [item.reason] : []);

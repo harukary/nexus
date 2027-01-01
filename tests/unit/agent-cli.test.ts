@@ -22,21 +22,6 @@ it.each(["browser","mobile","computer","task","subagent","thread","history","sec
   expect(help.stdout).toContain("nexus " + tool);
 });
 
-it.each(["notion","revenuecat"])("dispatches enabled %s through the shared TSX launcher", tool => {
-  const root=fs.mkdtempSync(path.join(os.tmpdir(),"nexus-cli-dispatch-"));
-  try {
-    const home=path.join(root,"home"), bin=path.join(root,"bin"), cwd=path.join(root,"caller");
-    for(const dir of [home,bin,cwd,path.join(home,"opencode")]) fs.mkdirSync(dir,{recursive:true});
-    fs.writeFileSync(path.join(home,"opencode","opencode.jsonc"),"{}");
-    fs.writeFileSync(path.join(bin,"pnpm"), '#!/bin/sh\ncase "$3" in\n  scripts/config-cli.ts) exit 0 ;;\n  src/integrations/*/cli.ts) printf "%s\\n" "$3" "$OPENCODE_CONFIG" "$NEXUS_CALLER_CWD" "$4" ;;\n  *) exit 99 ;;\nesac\n',{mode:0o700});
-    const result=spawnSync(path.resolve("bin/nexus"),[tool,"status"],{
-      cwd,encoding:"utf8",env:{HOME:home,NEXUS_HOME:home,OPENCODE_HOME:path.join(home,"opencode"),PATH:bin+":"+process.env.PATH}
-    });
-    expect(result.status,result.stderr).toBe(0);
-    expect(result.stdout.trim().split("\n")).toEqual(["src/integrations/"+tool+"/cli.ts",path.join(home,"opencode","opencode.jsonc"),fs.realpathSync(cwd),"status"]);
-  } finally {fs.rmSync(root,{recursive:true,force:true});}
-});
-
 it("prints static help without requiring writable temporary files",()=>{
   const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"nexus-help-sandbox-"));
   try{

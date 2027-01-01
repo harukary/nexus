@@ -4,7 +4,7 @@ import type { BackendKind, BackendLocalAttachment, SessionTurnOverrides } from "
 
 export type ResolveAutomationBackend = (input: { workspaceId: string; conversationId: string }) => BackendKind;
 
-export type InputOrigin = "human" | "bot" | "task" | "system" | "cron" | "heartbeat" | "goal" | "command";
+export type InputOrigin = "human" | "bot" | "task" | "system" | "cron" | "goal" | "command";
 type DirectInput = { workspaceId: string; conversationId: string; message: string };
 type VerifiedInput = DirectInput & { attachments: readonly BackendLocalAttachment[] };
 

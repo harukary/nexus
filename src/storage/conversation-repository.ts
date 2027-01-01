@@ -155,7 +155,7 @@ export interface ConversationMessage extends ConversationInput {
 }
 
 /** Inputs the Host wrote itself. Clients present them apart from what the user said. */
-export type AutomatedInputKind = "bot_wake" | "automation" | "task" | "goal" | "heartbeat";
+export type AutomatedInputKind = "bot_wake" | "automation" | "task" | "goal";
 
 export type SourceWorkTarget =
   | { projectId: string; workingDir: string; checkoutRoot?: string }
@@ -272,7 +272,7 @@ function mapTurn({metadataJson,workTargetJson,handoffJson,...turn}:TurnRow):Conv
 const MESSAGE_FROM = "FROM conversation_messages m LEFT JOIN conversation_message_bodies b ON b.id = m.body_id LEFT JOIN conversation_turns t ON t.workspace_id=m.workspace_id AND t.backend_kind=m.backend_kind AND t.backend_session_id=m.backend_session_id AND t.turn_id=m.turn_id";
 /** The Host actor recorded in an input's key, with inherited history read from its source message. */
 const AUTOMATED_INPUT_ACTORS: ReadonlyArray<[AutomatedInputKind, string]> = [
-  ["automation", "legacy:cron"], ["task", "legacy:task"], ["goal", "legacy:goal"], ["heartbeat", "legacy:heartbeat"]
+  ["automation", "legacy:cron"], ["task", "legacy:task"], ["goal", "legacy:goal"]
 ];
 const INPUT_KEY = "COALESCE((SELECT source.item_key FROM conversation_messages source WHERE source.id = m.source_message_id), m.item_key)";
 const AUTOMATED_INPUT = query(
@@ -456,10 +456,8 @@ export class ConversationRepository {
         WHERE workspace_id=? AND id=? AND home_conversation_id=?`)
         .run(conversationId,JSON.stringify(input.seed),workspaceId,botId,previousId);
       if(moved.changes!==1)throw new Error("bot_revision_conflict");
-      for(const table of ["cron_jobs","heartbeat_settings"]){
-        this.db.prepare(`UPDATE ${table} SET conversation_id=? WHERE workspace_id=? AND conversation_id=?`)
-          .run(conversationId,workspaceId,previousId);
-      }
+      this.db.prepare("UPDATE cron_jobs SET conversation_id=? WHERE workspace_id=? AND conversation_id=?")
+        .run(conversationId,workspaceId,previousId);
       // Idle observations describe the old Thread's activity and are not carried over.
       this.db.prepare("DELETE FROM automation_idle_candidates WHERE workspace_id=? AND conversation_id=?").run(workspaceId,previousId);
       if(previous&&!previous.archivedAt){
@@ -571,9 +569,6 @@ export class ConversationRepository {
 
     const schedule = this.db.prepare(`
       SELECT 1 FROM cron_jobs WHERE workspace_id = @workspaceId AND conversation_id = @conversationId
-      UNION ALL
-      SELECT 1 FROM heartbeat_settings
-        WHERE workspace_id = @workspaceId AND conversation_id = @conversationId AND enabled = 1
       LIMIT 1
     `).get(params);
     if (schedule) throw new Error("conversation_has_linked_schedule");

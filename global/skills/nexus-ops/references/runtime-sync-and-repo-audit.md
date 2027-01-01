@@ -3,7 +3,7 @@
 The `context-management` Skill is the source of truth for Context ownership, publish and reload, and lock serialization.
 
 ## Runtime settings (`nexusctl settings`)
-- Handle runtime, automation, and heartbeat settings with `nexusctl settings get|set|diff|options|schema <surface>` and always read back with `get` after a change. Changeable runtime fields are model, web-search-mode, and cwd-policy. Use `nexusctl backends permissions --backend codex` to change Codex permissions and check effective values. `settings get codex-config` and `settings get web-search-mode` are diagnostics only. There is no generic write or sync of native settings. For feature, backend, and Skill settings in `config.jsonc`, use `nexusctl config` / `nexusctl features` / `nexusctl skills`.
+- Handle runtime and automation settings with `nexusctl settings get|set|diff|options|schema <surface>` and always read back with `get` after a change. Changeable runtime fields are model, web-search-mode, and cwd-policy. Use `nexusctl backends permissions --backend codex` to change Codex permissions and check effective values. `settings get codex-config` and `settings get web-search-mode` are diagnostics only. There is no generic write or sync of native settings. For feature, backend, and Skill settings in `config.jsonc`, use `nexusctl config` / `nexusctl features` / `nexusctl skills`.
 
 ## Shared External MCP (`nexusctl mcp`)
 - Check shared MCP registrations on the host with `nexusctl mcp list`. Register with `nexusctl mcp add NAME URL [--bearer-token-env KEY]` or `nexusctl mcp add-local NAME --env-vars KEY -- /abs/exec`; never put literal secrets in URLs or arguments.

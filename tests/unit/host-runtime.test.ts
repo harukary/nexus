@@ -12,7 +12,6 @@ function fixture() {
   const service = () => ({start: vi.fn(), stop: vi.fn(async () => {})});
   const services = {
     cloud: service(), queue: service(), power: service(), cron: {start: vi.fn(), shutdown: vi.fn(async () => {})},
-    heartbeat: {shutdown: vi.fn(async () => {}), start: vi.fn(async () => {})},
     maintenance: {recover: vi.fn(()=>false),completeStartup:vi.fn()},
     browser: {tick: vi.fn(async () => {}), stop: vi.fn(async () => {})},
     pollTasks: vi.fn(async () => {})
@@ -37,12 +36,12 @@ describe("one listener lifetime", () => {
   });
 
   it("recovers before dispatch; repeated calls do not create more timers", async () => {
-    const {runtime, maintenance, queue, pollTasks, browser, heartbeat, cron} = fixture();
+    const {runtime, maintenance, queue, pollTasks, browser, cron} = fixture();
     await Promise.all([runtime.start(), runtime.start()]);
     expect(runtime.accepting).toBe(true);
     expect(maintenance.recover).toHaveBeenCalledBefore(queue.start);
     expect(queue.start).toHaveBeenCalledBefore(pollTasks);
-    expect(heartbeat.start).toHaveBeenCalledBefore(cron.start);
+    expect(cron.start).toHaveBeenCalledTimes(1);
     expect(pollTasks).toHaveBeenCalledTimes(1);
     expect(browser.tick).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(2000);
@@ -104,55 +103,38 @@ describe("one listener lifetime", () => {
   });
 
   it("keeps an update candidate closed until startup confirmation",async()=>{
-    const {runtime,maintenance,heartbeat,cron}=fixture();
-    const tick=pending();maintenance.recover.mockReturnValueOnce(true);heartbeat.start.mockReturnValueOnce(tick.work);
+    const {runtime,maintenance,cron}=fixture();
+    maintenance.recover.mockReturnValueOnce(true);
+    maintenance.completeStartup.mockImplementationOnce(()=>{expect(runtime.accepting).toBe(false);});
     const operation={requestId:"update",operationKind:"update" as const,scheduled:true};
-    const started=runtime.start(operation);
-    expect(runtime.accepting).toBe(false);
+    await runtime.start(operation);
     expect(maintenance.recover).toHaveBeenCalledWith(operation);
-    expect(heartbeat.start).toHaveBeenCalledWith({runStartupTick:false});
-    expect(maintenance.completeStartup).not.toHaveBeenCalled();
-    tick.finish();await started;
     expect(cron.start).toHaveBeenCalledBefore(maintenance.completeStartup);
     expect(runtime.accepting).toBe(true);
     await runtime.stop();
   });
 
   it("fences initial managed installation until the durable release receipt",async()=>{
-    const {runtime,heartbeat,pollTasks}=fixture();
-    const tick=pending();heartbeat.start.mockReturnValueOnce(tick.work);
-    const receipt=vi.fn(()=>{expect(runtime.accepting).toBe(false);});
-    const started=runtime.start(null,receipt);
-    expect(runtime.accepting).toBe(false);
-    expect(pollTasks).not.toHaveBeenCalled();
-    expect(receipt).not.toHaveBeenCalled();
-    tick.finish();await started;
+    const {runtime,pollTasks}=fixture();
+    const receipt=vi.fn(()=>{
+      expect(runtime.accepting).toBe(false);
+      expect(pollTasks).not.toHaveBeenCalled();
+    });
+    await runtime.start(null,receipt);
     expect(receipt).toHaveBeenCalledOnce();
+    expect(pollTasks).toHaveBeenCalledTimes(1);
     expect(runtime.accepting).toBe(true);
     await runtime.stop();
   });
 
   it("does not complete an update when startup fails",async()=>{
-    const {runtime,maintenance,heartbeat}=fixture();
+    const {runtime,maintenance,cron}=fixture();
     maintenance.recover.mockReturnValueOnce(true);
-    heartbeat.start.mockRejectedValueOnce(new Error("startup failed"));
+    cron.start.mockImplementationOnce(()=>{throw new Error("startup failed");});
     await expect(runtime.start({requestId:"update",operationKind:"update",scheduled:true})).rejects.toThrow("startup failed");
     expect(runtime.accepting).toBe(false);
     expect(maintenance.completeStartup).not.toHaveBeenCalled();
     await runtime.stop();
-  });
-
-  it("never starts cron after shutdown races the startup heartbeat", async () => {
-    const {runtime, heartbeat, cron} = fixture();
-    const tick = pending();
-    heartbeat.start.mockReturnValueOnce(tick.work);
-    const started = runtime.start();
-    const stopped = runtime.stop();
-    expect(heartbeat.shutdown).toHaveBeenCalledTimes(1);
-    tick.finish();
-    await Promise.all([started, stopped]);
-    expect(runtime.accepting).toBe(false);
-    expect(cron.start).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   });
 });

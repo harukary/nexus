@@ -163,16 +163,6 @@ describe("unified config routes", () => {
     let config = loadNexusConfig({ nexusHome: repoRoot }).config!;
     expect(config.features.cron).toBe(false);
 
-    const heartbeat = ctx.store.getHeartbeatSettings();
-    expect((await ctx.app.inject({
-      method: "PUT",
-      url: "/api/heartbeat/settings",
-      headers: authHeaders(),
-      payload: { ...heartbeat, enabled: true },
-    })).statusCode).toBe(200);
-    config = loadNexusConfig({ nexusHome: repoRoot }).config!;
-    expect(config.features.heartbeat).toBe(true);
-
     const settings = ctx.store.getSettings();
     expect((await ctx.app.inject({
       method: "PUT",

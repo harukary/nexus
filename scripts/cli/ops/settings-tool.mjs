@@ -7,7 +7,7 @@ import { buildGatewayEnv, fail, loadNexusDotenv, parseArgs, requestJson, CliInpu
 const APPROVAL_POLICIES = new Set(["untrusted", "on-failure", "on-request", "never"]);
 const WEB_SEARCH_MODES = new Set(["disabled", "cached", "live"]);
 const CWD_POLICIES = new Set(["restricted", "unrestricted"]);
-const TARGETS = new Set(["runtime", "automation", "heartbeat", "secrets", "codex-config", "web-search-mode"]);
+const TARGETS = new Set(["runtime", "automation", "secrets", "codex-config", "web-search-mode"]);
 
 const SETTINGS_SCHEMA = {
   runtime: {
@@ -24,16 +24,6 @@ const SETTINGS_SCHEMA = {
     fields: {
       cronEnabled: { type: "boolean" },
       cronTickSec: { type: "integer", min: 60, max: 3600 }
-    }
-  },
-  heartbeat: {
-    endpoint: "/api/heartbeat/settings",
-    fields: {
-      enabled: { type: "boolean" },
-      intervalHour: { type: "integer", min: 1, max: 168 },
-      workspaceId: { type: "string" },
-      conversationId: { type: "string" },
-      runOnStartup: { type: "boolean" }
     }
   },
   secrets: {
@@ -64,15 +54,13 @@ const SETTINGS_SCHEMA = {
 function usage() {
   console.log(`Usage:
   nexusctl settings get runtime [--pretty]
-  nexusctl settings options <runtime|automation|heartbeat> [--pretty]
-  nexusctl settings schema [--target <runtime|automation|heartbeat|secrets|codex-config|web-search-mode>] [--full] [--pretty]
-  nexusctl settings diff <runtime|automation|heartbeat> (--json <json> | --json-file <path>) [--full] [--pretty]
+  nexusctl settings options <runtime|automation> [--pretty]
+  nexusctl settings schema [--target <runtime|automation|secrets|codex-config|web-search-mode>] [--full] [--pretty]
+  nexusctl settings diff <runtime|automation> (--json <json> | --json-file <path>) [--full] [--pretty]
   nexusctl settings set runtime [--model <id>] [--web-search-mode <mode>] [--cwd-policy <restricted|unrestricted>] [--pretty]
   nexusctl settings get automation [--pretty]
-  nexusctl settings get heartbeat [--pretty]
   nexusctl settings get secrets [--pretty]
   nexusctl settings set automation [--cron-enabled <true|false>] [--cron-tick-sec <60..3600>] [--pretty]
-  nexusctl settings set heartbeat [--enabled <true|false>] [--interval-hour <1..168>] [--workspace-id <id>] [--conversation-id <id>] [--run-on-startup <true|false>] [--pretty]
   nexusctl settings get codex-config [--cwd <path>] [--include-layers] [--full] [--pretty]
   nexusctl settings get web-search-mode [--pretty]
 
@@ -180,18 +168,6 @@ function optionsPayload(target) {
       }
     };
   }
-  if (target === "heartbeat") {
-    return {
-      target,
-      options: {
-        enabled: [true, false],
-        intervalHour: { min: 1, max: 168 },
-        workspaceId: "string",
-        conversationId: "string",
-        runOnStartup: [true, false]
-      }
-    };
-  }
   throw new CliInputError(`Unsupported options target: ${target}`);
 }
 
@@ -215,9 +191,6 @@ async function getTargetCurrent(target, flags, request) {
   }
   if (target === "automation") {
     return request("GET", "/api/automation/settings");
-  }
-  if (target === "heartbeat") {
-    return request("GET", "/api/heartbeat/settings");
   }
   throw new CliInputError(`Unsupported diff target: ${target}`);
 }
@@ -292,12 +265,6 @@ async function main() {
     return;
   }
 
-  if (verb === "get" && target === "heartbeat") {
-    const data = await request("GET", "/api/heartbeat/settings");
-    printJson(data, flags);
-    return;
-  }
-
   if (verb === "get" && target === "secrets") {
     const data = await request("GET", "/api/secrets/status");
     printJson(data, flags);
@@ -326,8 +293,8 @@ async function main() {
 
   if (verb === "options") {
     const optionsTarget = positional[1];
-    if (!optionsTarget || !new Set(["runtime", "automation", "heartbeat"]).has(optionsTarget)) {
-      throw new CliInputError("options requires target: runtime|automation|heartbeat");
+    if (!optionsTarget || !new Set(["runtime", "automation"]).has(optionsTarget)) {
+      throw new CliInputError("options requires target: runtime|automation");
     }
     printJson(optionsPayload(optionsTarget), flags);
     return;
@@ -348,8 +315,8 @@ async function main() {
 
   if (verb === "diff") {
     const diffTarget = positional[1];
-    if (!diffTarget || !new Set(["runtime", "automation", "heartbeat"]).has(diffTarget)) {
-      throw new CliInputError("diff requires target: runtime|automation|heartbeat");
+    if (!diffTarget || !new Set(["runtime", "automation"]).has(diffTarget)) {
+      throw new CliInputError("diff requires target: runtime|automation");
     }
     const patch = parseJsonInput(flags);
     if (typeof patch !== "object" || patch === null || Array.isArray(patch)) {
@@ -419,40 +386,6 @@ async function main() {
     const next = {cronEnabled:enabled??current.cronEnabled,cronTickSec:tick??current.cronTickSec};
 
     const updated = await request("PUT", "/api/automation/settings", next);
-    printJson(updated, flags);
-    return;
-  }
-
-  if (verb === "set" && target === "heartbeat") {
-    const enabledRaw = flags.enabled;
-    const intervalHourRaw = flags["interval-hour"];
-    const workspaceIdRaw = flags["workspace-id"];
-    const conversationIdRaw = flags["conversation-id"];
-    const runOnStartupRaw = flags["run-on-startup"];
-
-    if (!enabledRaw && !intervalHourRaw && !workspaceIdRaw && !conversationIdRaw && !runOnStartupRaw) {
-      throw new CliInputError(
-        "set heartbeat requires at least one flag: --enabled / --interval-hour / --workspace-id / --conversation-id / --run-on-startup"
-      );
-    }
-
-    const current = await request("GET", "/api/heartbeat/settings");
-    const next = {
-      enabled: enabledRaw === undefined ? current.enabled : parseBoolean("enabled", enabledRaw),
-      intervalHour: intervalHourRaw === undefined ? current.intervalHour : parseIntInRange("interval-hour", intervalHourRaw, 1, 168),
-      workspaceId: workspaceIdRaw === undefined ? current.workspaceId : String(workspaceIdRaw),
-      conversationId: conversationIdRaw === undefined ? current.conversationId : String(conversationIdRaw),
-      runOnStartup: runOnStartupRaw === undefined ? current.runOnStartup : parseBoolean("run-on-startup", runOnStartupRaw)
-    };
-
-    if (next.workspaceId.trim().length === 0) {
-      throw new CliInputError("--workspace-id cannot be empty");
-    }
-    if (next.conversationId.trim().length === 0) {
-      throw new CliInputError("--conversation-id cannot be empty");
-    }
-
-    const updated = await request("PUT", "/api/heartbeat/settings", next);
     printJson(updated, flags);
     return;
   }

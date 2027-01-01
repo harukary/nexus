@@ -8,7 +8,6 @@ import {APP_WORKSPACE_ID as WORKSPACE_ID} from "../config/workspace.js";
 import type {SqliteStore} from "../storage/sqlite.js";
 import type {AgentBackendPort} from "../backends/port.js";
 import type {CronRuntime} from "./cron-runtime.js";
-import type {HeartbeatRuntime} from "./heartbeat-runtime.js";
 import {HostMaintenance,HostMaintenanceError,readBuildIdentity} from "./host-maintenance.js";
 import {BackendSessionUnavailableError} from "../backends/send-error.js";
 
@@ -34,7 +33,7 @@ export function createHostRestart(deps:{
   // Supplied only by a runtime whose supervisor will replace it after shutdown.
   restartScheduler?:(input:{requestId:string;operationKind:MaintenanceKind;activate?:()=>void})=>Promise<void>;
   getAppServerHealth?:()=>{processStarted:boolean;busy?:boolean};
-  cronRuntime?:CronRuntime;heartbeatRuntime?:HeartbeatRuntime;
+  cronRuntime?:CronRuntime;
   logSystemEvent:(eventType:string,action:string,payload:Record<string,unknown>)=>void;
 }){
   const {logSystemEvent}=deps;
@@ -255,24 +254,12 @@ export function createHostRestart(deps:{
       forwarding: deps.store.countPendingApprovalsByStatus("forwarding")
     };
     const automation = deps.cronRuntime ? deps.cronRuntime.status() : { enabled: false, running: false, jobs: { total: 0, enabled: 0 } };
-    const heartbeat = deps.heartbeatRuntime
-      ? deps.heartbeatRuntime.status()
-      : {
-          enabled: false,
-          running: false,
-          scheduleKind: "interval" as const,
-          intervalHour: 1,
-          workspaceId: "default",
-          conversationId: "heartbeat-main",
-          runOnStartup: false
-        };
     const restart = repo.refreshRestartRuntimeState();
     return {
       ok: appServer.processStarted,
       appServer,
       pendingApprovals,
       automation,
-      heartbeat,
       storage,
       restart
     };
