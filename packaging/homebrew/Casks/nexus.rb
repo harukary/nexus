@@ -1,6 +1,6 @@
 cask "nexus" do
-  version "0.2.0"
-  sha256 "f889291496472354912d663ff3b2a46ee09ec59570cb026e9940cd87626f8ec1"
+  version "0.2.1"
+  sha256 "2c4aa3b8a439646a00ba04f2cc9a5f4a398ada73c91f95a61ec2a8dd8c0d5c40"
 
   url "https://github.com/harukary/nexus/releases/download/v#{version}/Nexus-Desktop-mac-arm64.dmg",
       verified: "github.com/harukary/nexus/"
