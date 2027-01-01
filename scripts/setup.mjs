@@ -81,18 +81,20 @@ const OPTIONAL_FEATURES = new Set(["browser", "computer", "mobile"]);
 const VALID_BACKENDS = new Set(["codex", "claude", "antigravity", "opencode"]);
 function parseSetupArgs(argv) {
   const skillArgs = [];
-  let disabledFeatures = [];
+  const toggled = { enable: [], disable: [] };
   let backend = null;
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index];
-    if (arg === "--disable" || arg.startsWith("--disable=")) {
-      const value = arg === "--disable" ? argv[++index] : arg.slice("--disable=".length);
-      if (!value) throw new Error("--disable requires browser,computer,mobile");
+    const toggle = /^--(enable|disable)(?:=(.*))?$/s.exec(arg);
+    if (toggle) {
+      const [, action, inline] = toggle;
+      const value = inline ?? argv[++index];
+      if (!value) throw new Error(`--${action} requires browser,computer,mobile`);
       const names = value.split(",").map(name => name.trim());
       if (names.some(name => !OPTIONAL_FEATURES.has(name))) {
-        throw new Error("Unknown optional feature. Use --disable browser,computer,mobile.");
+        throw new Error(`Unknown optional feature. Use --${action} browser,computer,mobile.`);
       }
-      disabledFeatures = [...new Set([...disabledFeatures, ...names])];
+      toggled[action] = [...new Set([...toggled[action], ...names])];
     } else if (arg === "--backend" || arg.startsWith("--backend=")) {
       const value = (arg === "--backend" ? argv[++index] : arg.slice("--backend=".length))?.trim();
       if (!value || !VALID_BACKENDS.has(value)) {
@@ -103,18 +105,20 @@ function parseSetupArgs(argv) {
       skillArgs.push(arg);
     }
   }
-  return { skills: selectedSkills(skillArgs), disabledFeatures, backend };
+  const conflicting = toggled.enable.filter(name => toggled.disable.includes(name));
+  if (conflicting.length > 0) throw new Error("Both --enable and --disable name: " + conflicting.join(", "));
+  return { skills: selectedSkills(skillArgs), toggled, backend };
 }
 
 if (process.argv.slice(2).some(arg => arg === "--help" || arg === "-h")) {
-  console.log("Usage: nexusctl setup [--backend codex|claude|antigravity|opencode] [--disable browser,computer,mobile] [--skills all|none|name,name] [--list-skills]");
+  console.log("Usage: nexusctl setup [--backend codex|claude|antigravity|opencode] [--enable computer,mobile] [--disable browser] [--skills all|none|name,name] [--list-skills]");
   console.log("Creates missing local configuration only. Existing configuration is retained; backend authentication and server startup are separate.");
   process.exit(0);
 }
 const creatingConfig = !fs.existsSync(configPath);
-const { skills, disabledFeatures, backend: requestedBackend } = parseSetupArgs(process.argv.slice(2));
-if ((skills !== null || disabledFeatures.length > 0 || requestedBackend !== null) && fs.existsSync(configPath)) {
-  throw new Error("Configuration already exists; change features with 'nexusctl config set features.<name> false' or Skills via Desktop/CLI.");
+const { skills, toggled, backend: requestedBackend } = parseSetupArgs(process.argv.slice(2));
+if ((skills !== null || toggled.enable.length > 0 || toggled.disable.length > 0 || requestedBackend !== null) && fs.existsSync(configPath)) {
+  throw new Error("Configuration already exists; change features with 'nexusctl features enable|disable <name>' or Skills via Desktop/CLI.");
 }
 const detectedBackends = detectAvailableBackends();
 const chosenBackend = requestedBackend ?? detectedBackends[0] ?? "claude";
@@ -160,7 +164,8 @@ if (!fs.existsSync(configPath)) {
         : {};
     }
   }
-  for (const name of disabledFeatures) config.features[name] = false;
+  for (const name of toggled.enable) config.features[name] = true;
+  for (const name of toggled.disable) config.features[name] = false;
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2) + "\n", {
     encoding: "utf8", flag: "wx", mode: 0o600,
   });

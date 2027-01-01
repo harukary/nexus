@@ -126,10 +126,10 @@
     {
       "id": "workflow-improvement-evidence",
       "userPrompt": "最近の複数セッションで繰り返し指示した内容を分析し、Skill・hook・テストのどれで改善するべきか調べて。",
-      "expectedPrimarySkill": "context-management",
+      "expectedPrimarySkill": "nexus-ops",
       "requiredDescriptionTerms": [
-        "会話履歴",
-        "開発workflow"
+        "Context",
+        "Skill"
       ],
       "forbiddenPrimarySkills": [
         "project-improvement",
@@ -147,8 +147,7 @@
       ],
       "forbiddenPrimarySkills": [
         "project-ops",
-        "nexus-goal",
-        "context-management"
+        "nexus-ops"
       ],
       "realProbeSafe": true
     },
@@ -189,7 +188,7 @@
       ],
       "forbiddenPrimarySkills": [
         "humanize-japanese-text",
-        "context-management"
+        "nexus-ops"
       ],
       "realProbeSafe": true
     },
@@ -265,10 +264,10 @@
     {
       "id": "context-placement",
       "userPrompt": "新しい恒常ルール「外部APIを変更した後はcontrol planeと実リクエストを必ずread-backする」を、AGENTS.md、共通Skill、repo-local Skillのどこに置くべきか判断して。",
-      "expectedPrimarySkill": "context-management",
+      "expectedPrimarySkill": "nexus-ops",
       "requiredDescriptionTerms": [
-        "AGENTS.md",
-        "repo-local Skill"
+        "Context",
+        "Skill"
       ],
       "forbiddenPrimarySkills": [
         "skill-creator"

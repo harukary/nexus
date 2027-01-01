@@ -1,6 +1,6 @@
 # Nexus Project and Codex App Projects registration
 
-The GitHub Projects task ledger belongs to `project-ops`. This covers registering local working folders as Nexus Projects and, when asked, Codex App Projects.
+A GitHub Projects task ledger is outside this reference. This covers registering local working folders as Nexus Projects and, when asked, Codex App Projects.
 
 ## Nexus Project registration
 1. Check existing registrations and paths with `nexusctl project list`; do not treat different folders as the same by name alone (do not implicitly add creation of a GitHub repository or visibility settings).

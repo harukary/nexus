@@ -2,7 +2,7 @@
 
 ## Canonical sources
 
-- common product Skills: `<nexus-repo>/global/skills/` (nexus-ops, nexus-goal, context-management, subagents, browser, computer, mobile)
+- common product Skills: `<nexus-repo>/global/skills/` (nexus-ops, nexus-bots, subagents, rich-response, browser, computer, mobile)
 - private user Skills: `${NEXUS_CONTEXT_HOME:-$NEXUS_HOME}/user/skills/`
 - project Skills: `<repo>/.agents/skills/`
 - system Skills: backend-owned `$CODEX_HOME/skills/.system/`
@@ -27,7 +27,7 @@ The product configuration (`$NEXUS_HOME/config.jsonc`) controls the discovery of
 | `manual` | Published for explicit invocation, with implicit model invocation disabled through native metadata. |
 | `disabled` | Excluded from managed publication. |
 
-`skills.defaultMode` is `auto` by default; `skills.overrides` selects the mode for an individual Skill. A disabled owning feature takes precedence. Existing boolean settings are normalized to `auto` or `disabled` when read and saved in canonical form on the next configuration write. Project-local Skills use their backend-native metadata.
+`skills.defaultMode` is `auto` by default; `skills.overrides` selects the mode for an individual Skill. A disabled owning feature takes precedence: the `browser` feature is on by default, `computer` and `mobile` are off until enabled with `nexusctl features enable <name>` on the Host. Existing boolean settings are normalized to `auto` or `disabled` when read and saved in canonical form on the next configuration write. Project-local Skills use their backend-native metadata.
 
 Publication sets `policy.allow_implicit_invocation: false` in Codex `agents/openai.yaml` for manual Skills. Claude, OpenCode and Antigravity receive `disable-model-invocation: true` in generated Skill frontmatter. OpenCode's vendor-specific autoinvocation override is normalized in managed output. Source files remain unchanged. Manual mode is a discovery policy, not an authorization boundary; the Skill remains readable and explicitly invocable.
 
@@ -69,7 +69,7 @@ The publisher writes `.nexus-context-origins.json` to backend homes. Managed gen
 - deterministic repeated work → `scripts/`
 - static output assets → `assets/`
 
-Use `context-management` when placement is unclear.
+Use `nexus-ops` (its Context reference) when placement is unclear.
 
 Common Skills are flat under `global/skills/<skill-name>/`. Category namespaces such as `skills/claw/` are not used: ownership is already expressed by the source root (`common`, `private_user`, `project`, `system`), and nested category directories create a second classification that does not affect runtime Skill names.
 

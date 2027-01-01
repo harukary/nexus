@@ -151,7 +151,7 @@ export const MESSAGES = {
     skillModeManual: "Manual",
     skillModeOff: "Off",
     skillModeLabel: "{skill} mode: {mode}",
-    skillFeatureBlocked: "Disabled by host feature: {feature}",
+    skillFeatureBlocked: "Off on host. Run: nexusctl features enable {feature}",
     sharedContextSaving: "Saving and publishing…",
     sharedContextSaved: "Saved and published",
     sharedContextPublicationFailed: "Settings were saved, but publication failed.",

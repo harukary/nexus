@@ -1,15 +1,14 @@
 ---
 name: nexus-ops
-description: "Operate and investigate Nexus itself: tasks, cron, deploy, restart, settings, backends, history, debugging, storage. Use context-management for Context placement and publishing, and general diagnostics for other incidents."
+description: "Operate and investigate Nexus itself: tasks, cron, deploy, restart, settings, backends, history, debugging, storage; Context and Skill placement and publishing; explicit goal requests and goal continuations. Use general diagnostics for other incidents."
 ---
 
 # nexus-ops
 
 ## Boundary
 
-- Nexus runtime operation, settings, tasks, cron, maintenance: this Skill
-- Context placement and the publish/audit contract: `context-management`
-- Worker delegation: `subagents`; browser and device operation: `browser` / `mobile`
+- Nexus runtime operation, settings, tasks, cron, maintenance, goals, and Context: this Skill
+- Worker delegation: `subagents`; browser, desktop, and device operation: `browser` / `computer` / `mobile`
 - Workflows outside the product, such as GitHub ledgers or general incident investigation, use an installed Skill or CLI/API that serves that purpose.
 
 ## Preflight & backend homes
@@ -38,6 +37,8 @@ Use `nexus task run -- <command...>` for long jobs that terminate and for collec
 
 ## Route (read only the reference you need)
 
+- goal create / check / resume and runtime goal continuations (read before acting; a plain "continue" is not a goal request): `references/goals.md`
+- Context ownership and placement, Skill and Prompt publish, reload, audit, migration: `references/context-management.md`
 - deploy / restart / host move and env: `references/host-and-restart.md`
 - cron and task operations, conditional schedules: `references/cron-and-task-ops.md`
 - settings, shared MCP, Context drift reads, repository audit: `references/runtime-sync-and-repo-audit.md`
@@ -48,7 +49,7 @@ Use `nexus task run -- <command...>` for long jobs that terminate and for collec
 ## Mutation contract
 
 1. Fix the target host, canonical source, and revision before changing anything.
-2. A Prompt or Skill API change is not complete at source save; confirm publish and backend read-back (and runtime reload for Skills). Follow `context-management` for serializing Context locks.
+2. A Prompt or Skill API change is not complete at source save; confirm publish and backend read-back (and runtime reload for Skills). Follow `references/context-management.md` for serializing Context locks.
 3. Do not conclude a goal has stopped from `busy: active turn <id>` alone; check provider events, output, and silent time in order.
 
 ## Completion

@@ -49,6 +49,7 @@ describe("canonical Composer invocations",()=>{
     execFileSync("git",["init","-b","main",project],{stdio:"ignore"});
     ctx.store.createProject({workspaceId:"default",id:"repo",name:"Fixture",primaryRoot:project});
     const config=nexusConfigSchema.parse({skills:{overrides:{disabled:"disabled",review:"manual"}},
+      features:{computer:true,mobile:true},
       backends:{antigravity:{enabled:true,permissions:{approvalPolicy:"on-request",terminalSandbox:true}}}});
     const configPath=loadNexusConfig({nexusHome:ctx.env.NEXUS_HOME}).path;
     writeNexusConfig(configPath,config);

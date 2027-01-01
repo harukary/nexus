@@ -27,8 +27,8 @@
   "features": {
     "cron": true,
     "browser": true,
-    "computer": true,
-    "mobile": true
+    "computer": false,
+    "mobile": false
   },
 
   "secrets": { "provider": "local" },

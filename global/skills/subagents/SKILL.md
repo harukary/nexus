@@ -1,6 +1,6 @@
 ---
 name: subagents
-description: Use when delegating independent investigation, implementation, or review to workers while the main agent manages the plan, permissions, acceptance criteria, and read-back. Not for simple serial work, detached runs of single commands (nexus-ops), or goal lifecycle management (nexus-goal).
+description: Use when delegating independent investigation, implementation, or review to workers while the main agent manages the plan, permissions, acceptance criteria, and read-back. Not for simple serial work, detached runs of single commands or goal lifecycle management (nexus-ops).
 ---
 
 # subagents

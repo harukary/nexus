@@ -187,7 +187,7 @@ Nexus 本体に同梱されるのは運用用 Skills のみで、外部 Skill �
 
 ```bash
 node scripts/setup.mjs --list-skills
-node scripts/setup.mjs --skills nexus-ops,context-management,browser
+node scripts/setup.mjs --skills nexus-ops,subagents,browser
 ```
 
 詳細は [Skills](docs/skills.md) を参照してください。
@@ -215,7 +215,9 @@ iPhone は Tailscale 経由の standalone `roamrunctl`、iOS Simulator は simct
 
 端末所有者が `nexusctl mobile pair --to <tailscale-device> --as <alias>` で iPhone をペアリングします。ペアリング情報はローカルマシンにのみ保存されます。
 
-上記3つのツールは初期設定ですべて有効です。初回セットアップ時に無効化する場合は `pnpm run setup --disable browser,computer,mobile`、後から変更する場合は `nexusctl config set features.browser false` を使用します。
+ブラウザー操作は初期設定で有効、コンピューター操作とモバイル端末操作は無効です。初回セットアップ時に有効化する場合は `pnpm run setup --enable computer,mobile`、後から変更する場合は `nexusctl features enable computer`、`nexusctl features enable mobile` を使用します（無効化は `disable`）。
+
+**更新時の注意:** 以前はコンピューター操作とモバイル端末操作も初期設定で有効でした。`config.jsonc` に `features.computer` や `features.mobile` がない環境では、更新するとその機能が無効になります。使い続ける場合は対応する `nexusctl features enable` を実行してください。
 
 ## 開発
 

@@ -68,23 +68,25 @@ describe("nexusctl setup", () => {
     expect(fs.statSync(path.join(home, "config.jsonc")).mode & 0o777).toBe(0o600);
   });
 
-  it("defaults all desktop automation features to ON and selectively disables them at first setup", () => {
+  it("enables only the browser tool by default and toggles optional tools at first setup", () => {
     const defaultRoot = fixtureRoot();
     runSetup(defaultRoot);
     const defaults = JSON.parse(fs.readFileSync(path.join(runtimeHome(defaultRoot), "config.jsonc"), "utf8"));
-    expect(defaults.features).toMatchObject({ browser: true, computer: true, mobile: true });
+    expect(defaults.features).toMatchObject({ browser: true, computer: false, mobile: false });
 
     const customRoot = fixtureRoot();
-    runSetup(customRoot, ["--disable", "browser,mobile", "--skills", "github"]);
+    runSetup(customRoot, ["--disable", "browser", "--enable=computer", "--skills", "github"]);
     const configured = JSON.parse(fs.readFileSync(path.join(runtimeHome(customRoot), "config.jsonc"), "utf8"));
     expect(configured.features).toMatchObject({ browser: false, computer: true, mobile: false });
     expect(configured.skills).toEqual({ defaultMode: "disabled", overrides: { github: "auto" } });
     expect(() => runSetup(customRoot, ["--disable", "computer"])).toThrow();
   });
 
-  it("rejects unknown feature names before creating state", () => {
+  it("rejects unknown or contradictory feature flags before creating state", () => {
     const root = fixtureRoot();
     expect(() => runSetup(root, ["--disable", "repo-actions"])).toThrow();
+    expect(() => runSetup(root, ["--enable", "repo-actions"])).toThrow();
+    expect(() => runSetup(root, ["--enable", "mobile", "--disable", "mobile"])).toThrow();
     expect(fs.existsSync(runtimeHome(root))).toBe(false);
   });
 

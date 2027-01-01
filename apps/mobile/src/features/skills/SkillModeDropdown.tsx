@@ -47,7 +47,7 @@ export function SkillModeDropdown({ skill, disabled, saving, onChange }: {
         {saving ? <ActivityIndicator color={colors.fg.secondary} size="small" /> : <ChevronDown color={colors.fg.secondary} size={15} />}
       </View>
     </Pressable>
-    {blocked ? <Text numberOfLines={1} style={{ color: colors.status.attention, fontSize: 10, maxWidth: 116 }}>
+    {blocked ? <Text numberOfLines={3} style={{ color: colors.status.attention, fontSize: 10, maxWidth: 116 }}>
       {t("skillFeatureBlocked", { feature: skill.blockedByFeature! })}
     </Text> : null}
     {anchor && !unavailable ? <Modal transparent animationType="none" statusBarTranslucent navigationBarTranslucent onRequestClose={() => setAnchor(null)}>

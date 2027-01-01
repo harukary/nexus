@@ -187,7 +187,7 @@ Nexus bundles only its operational Skills and works without external ones. `auto
 
 ```bash
 node scripts/setup.mjs --list-skills
-node scripts/setup.mjs --skills nexus-ops,context-management,browser
+node scripts/setup.mjs --skills nexus-ops,subagents,browser
 ```
 
 See [Skills](docs/skills.md).
@@ -215,7 +215,9 @@ iPhones are controlled with the standalone `roamrunctl` over Tailscale, iOS Simu
 
 The device owner pairs an iPhone with `nexusctl mobile pair --to <tailscale-device> --as <alias>`. Pairing data stays on your machine.
 
-All three tools are enabled by default. Disable them at setup with `pnpm run setup --disable browser,computer,mobile`, or later with `nexusctl config set features.browser false`.
+Browser control is enabled by default; computer and mobile control are off. Turn them on at first setup with `pnpm run setup --enable computer,mobile`, or later with `nexusctl features enable computer` and `nexusctl features enable mobile` (`disable` turns a tool off).
+
+**Upgrading:** computer and mobile control used to be on by default. If your `config.jsonc` does not set `features.computer` or `features.mobile`, updating turns that tool off; run the matching `nexusctl features enable` command to keep it.
 
 ## Development
 

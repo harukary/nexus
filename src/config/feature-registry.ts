@@ -35,7 +35,7 @@ export const FEATURE_REGISTRY: Record<FeatureId, FeatureDefinition> = {
   },
   computer: {
     id: "computer",
-    defaultEnabled: true,
+    defaultEnabled: false,
     restartRequired: false,
     skills: ["computer"],
     dependencies: [],
@@ -43,7 +43,7 @@ export const FEATURE_REGISTRY: Record<FeatureId, FeatureDefinition> = {
   },
   mobile: {
     id: "mobile",
-    defaultEnabled: true,
+    defaultEnabled: false,
     restartRequired: false,
     skills: ["mobile"],
     dependencies: [],

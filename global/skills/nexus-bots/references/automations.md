@@ -18,7 +18,7 @@ nexus bot automation create --name "Morning summary" --daily 09:00 --tz Asia/Tok
 nexus bot automation create --name "New issues" --every 3600 --watch 'gh issue list --repo <owner/repo> --json number,state' --prompt-file /path/to/prompt.md
 nexus bot automation create --name "CI failures" --every 3600 --watch-file /path/to/watch.sh --decision 'Trigger only for a new failure on the default branch.' --prompt "Investigate the new failure."
 nexus bot automation update --id "<automation-id>" --daily 08:30
-nexus bot automation update --id "<automation-id>" --revisit-at 2026-12-31T09:00:00Z
+nexus bot automation update --id "<automation-id>" --revisit-at "<iso-or-ms>"
 nexus bot automation update --id "<automation-id>" --revisit-at clear
 nexus bot automation pause --id "<automation-id>"
 nexus bot automation resume --id "<automation-id>"

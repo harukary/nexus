@@ -1,9 +1,6 @@
----
-name: context-management
-description: Design and verify ownership, publish, runtime reload, audit, and migration of AGENTS.md, shared, private-user, and repo-local Skills and Prompts, and backend generated surfaces. Not for daemon operation, tasks, cron, or runtime operations (nexus-ops).
----
+# Context management
 
-# context-management
+Design and verify ownership, publish, runtime reload, audit, and migration of AGENTS.md, shared, private-user, and repo-local Skills and Prompts, and backend generated surfaces.
 
 ## Ownership layers
 
@@ -67,7 +64,7 @@ nexusctl subagents definitions --scope shared | definition|definition-save|defin
 
 ## Migration
 
-- `references/migration-and-review.md` describes the legacy layout migration.
+- `context-layout-migration.md` describes the legacy layout migration.
 
 ## Validation and completion
 

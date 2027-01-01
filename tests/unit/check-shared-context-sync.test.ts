@@ -75,7 +75,7 @@ describe("check-shared-context-sync", () => {
     new SharedContextSync({ commonContextRoot, nexusContextHome, codexHome, opencodeConfigHome: opencodeHome, claudeHome }).sync();
     const originPath = path.join(codexHome, ".nexus-context-origins.json");
     const origin = JSON.parse(fs.readFileSync(originPath, "utf8"));
-    origin.skills["context-management"] = "private_user";
+    origin.skills["nexus-ops"] = "private_user";
     fs.writeFileSync(originPath, `${JSON.stringify(origin, null, 2)}\n`, "utf8");
 
     const result = spawnSync("pnpm", ["exec", "tsx", scriptPath], {
@@ -94,8 +94,8 @@ describe("check-shared-context-sync", () => {
     const claudeHome = makeTempDir("check-shared-claude-");
     writeFile(path.join(nexusContextHome, "user", "USER.md"), "# User Instructions\n");
     writeFile(
-      path.join(nexusContextHome, "user", "skills", "context-management", "SKILL.md"),
-      "---\nname: context-management\ndescription: collision\n---\n",
+      path.join(nexusContextHome, "user", "skills", "nexus-ops", "SKILL.md"),
+      "---\nname: nexus-ops\ndescription: collision\n---\n",
     );
     const result = spawnSync("pnpm", ["exec", "tsx", scriptPath], {
       cwd: repoRoot,
@@ -103,6 +103,6 @@ describe("check-shared-context-sync", () => {
       env: { ...process.env, NEXUS_HOME: nexusContextHome, NEXUS_CONTEXT_HOME: nexusContextHome, CODEX_HOME: codexHome, OPENCODE_HOME: opencodeHome, CLAUDE_HOME: claudeHome, NEXUS_ALLOW_DIRTY_COMMON_CONTEXT: "1" },
     });
     expect(result.status).toBe(1);
-    expect(`${result.stdout}${result.stderr}`).toContain("Skill name collision context-management");
+    expect(`${result.stdout}${result.stderr}`).toContain("Skill name collision nexus-ops");
   }, 30_000);
 });

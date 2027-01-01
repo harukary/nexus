@@ -6,7 +6,7 @@ This document defines the operating contract shared by every user and backend of
 
 - The shared sources are `global/AGENTS.md` and `global/skills/`; user-specific sources are in `${NEXUS_CONTEXT_HOME:-$HOME/.nexus}/user/`; project sources are the target repository's `AGENTS.md` and `.agents/`. Never edit a backend's generated surfaces directly. Treat externally installed Skills as read-only snapshots with a recorded origin.
 - Among managed Skills, select only `auto` ones from natural language, use `manual` ones only when named, and never use `disabled` ones. Project and system Skills follow each backend's selection rules. When selecting one, read its actual `SKILL.md` before the first task-specific command and use only the references and scripts you need. Do not require an optional Skill that is not installed; fulfill the request with what is available.
-- Follow `context-management` for Context ownership, public boundaries, publish, and runtime reload. Keep personal history, evidence, and confidential information in private Context and records, never in shared distributions.
+- Follow the Context reference of `nexus-ops` (`references/context-management.md`) for Context ownership, public boundaries, publish, and runtime reload. Keep personal history, evidence, and confidential information in private Context and records, never in shared distributions.
 
 ## Execution and permissions
 
