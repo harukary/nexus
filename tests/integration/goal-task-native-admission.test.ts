@@ -111,6 +111,7 @@ it.each(["direct","controlled"] as const)(
         expect(send).toHaveBeenCalledTimes(2);
       },{timeout:9000});
       expect(send.mock.calls[1]?.[0].message).toContain("[nexus goal task finished]");
+      expect(send.mock.calls[1]?.[0].message).toContain("references/goals.md of the nexus-ops Skill");
       expect(send.mock.calls[1]?.[0].message).toContain("task_id: "+taskId);
       expect(ctx.store.conversations.currentExecutionTurn(workspaceId,conversationId)?.turnId).toBe("fixture-turn-2");
       expect(goal()).toMatchObject({status:"active",idleContinuationCount:0});

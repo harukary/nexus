@@ -457,8 +457,8 @@
           "property": "NoRecoveryWork"
         }
       ],
-      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
-      "fingerprint": "633732590af219f076e789d67e4bea377b049faad9cd0ebfa005c890f701cae7"
+      "reviewedCommit": "0e2ed291c8f70924138499f5d7372d4887e636f5",
+      "fingerprint": "5bec3fac8ddf29536a599de61bd49d4dbc368c8808213f7d693a7788b7458a1d"
     },
     {
       "id": "goal-request-claim",
@@ -514,8 +514,8 @@
           "property": "RequestReceiptMatch"
         }
       ],
-      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
-      "fingerprint": "8f38932d3c6a1cc24791c6aa5e3a280ce4e261aebbcdb646ef9c698168ad7e3c"
+      "reviewedCommit": "0e2ed291c8f70924138499f5d7372d4887e636f5",
+      "fingerprint": "07f2130249e11a1b26fa0d118a79b9174b9c6467f3063c22448f7201383a54c9"
     },
     {
       "id": "goal-idle-admission",
@@ -599,8 +599,8 @@
           "property": "NoIdleWhileWaiting"
         }
       ],
-      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
-      "fingerprint": "791bd00376603d1b1b3f9690cce360e24b3cd58ffb443c518d8cff162486b9a5"
+      "reviewedCommit": "0e2ed291c8f70924138499f5d7372d4887e636f5",
+      "fingerprint": "d0afa3e02450d22137b3301f47e6beb59a7a55a415c1f8e673c41549ae8157f7"
     },
     {
       "id": "interactions",
@@ -1233,8 +1233,8 @@
           }
         }
       ],
-      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
-      "fingerprint": "f72a135fc588a9fc83b85f5fd3a2ff6c4d06b34a4a144a39c1b3f74441c6d291"
+      "reviewedCommit": "0e2ed291c8f70924138499f5d7372d4887e636f5",
+      "fingerprint": "f8fa4dd449de0b75a2533532514179e5634dc8089fbe50d627e803c777800ed5"
     },
     {
       "id": "worker-composition",
@@ -1379,8 +1379,8 @@
           }
         }
       ],
-      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
-      "fingerprint": "4cd79d470f82d091e91006139ce58d834c75b0c5172206a43a5ff98b3a0a631f"
+      "reviewedCommit": "0e2ed291c8f70924138499f5d7372d4887e636f5",
+      "fingerprint": "378bca8ac7ee266cebeaa92a7c315084f5a6d446b96f7f740d81e3c51416180f"
     },
     {
       "id": "legacy-context-migration",
@@ -2145,8 +2145,8 @@
           "property": "ExclusiveResultRoute"
         }
       ],
-      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
-      "fingerprint": "ec8ea28c362e8bbab692297186d99cbd7a043faaf5bbf1c766474a086392fc41"
+      "reviewedCommit": "0e2ed291c8f70924138499f5d7372d4887e636f5",
+      "fingerprint": "f5d28fc2bdaaf57c773c4ddaaae047cbc86ea5ca87781a69e46f13e6a55ff1ce"
     },
     {
       "id": "hook-lock",

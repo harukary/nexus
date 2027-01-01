@@ -11,6 +11,9 @@ import type {GoalContinuationKickResult} from "./service.js";
 import type {ConversationService} from "../conversations/service.js";
 import {taskDelegationMode} from "../runtime/task-delegation.js";
 
+// Continuation turns do not reliably pick up the goal procedure from the Skill description alone.
+const GOAL_GUIDE_LINE = "Before acting, read references/goals.md of the nexus-ops Skill if it is available.";
+
 export const RESTRICTED_GOAL_IDLE_LIMIT=3;
 
 /** Goal-owned durable continuation claims, idle/quota admission and retry
@@ -356,6 +359,7 @@ export function createGoalContinuation(deps:{
       lines.push(`error: ${input.task.lastError}`);
     }
     lines.push("");
+    lines.push(GOAL_GUIDE_LINE);
     lines.push(input.task.lastError==="task_cancelled"?
       "The operator cancelled this task. Do not automatically relaunch the cancelled work; ask before retrying it. Continue only other authorized work.":
       "Use this task result to continue the nexus goal. If the goal is now done, mark the nexus goal complete.");
@@ -465,6 +469,7 @@ export function createGoalContinuation(deps:{
       `goal_status: ${goal.status}`,
       `goal_objective: ${goal.objective}`,
       "",
+      GOAL_GUIDE_LINE,
       "Continue working toward this nexus goal. Use provider-native tools within their granted permissions. Use detached nexus task only when its execution capability is available. If unavailable, do not retry through another route; report the blocker.",
       `When done, run: nexus goal update --goal-id ${goal.id} --status complete`
     ].join("\n");
@@ -475,6 +480,7 @@ export function createGoalContinuation(deps:{
       `goal_status: ${goal.status}`,
       `goal_objective: ${goal.objective}`,
       "",
+      GOAL_GUIDE_LINE,
       "Continue this nexus goal from the current state within the native provider permissions. Do not automatically retry denied work or use an alternative execution route.",
       `When done, run: nexus goal update --goal-id ${goal.id} --status complete`
     ].join("\n");
