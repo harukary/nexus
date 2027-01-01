@@ -92,6 +92,16 @@ describe("describeBotHomeContents", () => {
     }
   });
 
+  it("lists shared Claude instructions once when CLAUDE_HOME is above the Bot Home", async () => {
+    const { operatorHome, homes, input } = fixture();
+    // The default layout: <nexus home>/.claude next to <nexus home>/agents/<slug>.
+    homes.claude = path.join(operatorHome, "context", ".claude");
+    write(path.join(homes.claude, "CLAUDE.md"), "shared");
+    const result = await describeBotHomeContents(input("claude"));
+    expect(result.items.filter((item) => item.kind === "instructions" && item.name?.endsWith("CLAUDE.md"))
+      .map((item) => [item.name, item.source])).toEqual([["CLAUDE.md", "shared"]]);
+  });
+
   it("separates Claude plugin, built-in and personal Skills and the account connectors", async () => {
     const { operatorHome, botHome, homes, input } = fixture();
     skill(path.join(operatorHome, ".claude", "skills"), "personal");

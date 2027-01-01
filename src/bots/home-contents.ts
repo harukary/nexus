@@ -122,7 +122,9 @@ function instructionItems(input: BotHomeContentsInput, backend: BackendKind): Bo
     const personal = new Set([operatorHome, real(operatorHome)].map((root) => path.join(root, ".claude", "CLAUDE.md")));
     for (const directory of parents) {
       for (const name of ["CLAUDE.md", "CLAUDE.local.md", path.join(".claude", "CLAUDE.md")]) {
-        if (!personal.has(path.join(directory, name))) found(directory, name, true);
+        const file = path.join(directory, name);
+        // CLAUDE_HOME can sit above the Bot Home; its file is already listed as shared.
+        if (!personal.has(file) && real(file) !== real(shared)) found(directory, name, true);
       }
     }
     // Claude Code's own memory is keyed internally by project.
