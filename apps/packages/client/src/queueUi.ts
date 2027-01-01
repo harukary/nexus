@@ -12,9 +12,11 @@ export const THREAD_COMMANDS=[
   {name:"compact",description:"Summarize history to free up context"},
   {name:"btw",description:"Ask a side question without adding it to the thread"}
 ] as const;
+/** The Host rejects forking a Bot Home, and a Home is replaced with /refresh, not /new. */
 export const BOT_HOME_COMMANDS=[
-  {name:"refresh",description:"Start Bot Home with fresh context"}
-] as const;
+  {name:"refresh",description:"Start Bot Home with fresh context"},
+  ...THREAD_COMMANDS.filter(({name})=>name==="compact"||name==="btw")
+];
 export type ThreadCommand={name:"new"|"refresh"|"fork"|"compact"}|{name:"btw";question:string};
 
 /** Only reference-free, exact command input is local; anything else stays ordinary input. */
@@ -22,7 +24,8 @@ export function threadCommand(input:ConversationInput,botHome=false):ThreadComma
   if(input.fileRefs.length||input.artifactIds.length||input.invocations?.length)return null;
   const text=input.text.trim();
   if(text===(botHome?"/refresh":"/new"))return {name:botHome?"refresh":"new"};
-  if(text==="/fork"||text==="/compact")return {name:text==="/fork"?"fork":"compact"};
+  if(text==="/compact")return {name:"compact"};
+  if(text==="/fork"&&!botHome)return {name:"fork"};
   const question=/^\/btw\s+(\S[\s\S]*)$/.exec(text)?.[1];
   return question?{name:"btw",question}:null;
 }

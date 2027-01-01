@@ -38,6 +38,8 @@ The host stores up to 30 active entries per Thread. Native model/effort support 
 
 The standalone `/refresh` command in Bot Home and the Refresh control both start a Home with fresh context and retain past chat history. Desktop and Mobile call `POST /api/bots/:id/reset-home` with the original `expectedHomeConversationId`. If that Home has already been replaced, the Host returns the current `homeConversationId` without another replacement. A retry sends the original ID. Older clients may omit the field and continue to refresh the current Home.
 
+The Bot Home composer offers `/refresh`, `/compact` and `/btw`. `/new` and `/fork` are not Home commands (the Host rejects forking a Home), so typed text is sent as ordinary input.
+
 ## Mobile
 
 The Composer renders a single icon-only action button (`send` for a verified idle Thread without pending inputs, `queue` when busy or when inputs are already waiting, and the local Thread action for standalone `/new` or Bot Home `/refresh`). Queue entries appear directly above the Composer in a compact inline tray rather than in a separate bottom sheet. Each queued row supports icon-only steer (`ArrowUp`, only when the item's Backend matches the active turn, the host reports native steer support, no uploaded attachments are present, and no active interactions block it; confirming when the queued model/effort differs from the running turn) and remove (`X`). Row tap toggles full-text expansion. When paused, a compact header row displays the pause reason alongside icon-only resume (`Play`) and clear (`Trash2`) actions. Recovery-required and archived Threads cannot submit from the Composer. Queue changes merge by authoritative revision through the Thread snapshot/sync contract.

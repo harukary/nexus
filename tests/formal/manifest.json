@@ -300,8 +300,8 @@
           "property": "AtMostOnce"
         }
       ],
-      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
-      "fingerprint": "766b56484df487e822e540b752e7b928bf34cc8e2053e3cd6d9561871239554b"
+      "reviewedCommit": "693f687aedef9a20b1bc1a18ac45e3acb2642d76",
+      "fingerprint": "c4aea1f0cc5b0652d31c951d918e1b16e5cf540cc990b79300a4ffdfc4b92d14"
     },
     {
       "id": "task-goal",
@@ -1237,8 +1237,8 @@
           }
         }
       ],
-      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
-      "fingerprint": "4cd8096de06ba359af846356cd3f6c3ae3224f424ab4e7a2146544b15e5ac85f"
+      "reviewedCommit": "693f687aedef9a20b1bc1a18ac45e3acb2642d76",
+      "fingerprint": "7224355a5abca8a101a41cebf9194322c12b18e55305bd5ee5847572a6aaec55"
     },
     {
       "id": "worker-composition",

@@ -104,7 +104,8 @@ test("closes a Bot question without answering and keeps memory undo only in Setu
     const message=view.getByLabel("Message",{exact:true});
     await message.fill("/");
     await expect(view.getByRole("option",{name:/^\/refresh/})).toBeVisible();
-    await expect(view.getByRole("option",{name:/^\/new/})).toHaveCount(0);
+    for(const name of [/^\/compact/,/^\/btw/])await expect(view.getByRole("option",{name})).toBeVisible();
+    for(const name of [/^\/new/,/^\/fork/])await expect(view.getByRole("option",{name})).toHaveCount(0);
     await message.fill("/new");
     await expect(view.getByRole("button",{name:"Send",exact:true})).toBeEnabled();
     await message.fill("/refresh");
