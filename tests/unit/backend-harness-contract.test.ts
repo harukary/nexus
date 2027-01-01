@@ -36,7 +36,6 @@ describe.each(Object.keys(adapters) as Array<keyof typeof adapters>)("%s harness
     await expect(composite.getActiveTurn(reference)).resolves.toEqual({ turnId: "turn" });
     await composite.interruptTurn({ ...reference, turnId: "turn" });
     expect(raw.interruptTurn).toHaveBeenCalledWith({ ...reference, turnId: "turn" });
-    expect(adapter.getCapabilities?.()).toMatchObject({ turnInterrupt: true, sessionStateRead: true });
     await composite.sendUserMessage({ workspaceId: reference.workspaceId, conversationId: "conversation", message: "continue", requireStart: true });
     expect(raw.sendUserMessage).toHaveBeenCalledWith(expect.objectContaining({ requireStart: true }));
     await composite.listModels({});
@@ -55,6 +54,5 @@ describe.each(Object.keys(adapters) as Array<keyof typeof adapters>)("%s harness
     const reference = { workspaceId: "other-workspace", backend, threadId: "session" };
     await expect(composite.getThreadRunState(reference)).rejects.toThrow("does not support");
     await expect(composite.getActiveTurn(reference)).rejects.toThrow("does not support");
-    expect(adapter.getCapabilities?.()).toMatchObject({ sessionStateRead: false });
   });
 });

@@ -3,22 +3,12 @@ import type { AgentBackendPort, BackendCapabilities } from "../port.js";
 import { forwardAgentClientMethods } from "./shared.js";
 
 const OPENCODE_CAPABILITIES: BackendCapabilities = {
-  approvalKinds: ["command", "file_change", "permission"],
   sessionFork: true,
-  sessionRename: false,
-  sessionArchive: false,
-  sessionRollback: false,
   turnSteer: false,
-  reviewStart: false,
-  accountAuth: false,
-  rateLimitRead: false,
   mcpStatus: false,
   remoteSkills: false,
   configReadWrite: false,
-  configRequirementsRead: false,
-  dynamicTools: false,
-  requestUserInput: true,
-  threadGoal: false
+  requestUserInput: true
 };
 
 type OpencodeConversationClient = AgentConversationClient & Pick<
@@ -31,8 +21,7 @@ type OpencodeConversationClient = AgentConversationClient & Pick<
 export function createOpencodeBackendAdapter(client: OpencodeConversationClient): AgentBackendPort {
   return {
     kind: "opencode",
-    getCapabilities: () => ({ ...OPENCODE_CAPABILITIES, turnInterrupt: Boolean(client.interruptTurn),
-      sessionStateRead: Boolean(client.getThreadRunState), perTurnPermissions: false }),
+    getCapabilities: () => ({ ...OPENCODE_CAPABILITIES, perTurnPermissions: false }),
     listConfiguredBackends: () => ["opencode"],
     sendUserMessage: (input) => client.sendUserMessage(input),
     resumeConversation: (input) => client.resumeConversation(input),

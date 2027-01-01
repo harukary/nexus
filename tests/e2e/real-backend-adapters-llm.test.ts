@@ -20,7 +20,6 @@ async function verifyInterruption(client: AgentBackendPort, backend: BackendKind
     message: "Do not use tools. Immediately print HARNESS on 500 separate lines. Do not abbreviate or explain.",
     ...(model ? { overrides: { model, ...(backend === "codex" ? { reasoningEffort: "low" as const, sandboxMode: "read-only" as const, approvalPolicy: "never" as const } : {}) } } : {}) });
   const reference = { workspaceId: "default", backend, threadId: turn.threadId };
-  expect(client.getCapabilities?.().turnInterrupt).toBe(true);
   await vi.waitFor(() => {
     expect(events.slice(before).some((event) => {
       const payload = parsePayload(event.payloadJson);

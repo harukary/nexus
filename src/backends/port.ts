@@ -1,28 +1,15 @@
-import type { ApprovalMethod } from "../approval/types.js";
 import type { AgentConversationClient, BackendKind } from "./contract.js";
 export { BACKEND_KINDS } from "./contract.js";
 export type { BackendKind, BackendConversationPort, BackendSessionOperations, BackendRuntimeOperations } from "./contract.js";
 
 export type BackendCapabilities = {
-  turnInterrupt?: boolean;
-  sessionStateRead?: boolean;
   perTurnPermissions?: boolean;
-  approvalKinds: ApprovalMethod[];
   sessionFork: boolean;
-  sessionRename: boolean;
-  sessionArchive: boolean;
-  sessionRollback: boolean;
   turnSteer: boolean;
-  reviewStart: boolean;
-  accountAuth: boolean;
-  rateLimitRead: boolean;
   mcpStatus: boolean;
   remoteSkills: boolean;
   configReadWrite: boolean;
-  configRequirementsRead: boolean;
-  dynamicTools: boolean;
   requestUserInput: boolean;
-  threadGoal: boolean;
 };
 
 export type BackendProviderAuthMethod = {

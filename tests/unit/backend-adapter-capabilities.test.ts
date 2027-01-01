@@ -56,14 +56,10 @@ describe("backend adapter capabilities", () => {
     expect(adapter.listConfiguredBackends?.()).toEqual(["codex"]);
     expect(adapter.getCapabilities?.()).toMatchObject({
       sessionFork: true,
-      sessionRollback: true,
       turnSteer: true,
-      reviewStart: true,
-      accountAuth: true,
       mcpStatus: true,
       remoteSkills: true,
       configReadWrite: true,
-      dynamicTools: true,
       requestUserInput: true
     });
   });
@@ -98,14 +94,10 @@ describe("backend adapter capabilities", () => {
     expect(adapter.listConfiguredBackends?.()).toEqual(["opencode"]);
     expect(adapter.getCapabilities?.()).toMatchObject({
       sessionFork: true,
-      sessionRollback: false,
       turnSteer: false,
-      reviewStart: false,
-      accountAuth: false,
       mcpStatus: false,
       remoteSkills: false,
       configReadWrite: false,
-      dynamicTools: false,
       requestUserInput: true
     });
     expect(adapter.forkThread).toBeTypeOf("function");
@@ -136,16 +128,11 @@ describe("backend adapter capabilities", () => {
     expect(adapter.kind).toBe("claude");
     expect(adapter.listConfiguredBackends?.()).toEqual(["claude"]);
     expect(adapter.getCapabilities?.()).toMatchObject({
-      approvalKinds: ["command", "file_change", "permission"],
       sessionFork: true,
-      sessionRollback: false,
       turnSteer: true,
-      reviewStart: false,
-      accountAuth: false,
       mcpStatus: false,
       remoteSkills: false,
       configReadWrite: false,
-      dynamicTools: false,
       requestUserInput: false
     });
   });

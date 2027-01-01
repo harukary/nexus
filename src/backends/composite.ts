@@ -65,22 +65,12 @@ export class CompositeBackendClient implements AgentBackendPort {
           })
         : this.deps.defaultBackend);
     return this.requireClient(kind).getCapabilities?.(input) ?? {
-      approvalKinds: [],
       sessionFork: false,
-      sessionRename: false,
-      sessionArchive: false,
-      sessionRollback: false,
       turnSteer: false,
-      reviewStart: false,
-      accountAuth: false,
-      rateLimitRead: false,
       mcpStatus: false,
       remoteSkills: false,
       configReadWrite: false,
-      configRequirementsRead: false,
-      dynamicTools: false,
-      requestUserInput: false,
-      threadGoal: false
+      requestUserInput: false
     };
   }
 

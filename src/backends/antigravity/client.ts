@@ -186,12 +186,8 @@ export class AntigravityClient implements AgentBackendPort {
 
   getCapabilities() {
     return {
-      turnInterrupt: true, sessionStateRead: true, perTurnPermissions: false,
-      approvalKinds: ["permission" as const],
-      sessionFork: false, sessionRename: false, sessionArchive: false, sessionRollback: false,
-      turnSteer: true, reviewStart: false, accountAuth: false, rateLimitRead: false,
-      mcpStatus: false, remoteSkills: false, configReadWrite: false, configRequirementsRead: false,
-      dynamicTools: false, requestUserInput: false, threadGoal: false
+      perTurnPermissions: false, sessionFork: false, turnSteer: true,
+      mcpStatus: false, remoteSkills: false, configReadWrite: false, requestUserInput: false
     };
   }
 

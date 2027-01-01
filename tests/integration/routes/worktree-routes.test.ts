@@ -16,10 +16,8 @@ describe("project work targets with real Git checkouts",()=>{
     const send=vi.fn(async(_input:BackendMessageInput)=>({threadId:"session-"+(++counter),turnId:"turn-"+counter}));
     const nativeFork=vi.fn(async()=>({threadId:"forked-native"}));
     const ctx=createTestApp({backend:{sendUserMessage:send,getThreadRunState:async()=>({running:false}),forkThread:nativeFork,
-      getCapabilities:()=>({approvalKinds:[],sessionFork:true,sessionRename:false,sessionArchive:false,sessionRollback:false,
-        turnSteer:false,reviewStart:false,accountAuth:false,rateLimitRead:false,mcpStatus:false,
-        remoteSkills:false,configReadWrite:false,configRequirementsRead:false,dynamicTools:false,
-        requestUserInput:false,threadGoal:false})}});
+      getCapabilities:()=>({sessionFork:true,turnSteer:false,mcpStatus:false,
+        remoteSkills:false,configReadWrite:false,requestUserInput:false})}});
     contexts.push(ctx);
     const root=ctx.env.CODEX_WORKSPACE_PATH;
     const git=(cwd:string,...args:string[])=>execFileSync("git",args,{cwd,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();

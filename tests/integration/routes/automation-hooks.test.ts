@@ -262,9 +262,8 @@ describe("hook execution through the common runtime",()=>{
         listConfiguredBackends:()=>["codex","antigravity"],forkThread:nativeFork,
         listModels:async()=>({data:[{id:"fixture-model",model:"fixture-model",displayName:"Fixture",description:"Fixture",
           isDefault:true,supportedReasoningEfforts:[{reasoningEffort:"high",description:"High"}]}],nextCursor:null}),
-        getCapabilities:input=>({approvalKinds:[],sessionFork:input?.backend==="codex",sessionRename:false,sessionArchive:false,sessionRollback:false,
-          turnSteer:false,reviewStart:false,accountAuth:false,rateLimitRead:false,mcpStatus:false,
-          remoteSkills:false,configReadWrite:false,configRequirementsRead:false,dynamicTools:false,requestUserInput:false,threadGoal:false})}});
+        getCapabilities:input=>({sessionFork:input?.backend==="codex",turnSteer:false,mcpStatus:false,
+          remoteSkills:false,configReadWrite:false,requestUserInput:false})}});
     contexts.push(ctx);
     const req=(method:"GET"|"POST"|"PATCH"|"PUT"|"DELETE",url:string,payload?:object)=>ctx.app.inject({method,url,headers:{authorization:"Bearer test-token"},...(payload?{payload}:{})});
     const projectRoot=fs.realpathSync.native(ctx.env.CODEX_WORKSPACE_PATH);

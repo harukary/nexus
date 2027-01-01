@@ -3,22 +3,12 @@ import type { AgentBackendPort, BackendCapabilities } from "../port.js";
 import { forwardAgentClientMethods } from "./shared.js";
 
 const CODEX_CAPABILITIES: BackendCapabilities = {
-  approvalKinds: ["command", "file_change", "permission"],
   sessionFork: true,
-  sessionRename: false,
-  sessionArchive: false,
-  sessionRollback: true,
   turnSteer: true,
-  reviewStart: true,
-  accountAuth: true,
-  rateLimitRead: true,
   mcpStatus: true,
   remoteSkills: true,
   configReadWrite: true,
-  configRequirementsRead: true,
-  dynamicTools: true,
-  requestUserInput: true,
-  threadGoal: false
+  requestUserInput: true
 };
 
 type CodexConversationClient = AgentConversationClient & Pick<AgentBackendPort,
@@ -27,8 +17,8 @@ type CodexConversationClient = AgentConversationClient & Pick<AgentBackendPort,
 export function createCodexBackendAdapter(client: CodexConversationClient): AgentBackendPort {
   return {
     kind: "codex",
-    getCapabilities: () => ({ ...CODEX_CAPABILITIES, sessionFork: Boolean(client.forkThread), turnSteer: Boolean(client.steerTurn), turnInterrupt: Boolean(client.interruptTurn),
-      sessionStateRead: Boolean(client.getThreadRunState), perTurnPermissions: true,
+    getCapabilities: () => ({ ...CODEX_CAPABILITIES, sessionFork: Boolean(client.forkThread), turnSteer: Boolean(client.steerTurn),
+      perTurnPermissions: true,
       requestUserInput: Boolean(client.listPendingQuestions && client.replyQuestion && client.rejectQuestion) }),
     listConfiguredBackends: () => ["codex"],
     sendUserMessage: (input) => client.sendUserMessage(input),

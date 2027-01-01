@@ -3,29 +3,18 @@ import type { AgentBackendPort, BackendCapabilities } from "../port.js";
 import { forwardAgentClientMethods } from "./shared.js";
 
 const CLAUDE_CAPABILITIES: BackendCapabilities = {
-  approvalKinds: ["command", "file_change", "permission"],
   sessionFork: true,
-  sessionRename: false,
-  sessionArchive: false,
-  sessionRollback: false,
   turnSteer: true,
-  reviewStart: false,
-  accountAuth: false,
-  rateLimitRead: false,
   mcpStatus: false,
   remoteSkills: false,
   configReadWrite: false,
-  configRequirementsRead: false,
-  dynamicTools: false,
-  requestUserInput: false,
-  threadGoal: false
+  requestUserInput: false
 };
 
 export function createClaudeBackendAdapter(client: AgentConversationClient): AgentBackendPort {
   return {
     kind: "claude",
-    getCapabilities: () => ({ ...CLAUDE_CAPABILITIES, sessionFork: Boolean(client.forkThread), turnSteer: Boolean(client.steerTurn), turnInterrupt: Boolean(client.interruptTurn),
-      sessionStateRead: Boolean(client.getThreadRunState), perTurnPermissions: false }),
+    getCapabilities: () => ({ ...CLAUDE_CAPABILITIES, sessionFork: Boolean(client.forkThread), turnSteer: Boolean(client.steerTurn), perTurnPermissions: false }),
     listConfiguredBackends: () => ["claude"],
     sendUserMessage: (input) => client.sendUserMessage(input),
     resumeConversation: (input) => client.resumeConversation(input),
