@@ -46,7 +46,6 @@ const envSchema = z.object({
   CODEX_APP_SERVER_ARGS: z.string().default("app-server"),
   OPENROUTER_API_KEY: z.string().default(""),
   CODEX_WORKSPACE_PATH: z.string().default(""),
-  CODEX_MODEL_PRIMARY: z.string().default("openai-codex/gpt-5.3-codex-spark"),
   CODEX_APPROVAL_POLICY: z.enum(["untrusted", "on-failure", "on-request", "never"]).default("on-request"),
   CODEX_SANDBOX_MODE: z.string().default("workspace-write"),
   CODEX_WEB_SEARCH_MODE: z.enum(["disabled", "cached", "live"]).default("live"),
@@ -86,16 +85,9 @@ const envSchema = z.object({
   HEARTBEAT_CONVERSATION_ID: z.string().default("heartbeat-main"),
   HEARTBEAT_WORKSPACE_ID: z.string().default("default"),
   HEARTBEAT_RUN_ON_STARTUP: booleanLike.default(false),
-  REVIEW_ACK_CONVERSATION_ID: z.string().default(""),
   STARTUP_KICK_CONVERSATION_ID: z.string().default(""),
   STARTUP_KICK_WORKSPACE_ID: z.string().default("default"),
-  HOST_ID: z.string().default("local"),
-  CONTROL_PLANE_ENABLED: booleanLike.default(true),
-  DEFAULT_HOST_ID: z.string().default(""),
-  KNOWN_HOST_IDS: z.string().default(""),
-  HOST_BASE_URLS: z.string().default(""),
-  SQLITE_PATH: z.string().default(""),
-  LOG_LEVEL: z.string().default("info")
+  SQLITE_PATH: z.string().default("")
 });
 
 export type Env = z.infer<typeof envSchema>;

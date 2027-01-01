@@ -75,7 +75,6 @@ import { CloudHostLink } from "../runtime/cloud-host-link.js";
 import { createUsageAlerts } from "../runtime/usage-alerts.js";
 
 const SLOW_ROUTE_THRESHOLD_MS = 250;
-const CHANNEL_STATUS_ROUTE_DEBUG_THRESHOLD_MS = 50;
 const HEALTH_ROUTE_DEBUG_THRESHOLD_MS = 50;
 const EVENT_LOOP_DELAY_WARN_THRESHOLD_MS = 200;
 async function bootstrap(): Promise<void> {
@@ -875,29 +874,6 @@ async function bootstrap(): Promise<void> {
       return Number.isFinite(ms) ? ms : null;
     }
 
-    const resumePersistedConversationsOnStartup = async (): Promise<void> => {
-      const targets = store.listConversationThreads({ workspaceId: APP_WORKSPACE_ID, limit: 100_000 });
-
-      // Lazy-resume strategy:
-      // - Do not call thread/resume for every persisted conversation during startup.
-      // - Avoid touching stale Codex threads at boot; recover only on real inbound traffic.
-      // - Keep startup deterministic and reduce rollout-path churn.
-      store.addEventLog({
-        workspaceId: APP_WORKSPACE_ID,
-        source: "system",
-        eventType: "codex.startup_resume_completed",
-        payloadJson: JSON.stringify({
-          targetCount: targets.length,
-          resumedCount: 0,
-          prunedCount: 0,
-          failedCount: 0,
-          lazyResume: true,
-          note: "startup thread resume deferred; recover on inbound send"
-        })
-      });
-      eventBus.publish({ type: "logs_changed", payload: { source: "system", action: "codex_startup_resume_completed" } });
-    };
-
     let registeredConversationSender: RuntimeConversationSender | null = null;
     const sendRuntimeConversationMessage: RuntimeConversationSender = (input) => {
       const sender = registeredConversationSender;
@@ -1139,12 +1115,9 @@ async function bootstrap(): Promise<void> {
       requestTimingByRequest.delete(request);
       const durationMs = Number(process.hrtime.bigint() - timing.startedAtNs) / 1_000_000;
       const url = timing.url;
-      const thresholdMs =
-        url === "/api/channels/status"
-          ? CHANNEL_STATUS_ROUTE_DEBUG_THRESHOLD_MS
-          : url === "/health" || url === "/api/health"
-            ? HEALTH_ROUTE_DEBUG_THRESHOLD_MS
-            : SLOW_ROUTE_THRESHOLD_MS;
+      const thresholdMs = url === "/health" || url === "/api/health"
+        ? HEALTH_ROUTE_DEBUG_THRESHOLD_MS
+        : SLOW_ROUTE_THRESHOLD_MS;
       if (durationMs < thresholdMs) {
         return;
       }
@@ -1289,8 +1262,6 @@ async function bootstrap(): Promise<void> {
             eventBus.publish({ type: "logs_changed", payload: { source: "system", action: "app_server_start_failed" } });
           }
         }
-        if (shuttingDown) return;
-        await resumePersistedConversationsOnStartup();
         if (shuttingDown) return;
         startupReconciliation = conversationProjector.reconcileRunningTurns(appServerClient)
           .then(() => store.cloudOutbox.recordLostTurns(runningBeforeRestart, Date.now())).catch((error) => {
