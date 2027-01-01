@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { checkAntigravityGoalUsage, checkGoalUsage } from "../../src/goals/usage-guard.js";
 import type { AccountRateLimitsResponse } from "../../src/backends/contract.js";
+import { parseAntigravityUsage } from "../../src/backends/usage-readers.js";
+import { antigravityOverfullUsage } from "../fixtures/antigravity-usage.js";
 
 const usage = (usedPercent: number, resetsAt: number | null = 200): AccountRateLimitsResponse => ({
   rateLimits: { limitId: "codex", primary: { usedPercent, resetsAt, windowDurationMins: 300 }, secondary: null },
@@ -27,6 +29,14 @@ describe("Antigravity goal quota guard", () => {
     expect(checkAntigravityGoalUsage({ ...base, model: "unknown" }).allowed).toBe(false);
     expect(checkAntigravityGoalUsage({ ...base, model: "claude-opus-5-5", boundary: { resetAt: 100, limitId: "antigravity:3p" } }).allowed).toBe(false);
     expect(checkAntigravityGoalUsage({ ...base, model: "claude-opus-5-5", boundary: { resetAt: 200, limitId: "antigravity:gemini" } }).allowed).toBe(false);
+  });
+  it("admits a Goal when the native CLI reports more than a full quota", () => {
+    expect(checkAntigravityGoalUsage({
+      usage: parseAntigravityUsage(antigravityOverfullUsage), model: "gemini-4-neon",
+      minimumRemainingPercent: 10, nowSeconds: Date.parse("2027-01-02T00:00:00Z") / 1000
+    })).toEqual({ allowed: true, boundary: {
+      resetAt: Date.parse("2027-01-02T03:20:35Z") / 1000, limitId: "antigravity:gemini"
+    } });
   });
 });
 

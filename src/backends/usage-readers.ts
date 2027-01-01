@@ -107,7 +107,8 @@ export function parseAntigravityUsage(output: string): AntigravityUsage {
           buckets: z.array(z.object({
             id: z.string().min(1),
             window: z.string().min(1).max(40),
-            remaining_fraction: z.number().min(0).max(1),
+            // The CLI can report slightly more than a full quota (e.g. 1.0058).
+            remaining_fraction: z.number().min(0).transform(value => Math.min(value, 1)),
             disabled: z.boolean().optional(),
             reset_time: z.string().optional()
           })).min(1).max(5)

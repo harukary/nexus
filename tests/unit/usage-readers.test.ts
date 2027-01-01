@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseAntigravityUsage, parseClaudeUsage, parseOpencodeUsage } from "../../src/backends/usage-readers.js";
+import { antigravityOverfullUsage } from "../fixtures/antigravity-usage.js";
 
 describe("backend usage readers", () => {
   it("normalizes Antigravity model groups and disabled quota windows without inventing resets", () => {
@@ -23,6 +24,14 @@ describe("backend usage readers", () => {
     ] });
     expect(() => parseAntigravityUsage(JSON.stringify({ ...response, num_turns: 1 }))).toThrow();
     expect(() => parseAntigravityUsage('{"status":"SUCCESS","response":"100%"}')).toThrow();
+  });
+
+  it("rounds an Antigravity quota reported above full down to full", () => {
+    const parsed = parseAntigravityUsage(antigravityOverfullUsage);
+    expect(parsed.groups.flatMap(group => group.buckets.map(bucket => [bucket.id, bucket.remainingFraction]))).toEqual([
+      ["gemini-weekly", 1], ["gemini-5h", 0.9832073], ["3p-weekly", 1], ["3p-5h", 1]
+    ]);
+    expect(() => parseAntigravityUsage(antigravityOverfullUsage.replace("1.0058185", "-0.0058185"))).toThrow();
   });
 
   it("extracts Claude subscription windows without mistaking explanatory text for a quota", () => {

@@ -6,6 +6,7 @@ import { createBackendUsageService } from "../../src/backends/usage-service.js";
 import { BotAgentService } from "../../src/bots/agent-service.js";
 import type { Env } from "../../src/config/env.js";
 import { registerBotRoutes } from "../../src/server/http/routes/bot-routes.js";
+import { antigravityOverfullUsage } from "../fixtures/antigravity-usage.js";
 import { createBotHarness, ws } from "../helpers/botHarness.js";
 
 vi.mock("../../src/backends/usage-readers.js", () => ({
@@ -90,6 +91,14 @@ describe("backend limits", () => {
     const usage = usageService(["antigravity"], { scope: async () => null, timeoutMs: 20 });
     await usage.limits();
     expect(await usage.limits()).toMatchObject([{ status: "ok", windows: [{ label: "Gemini 5h", usedPercent: 75 }] }]);
+  });
+
+  it("never reports negative usage when Antigravity reports more than a full quota", async () => {
+    const { parseAntigravityUsage } = await vi.importActual<typeof import("../../src/backends/usage-readers.js")>(
+      "../../src/backends/usage-readers.js");
+    vi.mocked(readAntigravityUsage).mockResolvedValue(parseAntigravityUsage(antigravityOverfullUsage));
+    const usage = await usageService(["antigravity"]).read("antigravity");
+    expect(usage.windows.map(window => window.usedPercent)).toEqual([0, 1.7, 0, 0]);
   });
 
   it("is part of the Bot overview and never fails it", async () => {
