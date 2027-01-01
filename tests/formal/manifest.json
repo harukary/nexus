@@ -60,7 +60,8 @@
         "Only an administrator invokes Confirm; device requests cannot self-confirm. Host restart is represented by closing the volatile grant. Native account trust and backend invocation are external; a cached registration can be invoked arbitrarily, and current checkout/snapshot checks and Antigravity matching launch marker are abstract Boolean guards. A valid launch marker is assumed to be supplied only by the matching Nexus launch tree; this is not an OS security boundary against same-user spoofing or inherited markers.",
         "Runtime source digests represent exact bytes, not monotonic versions. Reverting to identical approved bytes is allowed. The final authorization check is the admission boundary; already admitted processes, concurrent external filesystem mutation, durable write failure, native config collision/reload and OS execution semantics are outside this finite slice.",
         "Projection slice tracks one owned registration on a disabled backend. Selection denotes a full or targeted reconciliation including it; exclusion denotes a retry on other backends. Assume successful ownership validation and native write/read-back. Native cache/reload, file conflict and crash recovery remain separate.",
-        "The runtime slice models old cached binding admission after removal or checkout replacement; physical filesystem identity and journal intersection are tested at the implementation boundary."
+        "The runtime slice models old cached binding admission after removal or checkout replacement; physical filesystem identity and journal intersection are tested at the implementation boundary.",
+        "The offline legacy Antigravity directory migration only transfers or removes the owned group that matches the committed ledger, while the Host is stopped. It adds no activation and is outside this model; tests cover it."
       ],
       "cases": [
         {
@@ -133,8 +134,8 @@
           "property": "PreserveOtherRegistrations"
         }
       ],
-      "reviewedCommit": "8312ce6bf768663a966b86e495b271ab4bb0e5b1",
-      "fingerprint": "0fd2655f879c8e3287ca35ab40989b52c94e5281900b5ab75da1d29d9bf46c34"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "31f017b6291ad41c7c2426ca28c045c289dd78f31fcb9de7a9bcba88490cebdd"
     },
     {
       "id": "notification-context",
@@ -299,8 +300,8 @@
           "property": "AtMostOnce"
         }
       ],
-      "reviewedCommit": "8312ce6bf768663a966b86e495b271ab4bb0e5b1",
-      "fingerprint": "f1c0d11a22afd1fa84ca851d23b70de4aab73a272d05145e2927f3bc9a3a8698"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "766b56484df487e822e540b752e7b928bf34cc8e2053e3cd6d9561871239554b"
     },
     {
       "id": "task-goal",
@@ -456,8 +457,8 @@
           "property": "NoRecoveryWork"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "69af03288a43e4e345215ffbe1fcd88ac2fd78bb290704bce9c63e5f1a7d38e9"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "9450596424629433606b5f2d6955a2efbf157b2d01bd034bc4de5750c45b7afa"
     },
     {
       "id": "goal-request-claim",
@@ -513,8 +514,8 @@
           "property": "RequestReceiptMatch"
         }
       ],
-      "reviewedCommit": "1d8278d874b92929cc4fefae613f4c55b5926ed0",
-      "fingerprint": "50ae48a9ce6df02babb1d1f84ece9913e722a174c75306093aa02d425278f0bc"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "05eabeb6a8c83f8d5ca683cbd5ffde66c435b94ad3986614be8bc05b6b448284"
     },
     {
       "id": "goal-idle-admission",
@@ -598,8 +599,8 @@
           "property": "NoIdleWhileWaiting"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "921bc1ceab1175d7f3e23a4554fdd0bd62ea038e621a025cbdf813caee602f5c"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "c13d9305e9b3ca5dff505c6007786e60a1807f1c480a816c88537bc23c891e71"
     },
     {
       "id": "interactions",
@@ -893,8 +894,8 @@
           "property": "SafeActivation"
         }
       ],
-      "reviewedCommit": "8312ce6bf768663a966b86e495b271ab4bb0e5b1",
-      "fingerprint": "7dbb6469ff0b3a11f52abb07fcdfbd83d44680dca921a7cca9b812935bb28ac9"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "0597c7fc102a17c552c55c496dc5fa643dda5cd4541369267f2f0edb99acf875"
     },
     {
       "id": "client-sync",
@@ -1236,8 +1237,8 @@
           }
         }
       ],
-      "reviewedCommit": "8312ce6bf768663a966b86e495b271ab4bb0e5b1",
-      "fingerprint": "6d5a457adc34352ffd39fa690a41c08f76c731692a325bc2d1492c0573b6ec36"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "4cd8096de06ba359af846356cd3f6c3ae3224f424ab4e7a2146544b15e5ac85f"
     },
     {
       "id": "worker-composition",
@@ -1382,8 +1383,8 @@
           }
         }
       ],
-      "reviewedCommit": "8312ce6bf768663a966b86e495b271ab4bb0e5b1",
-      "fingerprint": "0561717796c3124c71f5c7c49cbed3fec8409dc935b38c1a547f0286a8242a21"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "ce609dcdfe4220a2dfccf8232c45f24daa700bbe2816d2aceeba7d06893e6c63"
     },
     {
       "id": "legacy-context-migration",
@@ -1746,8 +1747,8 @@
           "property": "NoLateSchedulerStart"
         }
       ],
-      "reviewedCommit": "8312ce6bf768663a966b86e495b271ab4bb0e5b1",
-      "fingerprint": "11b09f2a71310669d0bd08c70c16a93b4e9ee3d44a3cd8e6261f56f12350388c"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "65ac839ffa470e03459cb09bf75e2adae269a27295a9815f77045fd1adc30c16"
     },
     {
       "id": "automation-settlement",
@@ -1837,8 +1838,8 @@
           "property": "ConflictRejected"
         }
       ],
-      "reviewedCommit": "9fa35470157ec3337cf4ac28b6a16fe2c83dcc73",
-      "fingerprint": "a1db3de5df539fdb08b6c73e71b02412bd8aa60766f8d096bba49cb0d30b609c"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "aae5edf495228af47f6b28784354f07b9f00067a4c9386e338c200b70bbc544b"
     },
     {
       "id": "release-handoff",
@@ -1909,8 +1910,8 @@
           "property": "NoRollbackAfterLaunch"
         }
       ],
-      "reviewedCommit": "8312ce6bf768663a966b86e495b271ab4bb0e5b1",
-      "fingerprint": "d4e6838938f1cfd0354ce9c66f8d8c18b11d2094aa70a12af5b9187aa5dd2edd"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "59f78e79a88de78cc7b17586ba9c33d53e7a6b5fb01fa3f857a0b9e6aa913416"
     },
     {
       "id": "release-recovery-retention",
@@ -1980,8 +1981,8 @@
           "property": "SafeReclamation"
         }
       ],
-      "reviewedCommit": "5ae6d179f0ccd803a9bad18d0c425007e32477f7",
-      "fingerprint": "257b11e4daab753b7f6d161c6d4b4cec8bb03e3c747fbf94325554300e22e3d1"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "d697e343ce17acd2538b16aa2ed63738471d6cfd432bb95b5ba838d29f5e939d"
     },
     {
       "id": "timeline-navigation",
@@ -2061,8 +2062,8 @@
           "property": "CurrentScrollOwner"
         }
       ],
-      "reviewedCommit": "b88a5f8cbe0208bf0dd6f074688c0d64957a0e93",
-      "fingerprint": "af66959fed5f60e6dc7a026948c9446eb050623157fbc54d016bcada4583f814"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "3a7e84e43154711a1c5ff632b28db7271bcb3f2b841788a00f15da38298594cb"
     },
     {
       "id": "task-runner",
@@ -2152,8 +2153,8 @@
           "property": "ExclusiveResultRoute"
         }
       ],
-      "reviewedCommit": "44214e05656e92d85dbba39bfb775393c354bd94",
-      "fingerprint": "2ca43d6ba193a2d6acff4eac0e2d4fbde53c8c9359bd3e4f8f66180c4d7ce87b"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "ec8ea28c362e8bbab692297186d99cbd7a043faaf5bbf1c766474a086392fc41"
     },
     {
       "id": "hook-lock",
@@ -2170,7 +2171,7 @@
         },
         {
           "path": "src/context/hook-publication.ts",
-          "contract": "Host publication and shared Antigravity native file use crash-released locks."
+          "contract": "Host publication and the Host-owned Antigravity native file use crash-released locks. Offline legacy migration takes the same runtime lock, and cleanup then takes the legacy file lock."
         }
       ],
       "assumptions": [
@@ -2191,8 +2192,8 @@
           "property": "NoOrphanLock"
         }
       ],
-      "reviewedCommit": "2e8afcd93643ba6d3ff016355c8b2be079f8b75f",
-      "fingerprint": "4db0e0210a9a0900335d771a046938564f6a830ca48b5ef9c9651e71b6e80fa6"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "95214d0645fbcd61855ab7bf32bbc29aa4619b1c16307cfbaeba729415cc31f5"
     },
     {
       "id": "bot-wake-admission",
@@ -2372,8 +2373,8 @@
           "property": "NoSlugHijack"
         }
       ],
-      "reviewedCommit": "9fa35470157ec3337cf4ac28b6a16fe2c83dcc73",
-      "fingerprint": "7bd0fc683cfbe6ae6572df87517eb09bb20998b1e2cb8b06a33b23d483862a82"
+      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
+      "fingerprint": "202916f481621294feda0552b4618404b37b2b82190eb3aae65adbd4df61e745"
     }
   ]
 }
