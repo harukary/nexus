@@ -70,7 +70,6 @@ import {registerAutomationRoutes} from "./routes/automation-routes.js";
 import {registerDecisionModelRoutes} from "./routes/decision-model-routes.js";
 import {DecisionModel} from "../../runtime/decision-model.js";
 import { registerCoreSettingsRoutes } from "./routes/core-settings-routes.js";
-import { registerMonitoringRoutes } from "./routes/monitoring-routes.js";
 import { registerUsageAnalyticsRoutes } from "./routes/usage-analytics-routes.js";
 import { registerLogRoutes } from "./routes/log-routes.js";
 import { registerUsageRoutes } from "./routes/usage-routes.js";
@@ -691,9 +690,6 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
 
     registerSystemRestartRoutes(secured,{directDrain});
 
-    registerMonitoringRoutes(secured, {
-      store: deps.store
-    });
 
     registerUsageAnalyticsRoutes(secured, {
       store: deps.store,

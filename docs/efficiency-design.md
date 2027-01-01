@@ -24,7 +24,7 @@ MCP results keep error status and all nonduplicate text/media/resource blocks. A
 
 ## Measurement
 
-`GET /api/monitoring/usage?backend=codex|claude|opencode` exposes bounded raw-event-derived observations. Codex is thread cumulative, Claude is turn-level, OpenCode is completed-message-level. Repeated identities within the scan use the latest observation; do not sum mixed scopes. Cache and reasoning overlap differs across providers. Missing fields, totals and purpose stay unknown; this endpoint is not a billing ledger. `triggerPurpose` correlates explicit goal/cron/heartbeat/review execution records, without assigning an entire cumulative thread total to its latest trigger. Existing monitoring totals remain a separate legacy surface; nested cumulative data is deliberately not injected into its per-turn sums.
+Token and cache measurements come from [usage analytics](design/usage-analytics.md).
 
 `pnpm context:size --baseline-head --max-growth-bytes 0` compares canonical source surface UTF-8 sizes with HEAD, not tokenizer counts. Large conditional Skill procedures live in references while routing, safety and completion rules remain at entry. This report does not measure the exact effective context of a live conversation.
 

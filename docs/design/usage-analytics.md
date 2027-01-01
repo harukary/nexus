@@ -8,7 +8,7 @@ Nexus already persists backend telemetry events (`claude_backend_events`, `codex
 - Where is **KV-cache / prompt cache efficiency** degrading (for example, cold cache rewrites after 5-minute or 1-hour TTL expiry on resumed Threads or periodic Bot wakes)?
 - Which long-running Threads are accumulating high context-window load and should be forked or handed off?
 
-Existing `monitoring-repository.ts` turn summaries only extract token updates from Codex `thread/tokenUsage/updated` and drop cache breakdown fields, while `conversation_turns.metadata_json` stores only the final step (`latest_sample`) for Codex and OpenCode. Raw event scans (`GET /api/monitoring/usage`) are bounded to a recent event window and do not aggregate across Threads or Bots.
+Raw backend events are per-provider diagnostic records with different scopes, and `conversation_turns.metadata_json` stores only the final step (`latest_sample`) for Codex and OpenCode. Neither aggregates across Threads or Bots.
 
 ## Design Principles
 

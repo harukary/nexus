@@ -17,11 +17,6 @@ const protectedReads = [
   "/api/codex/config",
   "/api/context/agents",
   "/api/automation/definitions",
-  "/api/monitoring/overview",
-  "/api/monitoring/turns",
-  "/api/monitoring/incidents",
-  "/api/monitoring/backends",
-  "/api/monitoring/models",
   "/api/logs",
   "/api/conversations",
   "/api/conversations/thread-1/messages",
@@ -59,7 +54,8 @@ it("does not expose removed Discord or approval-based restart endpoints",async()
     for(const url of ["/api/channels/discord/inbound","/api/providers/discord/events","/api/channels/discord/interaction","/api/system/restart/request","/api/settings/change-requests","/api/approvals/action"]){
       expect((await ctx.app.inject({method:"POST",url,headers:{authorization:"Bearer test-token"},payload:{}})).statusCode).toBe(404);
     }
-    for(const url of ["/api/monitoring/queue","/api/review/status"]){
+    for(const url of ["/api/monitoring/queue","/api/review/status",
+      ...["overview","turns","incidents","backends","models","usage"].map(name=>"/api/monitoring/"+name)]){
       expect((await ctx.app.inject({method:"GET",url,headers:{authorization:"Bearer test-token"}})).statusCode).toBe(404);
     }
   } finally {await ctx.close();}

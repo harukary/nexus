@@ -23,14 +23,6 @@ import type {
   NexusGoalStatus,
   NexusGoalTaskAttachmentEntry,
   MonitoringBackend,
-  MonitoringBackendItem,
-  MonitoringFilters,
-  MonitoringIncidentItem,
-  MonitoringModelItem,
-  MonitoringOverview,
-  MonitoringTurnDimensionEntry,
-  MonitoringTurnItem,
-  MonitoringTurnStatus,
   OpencodeBackendEventEntry,
   PendingApprovalEntry,
   ProjectRootAccess,
@@ -650,10 +642,6 @@ export class SqliteStore implements BackendSessionStorePort {
     return id;
   }
 
-  getUsageTriggerPurpose(workspaceId: string, threadId: string, turnId: string | null): string {
-    return this.monitoring.getUsageTriggerPurpose(workspaceId, threadId, turnId);
-  }
-
   listCodexBackendEvents(input: {
     workspaceId?: string;
     threadId?: string;
@@ -779,41 +767,6 @@ export class SqliteStore implements BackendSessionStorePort {
     reasoningEffort?: string | null;
   }): number {
     return this.monitoring.upsertMonitoringTurnDimension(input);
-  }
-
-  listMonitoringTurnDimensions(input: {
-    workspaceId?: string;
-    backend?: MonitoringBackend;
-    model?: string;
-    threadId?: string;
-    turnId?: string;
-    limit?: number;
-  }): MonitoringTurnDimensionEntry[] {
-    return this.monitoring.listMonitoringTurnDimensions(input);
-  }
-
-  listMonitoringTurns(input: MonitoringFilters & {
-    status?: MonitoringTurnStatus;
-    limit?: number;
-    cursor?: string;
-  }): { items: MonitoringTurnItem[]; nextCursor: string | null } {
-    return this.monitoring.listMonitoringTurns(input);
-  }
-
-  listMonitoringIncidents(input: MonitoringFilters): MonitoringIncidentItem[] {
-    return this.monitoring.listMonitoringIncidents(input);
-  }
-
-  listMonitoringBackends(input: MonitoringFilters): MonitoringBackendItem[] {
-    return this.monitoring.listMonitoringBackends(input);
-  }
-
-  listMonitoringModels(input: MonitoringFilters): MonitoringModelItem[] {
-    return this.monitoring.listMonitoringModels(input);
-  }
-
-  getMonitoringOverview(input: MonitoringFilters): MonitoringOverview {
-    return this.monitoring.getMonitoringOverview(input);
   }
 
   createProject(input: {

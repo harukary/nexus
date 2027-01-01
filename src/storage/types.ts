@@ -392,99 +392,6 @@ export interface HeartbeatSettings {
 }
 
 export type MonitoringBackend = BackendKind;
-export type MonitoringTurnStatus = "running" | "waiting_input" | "succeeded" | "failed" | "abandoned";
-
-export interface MonitoringFilters {
-  workspaceId?: string;
-  backend?: MonitoringBackend;
-  model?: string;
-  from?: string;
-  to?: string;
-}
-
-export interface MonitoringTurnItem {
-  backend: MonitoringBackend;
-  workspaceId: string;
-  conversationId: string;
-  threadId: string;
-  turnId: string;
-  model: string | null;
-  provider: string | null;
-  reasoningEffort: string | null;
-  turnStatus: MonitoringTurnStatus;
-  turnLatencyMs: number | null;
-  backendProcessingTimeMs: number | null;
-  toolCalls: number | null;
-  toolUnavailableReason: string | null;
-  tokenInput: number | null;
-  tokenOutput: number | null;
-  tokenTotal: number | null;
-  tokenUnavailableReason: string | null;
-}
-
-export interface MonitoringIncidentItem {
-  eventType: string;
-  backend: MonitoringBackend | null;
-  count1h: number;
-  count24h: number;
-  latestAt: string | null;
-}
-
-export interface MonitoringBackendItem {
-  backend: MonitoringBackend;
-  turnCount: number;
-  successRate: number;
-  turnLatencyP50Ms: number | null;
-  turnLatencyP95Ms: number | null;
-  backendProcessingTimeP50Ms: number | null;
-  backendProcessingTimeP95Ms: number | null;
-  toolCallsAvg: number | null;
-  toolCallsP95: number | null;
-  tokenTotalSum: number | null;
-  tokenTotalAvg: number | null;
-  toolMetricsAvailable: boolean;
-  tokenMetricsAvailable: boolean;
-  toolMetricsReason: string | null;
-  tokenMetricsReason: string | null;
-}
-
-export interface MonitoringModelItem {
-  workspaceId: string;
-  backend: MonitoringBackend;
-  model: string | null;
-  provider: string | null;
-  reasoningEffort: string | null;
-  turnCount: number;
-  successRate: number;
-  turnLatencyP50Ms: number | null;
-  turnLatencyP95Ms: number | null;
-  backendProcessingTimeP50Ms: number | null;
-  backendProcessingTimeP95Ms: number | null;
-  toolCallsAvg: number | null;
-  toolCallsP95: number | null;
-  tokenTotalSum: number | null;
-  tokenTotalAvg: number | null;
-  toolMetricsAvailable: boolean;
-  tokenMetricsAvailable: boolean;
-  toolMetricsReason: string | null;
-  tokenMetricsReason: string | null;
-}
-
-export interface MonitoringOverview {
-  generatedAt: string;
-  window: { from: string | null; to: string | null };
-  filters: { workspaceId: string | null; backend: MonitoringBackend | null };
-  overview: {
-    turnCount: number;
-    turnSuccessRate: number;
-    turnLatencyP50Ms: number | null;
-    turnLatencyP95Ms: number | null;
-    backendProcessingTimeP50Ms: number | null;
-  };
-  incidents: MonitoringIncidentItem[];
-  backends: Array<Pick<MonitoringBackendItem, "backend" | "turnCount" | "successRate">>;
-}
-
 export interface CodexBackendEventEntry {
   id: number;
   workspaceId: string;
@@ -495,20 +402,6 @@ export interface CodexBackendEventEntry {
   eventMethod: string;
   payloadJson: string;
   createdAt: string;
-}
-
-export interface MonitoringTurnDimensionEntry {
-  id: number;
-  workspaceId: string;
-  conversationId: string;
-  backend: MonitoringBackend;
-  threadId: string;
-  turnId: string;
-  model?: string;
-  provider?: string;
-  reasoningEffort?: string | null;
-  createdAt: string;
-  updatedAt: string;
 }
 
 export interface OpencodeBackendEventEntry {

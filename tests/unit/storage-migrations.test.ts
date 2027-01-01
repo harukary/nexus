@@ -735,16 +735,17 @@ CREATE TABLE migration_atomic_test (
       reasoningEffort: "xhigh"
     });
 
-    expect(store.listMonitoringTurnDimensions({ workspaceId: "ws-a", limit: 10 })[0]).toMatchObject({
-      workspaceId: "ws-a",
-      conversationId: "conv-a",
-      backend: "codex",
-      threadId: "thread-a",
-      turnId: "turn-a",
+    const db = (store as unknown as { db: DatabaseSync }).db;
+    expect(db.prepare("SELECT * FROM monitoring_turn_dimensions").all()).toMatchObject([{
+      workspace_id: "ws-a",
+      conversation_id: "conv-a",
+      backend_kind: "codex",
+      thread_id: "thread-a",
+      turn_id: "turn-a",
       model: "openai-codex/gpt-5.3-codex-spark",
       provider: "openai-codex",
-      reasoningEffort: "xhigh"
-    });
+      reasoning_effort: "xhigh"
+    }]);
 
     store.close();
   });
