@@ -22,7 +22,7 @@ const patchSchema = z.object({
 
 const STATUS: Record<string, number> = {
   invalid_bot_message: 400, bot_message_request_conflict: 409,
-  bot_message_hop_limit: 409, bot_message_reply_closed: 409, bot_recipient_unavailable: 409,
+  bot_message_reply_closed: 409, bot_recipient_unavailable: 409,
   bot_message_rate_limited: 429, bot_message_too_large: 413,
   bot_not_found: 404, project_not_found: 404, bot_file_too_large: 413,
   bot_revision_conflict: 409, bot_home_busy: 409, bot_home_unavailable: 409,

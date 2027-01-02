@@ -77,7 +77,7 @@ it("rejects self-sends, paused or deleted Bots, cross-workspace targets, secrets
   expect(() => h.agent.resolveCaller(h.a.homeConversationId!)).toThrow("bot_caller_forbidden");
 });
 
-it("deduplicates, restricts status and serializes peer data once with a bounded reply chain", async () => {
+it("deduplicates, restricts status and serializes peer data once with one reply per message", async () => {
   const h = await setup();
   const result = h.sendMessage();
   expect(h.sendMessage()).toMatchObject({ ...result, replayed: true });
@@ -91,17 +91,18 @@ it("deduplicates, restricts status and serializes peer data once with a bounded 
   expect(claim.prompt).not.toContain(input.text);
   expect(await h.runtime.dispatchBatch(h.b.id, claim.batchId)).toBe("accepted");
   expect(h.store.bots.listWakes(h.b.id)[0]?.batchPrompt).toBeNull();
-  expect(() => h.m.send(h.b, { ...input, to: "gamma" })).toThrow("hop_limit");
+  expect(h.m.send(h.b, { ...input, to: "gamma", requestId: "onward" }).state).toBe("queued");
   const response = reply();
   expect(response.correlationId).toBe(result.messageId);
   expect(() => h.m.send(h.b, { inReplyTo: result.messageId, text: "again", requestId: "twice" }, true)).toThrow("reply_closed");
   h.complete(h.a.homeConversationId!);
   await h.runtime.sweep();
   expect(h.m.status(h.a, result.messageId).state).toBe("replied");
-  expect(() => h.m.send(h.a, { inReplyTo: response.messageId, text: "again", requestId: "three" }, true)).toThrow("hop_limit");
+  const followUp = h.m.send(h.a, { inReplyTo: response.messageId, text: "again", requestId: "three" }, true);
+  expect(followUp).toMatchObject({ state: "queued", correlationId: response.messageId });
 });
 
-it("restricts Work and Automation descendants including mixed batches", async () => {
+it("lets Work and Automation descendants of a peer turn send", async () => {
   const h = await setup();
   h.sendMessage();
   await h.runtime.sweep();
@@ -111,12 +112,29 @@ it("restricts Work and Automation descendants including mixed batches", async ()
   h.complete(h.b.homeConversationId!);
   h.complete(work.threadId);
   await h.runtime.sweep();
-  const forward = () => h.m.send(h.b, { ...input, to: "gamma" });
-  expect(forward).toThrow("hop_limit");
+  expect(h.m.send(h.b, { ...input, to: "gamma", requestId: "after-work" }).state).toBe("queued");
   h.complete(h.b.homeConversationId!);
   h.store.bots.enqueueWake({ id: "job", botId: h.b.id, reason: "automation", sourceKey: "auto", payloadJson: '{"automationId":"derived"}' });
   await h.runtime.sweep();
-  expect(forward).toThrow("hop_limit");
+  expect(h.m.send(h.b, { ...input, to: "gamma", requestId: "after-job" }).state).toBe("queued");
+});
+
+it("keeps sources created by an unverified turn forbidden across reuse, but accepts legacy peer ancestry", async () => {
+  const h = await setup();
+  const wakeJob = async (id: string) => {
+    h.complete(h.a.homeConversationId!);
+    h.store.bots.enqueueWake({ id, botId: h.a.id, reason: "automation", sourceKey: id, payloadJson: JSON.stringify({ automationId: id }) });
+    await h.runtime.sweep();
+  };
+  const verified = h.m.origin(h.a);
+  h.m.inherit(h.a, "job:tainted", verified);
+  h.m.inherit(h.a, "job:tainted", null);
+  h.m.inherit(h.a, "job:tainted", verified);
+  rawDb(h.store).prepare("INSERT INTO bot_message_sources VALUES(?,?,?)").run(h.a.id, "job:legacy-peer", '["bmsg_old"]');
+  await wakeJob("legacy-peer");
+  expect(h.sendMessage("from-legacy-peer").state).toBe("queued");
+  await wakeJob("tainted");
+  expect(() => h.sendMessage("from-tainted")).toThrow("bot_caller_forbidden");
 });
 
 it("releases a fixed mixed batch on sender deletion and never resurrects a cancelled message", async () => {
@@ -252,7 +270,7 @@ it("admits verified non-peer work and answered asks, while rejecting unknown leg
   expect(() => h.sendMessage("from-legacy")).toThrow("bot_caller_forbidden");
 });
 
-it("applies the strictest origin in a mixed wake and skips the turn coalescing window", async () => {
+it("sends from a mixed peer and work wake and skips the turn coalescing window", async () => {
   const h = await setup();
   await h.send(h.b.homeConversationId!, "start");
   const work = (requestId: string) => h.agent.dispatch(h.b, { projectId: "p", title: "check", prompt: "check", requestId });
@@ -264,7 +282,7 @@ it("applies the strictest origin in a mixed wake and skips the turn coalescing w
   h.sendMessage();
   await h.runtime.sweep();
   expect(h.store.bots.listWakes(h.b.id, "accepted")).toHaveLength(2);
-  expect(() => h.m.send(h.b, { ...input, to: "alpha" })).toThrow("hop_limit");
+  expect(h.m.send(h.b, { ...input, to: "alpha" }).state).toBe("queued");
 });
 
 it("enforces recipient backlog and sender totals across turns without a daily pair cap", async () => {

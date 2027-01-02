@@ -6,13 +6,10 @@ export interface MessageOrigin {
   inputId: number;
   turnId: string;
   human: boolean;
-  parents: string[];
-  correlations: string[];
-  restricted: boolean;
 }
 
 /** Only a unique running start with an accepted receipt can authorize communication.
- * A later steer never changes the start actor or removes peer ancestry. */
+ * A later steer never changes the start actor. Descendants of an unverified turn stay unverified. */
 export function messageOrigin(db: DatabaseSync, bots: BotRepository, bot: BotRecord): MessageOrigin | null {
   const home = bot.homeConversationId;
   if (!home || bot.status !== "active" || bot.pausedAt || bots.runningTurnIds(bot.workspaceId, home).length !== 1) return null;
@@ -32,23 +29,16 @@ export function messageOrigin(db: DatabaseSync, bots: BotRepository, bot: BotRec
   if (!row || rows.length !== 1 || row.origin !== row.causal_origin) return null;
   const start = { inputId: Number(row.id), turnId: String(row.turn_id) };
   if (row.origin === "human" && (row.actor_id === "authenticated_operator" || String(row.actor_id).startsWith("device:"))) {
-    return { ...start, human: true, parents: [], correlations: [], restricted: false };
+    return { ...start, human: true };
   }
   if (row.origin !== "system" || row.actor_id !== botWakeActor(bot.id)) return null;
   const wakes = db.prepare("SELECT * FROM bot_wakes WHERE bot_id=? AND send_request_id=?").all(bot.id, row.request_id!);
   if (!wakes.length) return null;
-  const parents: string[] = [];
-  const correlations = new Set<string>();
-  let restricted = false;
   for (const wake of wakes) {
     if (wake.state !== "accepted") return null;
     const payload = JSON.parse(String(wake.payload_json ?? "{}"));
     if (wake.reason === "bot_message") {
-      const message = db.prepare("SELECT id,hop,correlation_id FROM bot_messages WHERE wake_id=? AND recipient_bot_id=?").get(wake.id!, bot.id);
-      if (!message) return null;
-      if (message.hop) restricted = true;
-      correlations.add(String(message.correlation_id));
-      parents.push(String(message.id));
+      if (!db.prepare("SELECT 1 FROM bot_messages WHERE wake_id=? AND recipient_bot_id=?").get(wake.id!, bot.id)) return null;
       continue;
     }
     const source = wake.reason === "automation" && !payload.event ? "job:" + payload.automationId
@@ -56,11 +46,8 @@ export function messageOrigin(db: DatabaseSync, bots: BotRepository, bot: BotRec
       : /^turn_(completed|interrupted|failed)$/.test(String(wake.reason)) ? "work:" + payload.conversationId : null;
     if (!source) return null;
     const ancestry = db.prepare("SELECT correlations FROM bot_message_sources WHERE bot_id=? AND source=?").get(bot.id, source);
-    if (!ancestry) return null;
-    for (const id of JSON.parse(String(ancestry.correlations))) {
-      restricted = true;
-      correlations.add(id);
-    }
+    // Rows written by earlier versions may list peer message IDs; only "unknown" blocks.
+    if (!ancestry || JSON.parse(String(ancestry.correlations)).includes("unknown")) return null;
   }
-  return { ...start, human: false, parents, correlations: [...correlations], restricted };
+  return { ...start, human: false };
 }

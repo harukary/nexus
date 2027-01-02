@@ -2202,7 +2202,7 @@
         },
         {
           "path": "src/storage/bot-message-repository.ts",
-          "contract": "invalidate latches deletion or expiry reasons, releases a claimed batch as a unit, and cancels only pending peer messages. admitted checks active/unpaused sender and recipient, expiry, revocation and batch/sendRequestId membership across initial and repeated beforeDispatch checks. send deduplicates and constrains replies by parent and hop."
+          "contract": "invalidate latches deletion or expiry reasons, releases a claimed batch as a unit, and cancels only pending peer messages. admitted checks active/unpaused sender and recipient, expiry, revocation and batch/sendRequestId membership across initial and repeated beforeDispatch checks. send deduplicates and allows one reply per parent, without a hop limit."
         }
       ],
       "assumptions": [
@@ -2241,21 +2241,21 @@
           "property": "NoCancelWithoutDelete"
         }
       ],
-      "reviewedCommit": "77612f8c104ff8c6d8f62f5d697f726584d3dd89",
-      "fingerprint": "36272251cd85ba5a9f9aff0a97602951ed89c6500020d5412cf6ee89ef485976"
+      "reviewedCommit": "d2d98de190b3ec4cadd92e0e83e63529a4be3bb4",
+      "fingerprint": "82c5a8d334cf10f85120a186d2f687fd0b4b8161fb3fdf908bfafe7ded09df25"
     },
     {
       "id": "bot-message-protocol",
       "module": "BotMessageProtocol.tla",
-      "scope": "One persistent send identity between default-reachable same-workspace peers, up to two backend admissions, a single reply slot, deletion/expiry/pause invalidation, and six restricted descendants. One same-slug replacement with a distinct persistent ID.",
+      "scope": "One persistent send identity between default-reachable same-workspace peers, up to two backend admissions, a single reply slot, deletion/expiry/pause invalidation, and one reusable descendant source created by verified or unverified turns. One same-slug replacement with a distinct persistent ID.",
       "sources": [
         {
           "path": "src/storage/bot-message-repository.ts",
-          "contract": "Same-workspace active unpaused peers may send info/question/handoff and single replies by default without per-route setup; invalidate latches deletion or expiry reasons, releases a claimed batch as a unit, and cancels only pending peer messages; admitted checks active/unpaused sender and recipient, expiry and batch membership; send deduplicates and constrains replies by parent and hop."
+          "contract": "Same-workspace active unpaused peers may send info/question/handoff and single replies by default without per-route setup; invalidate latches deletion or expiry reasons, releases a claimed batch as a unit, and cancels only pending peer messages; admitted checks active/unpaused sender and recipient, expiry and batch membership; send deduplicates and allows one reply per parent, without a hop limit."
         },
         {
           "path": "src/bots/message-origin.ts",
-          "contract": "Bind one running Home start to an accepted receipt and generation. Peer and inherited origins dominate mixed wake batches. Unverified inputs cannot start communication."
+          "contract": "Bind one running Home start to an accepted receipt and generation. Peer ancestry does not restrict sending. Unverified inputs, and sources created by unverified turns, cannot start communication in any wake batch."
         },
         {
           "path": "src/storage/migrations/058_bot_messaging.sql",
@@ -2263,7 +2263,7 @@
         },
         {
           "path": "src/bots/agent-service.ts",
-          "contract": "Capture Home ancestry before asynchronous work and persist restrictions for work, asks and automation."
+          "contract": "Capture the Home origin before asynchronous work and record for work, asks and automation whether it was verified."
         },
         {
           "path": "src/bots/service.ts",
@@ -2279,7 +2279,7 @@
         },
         {
           "path": "docs/bot-messaging.md",
-          "contract": "Default same-workspace reachability without routes, Host-only agent endpoints, causal bounds, rate limits, trust boundary and non-destructive retention."
+          "contract": "Default same-workspace reachability without routes, Host-only agent endpoints, caller verification, rate limits, trust boundary and non-destructive retention."
         }
       ],
       "assumptions": [
@@ -2323,25 +2323,18 @@
           "property": "ValidAtDispatch"
         },
         {
-          "id": "unsafe-work",
-          "config": "UnsafeWork.cfg",
+          "id": "unsafe-unverified",
+          "config": "UnsafeUnverified.cfg",
           "kind": "negative",
           "expect": "invariant",
-          "property": "BoundedCausalChain"
+          "property": "VerifiedCallerOnly"
         },
         {
-          "id": "unsafe-mixed",
-          "config": "UnsafeMixed.cfg",
+          "id": "unsafe-relabel",
+          "config": "UnsafeRelabel.cfg",
           "kind": "negative",
           "expect": "invariant",
-          "property": "BoundedCausalChain"
-        },
-        {
-          "id": "unsafe-automation",
-          "config": "UnsafeAutomation.cfg",
-          "kind": "negative",
-          "expect": "invariant",
-          "property": "BoundedCausalChain"
+          "property": "VerifiedCallerOnly"
         },
         {
           "id": "unsafe-retry",
@@ -2365,8 +2358,8 @@
           "property": "NoSlugHijack"
         }
       ],
-      "reviewedCommit": "77612f8c104ff8c6d8f62f5d697f726584d3dd89",
-      "fingerprint": "dc8138297d8a9bcee1427aaa60556f6908099ef1b70ca2cbf14c248b95bd18f2"
+      "reviewedCommit": "d2d98de190b3ec4cadd92e0e83e63529a4be3bb4",
+      "fingerprint": "bdf147c032dba6b2275cf76be3b2c09b2db94055085fe91e4bb9c3a04d495058"
     }
   ]
 }

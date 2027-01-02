@@ -728,7 +728,7 @@ describe("Unified Bot Automations, probe diff, resting while unread, notices, an
   });
 });
 
-it.each([true, false])("carries the creating Home's peer restriction into a scheduled wake (peer=%s)", async peer => {
+it.each([true, false])("lets a scheduled wake send whether or not a peer turn created it (peer=%s)", async peer => {
   const h = setup();
   const sender = h.createBot("sender"), recipient = h.createBot("recipient");
   const messaging = h.agent.messaging;
@@ -747,6 +747,5 @@ it.each([true, false])("carries the creating Home's peer restriction into a sche
   await h.tickNow();
   await h.runtime.sweep();
   const send = () => messaging.send(h.bot, { to: recipient.id, text: "done", requestId: "follow-up" });
-  if (peer) expect(send).toThrow("hop_limit");
-  else expect(send().state).toBe("queued");
+  expect(send().state).toBe("queued");
 });

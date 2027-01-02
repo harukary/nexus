@@ -38,10 +38,9 @@ export class BotMessageRepository {
   }
 
   inherit(bot: BotRecord, source: string, origin: MessageOrigin | null) {
-    const correlations = origin?.correlations ?? ["unknown"];
     this.db.prepare(`INSERT INTO bot_message_sources VALUES(?,?,?) ON CONFLICT(bot_id,source)
-      DO UPDATE SET correlations=excluded.correlations WHERE correlations='[]'`)
-      .run(bot.id, source, JSON.stringify(correlations));
+      DO UPDATE SET correlations=excluded.correlations WHERE excluded.correlations<>'[]'`)
+      .run(bot.id, source, JSON.stringify(origin ? [] : ["unknown"]));
   }
 
   private get(id: string) {
@@ -180,9 +179,6 @@ export class BotMessageRepository {
       }
       const origin = this.origin(bot);
       if (!origin) throw new Error("bot_caller_forbidden");
-      if (origin.restricted || (origin.parents.length && !origin.parents.includes(parent?.id ?? "")) || parent?.hop) {
-        throw new Error("bot_message_hop_limit");
-      }
       if (target.id === bot.id) throw new Error("invalid_bot_message");
       if (target.status !== "active" || !target.homeConversationId || target.pausedAt) throw new Error("bot_recipient_unavailable");
       const now = Date.now();
