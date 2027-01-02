@@ -161,5 +161,7 @@ Run `node --import tsx scripts/analysis/usage-benchmark.mjs 1000 2 10` from this
 
 - A load is a completed `read`/`cat`-style tool item on a `skills/<name>/SKILL.md` (or `references/`) path, a `Skill` tool call, or a Codex `commandActions` read. `global/skills` source paths, searches and edits are not counted.
 - Protected home paths are redacted from tool previews, so `makeToolPreview` retains only the Skill name and reference path (`preview.skills`).
+- Scope reflects the current catalog by name. Shared `common` and `user` entries take precedence. Other observed names are `repository` when a valid `.agents/skills/<name>/SKILL.md` exists in a registered primary or secondary root of the workspace, restricted to the selected project with `--project`. The rest remain `unlisted`. A name match cannot identify the original checkout or distinguish reused names.
+- `--scope repository` reports usage only. These entries have no managed mode or package ID and do not affect shared catalog totals or revision.
 - Events recorded before this field existed cannot recover redacted reads or Claude `Skill` calls. Older `zero_use` results are a candidate list, not proof of disuse.
 - Sessions run outside Nexus are not observed.

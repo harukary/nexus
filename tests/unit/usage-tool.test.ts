@@ -199,6 +199,9 @@ describe("usage-tool CLI parsing and query building", () => {
       pretty: true
     });
 
+    expect(buildUsageRequest(["skills", "--scope", "repository"]).endpoint)
+      .toBe("/api/monitoring/analytics/skills?scope=repository");
+
     expect(buildUsageRequest(["skills", "--unused-only=false"])).toEqual({
       help: false,
       command: "skills",

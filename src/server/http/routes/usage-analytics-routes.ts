@@ -1,6 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { BACKEND_KINDS } from "../../../backends/contract.js";
+import { listRepositorySkills } from "../../../context/skill-files.js";
+import { buildRegisteredProjectRoots } from "../../../projects/workspace-reader.js";
 import type { PricingCatalogSync } from "../../../runtime/pricing-catalog-sync.js";
 import type { SqliteStore } from "../../../storage/sqlite.js";
 import { buildSkillUsageAnalytics, type SkillCatalog } from "../../../context/skill-usage-analytics.js";
@@ -78,6 +80,26 @@ function toThreadAnalyticsQuery(
   };
 }
 
+function repositorySkillNames(store: SqliteStore, { workspaceId, projectId }: { workspaceId: string; projectId?: string }) {
+  const projects = projectId
+    ? [store.getProject({ workspaceId, projectId })]
+    : store.listProjects({ workspaceId, limit: Number.MAX_SAFE_INTEGER });
+  const names = new Set<string>();
+  const visited = new Set<string>();
+  for (const project of projects) {
+    if (!project) continue;
+    const secondaryRoots = store.listProjectRoots({ workspaceId, projectId: project.id });
+    for (const root of buildRegisteredProjectRoots({ primaryRoot: project.primaryRoot, secondaryRoots })) {
+      if (visited.has(root.canonicalPath)) continue;
+      visited.add(root.canonicalPath);
+      for (const skill of listRepositorySkills(root)) {
+        if (skill.identityValid) names.add(skill.name);
+      }
+    }
+  }
+  return names;
+}
+
 export function registerUsageAnalyticsRoutes(
   secured: FastifyInstance,
   deps: {
@@ -105,6 +127,7 @@ export function registerUsageAnalyticsRoutes(
       window: { range, from, to },
       ...buildSkillUsageAnalytics({
         catalog: deps.loadSkillCatalog(),
+        loadRepositorySkillNames: () => repositorySkillNames(deps.store, scope),
         reads: deps.store.usageSkills.listReads(scope),
         explicit: deps.store.usageSkills.listExplicit(scope),
         filter: {

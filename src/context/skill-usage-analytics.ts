@@ -52,6 +52,7 @@ function groupBy<T>(rows: readonly T[], key: (row: T) => string): Map<string, T[
 
 export function buildSkillUsageAnalytics(input: {
   catalog: SkillCatalog;
+  loadRepositorySkillNames: () => ReadonlySet<string>;
   reads: SkillUsageRow[];
   explicit: SkillUsageRow[];
   filter: { scope?: SkillAnalyticsScope; mode?: SkillMode; unusedOnly?: boolean };
@@ -59,9 +60,14 @@ export function buildSkillUsageAnalytics(input: {
   const reads = groupBy(input.reads, row => row.name);
   const explicit = groupBy(input.explicit, row => row.name);
   const catalogNames = new Set(input.catalog.entries.map(entry => entry.name));
-  const external = [...new Set([...reads.keys(), ...explicit.keys()])].filter(name => !catalogNames.has(name));
+  // Only observed, unmanaged names need a filesystem lookup. They have no managed mode.
+  const { scope, mode, unusedOnly } = input.filter;
+  const external = mode || unusedOnly || scope === "common" || scope === "user" ? []
+    : [...new Set([...reads.keys(), ...explicit.keys()])].filter(name => !catalogNames.has(name));
+  const repositoryNames = external.length ? input.loadRepositorySkillNames() : null;
 
   const describe = (name: string, entry: SkillCatalogEntry | null) => {
+    const itemScope: SkillAnalyticsScope = entry?.scope ?? (repositoryNames?.has(name) ? "repository" : "unlisted");
     const own = reads.get(name) ?? [];
     const invoked = explicit.get(name) ?? [];
     const loads = own.filter(row => !row.reference);
@@ -84,7 +90,7 @@ export function buildSkillUsageAnalytics(input: {
     return {
       name,
       packageId: entry?.packageId ?? null,
-      scope: (entry?.scope ?? "unlisted") as SkillAnalyticsScope,
+      scope: itemScope,
       mode: entry?.mode ?? null,
       mutable: entry?.mutable ?? false,
       readCount: loads.length,

@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { createTestApp, type TestAppContext } from "../../helpers/createTestApp.js";
@@ -360,6 +362,46 @@ describe("usage analytics HTTP routes", () => {
     expect(isMobileOperatorRouteAllowed("POST", "/api/monitoring/analytics/summary")).toBe(false);
     expect(isMobileOperatorRouteAllowed("GET", "/api/monitoring/analytics/threads/conv_123/extra")).toBe(false);
     expect(isMobileOperatorRouteAllowed("GET", "/api/monitoring/overview")).toBe(false);
+  });
+
+  it("resolves only current Skill packages in the requested workspace and registered project roots", async () => {
+    const ctx = setupApp();
+    const root = (id: string) => path.join(ctx.env.NEXUS_HOME, id);
+    function skill(id: string, name: string) {
+      const dir = path.join(root(id), ".agents", "skills", name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: Example\n---\nBody\n`);
+      return dir;
+    }
+    const local = skill("primary", "local");
+    skill("secondary", "extra");
+    const duplicate = skill("secondary", "local");
+    skill("unregistered", "retired");
+    skill("elsewhere", "foreign");
+    skill("other", "neighbor");
+    const project = { workspaceId: "default", projectId: "p" };
+    for (const [workspaceId, id, dir] of [["default", "p", "primary"], ["default", "q", "other"], ["second", "r", "elsewhere"]] as const) {
+      ctx.store.createProject({ workspaceId, id, name: id, primaryRoot: root(dir) });
+    }
+    ctx.store.upsertProjectRoot({ ...project, path: root("secondary"), access: "read_only" });
+    ctx.store.conversations.ensure("default", "c");
+    ctx.store.bindConversationProject({ ...project, conversationId: "c", workingDir: root("primary") });
+    const skills = ["local", "extra", "foreign", "neighbor", "retired"].map(name => ({ name }));
+    ctx.store.usageSkills.record({
+      workspaceId: "default", conversationId: "c", backend: "claude",
+      payloadJson: JSON.stringify({ item: { id: "read", status: "completed", preview: { skills } } })
+    });
+    const names = async (query: string) => {
+      const res = await ctx.app.inject({ method: "GET", url: "/api/monitoring/analytics/skills?" + query, headers: auth });
+      expectJsonOk(res);
+      return res.json().items.map((item: { name: string }) => item.name);
+    };
+    expect(await names("scope=repository")).toEqual(["extra", "local", "neighbor"]);
+    expect(await names("scope=repository&projectId=p")).toEqual(["extra", "local"]);
+    expect(await names("scope=unlisted&projectId=p")).toEqual(["foreign", "neighbor", "retired"]);
+    fs.unlinkSync(path.join(local, "SKILL.md"));
+    fs.unlinkSync(path.join(duplicate, "SKILL.md"));
+    expect(await names("scope=unlisted")).toEqual(["foreign", "local", "retired"]);
   });
 
   it("reports Skill loads once per completed tool item", async () => {
