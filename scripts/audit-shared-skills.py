@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sys
 from collections import Counter
 from pathlib import Path
+
+from skill_references import local_references
 
 MAX_DESCRIPTION_CHARS = 300
 MAX_SKILL_LINES = 250
@@ -42,21 +43,12 @@ def skill_paths(root: Path) -> list[Path]:
     return sorted(path for path in root.rglob('SKILL.md') if '.system' not in path.parts)
 
 
-def referenced_paths(text: str) -> set[str]:
-    found: set[str] = set()
-    for match in re.finditer(r'`((?:\./)?(?:references|scripts|templates|assets)/[^`\n]+)`', text):
-        candidate = match.group(1).strip().rstrip('.,:;)')
-        if any(token in candidate for token in ('<', '>', '*', '$', '...')):
-            continue
-        found.add(candidate[2:] if candidate.startswith('./') else candidate)
-    return found
-
-
 def audit(root: Path, *, profile: str = 'shared') -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
     names: Counter[str] = Counter()
     skills = skill_paths(root)
+    common_root = Path(__file__).resolve().parents[1] / 'global' / 'skills'
 
     if not skills:
         if profile == 'project':
@@ -133,7 +125,7 @@ def audit(root: Path, *, profile: str = 'shared') -> tuple[list[str], list[str]]
             if not license_like:
                 errors.append(f'{rel}: binary assets require references/asset-provenance.md or retained license/notice files')
 
-        for reference in referenced_paths(text):
+        for reference in local_references(text, name, (root, common_root)):
             if profile == 'project' and not reference.startswith('references/'):
                 continue
             target = skill_dir / reference

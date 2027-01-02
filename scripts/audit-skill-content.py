@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from skill_references import local_references
+
 TEXT_SUFFIXES = {'.md', '.txt', '.json', '.yaml', '.yml', '.js', '.mjs', '.cjs', '.ts', '.py', '.sh'}
 DEPRECATED_MARKERS = (
     'nexusctl context build',
@@ -66,16 +68,6 @@ def skill_files(root: Path) -> list[Path]:
     return sorted(path for path in root.rglob('SKILL.md') if '.system' not in path.parts)
 
 
-def local_references(text: str) -> set[str]:
-    refs: set[str] = set()
-    for match in re.finditer(r'`((?:\./)?(?:references|scripts|templates|assets|agents)/[^`\n]+)`', text):
-        candidate = match.group(1).strip().rstrip('.,:;)')
-        if any(token in candidate for token in ('<', '>', '*', '$', '...')):
-            continue
-        refs.add(candidate[2:] if candidate.startswith('./') else candidate)
-    return refs
-
-
 def headings(text: str) -> list[str]:
     return [value.strip().lower() for value in re.findall(r'^#{2,3}\s+(.+)$', text, re.MULTILINE)]
 
@@ -94,7 +86,7 @@ def audit(common_root: Path, user_root: Path) -> tuple[list[str], list[str], dic
             text = skill_file.read_text(encoding='utf-8', errors='replace')
             name = parse_frontmatter(text).get('name', skill_file.parent.name)
             rel = skill_file.relative_to(root)
-            for reference in local_references(text):
+            for reference in local_references(text, name, (common_root, user_root)):
                 if not (skill_file.parent / reference).exists():
                     errors.append(f'{label}:{rel}: referenced path does not exist: {reference}')
 

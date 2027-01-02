@@ -21,6 +21,7 @@
 /browser-tool/
 /gdrive
 /scripts/archive/
+/scripts/__pycache__/
 /$HOME/
 /.worktree/
 /.worktrees/

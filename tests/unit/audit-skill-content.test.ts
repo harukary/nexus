@@ -92,6 +92,37 @@ describe("audit-skill-content", () => {
     ]));
   });
 
+  it("only exempts explicitly owned paths in both structural and content audits", () => {
+    const commonRoot = makeRoot("skill-content-common-");
+    const userRoot = makeRoot("skill-content-user-");
+    writeSkill(commonRoot, "shared-guide");
+    writeFile(path.join(commonRoot, "shared-guide/references/guide.md"), "Guide");
+    writeSkill(userRoot, "peer");
+    const external = "`peer`（`references/peer.md`）と対象 repo の `scripts/send.py`. Use target repository `scripts/run.py`";
+    writeSkill(userRoot, "reader", external + " and `peer` (`references/other.md`)");
+    const structural = () => spawnSync("python3", [
+      path.join(repoRoot, "scripts/audit-shared-skills.py"), "--root", userRoot, "--profile", "user", "--json"
+    ], { cwd: repoRoot, encoding: "utf8" });
+    expect(structural().status).toBe(0);
+    writeSkill(userRoot, "reader", external + " and `shared-guide`（`references/guide.md`）");
+    expect(runAudit(commonRoot, userRoot).status).toBe(0);
+
+    writeSkill(userRoot, "reader", [
+      external + " and `scripts/send.py`",
+      "`reader`（`references/self.md`）",
+      "`unknown` (`references/local.md`)",
+      "`peer` (`./references/explicit.md`)",
+      "対象 repo の作業後に `scripts/check.py`"
+    ].join("\n"));
+    for (const result of [structural(), runAudit(commonRoot, userRoot)]) {
+      expect(result.status).toBe(1);
+      const paths = (JSON.parse(result.stdout).errors as string[]).map(error => error.split(": ").at(-1));
+      expect(paths.sort()).toEqual([
+        "references/explicit.md", "references/local.md", "references/self.md", "scripts/check.py", "scripts/send.py"
+      ]);
+    }
+  });
+
   it("rejects a missing Skill-local reference", () => {
     const commonRoot = makeRoot("skill-content-common-");
     const userRoot = makeRoot("skill-content-user-");
