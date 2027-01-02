@@ -2,7 +2,7 @@ import {useEffect,useMemo,useState} from "react";
 import {useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
 import {ArrowUp,ChevronRight,FileText,Folder,FolderCog,Plus,RefreshCw,Search,Trash2,X} from "lucide-react";
 import {buildPageDocument} from "@nexus/client/htmlPreview";
-import {groupPages,pageKey,PAGES_PER_GROUP,type PageGroup,type PageRow} from "@nexus/client/pages";
+import {groupPages,pageKey,resolvePageHref,PAGES_PER_GROUP,type PageGroup,type PageRow} from "@nexus/client/pages";
 import {formatListTime} from "@nexus/client/time";
 import type {PageLocation} from "@nexus/client/types";
 import {unwrap,type HostStatus} from "../shared/bridge";
@@ -77,18 +77,29 @@ export function PagesView({hosts,selected,open,picker}:{hosts:HostStatus[];selec
     {rows.map(row=><option key={JSON.stringify(row.page)} value={JSON.stringify(row.page)}>{row.label}</option>)}
   </select>;
   if(!selected||!host)return <div className="page-view"><div className="pane-empty"><FileText size={26}/><p>Select a page.</p>{choice}</div></div>;
-  return <PageViewer key={JSON.stringify(selected)} host={host} page={selected} choice={choice}/>;
+  return <PageViewer key={JSON.stringify(selected)} host={host} page={selected} choice={choice} openPage={location=>open(hostPage(host,location))}/>;
 }
 
 type Mode="fit"|"phone"|"source";
-/** Renders a page with scripts, requests and navigation disabled. */
-export function PageViewer({host,page,choice}:{host:HostStatus;page:PageLocation;choice?:React.ReactNode}){
+/** Renders a page with scripts and requests disabled. Clicked links are handled by the app, never by the frame. */
+export function PageViewer({host,page,choice,openPage}:{host:HostStatus;page:PageLocation;choice?:React.ReactNode;openPage:(page:PageLocation)=>void}){
   const [mode,setMode]=useState<Mode>("fit");
+  const [viewerId]=useState(()=>crypto.randomUUID()),[linkError,setLinkError]=useState("");
   const online=host.state==="connected",supported=supportsPages(host);
   const content=useQuery({queryKey:[...pagesKey(host),"content",page.projectId,page.rootId,page.path],enabled:online&&supported,retry:false,
     queryFn:()=>window.nexus.call(host.serverId,"readPage",{projectId:page.projectId,rootId:page.rootId,path:page.path}).then(unwrap)});
   const data=content.data;
-  const srcDoc=useMemo(()=>data?buildPageDocument(data.html):"",[data?.html]);
+  const srcDoc=useMemo(()=>data?buildPageDocument(data.html,viewerId,"about:srcdoc"):"",[data?.html,viewerId]);
+  useEffect(()=>window.nexus.onPageLink(link=>{
+    if(link.viewerId!==viewerId)return;
+    setLinkError("");
+    void(async()=>{
+      // Only relative links depend on where the site root is.
+      const folders=link.href.startsWith("nexus:")?[]:unwrap(await window.nexus.call(host.serverId,"listProjectPages",page.projectId)).folders;
+      const target=resolvePageHref(link.href,page,folders);
+      if(target)openPage(target);else setLinkError("This link cannot be opened in Pages.");
+    })().catch(()=>setLinkError("Unable to open this link."));
+  }),[viewerId,host.serverId,page,openPage]);
   const notes=data?[data.hasScripts?"Scripts are not run":"",data.missingAssets?data.missingAssets+(data.missingAssets===1?" file":" files")+" could not be loaded":"",data.externalAssets?"External content is not loaded":""].filter(Boolean):[];
   const code=content.error&&"code" in content.error?content.error.code:undefined;
   return <div className="page-viewer">
@@ -99,10 +110,11 @@ export function PageViewer({host,page,choice}:{host:HostStatus;page:PageLocation
       <button className="icon-button" aria-label="Reload page" title="Reload page" disabled={!online||content.isFetching} onClick={()=>void content.refetch()}><RefreshCw size={15}/></button>
     </header>
     {content.isError&&data&&<p className="error page-viewer-note" role="alert">Could not reload this page.</p>}
+    {linkError&&<p className="error page-viewer-note" role="alert">{linkError}</p>}
     {!data?<div className="pane-empty">{!online?<p>Can't connect to {host.name}.</p>:!supported?<p>Update this host to use Pages.</p>:content.isError?<>
       <p>{code==="page_not_found"||code==="not_found"?"This page is gone, or its folder is not added to Pages.":code==="file_too_large"?"This page is too large to show.":"Unable to open this page."}</p><button className="secondary" onClick={()=>void content.refetch()}>Retry</button></>:<p>Loading page…</p>}</div>:
     mode==="source"?<pre className="page-viewer-source" tabIndex={0}><code>{data.source}</code></pre>:
-    <div className={"page-viewer-stage is-"+mode}><iframe title={data.title} sandbox="" referrerPolicy="no-referrer" srcDoc={srcDoc}/></div>}
+    <div className={"page-viewer-stage is-"+mode}><iframe title={data.title} sandbox="allow-popups" referrerPolicy="no-referrer" srcDoc={srcDoc}/></div>}
   </div>;
 }
 

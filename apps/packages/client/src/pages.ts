@@ -34,6 +34,40 @@ export function parsePageLink(raw: string | undefined): PageLink | null {
   return link;
 }
 
+/** The page a link inside another page leads to, or null when Pages cannot open it.
+ * Relative links resolve like a site whose root `/` is the closest registered folder of the current page. */
+export function resolvePageHref(href: string, from: PageLocation, folders: { rootId: string; path: string }[]): PageLocation | null {
+  if (href.startsWith("nexus:")) {
+    const link = parsePageLink(href);
+    return link && { projectId: link.projectId ?? from.projectId, rootId: link.rootId, path: link.path };
+  }
+  if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) return null;
+  let target = href.split(/[?#]/, 1)[0]!;
+  try {
+    target = decodeURIComponent(target);
+  } catch {
+    // A literal percent sign is a valid file name.
+  }
+  if (!target || /[\\\x00-\x1f\x7f]/.test(target)) return null;
+  const site = folders
+    .filter((folder) => folder.rootId === from.rootId && (folder.path === "" || from.path.startsWith(`${folder.path}/`)))
+    .sort((a, b) => b.path.length - a.path.length)[0]?.path;
+  if (site === undefined) return null;
+  const inside = site ? from.path.slice(site.length + 1) : from.path;
+  const parts = target.startsWith("/") ? [] : inside.split("/").slice(0, -1);
+  const segments = target.split("/");
+  for (const segment of segments) {
+    if (segment === "..") {
+      if (!parts.pop()) return null;
+    } else if (segment && segment !== ".") parts.push(segment);
+  }
+  const last = segments.at(-1)!;
+  // `v1.2` is a folder name, `notes.md` a file.
+  if (!last || last === "." || last === ".." || !/\.[a-z][a-z0-9]{0,7}$/i.test(last)) parts.push("index.html");
+  if (parts.at(-1) !== "index.html") return null;
+  return { projectId: from.projectId, rootId: from.rootId, path: (site ? [site, ...parts] : parts).join("/") };
+}
+
 export interface PageRow extends PageLocation {
   title: string;
   /** Milliseconds since the epoch. */

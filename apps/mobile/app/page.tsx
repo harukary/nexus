@@ -1,22 +1,23 @@
 import React, { useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useQuery } from "@tanstack/react-query";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 import { MoreHorizontal, RefreshCw } from "lucide-react-native";
 import { NexusApiError } from "@nexus/client/client";
-import { buildPageDocument, isAllowedPageViewerUrl } from "@nexus/client/htmlPreview";
+import { buildPageDocument, isAllowedPageViewerUrl, parsePageViewerLink, type PageViewerLink } from "@nexus/client/htmlPreview";
+import { resolvePageHref } from "@nexus/client/pages";
 import { formatListTime } from "@nexus/client/time";
 import { BottomSheetModal } from "../src/components/BottomSheetModal";
 import { ProjectAddButton, ProjectAddRow } from "../src/features/project-add/ProjectAddControls";
 import { PageScreenHeader } from "../src/features/pages/PageScreenHeader";
-import { openPageFolders, pagesKey } from "../src/features/pages/pageQueries";
+import { openPage, openPageFolders, pagesKey } from "../src/features/pages/pageQueries";
 import { useAuth } from "../src/state/authStore";
 import { useI18n } from "../src/i18n/I18nProvider";
 import { MONO_FONT_FAMILY, useTheme } from "../src/theme";
 
-/** Shows one page with scripts, requests and navigation disabled. */
+/** Shows one page with scripts and requests disabled. Clicked links are handled by the app, never by the WebView. */
 export default function PageRoute() {
   const { serverId = "", projectId = "", rootId = "primary", path = "", title } = useLocalSearchParams<{ serverId: string; projectId: string; rootId: string; path: string; title?: string }>();
   const router = useRouter(), insets = useSafeAreaInsets();
@@ -32,7 +33,19 @@ export default function PageRoute() {
     queryFn: ({ signal }) => host!.client!.readPage({ projectId, rootId, path }, signal)
   });
   const data = page.data;
-  const html = useMemo(() => data ? buildPageDocument(data.html) : "", [data?.html]);
+  const html = useMemo(() => data ? buildPageDocument(data.html, "mobile") : "", [data?.html]);
+  const followLink = async ({ href, externalUrl }: PageViewerLink) => {
+    try {
+      if (externalUrl) return void await Linking.openURL(externalUrl);
+      // Only relative links depend on where the site root is.
+      const folders = href.startsWith("nexus:") ? [] : (await host!.client!.listProjectPages(projectId)).folders;
+      const target = resolvePageHref(href, { projectId, rootId, path }, folders);
+      if (target) openPage(serverId, target);
+      else Alert.alert(L("このリンクは Pages で開けません", "This link cannot be opened in Pages."));
+    } catch {
+      Alert.alert(L("リンクを開けません", "Unable to open this link."));
+    }
+  };
   const notes = data ? [
     data.hasScripts ? L("スクリプトは実行されません", "Scripts are not run") : "",
     data.missingAssets ? L(`${data.missingAssets} 件のファイルを読み込めません`, `${data.missingAssets} file${data.missingAssets === 1 ? "" : "s"} could not be loaded`) : "",
@@ -62,8 +75,13 @@ export default function PageRoute() {
       style={{ flex: 1, backgroundColor: "#ffffff" }}
       containerStyle={{ paddingBottom: insets.bottom }}
       source={{ html, baseUrl: "about:blank" }}
-      originWhitelist={["about:*"]}
-      onShouldStartLoadWithRequest={(request) => isAllowedPageViewerUrl(request.url)}
+      // Every URL must reach the handler: the WebView hands unlisted ones to the system by itself.
+      originWhitelist={["*"]}
+      onShouldStartLoadWithRequest={(request) => {
+        const link = parsePageViewerLink(request.url);
+        if (link) void followLink(link);
+        return !link && isAllowedPageViewerUrl(request.url);
+      }}
       javaScriptEnabled={false}
       domStorageEnabled={false}
       sharedCookiesEnabled={false}

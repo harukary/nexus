@@ -16,6 +16,11 @@ const bridge: DesktopBridge = {
     ipcRenderer.on("app:command",callback);
     return ()=>ipcRenderer.removeListener("app:command",callback);
   },
+  onPageLink:listener=>{
+    const callback=(_event:unknown,link:Parameters<typeof listener>[0])=>listener(link);
+    ipcRenderer.on("page:link",callback);
+    return ()=>ipcRenderer.removeListener("page:link",callback);
+  },
   onNotificationThread:listener=>{
     const callback=(_event:Electron.IpcRendererEvent,target:ThreadLocation)=>listener(target);
     ipcRenderer.on("notification:thread",callback);

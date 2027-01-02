@@ -9,6 +9,7 @@ import {
   isHtmlPreviewLanguage,
   MAX_HTML_PREVIEW_BYTES,
   parseHtmlPreview,
+  parsePageViewerLink,
   sanitizeStaticHtml,
 } from "@nexus/client/htmlPreview";
 
@@ -36,20 +37,46 @@ describe("buildPageDocument", () => {
       `<!doctype html><img src="https://example.com/a.png"><head></head>`,
       `<p>fragment</p>`
     ]) {
-      const doc = buildPageDocument(html);
+      const doc = buildPageDocument(html, "v");
       expect(doc.indexOf(policy)).toBeGreaterThan(-1);
       expect(doc.indexOf(policy)).toBeLessThan(Math.min(...["<html", "<img", "<p>"].map((tag) => doc.indexOf(tag)).filter((at) => at >= 0)));
     }
   });
   it("keeps the page's own look and removes active content", () => {
-    const doc = buildPageDocument(`<!doctype html><html><head><meta http-equiv="refresh" content="0;url=https://example.com"><style>b{}</style></head><body><script>alert(1)</script><iframe src="x"></iframe></body></html>`);
+    const doc = buildPageDocument(`<!doctype html><html><head><meta http-equiv="refresh" content="0;url=https://example.com"><style>b{}</style></head><body><script>alert(1)</script><iframe src="x"></iframe></body></html>`, "v");
     expect(doc.startsWith("<!doctype html><meta")).toBe(true);
     expect(doc).toContain("<style>b{}</style>");
     expect(doc).not.toMatch(/<script|<iframe|refresh|data-nexus-base|data-theme/);
   });
-  it("disarms links that leave the page and keeps anchors", () => {
-    expect(buildPageDocument(`<a class="x" href="/b">b</a><a href="#c">c</a><a name="d">d</a><abbr title="e">e</abbr>`))
-      .toContain(`<a target="_blank" class="x" href="/b">b</a><a href="#c">c</a><a name="d">d</a><abbr title="e">e</abbr>`);
+  const linksOf = (doc: string) => [...doc.matchAll(/href="(nexus:\/\/page-link\/[^"]*)"/g)].map((match) => parsePageViewerLink(match[1]!)!);
+
+  it("hands every link that leaves the page to the app with the author's href, and keeps anchors", () => {
+    const doc = buildPageDocument(`<a class="x" href="../b/index.html?q=1&amp;r=2#s">b</a><a href="#c">c</a><a name="d">d</a><abbr title="e">e</abbr>`, "v");
+    expect(doc).toContain(`<a target="_blank" class="x" href="nexus://page-link/v?href=`);
+    expect(doc).toContain(`<a href="#c">c</a><a name="d">d</a><abbr title="e">e</abbr>`);
+    expect(linksOf(doc)).toEqual([{ viewerId: "v", href: "../b/index.html?q=1&r=2#s" }]);
+  });
+  it("anchors against the frame's own URL when given one", () => {
+    expect(buildPageDocument(`<a href="#c">c</a>`, "v", "about:srcdoc")).toContain(`<a href="about:srcdoc#c">c</a>`);
+  });
+  it("marks web links as external, however they are written", () => {
+    const doc = buildPageDocument(`<a href="https://example.com/a?b=c&amp;d=%20">1</a><a title=it's href=HTTP://example.com>2</a><a data-x=">" href='//example.com/p'>3</a>` +
+      `<area href=" https://example.com/area "><svg><a xlink:href="https://example.com/svg">4</a></svg><a href="&#104;ttps://example.com/e">5</a>`, "v");
+    expect(linksOf(doc).map((link) => link.externalUrl)).toEqual(["https://example.com/a?b=c&d=%20", "HTTP://example.com", "https://example.com/p",
+      "https://example.com/area", "https://example.com/svg", "https://example.com/e"]);
+    for (const url of linksOf(buildPageDocument(`<a href="javascript:alert(1)">a</a><a href="file:///etc/hosts">b</a><a href="mailto:a@example.com">c</a>`, "v")))
+      expect(url.externalUrl).toBeUndefined();
+  });
+  it("leaves text that only looks like a link, and drops refreshes", () => {
+    const text = `<p></p><!-- <a href="/c"> --><style>/* <a href="/s"> */</style><textarea><a href="/t"></textarea><p data-href="/d">x</p>`;
+    expect(buildPageDocument(text, "v")).toContain(text);
+    expect(() => buildPageDocument(`<a href="&#xD800;">x</a>`, "v")).not.toThrow();
+    expect(buildPageDocument(`<p></p><!--><a href="/x">x</a>`, "v")).toContain("nexus://page-link/v");
+    expect(buildPageDocument(`<meta content="0;url=https://example.com/?a>b" http-equiv=refresh><p>x</p>`, "v")).not.toContain("url=https");
+  });
+  it("reads only its own link wrapper", () => {
+    for (const url of ["https://example.com", "nexus://page/a/index.html", "nexus://page-link/v?href=%zz", "nexus://page-link/?href=a", "nexus://app/index.html"])
+      expect(parsePageViewerLink(url), url).toBeNull();
   });
   it("allows only in-page navigation", () => {
     for (const url of ["about:blank", "about:blank#a", "about:srcdoc#a", "#a", ""]) expect(isAllowedPageViewerUrl(url)).toBe(true);

@@ -579,7 +579,7 @@ export function App(){
          ask={currentTab.target.scope.kind==="thread"?ref=>{const target=currentTab.target;if(target.kind==="file"&&target.scope.kind==="thread")askFromFile(tabHost,target.scope.threadId,ref);}:undefined}
          closed={()=>setLayout(cur=>closeTabInLayout(cur,pane.id,currentTab.id))}
        />:
-       currentTab.target.kind==="page"&&tabHost?<PageViewer key={pane.id+":"+tabTargetKey(currentTab.target)} host={tabHost} page={currentTab.target}/>:
+       currentTab.target.kind==="page"&&tabHost?<PageViewer key={pane.id+":"+tabTargetKey(currentTab.target)} host={tabHost} page={currentTab.target} openPage={page=>pageOn(tabHost,page)}/>:
        currentTab.target.kind==="project"&&tabHost?<ProjectView
          key={pane.id+":"+tabTargetKey(currentTab.target)}
          host={tabHost}

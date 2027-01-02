@@ -56,7 +56,7 @@ function writePagesIn(root){
   write("reports/site.css","body{font:16px sans-serif;margin:24px;background:#fffbe6}h1{color:rgb(1,2,3)}");
   write("reports/dot.svg",'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18" fill="teal"/></svg>');
   for(const [name,title] of [["weekly","Weekly report"],["launch","Launch plan"],["audit","Audit"],["mock","Settings mock"]])
-    write("reports/"+name+"/index.html",`<!doctype html><html><head><title>${title}</title><link rel="stylesheet" href="/site.css"></head><body><h1>${title}</h1><img alt="dot" src="../dot.svg"><p><a href="/launch/">Launch</a> <a href="#end">End</a></p><script>document.querySelector("h1").textContent="script ran"</script><p id="end">End</p></body></html>`);
+    write("reports/"+name+"/index.html",`<!doctype html><html><head><title>${title}</title><link rel="stylesheet" href="/site.css"></head><body><h1>${title}</h1><img alt="dot" src="../dot.svg"><p><a href="/launch/">Launch</a> <a href="#end">End</a> <a href="https://example.com/docs">Site</a> <a href="../audit/index.html">Audit page</a> <a href="nexus://page/reports/mock/index.html">Mock page</a></p><script>document.querySelector("h1").textContent="script ran"</script><p id="end">End</p></body></html>`);
   fs.mkdirSync(path.join(root,"drafts"),{recursive:true});
 }
 const headers={authorization:"Bearer test-token"};

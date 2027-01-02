@@ -16,9 +16,23 @@ The Host returns one HTML document with its local stylesheets and images inlined
 
 - Scripts do not run.
 - Nothing is requested from the network. External images, styles and fonts are not loaded.
-- Links to other pages and sites do nothing. Links within the page work.
+- A click on a link never navigates the frame or WebView away. See [Links](#links).
 
 Limits are 1 MB for the HTML and for each stylesheet, 5 MB for each image and 8 MB for all inlined files. The viewer says when scripts, external content or local files were left out.
+
+## Links
+
+The app handles a clicked link according to its address.
+
+| Link | Result |
+| --- | --- |
+| `#section` | Moves within the page |
+| `http://`, `https://`, `//host` | Opens in the system browser. Desktop refuses addresses that carry a user name or password |
+| `nexus://page/<path>` | Opens that page. Without `?project=` it means the current page's Project, and without `&root=` the primary root |
+| Relative, such as `../other/` or `/guide/index.html` | Opens that page. `/` is the closest added folder, and the link cannot leave it |
+| Anything else | Not opened |
+
+Pages opens only `index.html`. A link to a folder means its `index.html`; links to other files, including other `.html` files, are not opened, and the viewer says so. A `#section` or query on a link to another page is ignored.
 
 ## Where pages open
 

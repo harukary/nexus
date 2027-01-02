@@ -60,9 +60,22 @@ test("Pages opens registered HTML from the rail, a Project, a thread link and th
     expect(await frame.getByAltText("dot").evaluate(node=>(node as HTMLImageElement).naturalWidth)).toBe(40);
     await expect(page.locator(".page-viewer-title")).toContainText("Scripts are not run");
     await page.screenshot({path:info.outputPath("pages-fit.png")});
-    await frame.getByText("Launch",{exact:true}).focus();
-    await page.keyboard.press("Enter");
+    // Anchors stay in the frame, web links go to the system browser and no window opens.
+    await app.evaluate(({shell})=>{const opened:string[]=[];(globalThis as any).opened=opened;shell.openExternal=async url=>{opened.push(url);};});
+    await frame.getByRole("link",{name:"End",exact:true}).click();
     await expect(frame.getByRole("heading",{name:"Weekly report"})).toBeVisible();
+    expect(await frame.locator("body").evaluate(()=>location.href)).toBe("about:srcdoc#end");
+    await frame.getByRole("link",{name:"Site",exact:true}).click();
+    await expect.poll(()=>app!.evaluate(()=>(globalThis as any).opened)).toEqual(["https://example.com/docs"]);
+    await expect(frame.getByRole("heading",{name:"Weekly report"})).toBeVisible();
+    expect(app.windows()).toHaveLength(1);
+    // Root-relative, relative and page links open in the viewer.
+    for(const [link,title] of [["Launch","Launch plan"],["Audit page","Audit"],["Mock page","Settings mock"]]){
+      await frame.getByRole("link",{name:link,exact:true}).click();
+      await expect(frame.getByRole("heading",{name:title!,exact:true})).toBeVisible();
+      await list.getByRole("button",{name:/^Weekly report/}).click();
+      await expect(frame.getByRole("heading",{name:"Weekly report"})).toBeVisible();
+    }
     await page.getByRole("button",{name:"390px",exact:true}).click();
     expect((await page.locator(".page-viewer iframe").boundingBox())!.width).toBeLessThanOrEqual(392);
     await page.screenshot({path:info.outputPath("pages-phone.png")});

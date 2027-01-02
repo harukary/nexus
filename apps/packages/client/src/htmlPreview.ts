@@ -325,16 +325,81 @@ export function buildSandboxedHtmlDocument(rawHtml: string, theme: HtmlPreviewTh
   return doc;
 }
 
-/** Links lead to files the viewer does not open, so only in-page anchors respond. */
-const PAGE_VIEWER_STYLE = `a[href]:not([href^="#"]),area[href]:not([href^="#"]){pointer-events:none}`;
+/** Every link of a page that leaves it is rewritten to this, so that clients receive the author's own `href`.
+ * A frame or WebView would otherwise resolve it against a base that has nothing to do with the page. */
+const PAGE_VIEWER_LINK_RE = /^nexus:\/\/page-link\/([A-Za-z0-9_-]{1,64})\?href=([^&#]*)$/;
+
+export interface PageViewerLink {
+  viewerId: string;
+  href: string;
+  /** Set for a link to a web site, which opens in the system browser. */
+  externalUrl?: string;
+}
+
+export function parsePageViewerLink(url: string): PageViewerLink | null {
+  const match = PAGE_VIEWER_LINK_RE.exec(url);
+  if (!match) return null;
+  let href: string;
+  try {
+    href = decodeURIComponent(match[2]!);
+  } catch {
+    return null;
+  }
+  const externalUrl = /^https?:\/\//i.test(href) ? href : href.startsWith("//") ? `https:${href}` : undefined;
+  return { viewerId: match[1]!, href, ...(externalUrl ? { externalUrl } : {}) };
+}
+
+/** Quotes only delimit a value after `=`, as in the HTML tokenizer. */
+const TAG_BODY = `(?:=\\s*"[^"]*"|=\\s*'[^']*'|=(?!\\s*["'])|[^>=])*`;
+const PAGE_MARKUP_RE = new RegExp(
+  `<!--(?:-?>|[\\s\\S]*?(?:--!?>|$))|<(style|textarea|title)(?=[\\s/>])${TAG_BODY}>[\\s\\S]*?(?:</\\1\\s*>|$)|<(a|area|meta)(?=[\\s/>])(${TAG_BODY})>`,
+  "gi"
+);
+const ATTRIBUTE_RE = /([^\s/>][^\s/>=]*)(?:(\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+))?/g;
+const HREF_ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+
+/** The address as the browser would read it from the attribute. */
+function readHref(raw: string): string {
+  return raw
+    .replace(/^(["'])([\s\S]*)\1$/, "$2")
+    .replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(amp|lt|gt|quot|apos));/gi, (whole, dec?: string, hex?: string, name?: string) => {
+      if (name) return HREF_ENTITIES[name.toLowerCase()]!;
+      const code = dec ? Number(dec) : parseInt(hex!, 16);
+      // A lone surrogate cannot be encoded into the link.
+      return code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : whole;
+    })
+    .replace(/[\t\n\r]/g, "")
+    .trim();
+}
+
+function rewritePageMarkup(html: string, viewerId: string, anchorBase: string): string {
+  return html.replace(PAGE_MARKUP_RE, (whole: string, _raw?: string, name?: string, body?: string) => {
+    if (!name) return whole;
+    const tag = name.toLowerCase();
+    // A refresh would navigate without a click.
+    if (tag === "meta") return [...body!.matchAll(ATTRIBUTE_RE)].some((item) => item[1]!.toLowerCase() === "http-equiv") ? "" : whole;
+    let leaves = false;
+    const attributes = body!.replace(ATTRIBUTE_RE, (attribute: string, key: string, equals?: string, value?: string) => {
+      if (!/^(?:xlink:)?href$/i.test(key) || value === undefined) return attribute;
+      const href = readHref(value);
+      if (href.startsWith("#")) return anchorBase ? `${key}${equals}"${anchorBase}#${href.slice(1).replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"` : attribute;
+      leaves = true;
+      return `${key}${equals}"nexus://page-link/${viewerId}?href=${encodeURIComponent(href)}"`;
+    });
+    // A new window is how a sandboxed frame hands a click to the app.
+    return `<${name}${leaves ? ' target="_blank"' : ""}${attributes}>`;
+  });
+}
 
 /** Locks a host-rendered page behind the preview CSP without adding any styling of its own.
- * Always pair with a script-less `<iframe sandbox="">` or a WebView with JavaScript disabled. */
-export function buildPageDocument(html: string): string {
-  // Sandboxed frames cannot open windows, so a `_blank` link does nothing instead of replacing the page.
-  const doc = sanitizeStaticHtml(html).replace(/<(a|area)(?=\s[^>]*?\bhref\s*=\s*["']?\s*[^"'#\s>])/gi, `<$1 target="_blank"`);
+ * Pair with a script-less `<iframe sandbox="allow-popups">` whose windows the app denies and routes,
+ * or a WebView with JavaScript disabled that loads none of the rewritten links itself.
+ * `anchorBase` is the document's own URL where `#section` would otherwise resolve against another one,
+ * as in a `srcdoc` frame, which resolves against its parent. */
+export function buildPageDocument(html: string, viewerId: string, anchorBase = ""): string {
+  const doc = rewritePageMarkup(sanitizeStaticHtml(html), viewerId, anchorBase);
   const headTags = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
-    `<meta http-equiv="Content-Security-Policy" content="${HTML_PREVIEW_CSP}"><style>${PAGE_VIEWER_STYLE}</style>`;
+    `<meta http-equiv="Content-Security-Policy" content="${HTML_PREVIEW_CSP}">`;
   // The policy goes before any author markup, where nothing can push it out of the head. The
   // parser still merges a later <html> tag's attributes and keeps filling the same head.
   const start = skipLeadingCommentsAndWhitespace(doc);
@@ -342,7 +407,7 @@ export function buildPageDocument(html: string): string {
   return doctype + headTags + doc.slice(start + doctype.length);
 }
 
-/** In-page anchors are the only navigation a page viewer allows. */
+/** In-page anchors are the only navigation a page viewer performs itself. */
 export function isAllowedPageViewerUrl(url: string): boolean {
   return /^(?:about:(?:blank|srcdoc))?(?:#.*)?$/i.test(url);
 }

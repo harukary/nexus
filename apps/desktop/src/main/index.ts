@@ -215,6 +215,7 @@ async function chooseUpload(title:string,message:string,limit:number,allowEmpty=
   }finally{await file.close();}
 }
 import {externalHttpUrl} from "./external-link";
+import {parsePageViewerLink} from "@nexus/client/htmlPreview";
 import {checkRequirements,requiredNodeRequirement,runInstall,setupPath,versionProbe} from "./local-setup";
 import {attachmentInput} from "./attachment-input";
 function registerIpc() {
@@ -455,7 +456,13 @@ function createWindow() {
   const created = window;
   created.on("close", () => writeWindowState(stateFile, { bounds: created.getNormalBounds(), maximized: created.isMaximized() }));
   attachContextMenu(created);
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // No window is ever opened. A link clicked in a page is routed instead.
+  window.webContents.setWindowOpenHandler(({url}) => {
+    const link=parsePageViewerLink(url);
+    if(link?.externalUrl)void Promise.resolve().then(()=>shell.openExternal(externalHttpUrl(link.externalUrl))).catch(()=>{});
+    else if(link)created.webContents.send("page:link",link);
+    return { action: "deny" };
+  });
   window.webContents.on("will-navigate", event => event.preventDefault());
   window.on("closed", () => { closeStream(); stopNotifications(); window = null; });
   void window.loadURL(APP_URL);

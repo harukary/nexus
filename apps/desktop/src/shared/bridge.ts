@@ -234,6 +234,8 @@ export interface DesktopBridge {
   setBadge(count:number):Promise<BridgeResult<void>>;
   onCommand(listener:(command:import("./commands").CommandId)=>void):()=>void;
   onNotificationThread(listener:(target:ThreadLocation)=>void):()=>void;
+  /** A link clicked inside a page that does not lead to a web site. */
+  onPageLink(listener:(link:{viewerId:string;href:string})=>void):()=>void;
   pairHost(payload: string, name: string): Promise<BridgeResult<HostStatus>>;
   pairLocal(useDetected?:boolean): Promise<BridgeResult<HostStatus | null>>;
   localSetupInfo():Promise<BridgeResult<{detected:boolean;installerAvailable:boolean}>>;
