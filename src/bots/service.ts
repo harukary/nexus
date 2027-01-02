@@ -40,9 +40,14 @@ const EXCERPT_INPUTS = 6;
 const EXCERPT_REPLIES = 2;
 const EXCERPT_CHARS = 1000;
 export const MAX_ACTIVE_BOTS = 10;
+/** A mid-sized Home whose last turn ended long enough ago for prompt caches to go cold. */
+export const HOME_IDLE_RESET_PEAK_CONTEXT = 60_000;
+export const HOME_IDLE_RESET_TURN_MINUTES = 60;
 export const HOME_AUTO_RESET_PEAK_CONTEXT = 120_000;
-/** A Home the person opened or wrote to this recently is left in place. */
+/** A Home the person opened or returned to this recently is left in place. */
 export const HOME_AUTO_RESET_QUIET_MINUTES = 5;
+/** At the soft limit, an active human conversation stays in place longer than view-only presence. */
+export const HOME_SOFT_RESET_INPUT_MINUTES = 30;
 /** Past this, only input the person just typed keeps the Home. */
 export const HOME_HARD_RESET_PEAK_CONTEXT = 180_000;
 export const HOME_HARD_RESET_INPUT_MINUTES = 2;
@@ -54,7 +59,7 @@ export interface BotHomeAutoReset {
   previousConversationId: string;
   conversationId: string;
   peakContextUsed: number;
-  level: "soft" | "hard";
+  level: "idle" | "soft" | "hard";
 }
 
 interface HomeResetCheck {
@@ -488,15 +493,22 @@ export class BotService {
     });
   }
 
-  /** Null while the Home's measured context is below the limit. */
+  /** Null while the Home's measured context (and idle age for the idle band) is below the limit. */
   private homeResetCheck(botId: string): HomeResetCheck | null {
     const { store, workspaceId } = this.deps;
     const bot = store.bots.getBot(workspaceId, botId);
     const homeId = bot?.status === "active" ? bot.homeConversationId : null;
     if (!bot || !homeId) return null;
     const peakContextUsed = store.latestPeakContext(workspaceId, homeId);
-    if (peakContextUsed === null || peakContextUsed < HOME_AUTO_RESET_PEAK_CONTEXT) return null;
-    const level = peakContextUsed >= HOME_HARD_RESET_PEAK_CONTEXT ? "hard" : "soft";
+    if (peakContextUsed === null || peakContextUsed < HOME_IDLE_RESET_PEAK_CONTEXT) return null;
+    const level: BotHomeAutoReset["level"] | null = peakContextUsed >= HOME_HARD_RESET_PEAK_CONTEXT
+      ? "hard"
+      : peakContextUsed >= HOME_AUTO_RESET_PEAK_CONTEXT
+        ? "soft"
+        : store.bots.isLastEndedTurnOlderThan(workspaceId, homeId, HOME_IDLE_RESET_TURN_MINUTES)
+          ? "idle"
+          : null;
+    if (!level) return null;
     return { homeId, level, peakContextUsed, deferred: this.homeResetBlocker(bot, homeId, level) };
   }
 
@@ -508,12 +520,13 @@ export class BotService {
     // A new Home has run nothing. One the Host just created gets two turns, so an
     // oversized starting context cannot replace the Home on every wake. The hard
     // limit does not wait for the second one.
-    const turns = level === "soft" && bot.homeSeed?.automatic ? 2 : 1;
+    const turns = level !== "hard" && bot.homeSeed?.automatic ? 2 : 1;
     if (store.bots.countEndedTurns(workspaceId, homeId) < turns) return "new_home";
     if (store.bots.isThreadExecuting(workspaceId, homeId)) return "executing";
     if (store.conversations.requiresRecovery(workspaceId, homeId)) return "recovery_required";
     if (store.bots.hasPendingWork(workspaceId, homeId)) return "pending_work";
     if (level === "hard") return store.bots.hasHumanInputWithin(bot.id, HOME_HARD_RESET_INPUT_MINUTES) ? "recent_input" : null;
+    if (level === "soft" && store.bots.hasHumanInputWithin(bot.id, HOME_SOFT_RESET_INPUT_MINUTES)) return "recent_input";
     return store.bots.isActiveWithin(bot.id, HOME_AUTO_RESET_QUIET_MINUTES) ? "person_present" : null;
   }
 

@@ -510,6 +510,16 @@ export class BotRepository {
       .get(workspaceId, conversationId) as { count: number }).count);
   }
 
+  /** The Thread has a finished turn and the most recent one ended more than `minutes` ago. */
+  isLastEndedTurnOlderThan(workspaceId: string, conversationId: string, minutes: number): boolean {
+    return Boolean(this.db.prepare(`SELECT 1 FROM (
+      SELECT max(julianday(updated_at)) AS last_ended FROM conversation_turns
+      WHERE workspace_id=@workspaceId AND conversation_id=@conversationId
+        AND status IN ('completed','failed','interrupted')
+    ) WHERE last_ended IS NOT NULL AND julianday('now')-last_ended > @days`)
+      .get({ workspaceId, conversationId, days: minutes / 1440 }));
+  }
+
   /** Says once per silent period that clock-only work is resting. */
   recordQuietNotice(botId: string): void {
     const topicKey = `${SYSTEM_TOPIC}quiet:${this.attention(botId).seenAt}`;

@@ -57,13 +57,23 @@ describe("Bot Home automatic reset", () => {
     const first = h.home();
     await h.turn(119_999);
     h.leave();
+    // Recent turn (< 60m): cache is still warm, so below soft limit stays.
     expect((await h.wake()).conversationId).toBe(first);
     h.complete(first);
+
+    const belowIdle = setup();
+    const idleHome = belowIdle.home();
+    await belowIdle.turn(59_999);
+    belowIdle.leave();
+    belowIdle.store.migrate("UPDATE conversation_turns SET updated_at=datetime('now','-61 minutes')");
+    expect((await belowIdle.wake()).conversationId).toBe(idleHome);
+    belowIdle.complete(idleHome);
 
     const unmeasured = setup();
     const home = unmeasured.home();
     await unmeasured.turn(null);
     unmeasured.leave();
+    unmeasured.store.migrate("UPDATE conversation_turns SET updated_at=datetime('now','-61 minutes')");
     expect((await unmeasured.wake()).conversationId).toBe(home);
   });
 
@@ -214,18 +224,81 @@ describe("Bot Home automatic reset", () => {
     expect(await h.bots.autoResetHome(h.bot.id)).toMatchObject({ previousConversationId: first, level: "hard" });
   });
 
-  it("resets a soft-limit Home after 5 minutes of quiet, while still deferring when work is queued", async () => {
+  it("resets a soft-limit Home after 5 minutes of view-only quiet, while protecting human conversations for 30 minutes", async () => {
     const h = setup();
     const first = h.home();
     await h.turn(150_000);
-    h.store.migrate("UPDATE bots SET seen_at=datetime('now','-4 minutes'),active_seen_at=datetime('now','-4 minutes'); UPDATE conversation_inputs SET created_at=datetime('now','-4 minutes')");
+    // Human wrote 29 minutes ago: still protected even though view presence expired after 5m.
+    h.store.migrate("UPDATE bots SET seen_at=datetime('now','-29 minutes'),active_seen_at=datetime('now','-29 minutes'); UPDATE conversation_inputs SET created_at=datetime('now','-29 minutes')");
     expect(await h.bots.autoResetHome(h.bot.id)).toBeNull();
-    h.store.migrate("UPDATE bots SET seen_at=datetime('now','-6 minutes'),active_seen_at=datetime('now','-6 minutes'); UPDATE conversation_inputs SET created_at=datetime('now','-6 minutes')");
+    // Human input is now 31 minutes old, but the person opened the Home 4 minutes ago.
+    h.store.migrate("UPDATE bots SET seen_at=datetime('now','-4 minutes'),active_seen_at=datetime('now','-4 minutes'); UPDATE conversation_inputs SET created_at=datetime('now','-31 minutes')");
+    expect(await h.bots.autoResetHome(h.bot.id)).toBeNull();
+    // View-only presence expired after 5 minutes: queued work still defers it, otherwise soft reset runs.
+    h.store.migrate("UPDATE bots SET seen_at=datetime('now','-6 minutes'),active_seen_at=datetime('now','-6 minutes')");
     h.store.migrate(`INSERT INTO conversation_queue_items(id,workspace_id,conversation_id,actor_id,request_id,request_hash,generation,position,status,input_json,settings_json)
       VALUES ('q1','${ws}','${first}','u1','req1','hash1',0,1,'queued','{"message":"queued","artifactIds":[],"references":[]}','{"backend":"codex","model":"gpt-5","reasoningEffort":null}')`);
     expect(await h.bots.autoResetHome(h.bot.id)).toBeNull();
     h.store.migrate("DELETE FROM conversation_queue_items WHERE id='q1'");
     expect(await h.bots.autoResetHome(h.bot.id)).toMatchObject({ previousConversationId: first, level: "soft" });
+  });
+
+  it("resets an idle mid-sized Home only after 60 minutes since the last ended turn, keeping warm caches", async () => {
+    const h = setup();
+    const log = vi.fn();
+    const bots = new BotService({ store: h.store, workspaceId: ws, contextHome: h.contextHome, conversations: h.conversations, log });
+    const first = h.home();
+    await h.turn(60_000);
+    h.leave();
+    // Last turn ended 59 minutes ago: cache is still warm, no reset and no deferral spam.
+    h.store.migrate("UPDATE conversation_turns SET updated_at=datetime('now','-59 minutes')");
+    expect(await bots.autoResetHome(h.bot.id)).toBeNull();
+    expect(log).not.toHaveBeenCalled();
+
+    // A recent wake turn keeps the cache warm even when the earlier measured turn is > 60m old and the wake is unmeasured.
+    expect((await h.wake()).conversationId).toBe(first);
+    h.complete(first);
+    h.store.migrate(`UPDATE conversation_turns SET updated_at=datetime('now','-2 hours')
+      WHERE rowid=(SELECT MIN(rowid) FROM conversation_turns WHERE conversation_id='${first}')`);
+    expect(await bots.autoResetHome(h.bot.id)).toBeNull();
+    expect(log).not.toHaveBeenCalled();
+
+    // Once > 60m pass after the last ended turn, active viewing defers it for 5m, then idle reset runs.
+    h.store.migrate("UPDATE conversation_turns SET updated_at=datetime('now','-61 minutes')");
+    bots.markSeen(h.bot.id);
+    expect(await bots.autoResetHome(h.bot.id)).toBeNull();
+    expect(log.mock.calls).toMatchObject([["bot.home_auto_reset_deferred", "bot_home_auto_reset_deferred",
+      { botId: h.bot.id, conversationId: first, level: "idle", reason: "person_present", peakContextUsed: 60_000 }]]);
+
+    h.store.migrate("UPDATE bots SET seen_at=datetime('now','-6 minutes'),active_seen_at=datetime('now','-6 minutes')");
+    expect(await bots.autoResetHome(h.bot.id)).toMatchObject({ previousConversationId: first, level: "idle", peakContextUsed: 60_000 });
+    expect(log.mock.calls.at(-1)).toMatchObject(["bot.home_auto_reset", "bot_home_auto_reset",
+      { botId: h.bot.id, level: "idle", reason: "context_idle_limit", peakContextUsed: 60_000 }]);
+  });
+
+  it("at the idle limit waits for two ended turns on a Host-created Home and honors safety guards", async () => {
+    const h = setup();
+    await h.turn(150_000);
+    h.leave();
+    await h.wake();
+    const second = h.home();
+    // Turn 1 of the auto-created Home reaches 80k and ages past 60m: still waits for a second turn.
+    h.measure(second, 80_000);
+    h.complete(second);
+    h.leave();
+    h.store.migrate("UPDATE conversation_turns SET updated_at=datetime('now','-61 minutes')");
+    expect(await h.bots.autoResetHome(h.bot.id)).toBeNull();
+
+    // Turn 2 finishes and ages past 60m: paused blocks it, resuming allows idle reset.
+    await h.wake();
+    h.measure(second, 80_000);
+    h.complete(second);
+    h.leave();
+    h.store.migrate("UPDATE conversation_turns SET updated_at=datetime('now','-61 minutes')");
+    h.bots.setPaused(h.bot.id, true);
+    expect(await h.bots.autoResetHome(h.bot.id)).toBeNull();
+    h.bots.setPaused(h.bot.id, false);
+    expect(await h.bots.autoResetHome(h.bot.id)).toMatchObject({ previousConversationId: second, level: "idle", peakContextUsed: 80_000 });
   });
 
   it("past the hard limit does not give a Host-created Home a second turn, but waits for its first", async () => {
@@ -250,7 +323,15 @@ describe("Bot Home automatic reset", () => {
     await bots.autoResetHome(h.bot.id);
     await bots.autoResetHome(h.bot.id);
     expect(log.mock.calls).toMatchObject([["bot.home_auto_reset_deferred", "bot_home_auto_reset_deferred",
-      { botId: h.bot.id, level: "soft", reason: "person_present", peakContextUsed: 150_000 }]]);
+      { botId: h.bot.id, level: "soft", reason: "recent_input", peakContextUsed: 150_000 }]]);
+    // Once human input expires (>30m), an active visit logs person_present once.
+    h.store.migrate("UPDATE conversation_inputs SET created_at=datetime('now','-31 minutes')");
+    bots.markSeen(h.bot.id);
+    await bots.autoResetHome(h.bot.id);
+    await bots.autoResetHome(h.bot.id);
+    expect(log.mock.calls.at(-1)).toMatchObject(["bot.home_auto_reset_deferred", "bot_home_auto_reset_deferred",
+      { botId: h.bot.id, level: "soft", reason: "person_present", peakContextUsed: 150_000 }]);
+    expect(log.mock.calls).toHaveLength(2);
     h.leave();
     await bots.autoResetHome(h.bot.id);
     expect(log.mock.calls.at(-1)).toMatchObject(["bot.home_auto_reset", "bot_home_auto_reset",

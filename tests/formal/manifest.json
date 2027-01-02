@@ -773,8 +773,8 @@
           "property": "NoStaleQueue"
         }
       ],
-      "reviewedCommit": "87af7d0a81cc70146566dd38af9d63055074d961",
-      "fingerprint": "359d4cee4ab1e35483cdcc36eac3bb882f61ea91d25778fe01bf9f43488668fc"
+      "reviewedCommit": "77612f8c104ff8c6d8f62f5d697f726584d3dd89",
+      "fingerprint": "d728969ed1ae6a3664b8b9e0c16539992bdc3843aaa4024ecc87f8982424b9f4"
     },
     {
       "id": "host-lifecycle",
@@ -2241,8 +2241,8 @@
           "property": "NoCancelWithoutDelete"
         }
       ],
-      "reviewedCommit": "9fa35470157ec3337cf4ac28b6a16fe2c83dcc73",
-      "fingerprint": "ab84e34052a9c5b06430939cc019af20d1247e1b40d61105b9b9dda3304716b5"
+      "reviewedCommit": "77612f8c104ff8c6d8f62f5d697f726584d3dd89",
+      "fingerprint": "36272251cd85ba5a9f9aff0a97602951ed89c6500020d5412cf6ee89ef485976"
     },
     {
       "id": "bot-message-protocol",
@@ -2365,8 +2365,8 @@
           "property": "NoSlugHijack"
         }
       ],
-      "reviewedCommit": "090108ea3fef58447702473858074c05f5e1ddcf",
-      "fingerprint": "202916f481621294feda0552b4618404b37b2b82190eb3aae65adbd4df61e745"
+      "reviewedCommit": "77612f8c104ff8c6d8f62f5d697f726584d3dd89",
+      "fingerprint": "dc8138297d8a9bcee1427aaa60556f6908099ef1b70ca2cbf14c248b95bd18f2"
     }
   ]
 }
