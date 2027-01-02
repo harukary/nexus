@@ -1,7 +1,8 @@
-import { watchAppearance } from "./appearance";
+import { pagesTabShown, useAppearance, watchAppearance } from "./appearance";
+import { PagesNavigator, PagesView, PageViewer, type HostPage } from "./PagesView";
 import { FileTab } from "./FileTab";
-import type { FileRef } from "@nexus/client/types";
-import { closeThreadFileTabs, type FileTabScope } from "./workspaceLayout";
+import type { FileRef, PageLocation } from "@nexus/client/types";
+import { closeThreadFileTabs, isValidTarget, type FileTabScope } from "./workspaceLayout";
 import { MAX_INSPECTOR_WIDTH } from "./PaneResize";
 import {useEffect,useRef,useState,type PointerEvent as ReactPointerEvent} from "react";
 import {useQueries,useQuery,useQueryClient} from "@tanstack/react-query";
@@ -101,7 +102,9 @@ export function App(){
  const qc=useQueryClient();
  const hosts=useQuery({queryKey:["hosts"],queryFn:getHosts,refetchInterval:15000});
  const [layout,setLayout]=useState<WorkspaceLayout>(initialLayout);
- const [section,setSection]=useState<AppSection>(()=>restoreSection(pref("section",null),pref("layout",null)));
+ const [section,setSection]=useState<AppSection>(()=>{const saved=restoreSection(pref("section",null),pref("layout",null));return saved==="pages"&&!pagesTabShown()?"projects":saved;});
+ const {pagesTab}=useAppearance();
+ const [page,setPage]=useState<HostPage|null>(()=>{const saved=pref<HostPage|null>("page",null);return saved&&isValidTarget({...saved,kind:"page"})?saved:null;});
  const [settingsPage,setSettingsPage]=useState<SettingsPage>("hosts");
  const [providersTab,setProvidersTab]=useState<ProvidersTab>("usage");
  const [botChoice,setBotChoice]=useState<BotChoice>(noBotChoice);
@@ -148,6 +151,7 @@ export function App(){
  useEffect(()=>{writePref("layout",serializeLayout(layout));},[layout]);
  useEffect(()=>{writePref("section",section);},[section]);
  useEffect(()=>{writePref("host-scope",hostScope);},[hostScope]);
+ useEffect(()=>{writePref("page",page);},[page]);
  useEffect(()=>{const resize=()=>setViewport(window.innerWidth);window.addEventListener("resize",resize);return()=>window.removeEventListener("resize",resize);},[]);
  useEffect(()=>{writePref("panes",preferredWidths);},[preferredWidths]);
  useEffect(()=>{const timer=setTimeout(()=>setSearch(query.trim().slice(0,200)),250);return()=>clearTimeout(timer);},[query]);
@@ -371,6 +375,13 @@ export function App(){
      fits&&activeTabOf(getActivePane(current))?.target.kind!=="file"?"split":"new-tab",
      {meta:{file:{line:Math.max(1,line),token:crypto.randomUUID()}}}));
  };
+ /** Pages opened from a thread, a project or the palette become tabs, whether or not the Pages area is shown. */
+ const openPageTab=(target:HostPage)=>{
+   const split=computeShellWidths(room,sidebar,wantsInspector,true,preferredWidths);
+   const fits=inProjects&&split.splitActive&&split.sidebarOpen===sidebar&&split.inspectorOpen===wantsInspector&&focusedTab?.target.kind==="thread";
+   openTarget({...target,kind:"page"},fits?"split":"new-tab");
+ };
+ const pageOn=(host:HostStatus,{projectId,rootId,path}:PageLocation)=>openPageTab({serverId:host.serverId,deviceId:host.deviceId,projectId,rootId,path});
  const addReference=(key:string,ref:FileRef)=>setDrafts(old=>{
    const current=old[key]??emptyInput();
    return current.fileRefs.length>=20||current.fileRefs.some(item=>JSON.stringify(item)===JSON.stringify(ref))?old:{...old,[key]:{...current,fileRefs:[...current.fileRefs,ref]}};
@@ -395,6 +406,7 @@ export function App(){
  const available=(id:CommandId):boolean=>{
    if(id==="new-thread")return !!connected.length;
    if(id==="bots")return sectionAvailable(id);
+   if(id==="pages")return pagesTab;
    if(id==="close-tab")return inProjects&&!!focusedTab;
    if(id==="toggle-inspector")return inProjects&&!!selection;
    if(id==="find"||id==="stop"||id==="review-request")return inProjects&&focusedTab?.target.kind==="thread";
@@ -407,7 +419,7 @@ export function App(){
    else if(id==="search-threads"){showSection("projects");setSidebar(true);requestAnimationFrame(()=>document.getElementById("search-threads")?.focus());}
    else if(id==="new-thread")shortcutNewThread();
    else if(id==="close-tab")closeTab(focusedPane.id,focusedTab!);
-   else if(id==="dashboard"||id==="projects"||id==="bots"||id==="providers"||id==="settings")showSection(id);
+   else if(id==="dashboard"||id==="projects"||id==="bots"||id==="pages"||id==="providers"||id==="settings")showSection(id);
    else if(id==="hosts"||id==="context"||id==="appearance")showSettings(id);
    else if(id==="automation")showSettings("automations");
    else if(id==="notifications")showNotifications();
@@ -474,6 +486,7 @@ export function App(){
      host={chatHost}
      threadId={chatThreadId}
      focused={section==="bots"}
+     openPage={page=>pageOn(chatHost,page)}
      openThreadLink={(id,messageId)=>openTarget({kind:"thread",...threadLocation(chatHost,id)},"active",messageId===undefined?undefined:{jump:{messageId,query:"",token:crypto.randomUUID()}})}
      consumeJump={()=>{}}
      consumeAction={()=>{}}
@@ -537,6 +550,7 @@ export function App(){
          requestedAction={currentTab.meta?.rowAction}
        focused={isFocused&&inProjects}
        jump={currentTab.meta?.jump}
+       openPage={page=>pageOn(tabHost,page)}
        openThreadLink={(id,messageId)=>openTarget({kind:"thread",...threadLocation(tabHost,id)},"active",messageId===undefined?undefined:{jump:{messageId,query:"",token:crypto.randomUUID()}})}
        consumeJump={token=>setLayout(cur=>consumeTabJump(cur,pane.id,currentTab.id,token))}
          consumeAction={token=>setLayout(cur=>consumeTabRowAction(cur,pane.id,currentTab.id,token))}
@@ -565,6 +579,7 @@ export function App(){
          ask={currentTab.target.scope.kind==="thread"?ref=>{const target=currentTab.target;if(target.kind==="file"&&target.scope.kind==="thread")askFromFile(tabHost,target.scope.threadId,ref);}:undefined}
          closed={()=>setLayout(cur=>closeTabInLayout(cur,pane.id,currentTab.id))}
        />:
+       currentTab.target.kind==="page"&&tabHost?<PageViewer key={pane.id+":"+tabTargetKey(currentTab.target)} host={tabHost} page={currentTab.target}/>:
        currentTab.target.kind==="project"&&tabHost?<ProjectView
          key={pane.id+":"+tabTargetKey(currentTab.target)}
          host={tabHost}
@@ -572,6 +587,7 @@ export function App(){
          reads={reads}
          openThread={(id,draft)=>openFrom(tabHost,id,draft)}
          openFile={(rootId,path,line)=>openFileTab(tabHost,{kind:"project",projectId:currentTab.target.kind==="project"?currentTab.target.projectId:"",rootId},path,line)}
+         openPage={page=>pageOn(tabHost,page)}
          threadAction={(id,action)=>chooseThread(threadLocation(tabHost,id),action)}
          create={project=>create(tabHost,project)}
          removed={()=>{const target=currentTab.target;setLayout(cur=>closeTabsMatchingTarget(cur,target));}}
@@ -582,6 +598,7 @@ export function App(){
 
  return <div className="app">
    <TitleBar openPalette={()=>setPalette(true)} pending={pending} unread={unread.data??0} notifications={inbox} toggleNotifications={()=>inbox?setInbox(false):showNotifications()}
+     settings={section==="settings"} openSettings={()=>showSection("settings")}
      navigator={showNavigator} toggleNavigator={toggleNavigator} inspector={inProjects&&visibleInspector} canInspect={inProjects&&!!selection} toggleInspector={()=>setInspector(v=>!v)}/>
    <div className="workspace">
      <AppRail section={section} select={showSection} botBadge={bots.badge}/>
@@ -589,6 +606,7 @@ export function App(){
        <div className="navigator-title"><strong>{inProjects&&archived?"Archived":SECTION_LABELS[section]}</strong>{inProjects&&<div className="inline-actions">{archived?<button className="icon-button" aria-label="Show active threads" title="Show active threads" onClick={()=>setArchived(false)}><X size={15}/></button>:<button className="icon-button project-filter" aria-label="Show only projects with threads or pinned" title="Show only projects with threads or pinned" aria-pressed={withThreads} onClick={()=>setWithThreads(v=>{writePref("with-threads",!v);return !v;})}><ListFilter size={15}/></button>}</div>}</div>
        {section==="dashboard"?<DashboardNavigator hosts={hostList} selected={hostId} select={setHostId}/>:
        section==="bots"?<BotsNavigator directoryData={bots} hosts={hostList} hostId={hostId} setHostId={setHostId} choice={botChoice} setChoice={setBotChoice}/>:
+       section==="pages"?<PagesNavigator hosts={hostList} selected={page} open={setPage}/>:
        section==="providers"?<ProvidersNavigator hosts={hostList} selected={hostId} select={setHostId}/>:
        section==="settings"?<SettingsNavigator hosts={hostList} selected={hostId} selectHost={setHostId} page={settingsPage} select={setSettingsPage} openNotifications={()=>showNotifications("cloud")}/>:<>
        <div className="sidebar-global">
@@ -630,6 +648,7 @@ export function App(){
      {!inProjects&&<main className="stage-page" aria-label={SECTION_LABELS[section]}>
        {section==="dashboard"?<AnalyticsView hosts={hostList} hostId={hostId} setHostId={setHostId} picker={!navigatorOpen} openThread={openFromBots}/>:
        section==="bots"?<BotsView directoryData={bots} hosts={hostList} hostId={hostId} setHostId={setHostId} choice={botChoice} setChoice={setBotChoice} picker={!navigatorOpen} openThread={openFromBots} renderChat={renderEmbeddedChat} requestBot={requestBot}/>:
+       section==="pages"?<PagesView hosts={hostList} selected={page} open={setPage} picker={!navigatorOpen}/>:
        section==="providers"?<ProvidersView hosts={hostList} hostId={hostId} setHostId={setHostId} picker={!navigatorOpen} tab={providersTab} setTab={setProvidersTab} openThread={(host,id)=>openFrom(host,id)} openHosts={openSettings}/>:
        <SettingsView page={settingsPage} hosts={hostList} hostId={hostId} setHostId={setHostId} picker={!navigatorOpen} openProviders={()=>showSection("providers")}
          notifications={notifications} notificationTitles={notificationTitles} setNotificationTitles={configureNotificationTitles} setNotifications={configureNotifications}
@@ -646,6 +665,6 @@ export function App(){
      openThread(threadLocation(host,thread.conversationId),"new-tab");setSidebar(true);}}/>}
    {palette&&<CommandPalette hosts={hostList} available={available} switchHost={switchHost} close={()=>setPalette(false)}
      run={id=>requestAnimationFrame(()=>commands.current(id))}
-     openThread={(target,jump)=>openTarget({kind:"thread",...target},"active",jump?{jump:{...jump,token:crypto.randomUUID()}}:undefined)} openProject={openProject}/>}
+     openThread={(target,jump)=>openTarget({kind:"thread",...target},"active",jump?{jump:{...jump,token:crypto.randomUUID()}}:undefined)} openProject={openProject} openPage={openPageTab}/>}
  </div>;
 }

@@ -1,6 +1,9 @@
 import React from "react";
-import { StyleSheet, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
 import { useQueries } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
+import { Settings } from "lucide-react-native";
+import { useI18n } from "../../i18n/I18nProvider";
 import { useAuth } from "../../state/authStore";
 import { useTheme } from "../../theme";
 import { useScreenActive } from "../../state/screenActivity";
@@ -12,6 +15,8 @@ export function TabHeader(_: {
   /** Kept for compatibility with existing callers; tab names are no longer rendered in the header. */
   title?: string;
 } = {}) {
+  const router = useRouter();
+  const { t } = useI18n();
   const { hosts } = useAuth();
   const { theme } = useTheme();
   const { colors } = theme;
@@ -33,6 +38,9 @@ export function TabHeader(_: {
       </View>
       <View style={styles.right}>
         <NotificationBell />
+        <Pressable accessibilityRole="button" accessibilityLabel={t("tabSettings")} onPress={() => router.navigate("/settings")} style={styles.action}>
+          <Settings size={20} color={colors.fg.primary} />
+        </Pressable>
       </View>
     </View>
   );
@@ -43,12 +51,19 @@ const styles = StyleSheet.create({
     height: 52,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 12,
+    paddingLeft: 12,
+    paddingRight: 2,
     borderBottomWidth: StyleSheet.hairlineWidth,
     gap: 8
   },
   brand: {
     flex: 1,
+    justifyContent: "center"
+  },
+  action: {
+    width: 48,
+    height: 48,
+    alignItems: "center",
     justifyContent: "center"
   },
   right: {

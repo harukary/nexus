@@ -64,7 +64,7 @@ The Host also replaces an oversized Home by itself, with the same summary. It ch
 
 At any level the Home is left in place while a turn or send is in progress, recovery is required, the Thread lock is held, queued input, an open request, a goal or an unreported task is bound to it, or the Bot is paused. A new Home must finish one turn before it can be replaced. Actively there means a message, or `POST /api/bots/:id/seen` without `passive` (opening the Home or returning to it). `passive: true` (a client refreshing an open Home) and answering or closing a notice count as read only. Each replacement is recorded as a `bot.home_auto_reset` system event, and a change in why a large Home stays as `bot.home_auto_reset_deferred`; no notification is pushed. Clients refetch the Bot when the Home they show becomes archived. A Home turn that reaches 15 steps or 200,000 peak context tokens is recorded as `bot.home_heavy_turn`; nothing is added to the prompt. A send that still names a replaced Home fails with `conversation_archived`.
 
-Message text can link a Thread on the same Host with `[label](nexus://thread/<conversationId>)`, or one message with `?message=<messageId>`. Desktop and Mobile open these links inside the app. Other `nexus://` URLs are not links.
+Message text can link a Thread on the same Host with `[label](nexus://thread/<conversationId>)`, or one message with `?message=<messageId>`. Desktop and Mobile open these links inside the app. `[label](nexus://page/<path>)` opens a page in the same way; see [Pages](pages.md). Other `nexus://` URLs are not links.
 
 The host CLI reads the same messages and finalized bodies from SQLite.
 

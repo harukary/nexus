@@ -54,6 +54,9 @@ function AuthGateNavigator() {
         <Stack.Screen name="project-files/[projectId]" />
         <Stack.Screen name="project/[projectId]" />
         <Stack.Screen name="project-add" />
+        <Stack.Screen name="page" />
+        <Stack.Screen name="page-folders" />
+        <Stack.Screen name="settings/index" />
         <Stack.Screen name="settings/[section]" />
         <Stack.Screen name="analytics" />
         <Stack.Screen name="connect/index" />

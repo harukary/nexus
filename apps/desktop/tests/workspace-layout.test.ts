@@ -34,6 +34,17 @@ describe("workspaceLayout", () => {
     expect(layout.panes[0].activeTabId).toBe("t1");
   });
 
+  it("keeps each page in one tab and restores it", () => {
+    const page = { kind: "page" as const, ...host, projectId: "p1", rootId: "primary", path: "reports/index.html" };
+    let layout = openTabInLayout(emptyLayout(), thread("a"));
+    layout = openTabInLayout(layout, page, "split");
+    layout = openTabInLayout(layout, page, "new-tab", { targetPaneId: "primary" });
+    expect(layout.panes.map(pane => pane.tabs.length)).toEqual([1, 1]);
+    const restored = sanitizeSavedLayout(JSON.parse(JSON.stringify(serializeLayout(layout))));
+    expect(restored.panes[1]!.tabs[0]!.target).toEqual(page);
+    expect(restoreSection("pages", null)).toBe("pages");
+  });
+
   it("opens background tab without stealing focus", () => {
     let seq = 0;
     const createId = () => `t${++seq}`;

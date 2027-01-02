@@ -7,6 +7,7 @@ import { isHtmlPreviewLanguage } from "@nexus/client/htmlPreview";
 import { isMermaidLanguage } from "@nexus/client/mermaidPreview";
 import type { FileRef } from "@nexus/client/types";
 import { parseThreadLink, type OpenThreadLink } from "@nexus/client/threadLink";
+import { parsePageLink, type OpenPageLink } from "@nexus/client/pages";
 import { HtmlPreviewCard, MermaidPreviewCard } from "./HtmlPreviewCard";
 import {
   estimateTableColumnWidths,
@@ -101,6 +102,8 @@ function CodeBlockView({ language, content }: { language: string; content: strin
 
 /** Provided by a Thread; elsewhere a Thread link stays plain text. */
 export const ThreadLinkContext = createContext<OpenThreadLink | null>(null);
+/** Provided by a Thread, which knows the Project a page link belongs to. */
+export const PageLinkContext = createContext<OpenPageLink | null>(null);
 
 function MarkdownBody({
   text,
@@ -124,6 +127,7 @@ function MarkdownBody({
   const { theme } = useTheme();
   const { colors, radius } = theme;
   const openThreadLink = useContext(ThreadLinkContext);
+  const openPageLink = useContext(PageLinkContext);
   const [copiedInlineKey, setCopiedInlineKey] = useState<string | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -196,6 +200,14 @@ function MarkdownBody({
       if (thread) {
         return (
           <Text key={key} accessibilityRole="link" onPress={() => openThreadLink!(thread.conversationId, thread.messageId)} style={{ color: colors.accent.text, textDecorationLine: "underline" }}>
+            {tok.label}
+          </Text>
+        );
+      }
+      const page = openPageLink ? parsePageLink(tok.url) : null;
+      if (page) {
+        return (
+          <Text key={key} accessibilityRole="link" onPress={() => openPageLink!(page)} style={{ color: colors.accent.text, textDecorationLine: "underline" }}>
             {tok.label}
           </Text>
         );

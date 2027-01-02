@@ -50,6 +50,15 @@ if(fixtureGitHub){
   process.env.PATH=bin+path.delimiter+process.env.PATH;
   fixtures.push({close:async()=>fs.rmSync(bin,{recursive:true,force:true})});
 }
+/** Static HTML with a shared stylesheet, an image and a script that must not run. */
+function writePagesIn(root){
+  const write=(file,text)=>{fs.mkdirSync(path.dirname(path.join(root,file)),{recursive:true});fs.writeFileSync(path.join(root,file),text);};
+  write("reports/site.css","body{font:16px sans-serif;margin:24px;background:#fffbe6}h1{color:rgb(1,2,3)}");
+  write("reports/dot.svg",'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><circle cx="20" cy="20" r="18" fill="teal"/></svg>');
+  for(const [name,title] of [["weekly","Weekly report"],["launch","Launch plan"],["audit","Audit"],["mock","Settings mock"]])
+    write("reports/"+name+"/index.html",`<!doctype html><html><head><title>${title}</title><link rel="stylesheet" href="/site.css"></head><body><h1>${title}</h1><img alt="dot" src="../dot.svg"><p><a href="/launch/">Launch</a> <a href="#end">End</a></p><script>document.querySelector("h1").textContent="script ran"</script><p id="end">End</p></body></html>`);
+  fs.mkdirSync(path.join(root,"drafts"),{recursive:true});
+}
 const headers={authorization:"Bearer test-token"};
 async function create(name) {
   let sends=0;
@@ -197,7 +206,8 @@ async function create(name) {
     };
     const target=await linked(name+" link target","Linked result body");
     const {messageId}=ctx.store.bots.latestReply(workspaceId,target);
-    await linked(name+" link source",`Done. [Open result](nexus://thread/${target}?message=${messageId}) [Not a thread](nexus://app/index.html)`);
+    await linked(name+" link source",`Done. [Open result](nexus://thread/${target}?message=${messageId}) [Not a thread](nexus://app/index.html) [Open page](nexus://page/reports/weekly/index.html)`);
+    writePagesIn(root);
   }
   if(process.env.NEXUS_AUTOMATED_FIXTURE==="1"){
     const created=await ctx.app.inject({method:"POST",url:"/api/conversations",headers,payload:{title:name+" watched service",projectId}});

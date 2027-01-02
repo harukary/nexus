@@ -37,6 +37,7 @@ const CAPABILITY_ORDER: readonly CapabilityKey[] = [
   "forks",
   "handoff",
   "files",
+  "pages",
   "gitDiff",
   "artifacts",
   "goals",
@@ -53,6 +54,7 @@ const CAPABILITY_LABELS: Record<CapabilityKey, { ja: string; en: string }> = {
   forks: { ja: "会話の分岐", en: "Conversation forks" },
   handoff: { ja: "Backend間の引き継ぎ", en: "Cross-backend handoff" },
   files: { ja: "ファイル閲覧", en: "File browsing" },
+  pages: { ja: "Pages", en: "Pages" },
   gitDiff: { ja: "Git 差分", en: "Git diff" },
   artifacts: { ja: "添付・成果物", en: "Attachments & artifacts" },
   goals: { ja: "Goal", en: "Goals" },
@@ -413,6 +415,15 @@ export function SettingsScreen({section="overview",hostId,deviceId,onBack}:{
                 onValueChange={(val) => updatePreferences({ codeWordBreak: val })}
               />
             </View>
+          </View>
+
+          <Text accessibilityRole="header" style={[styles.sectionTitle,{color:colors.fg.secondary,marginTop:20}]}>{L("ナビゲーション","Navigation")}</Text>
+          <View style={styles.switchRow}>
+            <View style={{flex:1,gap:2}}>
+              <Text style={{color:colors.fg.primary,fontSize:14}}>{L("Pages タブを表示","Show Pages tab")}</Text>
+              <Text style={{color:colors.fg.secondary,fontSize:12}}>{L("Project の Files と会話のリンクからは、オフでも開けます。","Pages also open from Project › Files and from links in threads.")}</Text>
+            </View>
+            <ThemedSwitch accessibilityLabel={L("Pages タブを表示","Show Pages tab")} value={preferences.pagesTab} onValueChange={(val) => updatePreferences({ pagesTab: val })}/>
           </View>
 
           <Text accessibilityRole="header" style={[styles.sectionTitle,{color:colors.fg.secondary,marginTop:20}]}>{L("会話","Conversation")}</Text>

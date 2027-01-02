@@ -1,5 +1,5 @@
 import { botsEnabled } from "./botsEnabled";
-import type { NavigationConversation } from "@nexus/client/types";
+import type { NavigationConversation, PageLocation } from "@nexus/client/types";
 import type { ThreadLocation, WorkspaceScope } from "../shared/bridge";
 import type { ActivityVisit } from "./ActivityView";
 import type { ThreadRowAction } from "./ThreadSettings";
@@ -14,8 +14,10 @@ export const MIN_SPLIT_WIDTH = MIN_PANE_WIDTH * 2;
 /** Width of the App Rail; panes and side bars share the rest of the window. */
 export const RAIL_WIDTH = 76;
 
-/** The App Rail's five areas. The tab panes belong to Projects and are kept while another area shows. */
-export const SECTIONS = ["dashboard", "projects", "bots", "providers", "settings"] as const;
+/** The App Rail's areas. The tab panes belong to Projects and are kept while another area shows. */
+export const RAIL_SECTIONS = ["dashboard", "projects", "bots", "pages", "providers"] as const;
+/** Settings opens from the title bar. */
+export const SECTIONS = [...RAIL_SECTIONS, "settings"] as const;
 export type AppSection = typeof SECTIONS[number];
 export type SettingsPage = "hosts" | "context" | "appearance" | "automations";
 export type ProvidersTab = "usage" | "management";
@@ -39,7 +41,8 @@ export function restoreSection(savedSection: unknown, savedLayout: unknown): App
 export type TabTarget =
   | ({ kind: "thread" } & ThreadLocation)
   | ({ kind: "project" } & ProjectLocation)
-  | { kind: "file"; serverId: string; deviceId: string; scope: FileTabScope; path: string };
+  | { kind: "file"; serverId: string; deviceId: string; scope: FileTabScope; path: string }
+  | ({ kind: "page"; serverId: string; deviceId: string } & PageLocation);
 
 export type FileTabScope = Extract<WorkspaceScope, { kind: "thread" | "project" }>;
 
@@ -83,6 +86,7 @@ export function emptyLayout(): WorkspaceLayout {
 
 export function tabTargetKey(target: TabTarget): string {
   if (target.kind === "file") return JSON.stringify(["file", target.serverId, target.deviceId, target.scope.kind, target.scope.kind === "thread" ? target.scope.threadId : target.scope.projectId, target.scope.rootId, target.path]);
+  if (target.kind === "page") return JSON.stringify(["page", target.serverId, target.deviceId, target.projectId, target.rootId, target.path]);
   return target.kind === "thread"
     ? JSON.stringify(["thread", target.serverId, target.deviceId, target.threadId])
     : JSON.stringify(["project", target.serverId, target.deviceId, target.projectId]);
@@ -114,6 +118,7 @@ export function isValidTarget(raw: unknown): raw is TabTarget {
     return typeof r.path === "string" && !!r.path && !!scope && typeof scope.rootId === "string" &&
       (scope.kind === "thread" && typeof scope.threadId === "string" || scope.kind === "project" && typeof scope.projectId === "string");
   }
+  if (r.kind === "page") return typeof r.projectId === "string" && typeof r.rootId === "string" && typeof r.path === "string" && !!r.path;
   if (r.kind === "thread" && typeof r.threadId === "string") return true;
   if (r.kind === "project" && typeof r.projectId === "string") return true;
   return false;
@@ -190,8 +195,8 @@ export function openTabInLayout(
   let panes: WorkspacePane[] = layout.panes.map(p => ({ ...p, tabs: [...p.tabs] }));
   let nextActivePaneId: PaneId = layout.activePaneId;
 
-  // Each file exists once per window: go to it wherever it is.
-  if (!options?.move && target.kind === "file") {
+  // Each file or page exists once per window: go to it wherever it is.
+  if (!options?.move && (target.kind === "file" || target.kind === "page")) {
     const owner = panes.find(p => p.tabs.some(t => tabTargetKey(t.target) === targetKey));
     if (owner) {
       const found = owner.tabs.find(t => tabTargetKey(t.target) === targetKey)!;

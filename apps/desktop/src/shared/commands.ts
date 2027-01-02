@@ -1,7 +1,7 @@
 /** One definition for the menu bar, keyboard handling and command palette. */
 export type CommandId =
   | "palette" | "new-thread" | "close-tab" | "search-threads" | "find" | "stop" | "review-request"
-  | "dashboard" | "projects" | "bots" | "providers" | "settings" | "hosts" | "context" | "appearance" | "automation"
+  | "dashboard" | "projects" | "bots" | "pages" | "providers" | "settings" | "hosts" | "context" | "appearance" | "automation"
   | "notifications" | "toggle-sidebar" | "toggle-inspector"
   | "back" | "forward" | "next-tab" | "previous-tab"
   | "tab-1" | "tab-2" | "tab-3" | "tab-4" | "tab-5" | "tab-6" | "tab-7" | "tab-8" | "tab-9";
@@ -23,6 +23,7 @@ export const COMMANDS: readonly Command[] = [
   { id: "projects", label: "Projects", menu: "Go", accelerators: ["CmdOrCtrl+2"] },
   { id: "bots", label: "Bots", menu: "Go", accelerators: ["CmdOrCtrl+3"] },
   { id: "providers", label: "Providers", menu: "Go", accelerators: ["CmdOrCtrl+4"] },
+  { id: "pages", label: "Pages", menu: "Go", accelerators: ["CmdOrCtrl+5"] },
   { id: "hosts", label: "Hosts", menu: "Go", accelerators: [] },
   { id: "context", label: "Context", menu: "Go", accelerators: [] },
   { id: "appearance", label: "Appearance", menu: "Go", accelerators: [] },

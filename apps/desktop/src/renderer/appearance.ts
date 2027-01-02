@@ -7,8 +7,10 @@ export const TOOL_DEFAULTS = ["summary", "collapsed", "expanded"] as const;
 export type Appearance = {
   preset: typeof PRESETS[number]; trueBlack: boolean; baseFontSize: number; codeFontSize: number | null;
   codeWordBreak: boolean; toolCallDefault: typeof TOOL_DEFAULTS[number];
+  /** Shows the cross-project Pages area; page folders, links and search work either way. */
+  pagesTab: boolean;
 };
-export const DEFAULT_APPEARANCE: Appearance = { preset: "mono", trueBlack: false, baseFontSize: 14, codeFontSize: null, codeWordBreak: false, toolCallDefault: "summary" };
+export const DEFAULT_APPEARANCE: Appearance = { preset: "mono", trueBlack: false, baseFontSize: 14, codeFontSize: null, codeWordBreak: false, toolCallDefault: "summary", pagesTab: true };
 
 const KEY = "nexus.desktop.appearance";
 const clamp = (value: unknown, min: number, max: number) => typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : null;
@@ -22,7 +24,8 @@ function read(): Appearance {
       baseFontSize: clamp(value.baseFontSize, 11, 22) ?? DEFAULT_APPEARANCE.baseFontSize,
       codeFontSize: clamp(value.codeFontSize, 8, 18),
       codeWordBreak: value.codeWordBreak === true,
-      toolCallDefault: TOOL_DEFAULTS.find(item => item === value.toolCallDefault) ?? DEFAULT_APPEARANCE.toolCallDefault
+      toolCallDefault: TOOL_DEFAULTS.find(item => item === value.toolCallDefault) ?? DEFAULT_APPEARANCE.toolCallDefault,
+      pagesTab: value.pagesTab !== false
     };
   } catch { return DEFAULT_APPEARANCE; }
 }
@@ -61,6 +64,8 @@ export function setAppearance(change: Partial<Appearance>) {
   apply();
   listeners.forEach(listener => listener());
 }
+
+export const pagesTabShown = () => snapshot().pagesTab;
 
 export function useAppearance() {
   return useSyncExternalStore(listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, snapshot);

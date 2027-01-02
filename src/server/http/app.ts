@@ -54,6 +54,7 @@ import { registerCloudHostRoutes } from "./routes/cloud-host-routes.js";
 import type {CloudHostLink} from "../../runtime/cloud-host-link.js";
 import { registerProjectCreationRoutes } from "./routes/project-creation-routes.js";
 import { registerWorkspaceFilesRoutes } from "./routes/workspace-files-routes.js";
+import { registerPagesRoutes } from "./routes/pages-routes.js";
 import { registerProjectRootsRoutes } from "./routes/project-roots-routes.js";
 import { registerProjectDetailRoutes } from "./routes/project-detail-routes.js";
 import { cleanupExpiredUnreferencedArtifacts, registerArtifactRoutes } from "./routes/artifact-routes.js";
@@ -612,6 +613,7 @@ export function createApp(deps: AppDeps): {app: FastifyInstance; runtime: HostRu
     registerProjectDetailRoutes(secured, {store:deps.store,workspaceId:WORKSPACE_ID,service:conversationService,notifyChanged:()=>deps.eventBus.publish({type:"sessions_changed",payload:{provider:"ui"}})});
     registerWorkspaceFilesRoutes(secured, { store: deps.store, workspaceId: WORKSPACE_ID, deviceProjectRoots,
       resolveUnassignedFileRoot:id=>conversationService.resolveUnassignedFileRoot(id) });
+    registerPagesRoutes(secured, { store: deps.store, workspaceId: WORKSPACE_ID });
     registerProjectRootsRoutes(secured, { nexusHome: deps.env.NEXUS_HOME });
     registerProjectCreationRoutes(secured, {
       store: deps.store,

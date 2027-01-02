@@ -67,6 +67,13 @@ export interface NexusProjectEntry {
   updatedAt: string;
 }
 
+export interface ProjectPageFolderEntry {
+  projectId: string;
+  rootId: string;
+  /** Relative to the root; empty for the root itself. */
+  path: string;
+}
+
 export interface ProjectRootEntry {
   workspaceId: string;
   projectId: string;

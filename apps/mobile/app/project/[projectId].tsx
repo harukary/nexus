@@ -24,6 +24,7 @@ import {HookContextPane} from "../../src/features/skills/HookContextPane";
 import {SkillDetail} from "../../src/features/skills/SkillDetail";
 import {SkillCatalogActions} from "../../src/features/skills/SkillPackageControls";
 import {FilesViewerPane} from "../../src/features/files/FilesViewerPane";
+import {ProjectPagesPane} from "../../src/features/pages/ProjectPagesPane";
 import {GitChangesPane} from "../../src/features/changes/GitChangesPane";
 import {NewConversationSheet} from "../../src/features/tabs/NewConversationSheet";
 import {useProjectWorkTargets} from "../../src/features/worktrees/WorkTargetPicker";
@@ -46,8 +47,9 @@ function ProjectDetail({projectId,serverId,initialName}:{projectId:string;server
   const [visited,setVisited]=useState<Set<Tab>>(new Set(["Threads"]));
   const [newThread,setNewThread]=useState(false);
   const [threadFilter,setThreadFilter]=useState<"Active"|"Bots"|"Archived"|"All">("Active");
-  const [gitMode,setGitMode]=useState(false);
-  const [gitVisited,setGitVisited]=useState(false);
+  const [filesView,setFilesView]=useState<"files"|"pages"|"changes">("files");
+  const gitMode=filesView==="changes";
+  const [gitVisited,setGitVisited]=useState(false),[pagesVisited,setPagesVisited]=useState(false);
   const [pullRefreshing,setPullRefreshing]=useState<Partial<Record<Tab,boolean>>>({});
   const pullLocks=useRef(new Set<Tab>());
   const refreshList=async(key:Tab,refresh:()=>Promise<unknown>)=>{
@@ -291,11 +293,16 @@ function ProjectDetail({projectId,serverId,initialName}:{projectId:string;server
         </>;
       case "Files":
         return <>
-          <ScreenTabs compact tabs={[{id:"files",label:"Files"},{id:"changes",label:"Changes & Commits"}] as const} value={gitMode?"changes":"files"} onChange={value=>{setGitMode(value==="changes");if(value==="changes")setGitVisited(true);}}/>
-          {fileRoot&&!workTargets.isError?<View style={{flex:1,position:"relative"}}>
-            <RetainedPane active={!gitMode}><FilesViewerPane source={{kind:"project",projectId,rootId:fileRootId}} backActive={tab==="Files"&&!gitMode}/></RetainedPane>
-            {gitVisited?<RetainedPane active={gitMode}><GitChangesPane key={fileRootId} projectId={projectId} rootId={fileRootId} visible={tab==="Files"&&gitMode}/></RetainedPane>:null}
-          </View>:empty(workTargets.isPending,workTargets.isError,()=>void workTargets.refetch(),"Selected checkout is unavailable. Choose another worktree.")}
+          <ScreenTabs compact tabs={[{id:"files",label:"Files"},{id:"pages",label:"Pages"},{id:"changes",label:"Changes & Commits"}] as const} value={filesView} onChange={value=>{setFilesView(value);if(value==="changes")setGitVisited(true);if(value==="pages")setPagesVisited(true);}}/>
+          <View style={{flex:1,position:"relative"}}>
+            {pagesVisited?<RetainedPane active={filesView==="pages"}><ProjectPagesPane projectId={projectId} visible={tab==="Files"&&filesView==="pages"}/></RetainedPane>:null}
+            <RetainedPane active={filesView!=="pages"}>
+              {fileRoot&&!workTargets.isError?<View style={{flex:1,position:"relative"}}>
+                <RetainedPane active={!gitMode}><FilesViewerPane source={{kind:"project",projectId,rootId:fileRootId}} backActive={tab==="Files"&&filesView==="files"}/></RetainedPane>
+                {gitVisited?<RetainedPane active={gitMode}><GitChangesPane key={fileRootId} projectId={projectId} rootId={fileRootId} visible={tab==="Files"&&gitMode}/></RetainedPane>:null}
+              </View>:empty(workTargets.isPending,workTargets.isError,()=>void workTargets.refetch(),"Selected checkout is unavailable. Choose another worktree.")}
+            </RetainedPane>
+          </View>
         </>;
     }
   };

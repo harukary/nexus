@@ -67,7 +67,7 @@ test("Dashboard renders both themes, all subscriptions, breakdown slices and pri
 
     // Explicitly switch to Light theme for deterministic light screenshot.
     const setTheme = async (mode: "light" | "dark") => {
-      await sections.getByRole("button", { name: "Settings", exact: true }).click();
+      await page.locator(".titlebar").getByRole("button", { name: "Settings", exact: true }).click();
       await page.locator(".sidebar").getByRole("button", { name: "Appearance", exact: true }).click();
       await page.locator(".settings-card", { hasText: "Appearance & tabs" }).locator("select").first().selectOption(mode);
     };

@@ -2,7 +2,7 @@ import { useScreenActive } from "../../state/screenActivity";
 import React, { useSyncExternalStore } from "react";
 import { Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Bot, Folder, LayoutDashboard, Layers, Settings } from "lucide-react-native";
+import { Bot, FileText, Folder, LayoutDashboard, Layers } from "lucide-react-native";
 import { useTheme } from "../../theme";
 import { useI18n } from "../../i18n/I18nProvider";
 import { botsEnabled } from "./botsEnabled";
@@ -39,7 +39,7 @@ export function MobileTabBar({
   activeTab: MobileTabId | null;
   onSelectTab: (tab: MobileTabId) => void;
 }) {
-  const { theme } = useTheme();
+  const { theme, preferences } = useTheme();
   const { t } = useI18n();
   const insets = useSafeAreaInsets();
   const { colors } = theme;
@@ -51,10 +51,10 @@ export function MobileTabBar({
     { id: "activity", label: t("tabActivity"), Icon: LayoutDashboard },
     { id: "index", label: t("tabProjects"), Icon: Folder },
     { id: "bots", label: "Bots", Icon: Bot },
-    { id: "usage", label: t("tabProviders"), Icon: Layers },
-    { id: "settings", label: t("tabSettings"), Icon: Settings }
+    { id: "pages", label: "Pages", Icon: FileText },
+    { id: "usage", label: t("tabProviders"), Icon: Layers }
   ];
-  const items = allItems.filter((item) => botsEnabled || item.id !== "bots");
+  const items = allItems.filter((item) => item.id === "bots" ? botsEnabled : item.id !== "pages" || preferences.pagesTab);
 
   return (
     <View

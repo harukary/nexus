@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildPageDocument,
   buildSandboxedHtmlDocument,
   clampPreviewHeight,
   HTML_PREVIEW_CSP,
   HTML_PREVIEW_THEME_TOKENS,
+  isAllowedPageViewerUrl,
   isHtmlPreviewLanguage,
   MAX_HTML_PREVIEW_BYTES,
   parseHtmlPreview,
@@ -25,6 +27,35 @@ function contrastRatio(hexA: string, hexB: string): number {
   const l2 = relativeLuminance(hexB);
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
+
+describe("buildPageDocument", () => {
+  const policy = `content="${HTML_PREVIEW_CSP}"`;
+  it("puts the policy before any author markup, wherever the author put the head", () => {
+    for (const html of [
+      `<!-- note --><!doctype html><html lang="ja"><head><title>A</title></head><body>x</body></html>`,
+      `<!doctype html><img src="https://example.com/a.png"><head></head>`,
+      `<p>fragment</p>`
+    ]) {
+      const doc = buildPageDocument(html);
+      expect(doc.indexOf(policy)).toBeGreaterThan(-1);
+      expect(doc.indexOf(policy)).toBeLessThan(Math.min(...["<html", "<img", "<p>"].map((tag) => doc.indexOf(tag)).filter((at) => at >= 0)));
+    }
+  });
+  it("keeps the page's own look and removes active content", () => {
+    const doc = buildPageDocument(`<!doctype html><html><head><meta http-equiv="refresh" content="0;url=https://example.com"><style>b{}</style></head><body><script>alert(1)</script><iframe src="x"></iframe></body></html>`);
+    expect(doc.startsWith("<!doctype html><meta")).toBe(true);
+    expect(doc).toContain("<style>b{}</style>");
+    expect(doc).not.toMatch(/<script|<iframe|refresh|data-nexus-base|data-theme/);
+  });
+  it("disarms links that leave the page and keeps anchors", () => {
+    expect(buildPageDocument(`<a class="x" href="/b">b</a><a href="#c">c</a><a name="d">d</a><abbr title="e">e</abbr>`))
+      .toContain(`<a target="_blank" class="x" href="/b">b</a><a href="#c">c</a><a name="d">d</a><abbr title="e">e</abbr>`);
+  });
+  it("allows only in-page navigation", () => {
+    for (const url of ["about:blank", "about:blank#a", "about:srcdoc#a", "#a", ""]) expect(isAllowedPageViewerUrl(url)).toBe(true);
+    for (const url of ["https://example.com/#a", "file:///etc/hosts", "javascript:alert(1)", "about:config"]) expect(isAllowedPageViewerUrl(url)).toBe(false);
+  });
+});
 
 describe("htmlPreview", () => {
   it("matches only the nexus-html fence language", () => {

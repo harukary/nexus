@@ -24,6 +24,7 @@ import type {
   MonitoringBackend,
   OpencodeBackendEventEntry,
   PendingApprovalEntry,
+  ProjectPageFolderEntry,
   ProjectRootAccess,
   ProjectRootEntry,
   RuntimeSettings,
@@ -809,6 +810,18 @@ export class SqliteStore implements BackendSessionStorePort {
     position?: number;
   }): ProjectRootEntry {
     return this.projects.upsertProjectRoot(input);
+  }
+
+  listPageFolders(input: { workspaceId: string; projectId?: string }): ProjectPageFolderEntry[] {
+    return this.projects.listPageFolders(input);
+  }
+
+  addPageFolder(input: { workspaceId: string } & ProjectPageFolderEntry): boolean {
+    return this.projects.addPageFolder(input);
+  }
+
+  removePageFolder(input: { workspaceId: string } & ProjectPageFolderEntry): boolean {
+    return this.projects.removePageFolder(input);
   }
 
   listProjectRoots(input: { workspaceId: string; projectId: string }): ProjectRootEntry[] {

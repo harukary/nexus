@@ -65,6 +65,16 @@ Write the conclusion or key point here, briefly, in plain text.
 ```
 ````
 
+## Linking a saved HTML page
+
+For an HTML report or mockup that is kept as a file in the Project, link it instead of pasting it:
+
+```markdown
+[Weekly report](nexus://page/reports/weekly/index.html)
+```
+
+The path is relative to the Project root and must end in `index.html`. The link opens only when the user has added a parent folder to Pages, so also say where the file is. Scripts do not run and nothing external loads; local CSS and images in the added folder do. If the thread has no Project, add `?project=<projectId>`; never guess the ID.
+
 ## Required constraints
 
 - **No JS**: do not write `<script>` or inline events such as `onclick` (they are removed and not run).

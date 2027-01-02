@@ -155,6 +155,8 @@ export interface ClientInfo {
     activityCompact?: boolean;
     /** `GET /api/artifacts/:id/thumbnail` (macOS Hosts with `sips`). */
     artifactThumbnails?: boolean;
+    /** Registered HTML folders (`GET /api/pages`). Absent from hosts that predate Pages. */
+    pages?: boolean;
   };
   features: Record<string, boolean>;
 }
@@ -1382,3 +1384,30 @@ export type ProjectCreationOperation = {
   error: string | null;
   project: RegisteredProjectReference | null;
 };
+
+/** A page is an `index.html` under a folder registered for its Project. The path is relative to the root. */
+export interface PageLocation { projectId: string; rootId: string; path: string }
+export interface PageFolder {
+  rootId: string;
+  /** Relative to the root; empty for the root itself. */
+  path: string;
+  name: string;
+  /** False when the folder no longer exists on the host. */
+  available: boolean;
+  /** Newest first. */
+  pages: { path: string; title: string; mtimeMs: number }[];
+  /** The folder holds more than the host scans. */
+  truncated: boolean;
+}
+export interface ProjectPages { projectId: string; projectName: string; folders: PageFolder[] }
+export interface PageContent extends PageLocation {
+  projectName: string;
+  title: string;
+  mtimeMs: number;
+  /** Self-contained document. Show it only through `buildPageDocument` in a script-less viewer. */
+  html: string;
+  source: string;
+  hasScripts: boolean;
+  missingAssets: number;
+  externalAssets: number;
+}

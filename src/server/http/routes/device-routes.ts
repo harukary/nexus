@@ -205,6 +205,7 @@ export function registerSecuredDeviceRoutes(
         forks: true,
         handoff: true,
         files: true,
+        pages: true,
         gitDiff: true,
         artifacts: true,
         goals: true,

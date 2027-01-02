@@ -1,17 +1,17 @@
-export type MobileTabId = "activity" | "index" | "bots" | "usage" | "settings";
+export type MobileTabId = "activity" | "index" | "bots" | "pages" | "usage";
 
 export const MOBILE_TAB_BAR_HEIGHT = 50;
 export const TABLET_BREAKPOINT = 768;
 
 export const MOBILE_TAB_ROUTES: Record<
   MobileTabId,
-  "/(tabs)/activity" | "/(tabs)" | "/(tabs)/bots" | "/(tabs)/usage" | "/(tabs)/settings"
+  "/(tabs)/activity" | "/(tabs)" | "/(tabs)/bots" | "/(tabs)/pages" | "/(tabs)/usage"
 > = {
   activity: "/(tabs)/activity",
   index: "/(tabs)",
   bots: "/(tabs)/bots",
-  usage: "/(tabs)/usage",
-  settings: "/(tabs)/settings"
+  pages: "/(tabs)/pages",
+  usage: "/(tabs)/usage"
 };
 
 export function resolveMainTabFromPathname(pathname: string): MobileTabId | null {
@@ -24,10 +24,10 @@ export function resolveMainTabFromPathname(pathname: string): MobileTabId | null
       return "index";
     case "/bots":
       return "bots";
+    case "/pages":
+      return "pages";
     case "/usage":
       return "usage";
-    case "/settings":
-      return "settings";
     default:
       return null;
   }

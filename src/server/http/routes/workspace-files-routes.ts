@@ -29,7 +29,7 @@ const projectPathField = z.string().trim().min(1).max(2048);
 const projectNameField = z.string().trim().min(1).max(128);
 const projectIconPathField = z.string().trim().max(512).nullable();
 
-function mapWorkspaceError(error: unknown): { code: number; error: string; message: string } {
+export function mapWorkspaceError(error: unknown): { code: number; error: string; message: string } {
   if (error instanceof WorkspaceReadError) {
     switch (error.code) {
       case "root_not_found":

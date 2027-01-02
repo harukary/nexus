@@ -1,6 +1,6 @@
 import { getUsageDashboard } from "@nexus/client/dashboard";
 import { NexusApiError, isDefiniteSubmissionRejection, sendReceiptDisposition, type NexusApiClient } from "@nexus/client/client";
-import type { BackendKind, ContextLocation, ConversationInput, FileMutation, FileSource, PromptScope, TimelineCursor } from "@nexus/client/types";
+import type { BackendKind, ContextLocation, ConversationInput, FileMutation, FileSource, PageLocation, PromptScope, TimelineCursor } from "@nexus/client/types";
 import {confirmForkReceipt} from "@nexus/client/threadActions";
 import {isProjectIconPath, PROJECT_ICON_MAX_BYTES} from "@nexus/client/projectIcon";
 import { randomUUID } from "node:crypto";
@@ -41,6 +41,11 @@ function relativePath(value: unknown): string {
   const path = pathText(value, true);
   if (path.startsWith("/") || path.includes("\\") || path.split("/").includes("..")) throw new Error("Invalid relative path.");
   return path;
+}
+function pageLocation(raw: unknown): PageLocation {
+  const value = object(raw);
+  keys(value, ["projectId", "rootId", "path"]);
+  return { projectId: text(value.projectId, 128), rootId: text(value.rootId, 64), path: relativePath(value.path) };
 }
 function backend(raw: unknown): BackendKind {
   if (raw !== "codex" && raw !== "claude" && raw !== "antigravity" && raw !== "opencode") throw new Error("Invalid provider.");
@@ -491,6 +496,11 @@ export function operations(client: NexusApiClient, serverId: string, deviceId:st
     listThreadUsageAnalytics: query => client.listThreadUsageAnalytics(threadUsageAnalyticsQuery(query)),
     listSkillUsageAnalytics: query => client.listSkillUsageAnalytics(skillUsageAnalyticsQuery(query)),
     getThreadUsageAnalytics: (conversationId, query) => client.getThreadUsageAnalytics(text(conversationId, 128), usageAnalyticsQuery(query)),
+    listPages:()=>client.listPages(),
+    listProjectPages:projectId=>client.listProjectPages(text(projectId,128)),
+    readPage:page=>client.readPage(pageLocation(page)),
+    addPageFolder:folder=>client.addPageFolder(pageLocation(folder)),
+    removePageFolder:folder=>client.removePageFolder(pageLocation(folder)),
     listWorkspaceFiles:async(scope,path,includeHidden)=>client.listFiles(await workspaceSource(client,scope),relativePath(path),undefined,includeHidden===true),
     readWorkspaceBinary:async(scope,path)=>{
       const source=await workspaceSource(client,scope);

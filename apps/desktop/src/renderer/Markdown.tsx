@@ -7,6 +7,7 @@ import {isHtmlPreviewLanguage} from "@nexus/client/htmlPreview";
 import {isMermaidLanguage} from "@nexus/client/mermaidPreview";
 import {parseArtifactRefUri} from "@nexus/client/artifactRef";
 import {parseThreadLink,type OpenThreadLink} from "@nexus/client/threadLink";
+import {parsePageLink,type OpenPageLink} from "@nexus/client/pages";
 import type {ConversationMessage} from "@nexus/client/types";
 import {unwrap,type HostStatus} from "../shared/bridge";
 import {HtmlPreview,MermaidPreview} from "./HtmlPreview";
@@ -31,16 +32,20 @@ function CodeBlock({children,allowHtmlPreview=false,streaming=false}:{children:R
 }
 /** Provided by a Thread; elsewhere a Thread link stays plain text. */
 export const ThreadLinkContext=createContext<OpenThreadLink|null>(null);
+/** Provided where a page link can be resolved to a Project. */
+export const PageLinkContext=createContext<OpenPageLink|null>(null);
 function SafeLink({href,children}:{href?:string;children:ReactNode}){
  const [failed,setFailed]=useState(false);
  const openThreadLink=useContext(ThreadLinkContext);
- const thread=parseThreadLink(href);
+ const openPageLink=useContext(PageLinkContext);
+ const thread=parseThreadLink(href),page=parsePageLink(href);
  if(thread&&openThreadLink)return <a href={href} onClick={e=>{e.preventDefault();openThreadLink(thread.conversationId,thread.messageId);}}>{children}</a>;
+ if(page&&openPageLink)return <a href={href} onClick={e=>{e.preventDefault();openPageLink(page);}}>{children}</a>;
  if(!href||!/^https?:\/\//i.test(href))return <span>{children}</span>;
  return <><a href={href} onClick={e=>{e.preventDefault();setFailed(false);void window.nexus.openExternal(href).then(unwrap).catch(()=>setFailed(true));}}>{children}</a>{failed&&<small role="alert" className="error"> Link unavailable</small>}</>;
 }
 function safeMarkdownUrl(url:string):string{
- if(parseArtifactRefUri(url)||parseThreadLink(url))return url;
+ if(parseArtifactRefUri(url)||parseThreadLink(url)||parsePageLink(url))return url;
  if(/^https?:\/\//i.test(url))return url;
  return "";
 }

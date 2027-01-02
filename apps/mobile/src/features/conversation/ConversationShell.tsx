@@ -83,7 +83,9 @@ import {
 import { TABULAR_NUMS, useTheme } from "../../theme";
 import { useI18n } from "../../i18n/I18nProvider";
 import { StatusBadge } from "../../components/StatusBadge";
-import { MarkdownContent, ThreadLinkContext } from "../../components/MarkdownContent";
+import type { OpenPageLink } from "@nexus/client/pages";
+import { openPage } from "../pages/pageQueries";
+import { MarkdownContent, PageLinkContext, ThreadLinkContext } from "../../components/MarkdownContent";
 import { ApprovalCard, QuestionCard } from "../../components/InteractionCards";
 import { FloatingComposer } from "../../components/FloatingComposer";
 import { File } from "expo-file-system";
@@ -365,6 +367,11 @@ export function ConversationShell({
   const defaultModelName = defaultModelQuery.data?.data.find(model => model.isDefault)?.name ?? null;
   const projectId = snapshot?.project?.id ?? snapshot?.workTarget?.projectId ?? null;
   const rootId = snapshot?.workTarget?.rootId ?? "primary";
+  const openPageLink = useCallback<OpenPageLink>((link) => {
+    const target = link.projectId ?? projectId;
+    if (target) openPage(serverId, { projectId: target, rootId: link.rootId, path: link.path });
+    else Alert.alert("Unable to open this page", "This page link does not name a project.");
+  }, [projectId, serverId]);
   const fileSource:FileSource|null=projectId?{kind:"project",projectId,rootId}:
     snapshot?.workTarget?.projectId===null&&snapshot.workTarget.rootId?
       {kind:"thread",conversationId,rootId:snapshot.workTarget.rootId}:null;
@@ -1080,6 +1087,7 @@ export function ConversationShell({
 
   return (
     <ThreadLinkContext.Provider value={onOpenConversation}>
+    <PageLinkContext.Provider value={openPageLink}>
     <KeyboardAvoidingScreen style={{ backgroundColor: colors.bg.chrome, paddingTop: embedded ? 0 : insets.top }}>
       {/* 1-line quiet chrome header (52pt) */}
       {embedded && showChat ? embedded.header({ sseState, isRunning }) : <View style={styles.header}>
@@ -1895,6 +1903,7 @@ export function ConversationShell({
         </View>
       </Modal>
     </KeyboardAvoidingScreen>
+    </PageLinkContext.Provider>
     </ThreadLinkContext.Provider>
   );
 }

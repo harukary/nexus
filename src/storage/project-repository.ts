@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type {
   ConversationProjectBindingEntry,
   NexusProjectEntry,
+  ProjectPageFolderEntry,
   ProjectRootEntry,
   ProjectRootAccess
 } from "./types.js";
@@ -203,6 +204,50 @@ export class ProjectRepository {
       createdAt: String(row.createdAt),
       updatedAt: String(row.updatedAt)
     }));
+  }
+
+  /** Folders shown as Pages, across every Project unless one is given. */
+  listPageFolders(input: { workspaceId: string; projectId?: string }): ProjectPageFolderEntry[] {
+    const rows = this.db
+      .prepare(
+        `SELECT project_id AS projectId, root_id AS rootId, path
+         FROM project_page_folders
+         WHERE workspace_id = ? AND (? IS NULL OR project_id = ?)
+         ORDER BY project_id ASC, root_id ASC, path ASC`
+      )
+      .all(input.workspaceId, input.projectId ?? null, input.projectId ?? null) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({ projectId: String(row.projectId), rootId: String(row.rootId), path: String(row.path) }));
+  }
+
+  /** Returns false when the folder was already registered. */
+  addPageFolder(input: { workspaceId: string } & ProjectPageFolderEntry): boolean {
+    return this.executeWithRetry(
+      () =>
+        Number(
+          this.db
+            .prepare(
+              `INSERT INTO project_page_folders (workspace_id, project_id, root_id, path)
+               VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`
+            )
+            .run(input.workspaceId, input.projectId, input.rootId, input.path).changes
+        ) > 0,
+      "addPageFolder"
+    );
+  }
+
+  /** Removes the registration only; the files stay. */
+  removePageFolder(input: { workspaceId: string } & ProjectPageFolderEntry): boolean {
+    return this.executeWithRetry(
+      () =>
+        Number(
+          this.db
+            .prepare(
+              `DELETE FROM project_page_folders WHERE workspace_id = ? AND project_id = ? AND root_id = ? AND path = ?`
+            )
+            .run(input.workspaceId, input.projectId, input.rootId, input.path).changes
+        ) > 0,
+      "removePageFolder"
+    );
   }
 
   /** Paths owned by registered projects, Thread history/bindings or live task/session state. */

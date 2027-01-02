@@ -324,3 +324,25 @@ export function buildSandboxedHtmlDocument(rawHtml: string, theme: HtmlPreviewTh
 
   return doc;
 }
+
+/** Links lead to files the viewer does not open, so only in-page anchors respond. */
+const PAGE_VIEWER_STYLE = `a[href]:not([href^="#"]),area[href]:not([href^="#"]){pointer-events:none}`;
+
+/** Locks a host-rendered page behind the preview CSP without adding any styling of its own.
+ * Always pair with a script-less `<iframe sandbox="">` or a WebView with JavaScript disabled. */
+export function buildPageDocument(html: string): string {
+  // Sandboxed frames cannot open windows, so a `_blank` link does nothing instead of replacing the page.
+  const doc = sanitizeStaticHtml(html).replace(/<(a|area)(?=\s[^>]*?\bhref\s*=\s*["']?\s*[^"'#\s>])/gi, `<$1 target="_blank"`);
+  const headTags = `<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">` +
+    `<meta http-equiv="Content-Security-Policy" content="${HTML_PREVIEW_CSP}"><style>${PAGE_VIEWER_STYLE}</style>`;
+  // The policy goes before any author markup, where nothing can push it out of the head. The
+  // parser still merges a later <html> tag's attributes and keeps filling the same head.
+  const start = skipLeadingCommentsAndWhitespace(doc);
+  const doctype = /^<!doctype\b[^>]*>/i.exec(doc.slice(start))?.[0] ?? "";
+  return doctype + headTags + doc.slice(start + doctype.length);
+}
+
+/** In-page anchors are the only navigation a page viewer allows. */
+export function isAllowedPageViewerUrl(url: string): boolean {
+  return /^(?:about:(?:blank|srcdoc))?(?:#.*)?$/i.test(url);
+}

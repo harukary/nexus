@@ -1380,6 +1380,30 @@ export class NexusApiClient {
     return this.request("GET", `/api/projects/${encodeURIComponent(projectId)}/roots`);
   }
 
+  /** Pages of every Project on the host. */
+  listPages(signal?: AbortSignal): Promise<{ projects: import("./types").ProjectPages[] }> {
+    return this.request("GET", "/api/pages", { signal });
+  }
+
+  listProjectPages(projectId: string, signal?: AbortSignal): Promise<import("./types").ProjectPages> {
+    return this.request("GET", `/api/projects/${encodeURIComponent(projectId)}/pages`, { signal });
+  }
+
+  readPage(page: import("./types").PageLocation, signal?: AbortSignal): Promise<import("./types").PageContent> {
+    const qs = new URLSearchParams({ rootId: page.rootId, path: page.path });
+    return this.request("GET", `/api/projects/${encodeURIComponent(page.projectId)}/pages/content?${qs.toString()}`, { signal });
+  }
+
+  addPageFolder(folder: import("./types").PageLocation): Promise<{ created: boolean; folder: import("./types").PageFolder }> {
+    return this.request("POST", `/api/projects/${encodeURIComponent(folder.projectId)}/page-folders`, { body: { rootId: folder.rootId, path: folder.path } });
+  }
+
+  /** Removes the registration only; the files remain. */
+  removePageFolder(folder: import("./types").PageLocation): Promise<unknown> {
+    const qs = new URLSearchParams({ rootId: folder.rootId, path: folder.path });
+    return this.request("DELETE", `/api/projects/${encodeURIComponent(folder.projectId)}/page-folders?${qs.toString()}`);
+  }
+
   listFiles(source: FileSource, relPath = "", signal?: AbortSignal, includeHidden = false): Promise<FileListResponse> {
     const endpoint = fileEndpoint(source);
     const qs = new URLSearchParams({ rootId: endpoint.rootId });

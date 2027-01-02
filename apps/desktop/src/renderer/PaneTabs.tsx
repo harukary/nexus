@@ -1,8 +1,8 @@
 import {useEffect,useRef,useState} from "react";
-import {useQueryClient} from "@tanstack/react-query";
+import {useQuery,useQueryClient} from "@tanstack/react-query";
 import type {ConversationSnapshot,NavigationConversation,ProjectSummary} from "@nexus/client/types";
-import {ChevronsUpDown,Columns2,File as FileIcon,Folder,X} from "lucide-react";
-import type {HostStatus} from "../shared/bridge";
+import {ChevronsUpDown,Columns2,FileText,File as FileIcon,Folder,X} from "lucide-react";
+import {unwrap,type HostStatus} from "../shared/bridge";
 import {AnchoredPanel} from "./AnchoredPanel";
 import {hostKey,sameHost,threadLabel} from "./Navigation";
 import {isUnread,type ReadMarkers} from "./readMarkers";
@@ -21,6 +21,13 @@ function ThreadTabLabel({host,target,rows,reads}:{host:HostStatus|undefined;targ
   const title=conversation?.title||(nav?threadLabel(nav):conversation?conversation.firstUserMessagePreview||"New thread":"Thread");
   const state=nav?.activityBucket==="needs_attention"?"attention":nav?.activityBucket==="running"?"running":nav&&host&&isUnread(host,nav,reads)?"unread":"";
   return <><span className={"thread-dot "+state} aria-hidden="true"/><span className="pane-tab-label" title={title}>{title}</span></>;
+}
+
+/** Follows the title the open viewer loads; the folder name stands in until then. */
+function PageTabLabel({target}:{target:Extract<TabTarget,{kind:"page"}>}){
+  const {data}=useQuery({queryKey:[...hostKey(target),"pages","content",target.projectId,target.rootId,target.path],enabled:false,
+    queryFn:()=>window.nexus.call(target.serverId,"readPage",{projectId:target.projectId,rootId:target.rootId,path:target.path}).then(unwrap)});
+  return <><FileText size={13}/><span className="pane-tab-label" title={target.path}>{data?.title??target.path.split("/").at(-2)??target.path}</span></>;
 }
 
 function shortHostLabel(host:HostStatus,allHosts:HostStatus[]){
@@ -44,6 +51,7 @@ function TabTitle({tab,context}:{tab:WorkspaceTab;context:TabContext}){
     const projects=qc.getQueryData<{projects:ProjectSummary[]}>([...hostKey(target),"projects"]);
     return <><Folder size={13}/><span className="pane-tab-label">{projects?.projects.find(p=>p.id===target.projectId)?.name??target.projectId}</span></>;
   }
+  if(target.kind==="page")return <PageTabLabel target={target}/>;
   if(target.kind==="file"){
     const name=target.path.split("/").at(-1);
     // Two open files with one name are told apart by folder, else by where they were opened from.

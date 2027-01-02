@@ -17,7 +17,9 @@ describe("mobileTabState", () => {
     expect(resolveMainTabFromPathname("/projects")).toBe("index");
     expect(resolveMainTabFromPathname("/bots")).toBe("bots");
     expect(resolveMainTabFromPathname("/usage")).toBe("usage");
-    expect(resolveMainTabFromPathname("/settings")).toBe("settings");
+    expect(resolveMainTabFromPathname("/pages")).toBe("pages");
+    expect(resolveMainTabFromPathname("/page")).toBeNull();
+    expect(resolveMainTabFromPathname("/settings")).toBeNull();
     expect(resolveMainTabFromPathname("/notifications")).toBeNull();
     expect(resolveMainTabFromPathname("/conversation/conv_1")).toBeNull();
     expect(resolveMainTabFromPathname("/project/proj_1")).toBeNull();
@@ -36,8 +38,8 @@ describe("mobileTabState", () => {
       activity: "/(tabs)/activity",
       index: "/(tabs)",
       bots: "/(tabs)/bots",
-      usage: "/(tabs)/usage",
-      settings: "/(tabs)/settings"
+      pages: "/(tabs)/pages",
+      usage: "/(tabs)/usage"
     });
     expect(formatTabBadge(0)).toBeNull();
     expect(formatTabBadge(3)).toBe("3");

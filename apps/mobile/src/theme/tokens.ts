@@ -11,6 +11,8 @@ export interface ThemePreferences {
   readonly codeFontSize: number | null; // 8..18 or null (derived)
   readonly codeWordBreak: boolean; // default false
   readonly toolCallDefault: ToolCallDisplayMode; // default "summary"
+  /** Shows the cross-project Pages tab; page folders and links work either way. */
+  readonly pagesTab: boolean; // default true
 }
 
 export const DEFAULT_THEME_PREFERENCES: ThemePreferences = {
@@ -20,7 +22,8 @@ export const DEFAULT_THEME_PREFERENCES: ThemePreferences = {
   baseFontSize: 15,
   codeFontSize: null,
   codeWordBreak: false,
-  toolCallDefault: "summary"
+  toolCallDefault: "summary",
+  pagesTab: true
 };
 
 export interface ColorTokens {

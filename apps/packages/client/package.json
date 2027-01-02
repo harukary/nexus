@@ -29,6 +29,7 @@
     "./htmlPreview": "./src/htmlPreview.ts",
     "./mermaidPreview": "./src/mermaidPreview.ts",
     "./artifactRef": "./src/artifactRef.ts",
+    "./pages": "./src/pages.ts",
     "./threadLink": "./src/threadLink.ts",
     "./projectOrder": "./src/projectOrder.ts",
     "./usageCalendar": "./src/usageCalendar.ts",
