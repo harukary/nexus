@@ -6,24 +6,53 @@ import { parseBrowserInvocation, validatePageCommand, validateBrowserBatch } fro
 import { BrowserSession } from "./browser-session.mjs";
 import { ProfileError } from "./chrome-profiles.mjs";
 
-export const usage = `Usage:
-  nexus browser [--scope NAME] [--anonymous true] open URL
-  nexus browser [scope/profile options] snapshot -i
-  nexus browser [scope/profile options] --confirm-action true click @e1
-  nexus browser [scope/profile options] fill @e1 TEXT
-  nexus browser [scope/profile options] get text|value|title|url ...
-  nexus browser [scope/profile options] tab list|new|close|keep|TARGET_ID
-  nexus browser [scope/profile options] screenshot NAME.png
-  nexus browser [scope/profile options] --confirm-action true upload @e1 FILE ...
-  nexus browser [scope options] --anonymous true --confirm-action true download @e1 NAME
-  nexus browser [scope/profile options] --confirm-action true batch < commands.json
-  nexus browser [scope/profile options] status|recover|close
+export const usage = `Usage: nexus browser [options] COMMAND
+Options (before the command):
+  --anonymous true          isolated browser (use on every command from the first open)
+  --scope NAME              manual scope, only outside a Thread
+  --confirm-action true     required for actions marked [C] or [E]
+  --unsafe true             required for eval
+  --allowed-domains LIST    anonymous only, set before the first open
+  --allow-sensitive-file true
+Page:
+  open URL | back | forward | reload
+  snapshot [-i] [-c] [-u] [-d N] [-s SELECTOR] [--delta] [--full]
+  get title|url
+  get text|value|count|box|styles SELECTOR
+  get attr SELECTOR NAME    standard attributes, aria-*, data-* (not value or secret-like names)
+  get html SELECTOR         anonymous only
+  is visible|enabled|checked SELECTOR
+  wait SELECTOR|MS(<=60000) | wait SELECTOR --state STATE | wait --text|--url|--load VALUE
+  console|errors [--clear]  anonymous only
+Actions ([C] needs confirmation on the shared profile; not with --anonymous true):
+  hover|focus|scrollintoview|highlight SELECTOR
+  fill|type SELECTOR TEXT
+  scroll up|down|left|right [PIXELS] [--selector SELECTOR]
+  click|dblclick|check|uncheck SELECTOR [C]
+  drag SOURCE TARGET [C]
+  select SELECTOR VALUE... [--by value|label] [C]
+  press|keydown|keyup KEY (for example Control+a) [C]
+  keyboard type|inserttext TEXT [C]
+  mouse move X Y | wheel DY [DX] | down|up [left|right|middle] [C for down/up]
+  find role|text|label|placeholder|alt|title|testid|first|last VALUE click|fill|check|hover|text [TEXT]
+  find nth N SELECTOR ACTION [TEXT]; role accepts --name NAME; --exact [C for click/fill/check]
+Emulation:
+  set viewport WIDTH(100-7680) HEIGHT(100-4320) [SCALE(0.5-4)]
+  set device NAME | set media dark|light [reduced-motion] | set offline on|off | set geo LAT LNG
+Files and JavaScript ([E] always needs confirmation):
+  screenshot [--full] [--annotate] [--selector SELECTOR] NAME.png|NAME.jpg [--quality 0-100 for jpg]
+  pdf NAME.pdf
+  upload SELECTOR FILE... [E]
+  download SELECTOR NAME [E] (anonymous only)
+  eval JS [E] (also needs --unsafe true)
+Session:
+  tab list|new [URL]|close [ID]|keep live|throttled [ID]|TARGET_ID
+  batch < commands.json     array of argument arrays; no tab, file, eval or get value steps
+  status | recover | close
   nexus browser doctor
-Options must precede the page command. Batch stdin is an array of argument arrays.
 The default uses the shared nexus Chrome profile (macOS); --anonymous true selects an isolated browser.
 Legacy --browser-profile ID is accepted only for status/close; nexus is also accepted explicitly.
-Manual --scope is only for use outside a Thread. Use exact Target IDs for tab selection.
-The confirmation flag is not user authorization.`;
+Use exact Target IDs for tab selection. The confirmation flag is not user authorization.`;
 
 async function main(argv){
   if(!argv.length||(argv.length===1&&["help","-h","--help"].includes(argv[0]))){console.log(usage);return;}

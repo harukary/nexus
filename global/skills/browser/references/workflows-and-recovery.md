@@ -1,7 +1,7 @@
 # Browser Workflows, File Rules, And Recovery
 
 ## Batch execution
-To send a verified sequence on the same owned tab, pass a JSON array of argument arrays on stdin. It stops at the first error without resending, so read back. Do not use tab operations, file operations, `eval`, or `get value` inside a batch.
+To send a verified sequence on the same owned tab, pass a JSON array of argument arrays on stdin. It stops at the first error without resending, so read back. Do not use tab operations, file operations (including `screenshot` and `pdf`), `eval`, or `get value` inside a batch. On the shared profile the whole batch must finish within 90 seconds, so keep long waits out of it.
 
 ```bash
 nexus browser --confirm-action true batch <<'JSON'

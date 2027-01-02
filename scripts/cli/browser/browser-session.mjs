@@ -403,7 +403,7 @@ export class BrowserSession {
       }
     }
     let fileTarget, uploadFiles;
-    if(["screenshot","download","upload"].includes(cmd)){
+    if(["screenshot","pdf","download","upload"].includes(cmd)){
       const dir=path.join(this.files.dir,"artifacts");
       privateDir(dir,true);
       if(cmd==="upload"){
@@ -412,7 +412,7 @@ export class BrowserSession {
         const scope=candidates.every(ownArtifact)?null:await browserFileScope(this.scope);
         uploadFiles=candidates.map(raw=>resolveUploadFile(raw,{scope,home:this.identity.home,artifactDir:dir,allowSensitive:this.options.allowSensitive}));
         for(const file of uploadFiles)verifyUploadFile(file);
-      }else fileTarget=artifactDestination(dir,cmd==="screenshot"?op:arg);
+      }else fileTarget=artifactDestination(dir,cmd==="download"?arg:command.argv.at(-1));
     }
     // A crash or timeout after this receipt is not a reason to replay a side effect.
     this.state.phase="uncertain";
@@ -428,10 +428,11 @@ export class BrowserSession {
         await this.active();
         data={results:steps.map((step,i)=>step.success?{index:i,success:true,data:safePageData(batchSteps[i],step.result)}:
           {index:i,success:false,error:{code:errorFor(step).code,message:errorFor(step).message}})};
-      }else if(cmd==="screenshot"||cmd==="download"){
-        await this.run(cmd==="screenshot"?["screenshot",fileTarget]:["download",op,fileTarget]);
+      }else if(cmd==="screenshot"||cmd==="pdf"||cmd==="download"){
+        const saved=await this.run(cmd==="download"?["download",op,fileTarget]:[...command.argv.slice(0,-1),fileTarget]);
         await this.active();
         data=confirmArtifact(fileTarget);
+        if(saved.annotations)data.annotations=saved.annotations;
       }else if(cmd==="upload"){
         await this.run(["upload",op,...uploadFiles.map(file=>file.path)]);
         await this.active();
