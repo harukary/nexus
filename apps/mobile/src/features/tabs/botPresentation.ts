@@ -1,4 +1,4 @@
-import { botAgo, botAutomationLiveness, botCreationPrompt, botWorkRows, type BotSummary, type BotNeedsYouItem, type BotWorkRow, type BotWorkThread } from "@nexus/client/bots";
+import { botAgo, botAutomationLiveness, botWorkRows, type BotSummary, type BotNeedsYouItem, type BotWorkRow, type BotWorkThread } from "@nexus/client/bots";
 import type { SseConnectionState } from "@nexus/client/sse";
 import type { TimelineEntry } from "@nexus/client/timeline";
 import type { ConversationSummary } from "@nexus/client/types";
@@ -78,13 +78,6 @@ export const isSetAside = (createdAt: string, personInputAt: number) => personIn
 /** A question the person has not talked past yet comes before the ones they set aside. */
 export function nextAsk(asks: readonly BotAskItem[], personInputAt: number): BotAskItem | undefined {
   return asks.find(ask => !isSetAside(ask.createdAt, personInputAt)) ?? asks[0];
-}
-
-export function creationDraft(existing: string, japanese: boolean) {
-  const prompt = japanese
-    ? "次の役割を担当する新しい Bot を作ってください。不明な点は質問してください。"
-    : botCreationPrompt("").trim();
-  return existing.includes(prompt) ? existing : [existing, prompt + "\n\n"].filter(Boolean).join("\n\n");
 }
 
 export function workTime(value: string, japanese: boolean, now = Date.now()) {

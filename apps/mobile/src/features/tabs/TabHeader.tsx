@@ -8,12 +8,9 @@ import {CLIENT_INFO_POLL_MS,CLIENT_INFO_STALE_MS} from "../../utils/pollingPolic
 import { NotificationBell } from "../notifications/NotificationBell";
 import { NexusWordmark } from "../../components/NexusWordmark";
 
-export function TabHeader({
-  rightExtra
-}: {
+export function TabHeader(_: {
   /** Kept for compatibility with existing callers; tab names are no longer rendered in the header. */
   title?: string;
-  rightExtra?: React.ReactNode;
 } = {}) {
   const { hosts } = useAuth();
   const { theme } = useTheme();
@@ -35,7 +32,6 @@ export function TabHeader({
         <NexusWordmark height={22} />
       </View>
       <View style={styles.right}>
-        {rightExtra}
         <NotificationBell />
       </View>
     </View>

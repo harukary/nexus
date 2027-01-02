@@ -11,7 +11,6 @@ import {
 } from "@nexus/client/bots";
 import { NexusApiError } from "@nexus/client/client";
 import { HostScope, useAuth, type HostConnection } from "../../state/authStore";
-import { useLocalStore } from "../../state/localStore";
 import { useAndroidBack } from "../../utils/useAndroidBack";
 import type { SseConnectionState } from "@nexus/client/sse";
 import { useScreenActive } from "../../state/screenActivity";
@@ -31,7 +30,7 @@ import { ConversationShell } from "../conversation/ConversationShell";
 import { scheduleLabel } from "@nexus/client/scheduledTasks";
 import { ScheduledTasksSheet } from "./ScheduledTasksSheet";
 import {
-  assignedWorkRows, automationStatus, botAttention, botThreadGroups, creationDraft, botHomeStatus, isSetAside, lastPersonInputAt, nextAsk, workTime,
+  assignedWorkRows, automationStatus, botAttention, botThreadGroups, botHomeStatus, isSetAside, lastPersonInputAt, nextAsk, workTime,
   parseBotView, restoredBot, type BotView, type BotAskItem
 } from "./botPresentation";
 
@@ -668,10 +667,8 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId, re
   onSelectConversation: Open; routeServerId?: string; routeBotId?: string;
 }) {
   const { theme: { colors, radius } } = useTheme();
-  const { locale } = useI18n();
   const L = useL();
   const active = useScreenActive();
-  const local = useLocalStore();
   const queryClient = useQueryClient();
   const router = useRouter();
   const { activeProfile, selectProfile } = useAuth();
@@ -732,7 +729,6 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId, re
   useAndroidBack(active && selected !== null && !bot?.homeConversationId ? backToList : null);
   if ((view === undefined && !routeHost) || selected === undefined) return <ActivityIndicator color={colors.accent.text} />;
   if (!host || !list) return <><TabHeader /><Text style={[styles.empty, { color: colors.fg.secondary }]}>{L("ホストを追加してください。", "Add a host in Settings.")}</Text></>;
-  const leader = bot?.isLeader ? bot : bots.find(item => item.isLeader);
   const homeId = bot?.homeConversationId;
   const needsFor = (item: HostConnection) => needsYou.queries[needsYou.hosts.indexOf(item)]?.data;
   const { threadCount, approval, asks } = botAttention(needsFor(host)?.items ?? [], bot?.id ?? "");
@@ -751,22 +747,6 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId, re
   const select = (id: string | null) => {
     remember(host.profile, id);
     close();
-  };
-  const create = async () => {
-    const id = leader?.homeConversationId;
-    if (!leader || !id) return;
-    select(leader.id);
-    const generation = local.generation(serverId);
-    try {
-      await local.hydrateThread(serverId, id);
-      if (!local.isCurrent(serverId, generation)) return;
-      if (!local.isThreadHydrated(serverId, id)) throw new Error(L("下書きを読み込めませんでした。", "Could not load the existing draft."));
-      const existing = local.getDraft(serverId, id).text;
-      local.setDraft(serverId, id, { text: creationDraft(existing, locale === "ja") }, generation);
-      await local.flushThread(serverId, id);
-    } catch (error) {
-      Alert.alert(L("作成依頼を用意できませんでした", "Could not prepare the request"), failureText(error, L));
-    }
   };
   const showDetails = (botId: string) => {
     Keyboard.dismiss();
@@ -808,11 +788,7 @@ export function BotsScreen({ onSelectConversation, routeServerId, routeBotId, re
       }}
         onOpenConversation={(conversationId, anchorMessageId) => openThread({ serverId, conversationId, anchorMessageId })} />
     </HostScope> : <View style={{ flex: 1, backgroundColor: colors.bg.chrome }}>
-      {bot ? homeHeader() : <TabHeader rightExtra={leader?.homeConversationId ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="New Bot" style={styles.target} onPress={() => void create()}>
-          <Plus size={22} color={colors.accent.text} />
-        </Pressable>
-      ) : null} />}
+      {bot ? homeHeader() : <TabHeader />}
       <View style={[styles.canvas, { backgroundColor: colors.bg.canvas, borderTopLeftRadius: radius.sheet, borderTopRightRadius: radius.sheet }]}>
         {bot ? unavailable : <>
           {hosts.length > 1 && <View style={styles.hostTabsWrap}>

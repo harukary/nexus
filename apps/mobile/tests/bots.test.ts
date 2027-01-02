@@ -15,7 +15,6 @@ import {
   assignedWorkRows,
   automationStatus,
   botAttention,
-  creationDraft,
   botHomeStatus, botThreadGroups,
   isSetAside,
   lastPersonInputAt,
@@ -170,13 +169,6 @@ describe("Bot presentation", () => {
     expect(nextAsk([first, second], at("10:06:00"))?.id).toBe("first");
     expect(isSetAside("2026-01-01T10:05:00.500Z", at("10:06:00"))).toBe(true);
     expect(nextAsk([], typed)).toBeUndefined();
-  });
-
-  it("prefills the Leader’s composer without dropping an existing draft or duplicating the prompt", () => {
-    const draft = creationDraft("Keep this", true);
-    expect(draft).toMatch(/^Keep this\n\n.*新しい Bot/);
-    expect(creationDraft(draft + "翻訳", true)).toBe(draft + "翻訳");
-    expect(creationDraft("", false)).toMatch(/^Create a new specialist Bot/);
   });
 
   it("localizes automation outcomes without treating paused or failed runs as healthy", () => {
